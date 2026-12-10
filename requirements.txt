@@ -2,3 +2,5 @@ playwright>=1.40.0
 discord.py
 fastapi>=0.115.0
 uvicorn>=0.32.0
+pystray>=0.19.5
+Pillow>=10.4.0

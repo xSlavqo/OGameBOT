@@ -30,6 +30,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_wake_max_s",
     "expedition_between_min_s",
     "expedition_between_max_s",
+    "bot_autostart_on_gui_launch",
+    "bot_autostart_delay_s",
 )
 
 
@@ -65,6 +67,8 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_wake_max_s": float(settings.expedition_wake_max_s or 15),
         "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
+        "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
+        "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 5),
     }
     return {
         "ok": True,
@@ -103,6 +107,12 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "expedition_enabled":
         settings.expedition_enabled = as_bool(raw, True)
+        return
+    if key == "bot_autostart_on_gui_launch":
+        settings.bot_autostart_on_gui_launch = as_bool(raw, True)
+        return
+    if key == "bot_autostart_delay_s":
+        settings.bot_autostart_delay_s = max(1, min(600, int(raw or 5)))
         return
     if key == "expedition_slots_limit":
         settings.expedition_slots_limit = max(0, int(raw or 0))

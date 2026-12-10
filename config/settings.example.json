@@ -25,5 +25,7 @@
   "expedition_wake_min_s": 3.0,
   "expedition_wake_max_s": 15.0,
   "expedition_between_min_s": 2.0,
-  "expedition_between_max_s": 2.0
+  "expedition_between_max_s": 2.0,
+  "bot_autostart_on_gui_launch": true,
+  "bot_autostart_delay_s": 5
 }

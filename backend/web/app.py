@@ -78,6 +78,14 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_process_restart(request.app, reason="panel")
         return {"ok": ok, "message": message}
 
+    @app.post("/api/control/shutdown")
+    def shutdown(request: Request) -> dict[str, Any]:
+        """Zamknij panel (tray / czyste wyjście)."""
+        from backend.web.restart import request_process_shutdown
+
+        ok, message = request_process_shutdown(request.app, reason="tray")
+        return {"ok": ok, "message": message}
+
     @app.get("/api/fleets")
     def fleets() -> dict[str, Any]:
         """Podgląd flot (live lub z pamięci — ETA z arrival_time)."""
