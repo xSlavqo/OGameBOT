@@ -74,16 +74,21 @@ def sync_live_fleets(fleets: list[dict[str, Any]]) -> None:
                 old = by_id[key]
                 # tip ze shipami = wiarygodny odczyt; puste cargo {} nie zastępuj starym
                 ships_live = f.get("ships") if isinstance(f.get("ships"), dict) else {}
+                new_cargo = (
+                    dict(f["cargo"])
+                    if isinstance(f.get("cargo"), dict) and f.get("cargo")
+                    else {}
+                )
+                old_cargo = (
+                    dict(old["cargo"])
+                    if isinstance(old.get("cargo"), dict) and old.get("cargo")
+                    else {}
+                )
                 if ships_live:
                     ships = ships_live
-                    cargo = dict(f.get("cargo") or {})
                 else:
                     ships = f.get("ships") or old.get("ships") or {}
-                    cargo = (
-                        dict(f["cargo"])
-                        if isinstance(f.get("cargo"), dict) and f.get("cargo")
-                        else dict(old.get("cargo") or {})
-                    )
+                cargo = new_cargo or old_cargo
                 row = {**old, **f, "ships": ships, "cargo": cargo}
                 row["leg_duration_s"] = _remember_duration(old, row, now)
                 merged.append(row)

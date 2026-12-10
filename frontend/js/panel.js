@@ -199,22 +199,17 @@ function expoBalanceHtml(stats) {
 
 function renderExpoResults(recent, stats) {
   const box = document.getElementById("expo-results");
-  const panel = document.querySelector(".fleets-panel");
   if (!box) return;
-  const rows = Array.isArray(recent) ? recent.slice(0, 12) : [];
+  const rows = Array.isArray(recent) ? recent.slice(0, 40) : [];
   const balance = expoBalanceHtml(stats);
   if (!rows.length && !balance) {
-    box.hidden = true;
-    box.innerHTML = "";
-    if (panel) panel.classList.remove("has-expo-results");
+    box.innerHTML = '<p class="fleets-empty">Brak zakończonych ekspo.</p>';
     return;
   }
-  box.hidden = false;
-  if (panel) panel.classList.add("has-expo-results");
   const list =
     rows.length === 0
       ? ""
-      : `<h3 class="expo-results-title">Ostatnie ekspo</h3>` +
+      : `<h3 class="expo-results-title">Historia ekspo</h3>` +
         rows
           .map((r) => {
             const lost =
@@ -231,6 +226,16 @@ function renderExpoResults(recent, stats) {
           })
           .join("");
   box.innerHTML = balance + list;
+}
+
+function openExpoHistory() {
+  const overlay = document.getElementById("expo-overlay");
+  if (overlay) overlay.hidden = false;
+}
+
+function closeExpoHistory() {
+  const overlay = document.getElementById("expo-overlay");
+  if (overlay) overlay.hidden = true;
 }
 
 function formatClock(ts) {
@@ -737,7 +742,7 @@ function settingsHint(text, kind) {
 }
 
 function setExpoEnabledUi(on) {
-  const section = document.querySelector('.settings-group[data-group="expo"]');
+  const section = document.querySelector(".expo-settings");
   const cb = document.querySelector('[data-setting="expedition_enabled"]');
   if (cb) cb.checked = Boolean(on);
   if (section) section.classList.toggle("is-off", !on);
@@ -839,6 +844,8 @@ function fillSettingsForm(values) {
 }
 
 async function patchSettings(patch) {
+  const overlay = document.getElementById("settings-overlay");
+  const settingsOpen = overlay && !overlay.hidden;
   try {
     const res = await fetch("/api/settings", {
       method: "POST",
@@ -847,7 +854,7 @@ async function patchSettings(patch) {
     });
     const data = await res.json();
     if (data && data.ok) {
-      settingsHint("zapisano", "ok");
+      if (settingsOpen) settingsHint("zapisano", "ok");
       if ("expedition_home_planet_id" in patch) {
         expoHomePlanetId = String(patch.expedition_home_planet_id || "");
       }
@@ -855,10 +862,13 @@ async function patchSettings(patch) {
         setExpoEnabledUi(Boolean(patch.expedition_enabled));
       }
     } else {
-      settingsHint((data && data.message) || "błąd zapisu", "err");
+      const msg = (data && data.message) || "błąd zapisu";
+      if (settingsOpen) settingsHint(msg, "err");
+      else document.getElementById("message").textContent = msg;
     }
   } catch (_) {
-    settingsHint("błąd zapisu", "err");
+    if (settingsOpen) settingsHint("błąd zapisu", "err");
+    else document.getElementById("message").textContent = "błąd zapisu";
   }
 }
 
@@ -894,18 +904,17 @@ function scheduleSettingSave(el) {
 }
 
 function bindSettingsAutosave() {
-  const root = document.getElementById("settings-overlay");
-  if (!root || root.dataset.bound === "1") return;
-  root.dataset.bound = "1";
+  if (document.body.dataset.settingsBound === "1") return;
+  document.body.dataset.settingsBound = "1";
 
-  root.addEventListener("change", (ev) => {
+  document.addEventListener("change", (ev) => {
     const el = ev.target;
     if (!(el instanceof HTMLElement)) return;
     if (!el.hasAttribute("data-setting")) return;
     scheduleSettingSave(el);
   });
 
-  root.addEventListener("input", (ev) => {
+  document.addEventListener("input", (ev) => {
     const el = ev.target;
     if (!(el instanceof HTMLInputElement)) return;
     if (!el.hasAttribute("data-setting")) return;
@@ -978,6 +987,20 @@ document.getElementById("settings-overlay").addEventListener("click", (ev) => {
   }
 });
 
+document.getElementById("btn-expo").addEventListener("click", () => {
+  openExpoHistory();
+});
+
+document.getElementById("expo-history-close").addEventListener("click", () => {
+  closeExpoHistory();
+});
+
+document.getElementById("expo-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("expo-overlay")) {
+    closeExpoHistory();
+  }
+});
+
 document.getElementById("btn-logs").addEventListener("click", () => {
   openLogs();
 });
@@ -1008,6 +1031,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     closeLogs();
     closeSettings();
+    closeExpoHistory();
   }
 });
 

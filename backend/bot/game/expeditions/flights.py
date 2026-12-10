@@ -277,8 +277,11 @@ def _update_from_trip(fl: dict[str, Any], trip: dict[str, Any], now: int) -> Non
         if tip_ships:
             fl["ships_return"] = tip_ships
             fl["ships_delta"] = _delta(fl.get("ships_sent") or {}, tip_ships)
+        # nie kasuj już zapisanego łupu pustym tipem przy phase=done
         if cargo:
             fl["cargo"] = cargo
+        elif not fl.get("cargo"):
+            fl["cargo"] = {}
 
         # zamknij dopiero po lądowaniu (trasa phase=done)
         if str(trip.get("phase") or "") == "done":

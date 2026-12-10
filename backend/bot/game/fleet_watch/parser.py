@@ -19,7 +19,22 @@ _MISSION_LABELS = {
     9: "Niszcz",
     15: "Ekspedycja",
 }
-_RESOURCE_NAMES = ("Metal", "Kryształ", "Deuter", "Pożywienie")
+# kanoniczne nazwy w panelu + aliasy z tipa (PL/EN, bez ogonków)
+_RESOURCE_CANON: dict[str, str] = {
+    "metal": "Metal",
+    "kryształ": "Kryształ",
+    "krysztal": "Kryształ",
+    "crystal": "Kryształ",
+    "deuter": "Deuter",
+    "deuterium": "Deuter",
+    "pożywienie": "Pożywienie",
+    "pozywienie": "Pożywienie",
+    "food": "Pożywienie",
+}
+_TIP_ROW_RE = re.compile(
+    r"<td[^>]*>([^<:]+):</td>\s*<td[^>]*class=(['\"])([^'\"]*\bvalue\b[^'\"]*)\2[^>]*>\s*([\d.]+)",
+    flags=re.I,
+)
 
 
 def parse_event_fleets_from_page(page) -> dict[str, Any]:
@@ -224,39 +239,35 @@ def _best_name(short: Any, full: Any) -> str:
     return s
 
 
-def _parse_ships_from_tip(tip_html: str) -> dict[str, int]:
+def _canon_resource_name(name: str) -> str | None:
+    key = str(name or "").strip().casefold()
+    return _RESOURCE_CANON.get(key)
+
+
+def _iter_tip_rows(tip_html: str):
     text = _decode_tip(tip_html)
     if not text:
-        return {}
+        return
+    for m in _TIP_ROW_RE.finditer(text):
+        yield m.group(1).strip(), _to_int(m.group(4), 0)
+
+
+def _parse_ships_from_tip(tip_html: str) -> dict[str, int]:
     out: dict[str, int] = {}
-    for m in re.finditer(
-        r"<td[^>]*>([^<:]+):</td>\s*<td[^>]*class=\"value\"[^>]*>\s*([\d.]+)",
-        text,
-        flags=re.I,
-    ):
-        name = m.group(1).strip()
-        if name in _RESOURCE_NAMES:
+    for name, amount in _iter_tip_rows(tip_html):
+        if _canon_resource_name(name) is not None:
             continue
-        out[name] = _to_int(m.group(2), 0)
+        out[name] = amount
     return out
 
 
 def _parse_cargo_from_tip(tip_html: str) -> dict[str, int]:
-    text = _decode_tip(tip_html)
-    if not text:
-        return {}
     out: dict[str, int] = {}
-    for m in re.finditer(
-        r"<td[^>]*>([^<:]+):</td>\s*<td[^>]*class=\"value\"[^>]*>\s*([\d.]+)",
-        text,
-        flags=re.I,
-    ):
-        name = m.group(1).strip()
-        if name not in _RESOURCE_NAMES:
+    for name, amount in _iter_tip_rows(tip_html):
+        canon = _canon_resource_name(name)
+        if canon is None or amount <= 0:
             continue
-        amount = _to_int(m.group(2), 0)
-        if amount > 0:
-            out[name] = amount
+        out[canon] = out.get(canon, 0) + amount
     return out
 
 

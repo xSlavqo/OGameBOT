@@ -8,6 +8,7 @@
 </head>
 <body>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
+  <button type="button" id="btn-expo" class="btn-top btn-expo" title="Bilans i historia ekspo">Ekspo</button>
   <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
   <button type="button" id="btn-reset" class="btn-top btn-reset" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
 
@@ -27,6 +28,32 @@
         <div><dt>Komunikat</dt><dd id="message">—</dd></div>
         <div><dt>Uwaga</dt><dd id="notice">—</dd></div>
       </dl>
+
+      <section class="expo-settings" aria-label="Ekspedycje">
+        <div class="expo-head">
+          <h2>Ekspedycje</h2>
+          <label class="expo-enabled-wrap">
+            <input type="checkbox" data-setting="expedition_enabled" checked />
+            włączone
+          </label>
+        </div>
+        <label class="expo-home-select-wrap">
+          Planeta ekspo
+          <select id="expo-home-select" data-setting="expedition_home_planet_id">
+            <option value="">— wybierz —</option>
+          </select>
+        </label>
+        <p class="hint">Tryb: wyłącz · ×1 na flotę · równo (stock ÷ sloty). Zapis od razu.</p>
+        <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
+        <div class="expo-grid">
+          <label>Prędkość %
+            <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
+          </label>
+          <label>Długość h
+            <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
+          </label>
+        </div>
+      </section>
     </aside>
 
     <section class="fleets-panel" aria-label="Ruch floty">
@@ -52,7 +79,6 @@
       <div id="fleets-list" class="fleets-list">
         <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
       </div>
-      <div id="expo-results" class="expo-results" hidden></div>
     </section>
 
     <aside class="planets-rail" aria-label="Planety">
@@ -77,6 +103,19 @@
         <button type="button" id="logs-close" class="settings-close" title="Zamknij">×</button>
       </header>
       <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
+    </div>
+  </div>
+
+  <div id="expo-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel expo-history-panel" role="dialog" aria-modal="true" aria-labelledby="expo-history-title">
+      <header class="settings-head">
+        <h2 id="expo-history-title">Ekspedycje</h2>
+        <button type="button" id="expo-history-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <p class="hint settings-hint">Bilans i historia zakończonych lotów ekspo.</p>
+      <div id="expo-results" class="expo-results">
+        <p class="fleets-empty">Brak zakończonych ekspo.</p>
+      </div>
     </div>
   </div>
 
@@ -133,25 +172,11 @@
         </section>
 
         <section class="settings-group" data-group="expo">
-          <h3>Ekspedycje</h3>
-          <label class="settings-check">
-            <input type="checkbox" data-setting="expedition_enabled" />
-            włączone
-          </label>
+          <h3>Ekspedycje — zaawansowane</h3>
+          <p class="hint">Skład, planeta, prędkość i włączanie są na głównej stronie.</p>
           <div class="settings-grid" id="expo-fields">
-            <label>Planeta ekspo
-              <select id="expo-home-select" data-setting="expedition_home_planet_id">
-                <option value="">— wybierz —</option>
-              </select>
-            </label>
             <label>Limit slotów ekspo
               <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
-            </label>
-            <label>Prędkość %
-              <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
-            </label>
-            <label>Długość h
-              <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
             </label>
             <label>Resend min (min)
               <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
@@ -172,8 +197,6 @@
               <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
             </label>
           </div>
-          <p class="hint">Skład: wyłącz · ×1 na flotę · równo (stock ÷ sloty).</p>
-          <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
         </section>
       </div>
     </div>
