@@ -45,9 +45,9 @@ _ZERO_RELOAD_GAP_S = 40.0
 _zero_since: float | None = None
 _zero_grace_s: float = 0.0
 _zero_reload_streak = 0
-# pełne sloty ekspo (np. 5/5) — odświeżaj stronę co ~5 min
-_last_full_slots_reload_at = 0.0
-_FULL_SLOTS_RELOAD_S = 5.0 * 60.0
+# po powrocie ekspo gra dalej pokazuje 5/5 → reload + pauza 5 min przed kolejną próbą
+_slots_blocked_until = 0.0
+_FULL_SLOTS_RETRY_S = 5.0 * 60.0
 
 
 def tick_expeditions(context) -> None:
@@ -56,15 +56,17 @@ def tick_expeditions(context) -> None:
     - gdy wszystkie ekspo na 0sek. → poczekaj na opóźnienie gry, potem odśwież,
     - gdy 0 własnych ekspo → zaplanuj ready_at (3–15 s),
     - gdy now >= ready_at → fala aż wolne sloty = 0,
-    - gdy fala urwała się w połowie → uzupełnij pozostałe sloty.
+    - gdy fala urwała się w połowie → uzupełnij pozostałe sloty,
+    - gdy po powrocie nadal 5/5 → odśwież i czekaj 5 min.
     """
     global _wake_ready_at, _wave_busy, _wait_until_seen_expo, _fill_remaining
-    global _zero_since, _zero_grace_s, _zero_reload_streak
+    global _zero_since, _zero_grace_s, _zero_reload_streak, _slots_blocked_until
 
     if not bool(settings.expedition_enabled):
         _wake_ready_at = None
         _fill_remaining = False
         _wait_until_seen_expo = False
+        _slots_blocked_until = 0.0
         return
 
     if _wave_busy:
@@ -106,11 +108,11 @@ def tick_expeditions(context) -> None:
     _zero_grace_s = 0.0
     if own > 0:
         _zero_reload_streak = 0
+        _slots_blocked_until = 0.0
 
     if own > 0 and not _fill_remaining:
         _wake_ready_at = None
         _wait_until_seen_expo = False
-        _maybe_full_slots_reload(context, snap)
         return
 
     if own == 0:
@@ -118,10 +120,14 @@ def tick_expeditions(context) -> None:
         _zero_reload_streak = 0
         _zero_since = None
 
+    # po „powrocie” nadal 5/5 — nie spamuj Flotą, czekaj na kolejny reload
+    now = time.time()
+    if _slots_blocked_until > now:
+        return
+
     if _wait_until_seen_expo and not _fill_remaining:
         return
 
-    now = time.time()
     if not _fill_remaining:
         if _wake_ready_at is None:
             lo = float(settings.expedition_wake_min_s or 3.0)
@@ -184,55 +190,24 @@ def tick_expeditions(context) -> None:
             _fill_remaining = False
 
 
-def _expedition_slots_full(snap: dict) -> bool:
-    """True gdy zajęte ekspo = max (np. 5/5)."""
-    counts = snap.get("counts") or {}
-    used = int(counts.get("expedition_used") or 0)
-    maximum = int(counts.get("expedition_max") or 0)
-    if maximum <= 0:
-        maximum = int(settings.expedition_slots_limit or 0)
-    if maximum <= 0:
-        return False
-    return used >= maximum
-
-
-def _maybe_full_slots_reload(context, snap: dict) -> None:
-    """Brak wolnych slotów ekspo → reload raz na 5 minut."""
-    global _last_full_slots_reload_at
-    if not _expedition_slots_full(snap):
-        _last_full_slots_reload_at = 0.0
-        return
-
-    now = time.time()
-    # pierwsze trafienie w 5/5 — tylko start odliczania, bez odświeżenia
-    if _last_full_slots_reload_at <= 0:
-        _last_full_slots_reload_at = now
-        return
-    if now - _last_full_slots_reload_at < _FULL_SLOTS_RELOAD_S:
-        return
-
-    page = find_game_page(context)
-    if page is None:
-        return
-    try:
-        url = page.url or ""
-    except Exception:
-        return
-    if not is_game_url(url):
-        return
-
-    counts = snap.get("counts") or {}
-    used = int(counts.get("expedition_used") or 0)
-    maximum = int(counts.get("expedition_max") or 0) or int(
-        settings.expedition_slots_limit or 0
+def _handle_slots_still_full(page, *, used: int, maximum: int) -> None:
+    """
+    Ekspo czasowo wróciły, a gra dalej ma 5/5.
+    Odśwież stronę i zablokuj kolejną falę na 5 min.
+    """
+    global _slots_blocked_until, _wake_ready_at
+    _wake_ready_at = None
+    _slots_blocked_until = time.time() + _FULL_SLOTS_RETRY_S
+    logger.notify(
+        "Ekspo: po powrocie nadal %s/%s — odświeżam, kolejna próba za 5 min",
+        used,
+        maximum,
     )
-    _last_full_slots_reload_at = now
-    logger.notify("Ekspo: sloty pełne (%s/%s) — odświeżam (co 5 min)", used, maximum)
-    control.set_state(STATE_RUNNING, "ekspo sloty pełne — odświeżenie")
+    control.set_state(STATE_RUNNING, "ekspo 5/5 po powrocie — odświeżenie")
     try:
         reload_page(page)
     except Exception as exc:
-        logger.debug("ekspo full-slots reload: %s", exc)
+        logger.debug("ekspo stuck-slots reload: %s", exc)
     control.set_state(STATE_RUNNING, "w grze — podgląd flot")
 
 
@@ -302,7 +277,8 @@ def _run_wave(page) -> tuple[int, int]:
     maximum = int(scan.get("maxExpeditionCount") or 0)
     free = max(0, maximum - used)
     if free <= 0:
-        logger.notify("Ekspo: brak wolnych slotów (%s/%s)", used, maximum)
+        # ekspo „wróciły”, a UI dalej 5/5 — reload + 5 min przerwy
+        _handle_slots_still_full(page, used=used, maximum=maximum)
         return 0, 0
 
     cur = scan.get("currentPlanet") or {}
