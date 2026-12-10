@@ -1,0 +1,336 @@
+"""Parsowanie #eventContent tr.eventFleet z DOM / HTML."""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from typing import Any
+
+_COORDS_RE = re.compile(r"\[(\d+):(\d+):(\d+)\]")
+_MISSION_LABELS = {
+    1: "Atak",
+    2: "ACS Atak",
+    3: "Transport",
+    4: "Stacjonuj",
+    5: "ACS Obrona",
+    6: "Szpieguj",
+    7: "Kolonizuj",
+    8: "Zbieraj",
+    9: "Niszcz",
+    15: "Ekspedycja",
+}
+_RESOURCE_NAMES = ("Metal", "Kryształ", "Deuter", "Pożywienie")
+
+
+def parse_event_fleets_from_page(page) -> dict[str, Any]:
+    """
+    Odczyt live z karty gry.
+    Zwraca {ready, fleets} — ready=False gdy eventlista jeszcze nie w DOM.
+    """
+    raw = page.evaluate(
+        """() => {
+            const box = document.querySelector(
+                '#eventContent, #eventboxContent, #eventboxFilled, #eventbox'
+            );
+            const rows = Array.from(
+                document.querySelectorAll('#eventContent tr.eventFleet, tr.eventFleet')
+            );
+            const mapped = rows.map((tr) => {
+                const tip = tr.querySelector(
+                    '.icon_movement .tooltip, .icon_movement_reserve .tooltip'
+                );
+                const tipHtml = tip
+                    ? (tip.getAttribute('data-tooltip-title') || '')
+                    : '';
+                const missionImg = tr.querySelector('.missionFleet img');
+                const missionTitle = missionImg
+                    ? (missionImg.getAttribute('data-tooltip-title') || '')
+                    : '';
+                const originA = tr.querySelector('.coordsOrigin a');
+                const destA = tr.querySelector('.destCoords a');
+                const recall = tr.querySelector('a.recallFleet');
+                const destFleet = tr.querySelector('.destFleet');
+                const destSpan = destFleet
+                    ? destFleet.querySelector('span.tooltip[data-tooltip-title]')
+                    : null;
+                const destNameFull = destSpan
+                    ? (destSpan.getAttribute('data-tooltip-title') || '')
+                    : '';
+                const cd = tr.querySelector('.countDown span');
+                const mail = tr.querySelector('a.js_openChat, a.sendMail.js_openChat');
+                return {
+                    id: tr.id || '',
+                    mission_type: tr.getAttribute('data-mission-type') || '',
+                    return_flight: tr.getAttribute('data-return-flight') || '',
+                    arrival_time: tr.getAttribute('data-arrival-time') || '',
+                    arrival_label: (tr.querySelector('.arrivalTime') || {}).textContent || '',
+                    origin_name: (tr.querySelector('.originFleet') || {}).textContent || '',
+                    origin_coords: originA ? originA.textContent : '',
+                    dest_name: destFleet ? destFleet.textContent : '',
+                    dest_name_full: destNameFull,
+                    dest_coords: destA ? destA.textContent : '',
+                    ships_total: (tr.querySelector('.detailsFleet span') || {}).textContent || '',
+                    mission_title: missionTitle,
+                    tip_html: tipHtml,
+                    countdown_class: cd ? (cd.className || '') : '',
+                    player_id: mail ? (mail.getAttribute('data-playerid') || '') : '',
+                    player_name: mail ? (mail.getAttribute('data-tooltip-title') || '') : '',
+                    fleet_id: recall ? (recall.getAttribute('data-fleet-id') || '') : '',
+                };
+            });
+            return {
+                ready: Boolean(box) || mapped.length > 0,
+                rows: mapped,
+            };
+        }"""
+    )
+    if not isinstance(raw, dict):
+        return {"ready": False, "fleets": []}
+    rows = raw.get("rows")
+    if not isinstance(rows, list):
+        rows = []
+    fleets = [_normalize_row(item) for item in rows if isinstance(item, dict)]
+    return {"ready": bool(raw.get("ready")), "fleets": fleets}
+
+
+def parse_event_fleets_from_html(html: str) -> list[dict[str, Any]]:
+    """Fallback: prosty odczyt z HTML string (testy / dump)."""
+    fleets: list[dict[str, Any]] = []
+    for m in re.finditer(
+        r'<tr[^>]*class="[^"]*eventFleet[^"]*"[^>]*>.*?</tr>',
+        html,
+        flags=re.I | re.S,
+    ):
+        chunk = m.group(0)
+        fleets.append(
+            _normalize_row(
+                {
+                    "id": _attr(chunk, "id"),
+                    "mission_type": _attr(chunk, "data-mission-type"),
+                    "return_flight": _attr(chunk, "data-return-flight"),
+                    "arrival_time": _attr(chunk, "data-arrival-time"),
+                    "origin_coords": _first_coords(chunk, "coordsOrigin"),
+                    "dest_coords": _first_coords(chunk, "destCoords"),
+                    "ships_total": _tag_text(chunk, "detailsFleet"),
+                    "origin_name": _tag_text(chunk, "originFleet"),
+                    "dest_name": _tag_text(chunk, "destFleet"),
+                    "dest_name_full": "",
+                    "mission_title": _mission_title_from_chunk(chunk),
+                    "tip_html": "",
+                    "countdown_class": _countdown_class_from_chunk(chunk),
+                    "player_id": "",
+                    "player_name": "",
+                    "fleet_id": "",
+                    "arrival_label": "",
+                }
+            )
+        )
+    return fleets
+
+
+def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
+    mission = _to_int(raw.get("mission_type"), 0)
+    returning = str(raw.get("return_flight") or "").lower() in ("true", "1", "yes")
+    arrival = _to_int(raw.get("arrival_time"), 0)
+    tip = str(raw.get("tip_html") or "")
+    ships = _parse_ships_from_tip(tip)
+    cargo = _parse_cargo_from_tip(tip)
+    title = str(raw.get("mission_title") or "")
+    relation = _parse_relation(title, str(raw.get("countdown_class") or ""))
+    label = _mission_label(mission, returning, title, relation)
+    event_id = str(raw.get("id") or "").replace("eventRow-", "")
+    dest_name = _best_name(raw.get("dest_name"), raw.get("dest_name_full"))
+    origin_name = _clean(raw.get("origin_name"))
+    return {
+        "event_id": event_id,
+        "mission_type": mission,
+        "return_flight": returning,
+        "arrival_time": arrival,
+        "arrival_label": _clean(raw.get("arrival_label")),
+        "mission_label": label,
+        "mission_title": _clean(title),
+        "relation": relation,
+        "is_own": relation == "own",
+        "player_id": str(raw.get("player_id") or "").strip(),
+        "player_name": _clean(raw.get("player_name")),
+        "origin_name": origin_name,
+        "origin_coords": _norm_coords(raw.get("origin_coords")),
+        "dest_name": dest_name,
+        "dest_coords": _norm_coords(raw.get("dest_coords")),
+        "ships_total": _to_int(raw.get("ships_total"), 0),
+        "ships": ships,
+        "cargo": cargo,
+        "fleet_id": str(raw.get("fleet_id") or "").strip(),
+    }
+
+
+def _parse_relation(title: str, countdown_class: str) -> str:
+    t = title.lower()
+    if "własna" in t or "wlasna" in t:
+        return "own"
+    if "przyjazna" in t:
+        return "friendly"
+    # OGame PL: „Nieprzyjacielska flota | Atakuj”
+    if (
+        "nieprzyjaciel" in t
+        or "wroga" in t
+        or "hostile" in t
+    ):
+        return "hostile"
+    cd = (countdown_class or "").lower()
+    if "hostile" in cd:
+        return "hostile"
+    if "neutral" in cd:
+        return "friendly"
+    return "own"
+
+
+def _mission_label(mission: int, returning: bool, title: str, relation: str) -> str:
+    # wrogi atak: krótko i wyraźnie w panelu
+    if relation == "hostile" and mission in (1, 2, 9):
+        base = "ATAK" if mission != 9 else "NISZCZ"
+        if mission == 2:
+            base = "ACS ATAK"
+        if returning or "(R)" in title:
+            return f"{base} (R)"
+        return base
+
+    if "Ekspedycja" in title or mission == 15:
+        base = "Ekspedycja"
+    elif "|" in title:
+        base = title.split("|", 1)[1].strip()
+        base = base.replace(" (R)", "").strip() or _MISSION_LABELS.get(
+            mission, f"Misja {mission}"
+        )
+    else:
+        base = _MISSION_LABELS.get(mission, f"Misja {mission}")
+
+    if relation == "friendly":
+        base = f"{base} · przyjazny"
+    elif relation == "hostile":
+        base = f"{base} · wrogi"
+
+    if returning or "(R)" in title:
+        return f"{base} (R)"
+    return base
+
+
+def _best_name(short: Any, full: Any) -> str:
+    s = _clean(short)
+    f = _clean(full)
+    if f and f.lower() not in ("planeta", "księżyc", "moon", "planet"):
+        if not s or s.endswith("...") or "…" in s or len(f) >= len(s):
+            return f
+    return s
+
+
+def _parse_ships_from_tip(tip_html: str) -> dict[str, int]:
+    text = _decode_tip(tip_html)
+    if not text:
+        return {}
+    out: dict[str, int] = {}
+    for m in re.finditer(
+        r"<td[^>]*>([^<:]+):</td>\s*<td[^>]*class=\"value\"[^>]*>\s*([\d.]+)",
+        text,
+        flags=re.I,
+    ):
+        name = m.group(1).strip()
+        if name in _RESOURCE_NAMES:
+            continue
+        out[name] = _to_int(m.group(2), 0)
+    return out
+
+
+def _parse_cargo_from_tip(tip_html: str) -> dict[str, int]:
+    text = _decode_tip(tip_html)
+    if not text:
+        return {}
+    out: dict[str, int] = {}
+    for m in re.finditer(
+        r"<td[^>]*>([^<:]+):</td>\s*<td[^>]*class=\"value\"[^>]*>\s*([\d.]+)",
+        text,
+        flags=re.I,
+    ):
+        name = m.group(1).strip()
+        if name not in _RESOURCE_NAMES:
+            continue
+        amount = _to_int(m.group(2), 0)
+        if amount > 0:
+            out[name] = amount
+    return out
+
+
+def _decode_tip(tip_html: str) -> str:
+    if not tip_html:
+        return ""
+    return (
+        tip_html.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", '"')
+        .replace("&amp;", "&")
+    )
+
+
+def _norm_coords(value: Any) -> str:
+    text = str(value or "")
+    m = _COORDS_RE.search(text)
+    if not m:
+        return _clean(text)
+    return f"{m.group(1)}:{m.group(2)}:{m.group(3)}"
+
+
+def _clean(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def _to_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(re.sub(r"[^\d-]", "", str(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _attr(chunk: str, name: str) -> str:
+    m = re.search(rf'{name}="([^"]*)"', chunk, flags=re.I)
+    return m.group(1) if m else ""
+
+
+def _first_coords(chunk: str, cls: str) -> str:
+    m = re.search(
+        rf'class="[^"]*{cls}[^"]*"[\s\S]*?(\[\d+:\d+:\d+\])',
+        chunk,
+        flags=re.I,
+    )
+    return m.group(1) if m else ""
+
+
+def _tag_text(chunk: str, cls: str) -> str:
+    m = re.search(
+        rf'class="[^"]*{cls}[^"]*"[^>]*>([\s\S]*?)</td>',
+        chunk,
+        flags=re.I,
+    )
+    if not m:
+        return ""
+    return re.sub(r"<[^>]+>", "", m.group(1))
+
+
+def _mission_title_from_chunk(chunk: str) -> str:
+    m = re.search(
+        r'data-tooltip-title="([^"]*(?:flota|Flota)[^"]*)"',
+        chunk,
+        flags=re.I,
+    )
+    return m.group(1) if m else ""
+
+
+def _countdown_class_from_chunk(chunk: str) -> str:
+    m = re.search(
+        r'class="[^"]*countDown[^"]*"[\s\S]*?<span[^>]*class="([^"]*)"',
+        chunk,
+        flags=re.I,
+    )
+    return m.group(1) if m else ""
+
+
+_ = HTMLParser

@@ -1,0 +1,144 @@
+"""
+Ustawienia bota — config/settings.json (każdy odczyt ze świeżego pliku).
+
+Użycie: settings.lobby_url  /  settings.cdp_port = 9223
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .json_io import load_file, save_file_atomic
+from .store import get_data, save_data
+
+# OGameBOT/: backend/bot/core/state/settings.py → parents[4]
+PROJECT_DIR = Path(__file__).resolve().parents[4]
+CONFIG_DIR = PROJECT_DIR / "config"
+CONFIG_PATH = CONFIG_DIR / "settings.json"
+
+
+_DEFAULTS: dict[str, Any] = {
+    # Lobby OGame (start Chrome)
+    "lobby_url": "https://lobby.ogame.gameforge.com/pl_PL/",
+    # Chrome + CDP (osobny profil i port od Plemion)
+    "chrome_path": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "chrome_profile_dir": "chrome-ogame-profil",
+    "cdp_url": "http://127.0.0.1:9223",
+    "cdp_port": 9223,
+    # Opcjonalnie: auto-login później
+    "account_user": "",
+    "account_password": "",
+    # Wybór konta w lobby (nazwa uniwersum z listy, np. West)
+    "universe_name": "",
+    # Opcjonalnie: doprecyzuj gracza gdy kilka kont na tym samym uni
+    "preferred_player": "",
+    # Host po wejściu, np. s278-pl — uzupełniane automatycznie z URL
+    "universe_host": "",
+    # Ekspedycje
+    "expedition_enabled": True,
+    "expedition_slots_limit": 1,
+    "expedition_resend_min_m": 2.0,
+    "expedition_resend_max_m": 8.0,
+    "expedition_home_planet_id": "",
+    # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
+    "expedition_ships": {
+        "transporterSmall": "split",
+        "transporterLarge": "split",
+        "fighterLight": "split",
+        "espionageProbe": "one",
+    },
+    # legacy (migracja w resolve_ship_modes) — zostawione dla starych plików
+    "expedition_allow_ships": {
+        "small_cargo": True,
+        "large_cargo": True,
+        "light_fighter": True,
+    },
+    "expedition_send_probe": True,
+    "expedition_send_explorer": False,
+    "expedition_speed_percent": 100,
+    "expedition_duration_h": 1,
+    "expedition_wake_min_s": 3.0,
+    "expedition_wake_max_s": 15.0,
+    # pauza między kolejnymi flotami w tej samej fali (sekundy)
+    "expedition_between_min_s": 2.0,
+    "expedition_between_max_s": 2.0,
+}
+
+_ensured = False
+
+
+def resolve_path(value: str | Path) -> Path:
+    """Ścieżka absolutna albo względem PROJECT_DIR."""
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return PROJECT_DIR / path
+
+
+def as_bool(value: Any, default: bool = False) -> bool:
+    """Bool z configu (bool(\"false\") nie może stać się True)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "on", "tak"):
+            return True
+        if text in ("0", "false", "no", "off", "nie", ""):
+            return False
+    return bool(default)
+
+
+def _ensure_config_file() -> Path:
+    """Uzupełnij brakujące klucze w settings.json (bez kasowania Twoich wartości)."""
+    global _ensured
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    raw = load_file(CONFIG_PATH)
+    if not isinstance(raw, dict):
+        raw = {}
+    merged = dict(_DEFAULTS)
+    for key in _DEFAULTS:
+        if key in raw:
+            merged[key] = raw[key]
+    # pierwszy raz: zbuduj expedition_ships ze starych allow/probe/explorer
+    if "expedition_ships" not in raw:
+        from backend.bot.game.expeditions.compose import resolve_ship_modes
+
+        merged["expedition_ships"] = resolve_ship_modes(
+            expedition_ships=None,
+            allow_ships=raw.get("expedition_allow_ships"),
+            send_probe=bool(raw.get("expedition_send_probe", True)),
+            send_explorer=bool(raw.get("expedition_send_explorer", False)),
+        )
+    cleaned = {k: v for k, v in merged.items() if k in _DEFAULTS}
+    if raw != cleaned:
+        save_file_atomic(CONFIG_PATH, cleaned)
+    _ensured = True
+    return CONFIG_PATH
+
+
+class Settings:
+    """Fasada: settings.name → świeży odczyt z settings.json."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_") or name not in _DEFAULTS:
+            raise AttributeError(f"nieznane ustawienie: {name}")
+        path = _ensure_config_file()
+        value = get_data(path, name, _DEFAULTS[name])
+        if isinstance(_DEFAULTS[name], bool):
+            return as_bool(value, bool(_DEFAULTS[name]))
+        return value
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
+        if name not in _DEFAULTS:
+            raise AttributeError(f"nieznane ustawienie: {name}")
+        path = _ensure_config_file()
+        save_data(path, name, value)
+
+
+settings = Settings()

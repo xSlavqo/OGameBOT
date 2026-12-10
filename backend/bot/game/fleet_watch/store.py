@@ -1,0 +1,1112 @@
+"""
+Pamięć flot: ostatni udany odczyt eventlisty.
+
+Panel zawsze liczy countdown z arrival_time vs teraz — działa też „z pamięci”.
+Lot + powrót → jedna trasa A → B → A.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+_lock = threading.RLock()
+_snapshot: dict[str, Any] = {
+    "updated_at": 0.0,
+    "source": "empty",
+    "fleets": [],
+}
+# limity ze strony Flota (scan_fleetdispatch) — 0 = jeszcze nie zeskanowane
+_slots: dict[str, int] = {
+    "fleet_max": 0,
+    "expedition_max": 0,
+}
+
+
+def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
+    """Zapamiętaj max slotów floty / ekspo po skanie fleetdispatch."""
+    with _lock:
+        fm = int(fleet_max or 0)
+        em = int(expedition_max or 0)
+        if fm > 0:
+            _slots["fleet_max"] = fm
+        if em > 0:
+            _slots["expedition_max"] = em
+
+
+def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live") -> None:
+    now = int(time.time())
+    rows: list[dict[str, Any]] = []
+    for f in fleets:
+        row = dict(f)
+        row["leg_duration_s"] = _remember_duration(None, row, now)
+        rows.append(row)
+    rows = _drop_landed(rows, now)
+    with _lock:
+        prev = list(_snapshot.get("fleets") or [])
+        _snapshot["updated_at"] = time.time()
+        _snapshot["source"] = source
+        _snapshot["fleets"] = rows
+    _alert_hostiles(prev, rows, now)
+    _push_trip_memory(rows, now)
+
+
+def sync_live_fleets(fleets: list[dict[str, Any]]) -> None:
+    """
+    Powrót do live: aktualizuj po event_id / fleet_id, dorzuć nowe,
+    zostaw tylko to, co widać w grze (lekka synchronizacja).
+    """
+    with _lock:
+        prev = list(_snapshot.get("fleets") or [])
+        by_id: dict[str, dict[str, Any]] = {}
+        for f in prev:
+            key = _fleet_key(f)
+            if key:
+                by_id[key] = f
+
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        now = int(time.time())
+        for f in fleets:
+            key = _fleet_key(f)
+            if key and key in by_id:
+                old = by_id[key]
+                # tip ze shipami = wiarygodny odczyt; puste cargo {} nie zastępuj starym
+                ships_live = f.get("ships") if isinstance(f.get("ships"), dict) else {}
+                if ships_live:
+                    ships = ships_live
+                    cargo = dict(f.get("cargo") or {})
+                else:
+                    ships = f.get("ships") or old.get("ships") or {}
+                    cargo = (
+                        dict(f["cargo"])
+                        if isinstance(f.get("cargo"), dict) and f.get("cargo")
+                        else dict(old.get("cargo") or {})
+                    )
+                row = {**old, **f, "ships": ships, "cargo": cargo}
+                row["leg_duration_s"] = _remember_duration(old, row, now)
+                merged.append(row)
+                seen.add(key)
+            else:
+                row = dict(f)
+                row["leg_duration_s"] = _remember_duration(None, row, now)
+                merged.append(row)
+                if key:
+                    seen.add(key)
+
+        kept = _drop_landed(merged, now)
+        _snapshot["updated_at"] = time.time()
+        _snapshot["source"] = "live"
+        _snapshot["fleets"] = kept
+    _alert_hostiles(prev, kept, now)
+    _push_trip_memory(kept, now)
+
+
+def _alert_hostiles(
+    prev: list[dict[str, Any]],
+    current: list[dict[str, Any]],
+    now: int,
+) -> None:
+    try:
+        from backend.bot.game.fleet_watch.alerts import notify_new_hostiles
+
+        notify_new_hostiles(prev, current, now=now)
+    except Exception:
+        pass
+
+
+def _push_trip_memory(fleets: list[dict[str, Any]], now: int) -> None:
+    try:
+        from backend.bot.game.fleet_watch.trip_memory import sync_from_fleets
+
+        sync_from_fleets(fleets, now)
+    except Exception:
+        pass
+
+
+def _trip_memory_record(*fleets: dict[str, Any] | None) -> dict[str, Any]:
+    try:
+        from backend.bot.game.fleet_watch.trip_memory import get_record, own_trip_key
+
+        for f in fleets:
+            if not f:
+                continue
+            rec = get_record(own_trip_key(f))
+            if rec:
+                return rec
+    except Exception:
+        pass
+    return {}
+
+
+def mark_memory() -> None:
+    """Odczyt niedostępny — dalej serwujemy stare dane jako memory."""
+    with _lock:
+        if _snapshot["fleets"]:
+            _snapshot["source"] = "memory"
+
+
+def has_active_fleets(now: int | None = None) -> bool:
+    """Czy w pamięci są jeszcze loty z ETA > 0."""
+    ts = int(now if now is not None else time.time())
+    with _lock:
+        for f in _snapshot.get("fleets") or []:
+            arrival = int(f.get("arrival_time") or 0)
+            if arrival > ts:
+                return True
+    return False
+
+
+def has_any_fleets() -> bool:
+    with _lock:
+        return bool(_snapshot.get("fleets"))
+
+
+def clear_fleets() -> None:
+    with _lock:
+        _snapshot["updated_at"] = 0.0
+        _snapshot["source"] = "empty"
+        _snapshot["fleets"] = []
+
+
+def _fleet_key(fleet: dict[str, Any]) -> str:
+    eid = str(fleet.get("event_id") or "").strip()
+    if eid:
+        return f"e:{eid}"
+    fid = str(fleet.get("fleet_id") or "").strip()
+    if fid:
+        returning = "1" if fleet.get("return_flight") else "0"
+        return f"f:{fid}:{returning}"
+    return "|".join(
+        [
+            str(int(fleet.get("mission_type") or 0)),
+            "1" if fleet.get("return_flight") else "0",
+            str(fleet.get("origin_coords") or ""),
+            str(fleet.get("dest_coords") or ""),
+            str(int(fleet.get("arrival_time") or 0)),
+        ]
+    )
+
+
+def _cargo_delivery_coords(fleet: dict[str, Any]) -> str:
+    """
+    Gdzie fizycznie dolecą surowce.
+
+    OGame w (R) często zostawia origin=dom, dest=cel (albo :16 przy ekspo).
+    Transport (3): surowce zrzucane przy dolocie; tip na powrocie często
+    nadal pokazuje „Dostawę” — tego nie liczymy jako nadchodzące na dom.
+    """
+    origin = str(fleet.get("origin_coords") or "").strip()
+    dest = str(fleet.get("dest_coords") or "").strip()
+    returning = bool(fleet.get("return_flight"))
+    mission = int(fleet.get("mission_type") or 0)
+
+    # Transport / stacjonuj z ładunkiem: dostawa na cel przy locie „tam”
+    if mission in (3, 4):
+        if returning:
+            return ""
+        if _is_pos16(dest):
+            return ""
+        return dest
+
+    if returning:
+        if _is_pos16(dest) and origin and not _is_pos16(origin):
+            return origin
+        if _is_pos16(origin) and dest and not _is_pos16(dest):
+            return dest
+        # atak / ekspo (R): łup wraca na dom (w DOM origin = dom)
+        return origin or dest
+
+    # lot „tam”: cargo na dest (nie na pozycję 16)
+    if _is_pos16(dest):
+        return ""
+    return dest
+
+
+def incoming_cargo_by_coords(now: int | None = None) -> dict[str, dict[str, int]]:
+    """
+    Surowce w drodze do planety: suma cargo flot jeszcze w locie,
+    przypięta do prawdziwego celu dostawy (dom przy powrocie).
+    """
+    ts = int(now if now is not None else time.time())
+    with _lock:
+        fleets = list(_snapshot.get("fleets") or [])
+
+    by_dest: dict[str, dict[str, int]] = {}
+    for f in fleets:
+        arrival = int(f.get("arrival_time") or 0)
+        # tylko loty jeszcze w drodze
+        if arrival <= ts:
+            continue
+        cargo = f.get("cargo") or {}
+        if not isinstance(cargo, dict) or not cargo:
+            continue
+        dest = _cargo_delivery_coords(f)
+        if not dest or _is_pos16(dest):
+            continue
+        bucket = by_dest.setdefault(dest, {})
+        for name, amount in cargo.items():
+            n = int(amount or 0)
+            if n > 0:
+                bucket[str(name)] = int(bucket.get(str(name)) or 0) + n
+    return by_dest
+
+
+def _drop_landed(fleets: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
+    """Wyrzuć loty po dolocie (arrival ≤ teraz) — nie wiszą na 0sek. w panelu."""
+    out: list[dict[str, Any]] = []
+    for f in fleets:
+        arrival = int(f.get("arrival_time") or 0)
+        if arrival > 0 and arrival <= now:
+            continue
+        out.append(f)
+    return out
+
+
+def get_live_snapshot() -> dict[str, Any]:
+    """Dla API: trasy (A→B→A) + ETA z arrival_time."""
+    now = int(time.time())
+    with _lock:
+        fleets = list(_snapshot.get("fleets") or [])
+        kept = _drop_landed(fleets, now)
+        if len(kept) != len(fleets):
+            _snapshot["fleets"] = kept
+            fleets = kept
+        updated_at = float(_snapshot.get("updated_at") or 0)
+        source = str(_snapshot.get("source") or "empty")
+
+    live_rows = [_enrich(f, now) for f in fleets]
+    trips = build_trips(live_rows, now)
+
+    try:
+        from backend.bot.game.expeditions.flights import (
+            attach_to_trips,
+            get_expo_stats,
+            get_recent_flights,
+            sync_with_trips,
+        )
+
+        sync_with_trips(trips, source=source)
+        trips = attach_to_trips(trips)
+        recent_flights = get_recent_flights()
+        expo_stats = get_expo_stats()
+    except Exception:
+        recent_flights = []
+        expo_stats = {
+            "flights": 0,
+            "returned": 0,
+            "lost": 0,
+            "ship_loss": 0,
+            "ship_gain": 0,
+            "with_loot": 0,
+            "ships_delta": {},
+            "cargo": {},
+        }
+
+    expo_slots = {
+        str(t.get("dest_coords") or "")
+        for t in trips
+        if int(t.get("mission_type") or 0) == 15 and str(t.get("dest_coords") or "")
+    }
+    own_active = [
+        t
+        for t in trips
+        if t.get("is_own", True) and str(t.get("phase") or "") != "done"
+    ]
+    fleet_used = len(own_active)
+    expedition_used = sum(
+        1 for t in own_active if int(t.get("mission_type") or 0) == 15
+    )
+    with _lock:
+        fleet_max = int(_slots.get("fleet_max") or 0)
+        expedition_max = int(_slots.get("expedition_max") or 0)
+
+    kinds = _own_mission_kind_counts(trips)
+
+    return {
+        "updated_at": updated_at,
+        "age_s": max(0.0, time.time() - updated_at) if updated_at else None,
+        "source": source,
+        "fleets": live_rows,
+        "trips": trips,
+        "recent_flights": recent_flights,
+        "expo_stats": expo_stats,
+        "counts": {
+            "total": len(live_rows),
+            "trips": len(trips),
+            "expeditions_outbound": sum(
+                1 for t in trips if t.get("phase") in ("outbound", "hold")
+            ),
+            "expedition_slots": len(expo_slots),
+            "fleet_used": fleet_used,
+            "fleet_max": fleet_max,
+            "expedition_used": expedition_used,
+            "expedition_max": expedition_max,
+            "own_attack": kinds["attack"],
+            "own_transport": kinds["transport"],
+            "own_spy": kinds["spy"],
+            "own_expo": kinds["expo"],
+        },
+    }
+
+
+def _own_mission_kind_counts(trips: list[dict[str, Any]]) -> dict[str, int]:
+    """Podsumowanie własnych misji w toku (do powrotu włącznie)."""
+    attack = 0
+    transport = 0
+    spy = 0
+    expo = 0
+    for t in trips:
+        if not t.get("is_own", True):
+            continue
+        if str(t.get("phase") or "") == "done":
+            continue
+        mission = int(t.get("mission_type") or 0)
+        if mission in (1, 2, 9):
+            attack += 1
+        elif mission == 3:
+            transport += 1
+        elif mission == 6:
+            spy += 1
+        elif mission == 15:
+            expo += 1
+    return {
+        "attack": attack,
+        "transport": transport,
+        "spy": spy,
+        "expo": expo,
+    }
+
+
+def build_trips(fleets: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
+    """
+    Własne ekspo: dolot → eksploracja → powrót (3 eventy).
+    Inne własne: lot + powrót → A → B → A.
+    Przyjazne/wrogie: jeden odcinek A → B.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    foreign: list[dict[str, Any]] = []
+
+    for f in fleets:
+        if not f.get("is_own", True):
+            foreign.append(f)
+            continue
+        key = _trip_key(f)
+        if key not in groups:
+            groups[key] = {"outs": [], "ret": None}
+            order.append(key)
+        if f.get("return_flight"):
+            prev = groups[key]["ret"]
+            if prev is None or int(f.get("arrival_time") or 0) < int(
+                prev.get("arrival_time") or 0
+            ):
+                groups[key]["ret"] = f
+        else:
+            groups[key]["outs"].append(f)
+
+    trips: list[dict[str, Any]] = []
+    for key in order:
+        g = groups[key]
+        outs = sorted(
+            g["outs"],
+            key=lambda x: int(x.get("arrival_time") or 0),
+        )
+        ret = g["ret"]
+        if not outs and ret is None:
+            continue
+        mission = int((outs[0] if outs else ret or {}).get("mission_type") or 0)
+        if mission == 15 and len(outs) >= 2:
+            trips.append(_make_expo_trip(outs[0], outs[1], ret, now))
+        elif mission == 15 and len(outs) == 1 and ret is not None:
+            # dolot zniknął — zostały eksplo + powrót
+            trips.append(_make_expo_from_hold_and_return(outs[0], ret, now))
+        elif mission == 15 and not outs and ret is not None:
+            # tylko powrót w eventliście — dolot i eksplo i tak się odbyły
+            trips.append(_make_expo_from_return_only(ret, now))
+        elif mission == 15 and outs:
+            # sam dolot (jeszcze bez osobnego eksplo / (R) w DOM)
+            trips.append(_make_trip(outs[0], ret, now))
+        else:
+            out = outs[0] if outs else None
+            trips.append(_make_trip(out, ret, now))
+
+    for f in foreign:
+        trips.append(_make_foreign_trip(f, now))
+
+    # wrogie ataki zawsze na górze, potem ETA
+    def _trip_sort_key(t: dict[str, Any]) -> tuple[int, int]:
+        hostile = 0 if str(t.get("relation") or "") == "hostile" else 1
+        eta = int(
+            (
+                t.get("outbound")
+                or t.get("hold")
+                or t.get("return")
+                or {}
+            ).get("arrival_time")
+            or 0
+        )
+        return (hostile, eta)
+
+    trips.sort(key=_trip_sort_key)
+    return trips
+
+
+def _make_foreign_trip(fleet: dict[str, Any], now: int) -> dict[str, Any]:
+    """Jeden lot obcy (przyjazny/wrogi) — bez syntetycznego powrotu."""
+    mission = int(fleet.get("mission_type") or 0)
+    relation = str(fleet.get("relation") or "friendly")
+    label = str(fleet.get("mission_label") or f"Misja {mission}")
+    origin_name = str(fleet.get("origin_name") or "").strip()
+    player = str(fleet.get("player_name") or "").strip()
+    # wrogi: nazwa planety startu = kto leci; chat na dest to ofiara, nie napastnik
+    if relation == "hostile":
+        who = origin_name or player
+        if who and who not in label:
+            label = f"{label} · {who}"
+    elif player and player not in label:
+        label = f"{label} · {player}"
+
+    try:
+        from backend.bot.game.fleet_watch.trip_memory import (
+            foreign_trip_key,
+            get_record,
+        )
+
+        rec = get_record(foreign_trip_key(fleet)) or {}
+    except Exception:
+        rec = {}
+
+    depart = int(rec.get("depart_at") or 0)
+    out_at = int(rec.get("out_at") or fleet.get("arrival_time") or 0)
+    if depart > 0 and out_at > 0:
+        leg = _stage_leg_view(start_at=depart, end_at=out_at, now=now, event=fleet)
+    else:
+        leg = _leg_view(fleet, now)
+
+    eta = int(fleet.get("eta_s") or 0)
+    phase = "flight" if eta > 0 else "done"
+    dest_name = str(fleet.get("dest_name") or "")
+    if not dest_name and _is_pos16(str(fleet.get("dest_coords") or "")):
+        dest_name = "Bezgraniczna dal"
+
+    return {
+        "trip_id": f"foreign|{fleet.get('event_id')}",
+        "mission_type": mission,
+        "mission_label": label,
+        "phase": phase,
+        "layout": "one_way",
+        "relation": relation,
+        "is_own": False,
+        "player_name": player,
+        "origin_name": origin_name,
+        "origin_coords": str(fleet.get("origin_coords") or ""),
+        "dest_name": dest_name,
+        "dest_coords": str(fleet.get("dest_coords") or ""),
+        "ships": fleet.get("ships") or {},
+        "ships_total": int(fleet.get("ships_total") or 0),
+        "cargo": fleet.get("cargo") or {},
+        "outbound": leg,
+        "return": None,
+        "active_eta_s": eta,
+        "active_eta_label": format_eta(eta),
+    }
+
+
+def _default_hold_duration_s() -> int:
+    try:
+        from backend.bot.core.state.settings import settings
+
+        hours = max(1, min(4, int(settings.expedition_duration_h or 1)))
+        return hours * 3600
+    except Exception:
+        return 3600
+
+
+def _expo_hold_duration_s(hold: dict[str, Any], hold_arr: int, now: int) -> int:
+    """Długość eksploracji: zapamiętane leg_duration, inaczej ustawienie / 1 h."""
+    dur = int(hold.get("leg_duration_s") or 0)
+    if dur > 0:
+        return dur
+    eta = max(0, hold_arr - now) if hold_arr else 0
+    if eta > 0:
+        return eta
+    return _default_hold_duration_s()
+
+
+def _make_expo_from_hold_and_return(
+    hold: dict[str, Any],
+    ret: dict[str, Any],
+    now: int,
+) -> dict[str, Any]:
+    """
+    W eventliście tylko eksplo + powrót — dolot już się odbył.
+    Czas dolotu = czas powrotu (ret_arr - hold_arr);
+    koniec dolotu = start eksplo (hold_arr - długość eksplo).
+    """
+    rec = _trip_memory_record(hold, ret)
+    hold_arr = int(rec.get("hold_at") or hold.get("arrival_time") or 0)
+    ret_arr = int(rec.get("ret_at") or ret.get("arrival_time") or 0)
+    hold_dur = int(rec.get("hold_dur_s") or 0)
+    if hold_dur <= 0:
+        hold_dur = _expo_hold_duration_s(hold, hold_arr, now)
+    if int(rec.get("out_at") or 0) > 0:
+        out_arr = int(rec["out_at"])
+    else:
+        out_arr = hold_arr - hold_dur if hold_arr > 0 and hold_dur > 0 else 0
+    if out_arr <= 0 and hold_arr > 0:
+        out_arr = hold_arr
+
+    flight_dur = int(rec.get("out_dur_s") or 0)
+    if flight_dur <= 0 and ret_arr > hold_arr > 0:
+        flight_dur = ret_arr - hold_arr
+
+    synthetic_out = {
+        **hold,
+        "arrival_time": out_arr,
+        "arrival_label": "",
+        "event_id": f"synth-out-{hold.get('event_id') or hold_arr}",
+        "return_flight": False,
+        "eta_s": 0,
+        "leg_duration_s": flight_dur,
+    }
+    return _make_expo_trip(synthetic_out, hold, ret, now)
+
+
+def _make_expo_from_return_only(ret: dict[str, Any], now: int) -> dict[str, Any]:
+    """
+    W eventliście sam powrót — dolot i eksplo już się odbyły.
+    Czas lotu z JSON / leg_duration powrotu; eksplo z pamięci lub ustawień.
+    """
+    rec = _trip_memory_record(ret)
+    ret_arr = int(rec.get("ret_at") or ret.get("arrival_time") or 0)
+    flight_dur = int(rec.get("out_dur_s") or rec.get("ret_dur_s") or 0)
+    if flight_dur <= 0:
+        flight_dur = int(ret.get("leg_duration_s") or 0)
+    if flight_dur <= 0:
+        flight_dur = max(0, ret_arr - now) if ret_arr else 0
+    if flight_dur <= 0:
+        flight_dur = 1
+
+    hold_dur = int(rec.get("hold_dur_s") or 0) or _default_hold_duration_s()
+    if int(rec.get("hold_at") or 0) > 0 and int(rec.get("out_at") or 0) > 0:
+        hold_arr = int(rec["hold_at"])
+        out_arr = int(rec["out_at"])
+    else:
+        hold_arr = ret_arr - flight_dur if ret_arr > flight_dur else max(0, ret_arr - 1)
+        out_arr = hold_arr - hold_dur if hold_arr > hold_dur else max(0, hold_arr - 1)
+
+    origin_coords, dest_coords, origin_name, dest_name = _trip_endpoints(None, ret)
+    base = {
+        "mission_type": 15,
+        "mission_label": "Ekspedycja",
+        "origin_coords": origin_coords,
+        "dest_coords": dest_coords,
+        "origin_name": origin_name,
+        "dest_name": dest_name or "Bezgraniczna dal",
+        "ships": dict(ret.get("ships") or {}),
+        "ships_total": int(ret.get("ships_total") or 0),
+        "cargo": {},
+        "is_own": True,
+        "return_flight": False,
+        "eta_s": 0,
+        "leg_duration_s": 0,
+    }
+    synthetic_out = {
+        **base,
+        "arrival_time": out_arr,
+        "event_id": f"synth-out-{ret.get('event_id') or ret_arr}",
+    }
+    synthetic_hold = {
+        **base,
+        "arrival_time": hold_arr,
+        "event_id": f"synth-hold-{ret.get('event_id') or ret_arr}",
+        "leg_duration_s": hold_dur,
+    }
+    return _make_expo_trip(synthetic_out, synthetic_hold, ret, now)
+
+
+def _make_expo_trip(
+    out: dict[str, Any],
+    hold: dict[str, Any],
+    ret: dict[str, Any] | None,
+    now: int,
+) -> dict[str, Any]:
+    """Ekspedycja: dolot → eksploracja → powrót."""
+    origin_coords, dest_coords, origin_name, dest_name = _trip_endpoints(out, ret)
+    if not dest_name or dest_name.endswith("..."):
+        dest_name = "Bezgraniczna dal"
+
+    rec = _trip_memory_record(out, hold, ret)
+    out_arr = int(rec.get("out_at") or out.get("arrival_time") or 0)
+    hold_arr = int(rec.get("hold_at") or hold.get("arrival_time") or 0)
+    ret_arr = int(rec.get("ret_at") or 0)
+    if ret is not None and ret_arr <= 0:
+        ret_arr = int(ret.get("arrival_time") or 0)
+
+    out_eta = max(0, out_arr - now) if out_arr else 0
+    hold_eta = max(0, hold_arr - now) if hold_arr else 0
+    ret_eta = max(0, ret_arr - now) if ret_arr else 0
+
+    # dolot syntetyczny / już po przylocie → nie wracaj w fazę outbound
+    if out_eta > 0 and out_arr > now:
+        phase = "outbound"
+        active_eta = out_eta
+    elif hold_eta > 0:
+        phase = "hold"
+        active_eta = hold_eta
+    elif ret_eta > 0:
+        phase = "return"
+        active_eta = ret_eta
+    else:
+        phase = "done"
+        active_eta = 0
+
+    # Dolot = powrót; wylot z JSON albo z ret_arr - hold_arr
+    flight_dur = int(rec.get("out_dur_s") or rec.get("ret_dur_s") or 0)
+    if flight_dur <= 0 and ret_arr > 0 and hold_arr > 0 and ret_arr > hold_arr:
+        flight_dur = ret_arr - hold_arr
+    depart_at = int(rec.get("depart_at") or 0)
+    if depart_at <= 0 and flight_dur > 0 and out_arr > 0:
+        depart_at = out_arr - flight_dur
+
+    if phase != "outbound":
+        # ukończony dolot — pasek zielony; koniec = out_arr, start z czasu powrotu
+        if (flight_dur > 0 or depart_at > 0) and out_arr > 0:
+            start = depart_at if depart_at > 0 else (out_arr - flight_dur)
+            out_view = _leg_done(
+                {
+                    "event_id": out.get("event_id"),
+                    "arrival_time": out_arr,
+                    "arrival_label": out.get("arrival_label"),
+                    "start_at": start,
+                    "duration_s": flight_dur or max(0, out_arr - start),
+                    "eta_s": 0,
+                    "eta_label": "ok",
+                    "progress": 1.0,
+                    "done": True,
+                    "ships_total": out.get("ships_total"),
+                    "fleet_id": out.get("fleet_id"),
+                }
+            )
+        else:
+            out_view = _leg_done(_leg_view(out, now))
+    elif depart_at > 0 and out_arr > 0:
+        out_view = _stage_leg_view(
+            start_at=depart_at,
+            end_at=out_arr,
+            now=now,
+            event=out,
+        )
+    else:
+        out_view = _leg_view(out, now)
+
+    hold_start = out_arr
+    if hold_start <= 0 and hold_arr > 0:
+        hold_dur = int(rec.get("hold_dur_s") or 0)
+        hold_start = hold_arr - hold_dur if hold_dur > 0 else hold_arr
+    hold_view = _stage_leg_view(
+        start_at=hold_start,
+        end_at=hold_arr,
+        now=now,
+        event=hold,
+    )
+    if phase in ("return", "done"):
+        hold_view = _leg_done(hold_view)
+
+    ret_view = None
+    if ret is not None:
+        # powrót: ten sam czas lotu co dolot
+        ret_view = _stage_leg_view(
+            start_at=hold_arr if hold_arr > 0 else (ret_arr - flight_dur),
+            end_at=ret_arr,
+            now=now,
+            event=ret,
+        )
+        if phase == "done":
+            ret_view = _leg_done(ret_view)
+
+    ships_out = dict(out.get("ships") or {})
+    ships_hold = dict(hold.get("ships") or {})
+    ships_ret = dict((ret or {}).get("ships") or {})
+    # bieżący skład: powrót > eksplo > dolot
+    if phase in ("return", "done") and ships_ret:
+        ships = ships_ret
+        ships_total = int((ret or {}).get("ships_total") or 0) or sum(ships_ret.values())
+    elif phase == "hold" and ships_hold:
+        ships = ships_hold
+        ships_total = int(hold.get("ships_total") or 0) or sum(ships_hold.values())
+    else:
+        ships = ships_out or ships_hold or ships_ret
+        ships_total = int(out.get("ships_total") or hold.get("ships_total") or 0) or sum(
+            ships.values()
+        )
+    # przy powrocie nie doklejaj cargo z dolotu / hold (puste {} ma pierwszeństwo)
+    if phase in ("return", "done"):
+        cargo = dict((ret or {}).get("cargo") or {})
+    elif phase == "hold":
+        cargo = dict(hold.get("cargo") or out.get("cargo") or {})
+    else:
+        cargo = dict(out.get("cargo") or hold.get("cargo") or {})
+    return {
+        "trip_id": f"15|{origin_coords}|{dest_coords}",
+        "mission_type": 15,
+        "mission_label": "Ekspedycja",
+        "phase": phase,
+        "layout": "expedition",
+        "relation": "own",
+        "is_own": True,
+        "player_name": "",
+        "origin_name": origin_name,
+        "origin_coords": origin_coords,
+        "dest_name": dest_name,
+        "dest_coords": dest_coords,
+        "ships": ships,
+        "ships_out": ships_out,
+        "ships_return": ships_ret,
+        "ships_total": ships_total,
+        "cargo": cargo,
+        "outbound": out_view,
+        "hold": hold_view,
+        "return": ret_view,
+        "active_eta_s": active_eta,
+        "active_eta_label": format_eta(active_eta),
+    }
+
+
+def _stage_leg_view(
+    *,
+    start_at: int,
+    end_at: int,
+    now: int,
+    event: dict[str, Any],
+) -> dict[str, Any]:
+    """Odcinek z jasnym startem/końcem (eksplo / powrót ekspo)."""
+    if end_at <= 0:
+        return _leg_view(event, now) or _leg_done(None)
+    eta = max(0, end_at - now)
+    if eta <= 0:
+        duration = max(1, end_at - max(start_at, 0)) if start_at > 0 else int(
+            event.get("leg_duration_s") or 0
+        )
+        done = _leg_done(_leg_view(event, now))
+        done["arrival_time"] = end_at
+        done["start_at"] = start_at if start_at > 0 else done.get("start_at") or 0
+        done["duration_s"] = duration or done.get("duration_s") or 0
+        return done
+    if start_at > 0 and now < start_at:
+        # etap jeszcze nie zaczął — pasek 0%, ETA = długość etapu
+        duration = max(1, end_at - start_at)
+        return {
+            "event_id": event.get("event_id"),
+            "arrival_time": end_at,
+            "arrival_label": event.get("arrival_label"),
+            "start_at": start_at,
+            "duration_s": duration,
+            "eta_s": duration,
+            "eta_label": format_eta(duration),
+            "progress": 0.0,
+            "done": False,
+            "ships_total": event.get("ships_total"),
+            "fleet_id": event.get("fleet_id"),
+            "waiting": True,
+        }
+    duration = max(end_at - max(start_at, 0), eta, 1)
+    progress = 1.0 - (float(eta) / float(duration))
+    return {
+        "event_id": event.get("event_id"),
+        "arrival_time": end_at,
+        "arrival_label": event.get("arrival_label"),
+        "start_at": start_at if start_at > 0 else end_at - duration,
+        "duration_s": duration,
+        "eta_s": eta,
+        "eta_label": format_eta(eta),
+        "progress": max(0.0, min(1.0, progress)),
+        "done": False,
+        "ships_total": event.get("ships_total"),
+        "fleet_id": event.get("fleet_id"),
+    }
+
+
+def _make_trip(
+    out: dict[str, Any] | None,
+    ret: dict[str, Any] | None,
+    now: int,
+) -> dict[str, Any]:
+    base = out or ret or {}
+    mission = int(base.get("mission_type") or 0)
+    origin_coords, dest_coords, origin_name, dest_name = _trip_endpoints(out, ret)
+    ships = base.get("ships") or {}
+    ships_total = int(base.get("ships_total") or 0)
+    # cargo: przy powrocie tylko z (R) — nie doklejaj dostawy z dolotu
+    if ret is not None:
+        cargo = dict(ret.get("cargo") or {})
+    elif out is not None:
+        cargo = dict(out.get("cargo") or {})
+    else:
+        cargo = {}
+
+    if mission == 15:
+        label = "Ekspedycja"
+        if not dest_name or dest_name.endswith("..."):
+            dest_name = "Bezgraniczna dal"
+    else:
+        label = str(base.get("mission_label") or f"Misja {mission}")
+        label = label.replace(" (R)", "")
+
+    rec = _trip_memory_record(out, ret)
+    out_at = int(rec.get("out_at") or (out.get("arrival_time") if out else 0) or 0)
+    ret_at = int(rec.get("ret_at") or (ret.get("arrival_time") if ret else 0) or 0)
+    flight_dur = int(rec.get("out_dur_s") or rec.get("ret_dur_s") or 0)
+    if flight_dur <= 0 and ret_at > out_at > 0:
+        flight_dur = ret_at - out_at
+    depart_at = int(rec.get("depart_at") or 0)
+    if depart_at <= 0 and flight_dur > 0 and out_at > 0:
+        depart_at = out_at - flight_dur
+
+    out_eta = max(0, out_at - now) if out and out_at else (
+        int(out.get("eta_s") or 0) if out else None
+    )
+    ret_eta = max(0, ret_at - now) if ret and ret_at else (
+        int(ret.get("eta_s") or 0) if ret else None
+    )
+
+    if out and out_eta is not None and out_eta > 0:
+        phase = "outbound"
+        active_eta = out_eta
+    elif ret is not None:
+        if ret_eta and ret_eta > 0:
+            phase = "return"
+            active_eta = ret_eta
+        else:
+            phase = "done"
+            active_eta = 0
+    elif out is not None:
+        phase = "hold"
+        active_eta = 0
+    else:
+        phase = "return"
+        active_eta = ret_eta or 0
+
+    # dolot z start_at z JSON / symetrii powrotu
+    if out is not None and depart_at > 0 and out_at > 0:
+        out_view = _stage_leg_view(
+            start_at=depart_at,
+            end_at=out_at,
+            now=now,
+            event=out,
+        )
+    elif out is not None:
+        out_view = _leg_view(out, now)
+    elif ret is not None and out_at > 0:
+        start = depart_at if depart_at > 0 else (
+            out_at - flight_dur if flight_dur > 0 else 0
+        )
+        out_view = _leg_done(
+            {
+                "arrival_time": out_at,
+                "start_at": start,
+                "duration_s": flight_dur or max(0, out_at - start),
+                "progress": 1.0,
+                "done": True,
+            }
+        )
+    else:
+        out_view = None
+
+    if out_view and (
+        phase in ("return", "done", "hold") or out_view.get("done")
+    ):
+        out_view = _leg_done(out_view)
+
+    if ret is not None and ret_at > 0 and out_at > 0:
+        ret_view = _stage_leg_view(
+            start_at=out_at,
+            end_at=ret_at,
+            now=now,
+            event=ret,
+        )
+    elif ret is not None:
+        ret_view = _leg_view(ret, now)
+    else:
+        ret_view = None
+
+    return {
+        "trip_id": f"{mission}|{origin_coords}|{dest_coords}",
+        "mission_type": mission,
+        "mission_label": label,
+        "phase": phase,
+        "layout": "round_trip",
+        "relation": "own",
+        "is_own": True,
+        "player_name": "",
+        "origin_name": origin_name,
+        "origin_coords": origin_coords,
+        "dest_name": dest_name,
+        "dest_coords": dest_coords,
+        "ships": ships,
+        "ships_total": ships_total,
+        "cargo": cargo,
+        "outbound": out_view,
+        "hold": None,
+        "return": ret_view,
+        "active_eta_s": active_eta,
+        "active_eta_label": format_eta(active_eta),
+    }
+
+
+def _trip_endpoints(
+    out: dict[str, Any] | None,
+    ret: dict[str, Any] | None,
+) -> tuple[str, str, str, str]:
+    """Zawsze A=dom, B=cel (przy ekspo B kończy się na :16)."""
+    if out is not None:
+        return (
+            str(out.get("origin_coords") or ""),
+            str(out.get("dest_coords") or ""),
+            str(out.get("origin_name") or ""),
+            str(out.get("dest_name") or ""),
+        )
+    if ret is None:
+        return ("", "", "", "")
+
+    oc = str(ret.get("origin_coords") or "")
+    dc = str(ret.get("dest_coords") or "")
+    on = str(ret.get("origin_name") or "")
+    dn = str(ret.get("dest_name") or "")
+
+    # Własne (R) w OGame: zwykle origin=dom, dest=cel — jak dolot (nie odwracać).
+    # Wyjątek: czasem origin=:16 → wtedy zamień, żeby A=dom, B=:16.
+    if _is_pos16(oc) and not _is_pos16(dc):
+        return dc, oc, dn, on
+    return oc, dc, on, dn
+
+
+def _is_pos16(coords: str) -> bool:
+    parts = str(coords or "").split(":")
+    return len(parts) == 3 and parts[2] == "16"
+
+
+def _leg_view(fleet: dict[str, Any] | None, now: int) -> dict[str, Any] | None:
+    if fleet is None:
+        return None
+    eta = int(fleet.get("eta_s") or 0)
+    arrival = int(fleet.get("arrival_time") or 0)
+    duration = int(fleet.get("leg_duration_s") or 0) or eta
+    start_at = arrival - duration if arrival > 0 and duration > 0 else 0
+    return {
+        "event_id": fleet.get("event_id"),
+        "arrival_time": arrival,
+        "arrival_label": fleet.get("arrival_label"),
+        "start_at": start_at,
+        "duration_s": duration,
+        "eta_s": eta,
+        "eta_label": format_eta(eta),
+        "progress": _progress(fleet, now, eta),
+        "done": eta <= 0,
+        "ships_total": fleet.get("ships_total"),
+        "fleet_id": fleet.get("fleet_id"),
+    }
+
+
+def _leg_done(leg: dict[str, Any] | None) -> dict[str, Any]:
+    """Ukończony odcinek — sztywne 100%, bez „żywej” kropki w UI."""
+    base = dict(leg or {})
+    arrival = int(base.get("arrival_time") or 0)
+    start_at = int(base.get("start_at") or 0)
+    duration = int(base.get("duration_s") or 0)
+    if duration <= 0 and arrival > 0 and start_at > 0:
+        duration = max(0, arrival - start_at)
+    base.update(
+        {
+            "eta_s": 0,
+            "eta_label": "ok",
+            "progress": 1.0,
+            "done": True,
+            "start_at": start_at,
+            "duration_s": duration,
+            "waiting": False,
+        }
+    )
+    return base
+
+
+def _trip_key(fleet: dict[str, Any]) -> str:
+    """
+    Paruj własne lot + (R).
+    W OGame przy ekspo origin/dest w (R) zostają dom → :16 (bez odwracania).
+    """
+    mission = str(int(fleet.get("mission_type") or 0))
+    origin = str(fleet.get("origin_coords") or "")
+    dest = str(fleet.get("dest_coords") or "")
+    return "|".join([mission, origin, dest])
+
+
+def _enrich(fleet: dict[str, Any], now: int) -> dict[str, Any]:
+    arrival = int(fleet.get("arrival_time") or 0)
+    eta = max(0, arrival - now)
+    duration = _remember_duration(fleet, fleet, now)
+    row = {
+        **fleet,
+        "leg_duration_s": duration,
+        "eta_s": eta,
+        "eta_label": format_eta(eta),
+        "status": _status_for(fleet, eta),
+    }
+    row["progress"] = _progress(row, now, eta)
+    return row
+
+
+def format_eta(seconds: int) -> str:
+    s = max(0, int(seconds))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    if h > 0:
+        return f"{h}g {m}min. {sec}sek."
+    if m > 0:
+        return f"{m}min. {sec}sek."
+    return f"{sec}sek."
+
+
+def _status_for(fleet: dict[str, Any], eta: int) -> str:
+    if eta <= 0:
+        return "done"
+    if fleet.get("return_flight"):
+        return "return"
+    if int(fleet.get("mission_type") or 0) == 15:
+        return "expedition"
+    return "flight"
+
+
+def _remember_duration(
+    old: dict[str, Any] | None,
+    fleet: dict[str, Any],
+    now: int,
+) -> int:
+    """
+    Zapamiętaj długość odcinka = max(wcześniejsze ETA).
+    Pierwszy odczyt: duration ≈ bieżące ETA → pasek startuje od ~0%.
+    """
+    arrival = int(fleet.get("arrival_time") or 0)
+    eta = max(0, arrival - now) if arrival > 0 else 0
+    prev = 0
+    if old:
+        prev = int(old.get("leg_duration_s") or 0)
+    prev = max(prev, int(fleet.get("leg_duration_s") or 0))
+    return max(prev, eta)
+
+
+def _progress(fleet: dict[str, Any], now: int, eta: int) -> float:
+    """Postęp odcinka względem zapamiętanej długości lotu (nie sztywnych 3600 s)."""
+    arrival = int(fleet.get("arrival_time") or 0)
+    if arrival <= 0:
+        return 0.0
+    if eta <= 0:
+        return 1.0
+    duration = int(fleet.get("leg_duration_s") or 0)
+    if duration <= 0:
+        duration = eta
+    duration = max(duration, eta)
+    done = 1.0 - (float(eta) / float(duration))
+    return max(0.0, min(1.0, done))

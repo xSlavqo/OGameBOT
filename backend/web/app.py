@@ -1,0 +1,160 @@
+"""Aplikacja WWW: panel + API start/stop/status."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+
+
+def create_app(runner: Any) -> FastAPI:
+    app = FastAPI(title="OGameBOT", docs_url=None, redoc_url=None)
+    app.state.runner = runner
+
+    @app.get("/api/status")
+    def status(request: Request) -> dict[str, Any]:
+        from backend.bot.core.control import control
+        from backend.bot.core.state.version import read_version
+
+        snap = control.get_snapshot()
+        return {
+            "alive": bool(request.app.state.runner.is_alive),
+            "state": snap.get("state"),
+            "message": snap.get("message"),
+            "notice": snap.get("notice"),
+            "soft_stop": snap.get("soft_stop"),
+            "hard_stop": snap.get("hard_stop"),
+            "version": read_version(),
+        }
+
+    @app.get("/api/logs")
+    def logs(tail: int = 400) -> dict[str, Any]:
+        """Ogon logs/bot.log do popupu w panelu."""
+        from backend.bot.core.state.settings import PROJECT_DIR
+
+        path = PROJECT_DIR / "logs" / "bot.log"
+        limit = max(50, min(int(tail or 400), 2000))
+        if not path.is_file():
+            return {"ok": True, "lines": [], "text": "", "path": str(path)}
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return {"ok": False, "lines": [], "text": "", "error": str(exc)}
+        lines = text.splitlines()
+        if len(lines) > limit:
+            lines = lines[-limit:]
+        return {
+            "ok": True,
+            "lines": lines,
+            "text": "\n".join(lines),
+            "path": str(path),
+        }
+
+    @app.post("/api/control/start")
+    def start(request: Request) -> dict[str, Any]:
+        ok, message = request.app.state.runner.start()
+        return {"ok": ok, "message": message}
+
+    @app.post("/api/control/soft-stop")
+    def soft_stop(request: Request) -> dict[str, Any]:
+        ok, message = request.app.state.runner.soft_stop()
+        return {"ok": ok, "message": message}
+
+    @app.post("/api/control/hard-stop")
+    def hard_stop(request: Request) -> dict[str, Any]:
+        ok, message = request.app.state.runner.hard_stop()
+        return {"ok": ok, "message": message}
+
+    @app.post("/api/control/reset")
+    def reset(request: Request) -> dict[str, Any]:
+        """Hard-stop + restart procesu (świeży kod)."""
+        from backend.web.restart import request_process_restart
+
+        ok, message = request_process_restart(request.app, reason="panel")
+        return {"ok": ok, "message": message}
+
+    @app.get("/api/fleets")
+    def fleets() -> dict[str, Any]:
+        """Podgląd flot (live lub z pamięci — ETA z arrival_time)."""
+        from backend.bot.game.fleet_watch import get_live_snapshot
+
+        return get_live_snapshot()
+
+    @app.get("/api/planets")
+    def planets() -> dict[str, Any]:
+        """Pasek planet (kolejność jak w grze)."""
+        from backend.bot.game.planet_watch import get_planets_snapshot
+
+        return get_planets_snapshot()
+
+    @app.get("/api/settings")
+    def get_settings() -> dict[str, Any]:
+        from backend.web.settings_api import get_settings_payload
+
+        return get_settings_payload()
+
+    @app.post("/api/settings")
+    async def save_settings(request: Request) -> dict[str, Any]:
+        from backend.web.settings_api import apply_settings_patch
+
+        body = await request.json()
+        return apply_settings_patch(body if isinstance(body, dict) else {})
+
+    @app.get("/api/settings/expeditions")
+    def get_expedition_settings() -> dict[str, Any]:
+        """Kompatybilność — pełne ustawienia: GET /api/settings."""
+        from backend.web.settings_api import get_settings_payload
+
+        data = get_settings_payload()
+        values = data.get("values") or {}
+        return {
+            "expedition_enabled": values.get("expedition_enabled"),
+            "expedition_home_planet_id": values.get("expedition_home_planet_id"),
+            "expedition_ships": values.get("expedition_ships"),
+            "ship_catalog": data.get("ship_catalog"),
+            "expedition_speed_percent": values.get("expedition_speed_percent"),
+            "expedition_duration_h": values.get("expedition_duration_h"),
+            "expedition_wake_min_s": values.get("expedition_wake_min_s"),
+            "expedition_wake_max_s": values.get("expedition_wake_max_s"),
+            "expedition_resend_min_m": values.get("expedition_resend_min_m"),
+            "expedition_resend_max_m": values.get("expedition_resend_max_m"),
+        }
+
+    @app.post("/api/settings/expeditions")
+    async def save_expedition_settings(request: Request) -> dict[str, Any]:
+        from backend.web.settings_api import apply_settings_patch
+
+        body = await request.json()
+        result = apply_settings_patch(body if isinstance(body, dict) else {})
+        if result.get("ok"):
+            result["message"] = "zapisano ekspo"
+        return result
+
+    @app.post("/api/settings/expedition-home")
+    async def save_expedition_home(request: Request) -> dict[str, Any]:
+        from backend.web.settings_api import apply_settings_patch
+
+        body = await request.json()
+        planet_id = str((body or {}).get("planet_id") or "").strip()
+        result = apply_settings_patch({"expedition_home_planet_id": planet_id})
+        return {"ok": bool(result.get("ok")), "planet_id": planet_id}
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(FRONTEND_DIR / "index.html")
+
+
+
+    css = FRONTEND_DIR / "css"
+    js = FRONTEND_DIR / "js"
+    if css.is_dir():
+        app.mount("/css", StaticFiles(directory=css), name="css")
+    if js.is_dir():
+        app.mount("/js", StaticFiles(directory=js), name="js")
+
+    return app

@@ -1,0 +1,159 @@
+"""
+Silnik bota — Discord → Chrome → lobby → uniwersum → podgląd flot.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+import traceback
+
+from playwright.sync_api import sync_playwright
+
+from backend.bot.browser import start_chrome
+from backend.bot.core.control import StopRequested, control
+from backend.bot.core.control.flags import STATE_ERROR, STATE_IDLE, STATE_RUNNING, STATE_STOPPED
+from backend.bot.core.session import bootstrap_game_session
+from backend.bot.core.session.activity import reset_keepalive, tick_keepalive_f5
+from backend.bot.core.session.errors import SessionLost
+from backend.bot.core.session.recover import recover_lost_session
+from backend.bot.game.expeditions import tick_expeditions
+from backend.bot.game.fleet_watch import tick_fleet_watch
+from backend.bot.game.planet_watch import tick_planet_watch
+from backend.bot.log import logger
+from backend.bot.safety.antibot import bind_playwright
+
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except OSError:
+    pass
+
+
+def run_bot() -> None:
+    """Start → sesja gry → pętla (fleet/planet watch + ekspo)."""
+    control.set_state(STATE_RUNNING, "bot uruchomiony")
+
+    try:
+        from backend.integrations.discord import start_discord_bot
+
+        start_discord_bot()
+    except Exception as exc:
+        logger.debug("Discord start pominięty: %s", exc)
+
+    try:
+        with sync_playwright() as p:
+            bind_playwright(p)
+            try:
+                _browser, context = start_chrome(p)
+            except Exception as exc:
+                logger.error("nie udało się uruchomić / podłączyć Chrome: %s", exc)
+                control.set_state(STATE_ERROR, f"Chrome: {exc}")
+                return
+
+            control.set_state(STATE_RUNNING, "wejście do lobby / uniwersum")
+            context, ok = bootstrap_game_session(context)
+            if not ok:
+                control.set_state(STATE_ERROR, "brak sesji gry")
+                return
+
+            reset_keepalive()
+            control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+            logger.notify("W grze — podgląd flot aktywny")
+            _loop_until_stop(context)
+    except StopRequested as exc:
+        logger.notify("Bot zatrzymany: %s", exc.reason)
+        control.set_state(STATE_STOPPED, exc.reason)
+    except Exception as exc:
+        logger.error("bot padł: %s", exc)
+        logger.error("bot padł traceback:\n%s", traceback.format_exc())
+        control.set_state(STATE_ERROR, str(exc))
+    finally:
+        control.clear_stops()
+        snap = control.get_snapshot()
+        if snap.get("state") == STATE_RUNNING:
+            control.set_state(STATE_IDLE, "idle")
+
+
+def _loop_until_stop(context) -> None:
+    """Odczyt eventlisty + planet + fala ekspo; panel liczy ETA z pamięci."""
+    while True:
+        control.raise_if_hard_stop()
+        control.raise_if_soft_stop()
+
+        context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
+        context = _safe_tick(context, "planet_watch", tick_planet_watch)
+        context = _safe_tick(context, "expeditions", tick_expeditions)
+
+        try:
+            context = _tick_session_health(context)
+        except StopRequested:
+            raise
+        except SessionLost as exc:
+            context = _handle_session_lost(context, exc.reason)
+
+        try:
+            tick_keepalive_f5(context)
+        except StopRequested:
+            raise
+        except SessionLost as exc:
+            context = _handle_session_lost(context, exc.reason)
+        except Exception as exc:
+            logger.debug("keepalive tick — %s", exc)
+
+        time.sleep(0.5)
+
+
+def _safe_tick(context, name: str, fn):
+    try:
+        fn(context)
+        return context
+    except StopRequested:
+        raise
+    except SessionLost as exc:
+        return _handle_session_lost(context, exc.reason)
+    except Exception as exc:
+        logger.debug("%s tick — %s", name, exc)
+        return context
+
+
+def _tick_session_health(context):
+    """Gdy nie ma karty gry / nicka — SessionLost (także przy idle timeout)."""
+    from backend.bot.browser.chrome import find_game_page, find_lobby_page, is_game_url
+    from backend.bot.core.session.guard import is_session_check_suppressed
+    from backend.bot.core.session.lobby import verify_ingame_logged_in
+    from backend.bot.core.session.recover import confirm_session_lost
+
+    if is_session_check_suppressed():
+        return context
+
+    if find_lobby_page(context) is not None and find_game_page(context) is None:
+        raise SessionLost("wylogowanie — jesteśmy na lobby")
+
+    page = find_game_page(context)
+    if page is None:
+        raise SessionLost("brak karty gry")
+
+    try:
+        url = str(page.url or "")
+    except Exception:
+        raise SessionLost("karta gry niedostępna") from None
+
+    if not is_game_url(url):
+        raise SessionLost("karta nie jest już grą")
+
+    if verify_ingame_logged_in(page):
+        return context
+
+    if confirm_session_lost(page):
+        raise SessionLost("brak nicka w grze")
+    return context
+
+
+def _handle_session_lost(context, reason: str):
+    context, ok = recover_lost_session(context, reason=reason)
+    if not ok:
+        control.set_state(STATE_ERROR, f"sesja: {reason}")
+        raise StopRequested(hard=True, reason=f"nie odzyskano sesji ({reason})")
+    control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+    return context

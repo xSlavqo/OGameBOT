@@ -1,0 +1,57 @@
+---
+description: Styl bota OGame — wzorzec z Plemion + różnice gry
+alwaysApply: true
+---
+
+# OGameBOT — zasady kodu
+
+## Skąd to jest
+- Warstwa przeglądarki / input / JSON / Discord: wzorzec z `plemiona.pl`.
+- Logika gry: tylko OGame (nie kopiuj tasków TW).
+- Lista plików: `LISTA.md` w root projektu.
+
+## Język i odpowiedzi (jak w nauce Pythona)
+- Po polsku, krótko, prosto.
+- Przy zmianach 1–2 zdania „dlaczego tak”.
+- Pytania z wyborem A/B/C gdy są 2–3 drogi.
+
+## Styl kodu
+- Czytelnie linia po linii; jasne moduły; bez bałaganu.
+- Nie mikrofunkcje „na zapas”.
+- Powtórzenia w wielu miejscach → cienkie API (jak `input/` nad silnikiem myszy).
+
+## Bot „po ludzku”
+- Jedyna ścieżka kliku w grze: `human_click` (nie `locator.click()` / teleport).
+- Naturalne opóźnienia (`human_delay`, Gauss), losowość.
+- Nie optymalizuj pod szybkość kosztem wykrywalności.
+- Ekspedycje: powrót ≠ zawsze instant resend; pauzy w minutach; czasem wylogowanie.
+
+## JSON / config
+- Odczyt zawsze ze świeżego pliku (`load_file` / `get_data` / `settings.*`).
+- Zapis atomowy (`save_file_atomic` / `save_data`).
+- Sekrety i `config/settings.json` poza gitem; w repo tylko `*.example.json`.
+
+## Chrome OGame (nie mylić z Plemionami)
+- Profil: `chrome-ogame-profil` (nie `chrome-bot-profil`).
+- CDP: port **9223** (Plemiona: 9222).
+- Lobby: `settings.lobby_url` → `https://lobby.ogame.gameforge.com/pl_PL/`.
+
+## Mapowanie Plemiona → OGame
+
+| Plemiona | OGame |
+|----------|--------|
+| wioski + pasek | planety / księżyce + zasoby |
+| event / ataki | `#eventlist` / `tr.eventFleet` |
+| AF / zbieractwo | ekspedycje (`mission=15`, cel `:16`) |
+| ochrona botowa (quest/wiersz) | własne haczyki w `safety/` (inne UI) |
+| świat `pl235.plemiona.pl` | uniwersum `sNNN-pl.ogame.gameforge.com` |
+| soft stop = koniec rundy wiosek | soft stop = dokończ bieżący cykl ekspo/task |
+
+## Czego nie robić
+- Nie wklejaj logiki TW (`hauls`, `scavenge`, dock grup, …).
+- Nie używaj portu/profilu Plemion w tym repo.
+- Stub (`NotImplementedError`) wypełniaj dopiero gdy robimy ten moduł — nie „przy okazji wszystko”.
+
+## Commit
+- Commit gdy zmienia się logika / układ — po polsku, konkretnie.
+- Nie push bez prośby. Wątpliwość → zapytaj.

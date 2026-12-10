@@ -1,0 +1,29 @@
+{
+  "lobby_url": "https://lobby.ogame.gameforge.com/pl_PL/",
+  "chrome_path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "chrome_profile_dir": "chrome-ogame-profil",
+  "cdp_url": "http://127.0.0.1:9223",
+  "cdp_port": 9223,
+  "account_user": "",
+  "account_password": "",
+  "universe_name": "",
+  "preferred_player": "",
+  "universe_host": "",
+  "expedition_enabled": true,
+  "expedition_slots_limit": 1,
+  "expedition_resend_min_m": 2.0,
+  "expedition_resend_max_m": 8.0,
+  "expedition_home_planet_id": "",
+  "expedition_ships": {
+    "transporterSmall": "split",
+    "transporterLarge": "split",
+    "fighterLight": "split",
+    "espionageProbe": "one"
+  },
+  "expedition_speed_percent": 100,
+  "expedition_duration_h": 1,
+  "expedition_wake_min_s": 3.0,
+  "expedition_wake_max_s": 15.0,
+  "expedition_between_min_s": 2.0,
+  "expedition_between_max_s": 2.0
+}

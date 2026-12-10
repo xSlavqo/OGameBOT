@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OGameBOT</title>
+  <link rel="stylesheet" href="/css/panel.css" />
+</head>
+<body>
+  <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
+  <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
+  <button type="button" id="btn-reset" class="btn-top btn-reset" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
+
+  <div class="layout">
+    <aside class="panel control-panel" aria-label="Sterowanie">
+      <h1>OGameBOT <span id="app-version" class="app-version" title="Wersja">—</span></h1>
+      <p class="hint">Start → Chrome → lobby → uniwersum</p>
+      <p id="update-hint" class="hint update-hint" hidden></p>
+
+      <div class="row">
+        <button type="button" id="btn-start" class="btn primary">Start</button>
+        <button type="button" id="btn-stop" class="btn danger">Stop</button>
+      </div>
+
+      <dl class="status">
+        <div><dt>Stan</dt><dd id="state">—</dd></div>
+        <div><dt>Komunikat</dt><dd id="message">—</dd></div>
+        <div><dt>Uwaga</dt><dd id="notice">—</dd></div>
+      </dl>
+    </aside>
+
+    <section class="fleets-panel" aria-label="Ruch floty">
+      <header class="fleets-head">
+        <div class="fleets-title-row">
+          <h2>Ruch floty</h2>
+          <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
+        </div>
+        <div class="fleets-meta">
+          <label class="fleets-sort">
+            Sortuj
+            <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
+              <option value="action">czas akcji</option>
+              <option value="return">czas powrotu</option>
+              <option value="kind">rodzaj misji</option>
+            </select>
+          </label>
+          <span id="fleets-source" class="pill">—</span>
+          <span id="fleets-slots" class="fleets-slots">—</span>
+          <span id="fleets-counts" class="muted">0 flot</span>
+        </div>
+      </header>
+      <div id="fleets-list" class="fleets-list">
+        <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
+      </div>
+      <div id="expo-results" class="expo-results" hidden></div>
+    </section>
+
+    <aside class="planets-rail" aria-label="Planety">
+      <header class="planets-head">
+        <h2>Planety</h2>
+        <div class="planets-meta">
+          <span id="planets-limit" class="planets-limit">—</span>
+          <span id="planets-source" class="pill">—</span>
+        </div>
+      </header>
+      <div id="planets-list" class="planets-list">
+        <p class="fleets-empty">Brak planet</p>
+      </div>
+    </aside>
+  </div>
+
+  <div id="logs-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel logs-panel" role="dialog" aria-modal="true" aria-labelledby="logs-title">
+      <header class="settings-head">
+        <h2 id="logs-title">Logi</h2>
+        <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+        <button type="button" id="logs-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
+    </div>
+  </div>
+
+  <div id="settings-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="settings-head">
+        <h2 id="settings-title">Ustawienia</h2>
+        <span id="settings-save-hint" class="settings-save-hint" aria-live="polite"></span>
+        <button type="button" id="settings-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <p class="hint settings-hint">Zmiana pola zapisuje się od razu — bez przycisku Zapisz.</p>
+
+      <div class="settings-groups">
+        <section class="settings-group" data-group="account">
+          <h3>Konto i uniwersum</h3>
+          <div class="settings-grid">
+            <label>Uniwersum (nazwa z lobby)
+              <input type="text" data-setting="universe_name" autocomplete="off" />
+            </label>
+            <label>Preferowany nick
+              <input type="text" data-setting="preferred_player" autocomplete="off" />
+            </label>
+            <label>Host uniwersum (np. s278-pl)
+              <input type="text" data-setting="universe_host" autocomplete="off" />
+            </label>
+            <label>Login (auto-login później)
+              <input type="text" data-setting="account_user" autocomplete="username" />
+            </label>
+            <label>Hasło
+              <input type="password" data-setting="account_password" autocomplete="current-password" />
+            </label>
+          </div>
+        </section>
+
+        <section class="settings-group" data-group="chrome">
+          <h3>Chrome / CDP</h3>
+          <div class="settings-grid">
+            <label class="span-2">Lobby URL
+              <input type="text" data-setting="lobby_url" autocomplete="off" />
+            </label>
+            <label class="span-2">Ścieżka Chrome
+              <input type="text" data-setting="chrome_path" autocomplete="off" />
+            </label>
+            <label>Katalog profilu
+              <input type="text" data-setting="chrome_profile_dir" autocomplete="off" />
+            </label>
+            <label>Port CDP
+              <input type="number" data-setting="cdp_port" min="1" max="65535" step="1" />
+            </label>
+            <label class="span-2">CDP URL
+              <input type="text" data-setting="cdp_url" autocomplete="off" />
+            </label>
+          </div>
+        </section>
+
+        <section class="settings-group" data-group="expo">
+          <h3>Ekspedycje</h3>
+          <label class="settings-check">
+            <input type="checkbox" data-setting="expedition_enabled" />
+            włączone
+          </label>
+          <div class="settings-grid" id="expo-fields">
+            <label>Planeta ekspo
+              <select id="expo-home-select" data-setting="expedition_home_planet_id">
+                <option value="">— wybierz —</option>
+              </select>
+            </label>
+            <label>Limit slotów ekspo
+              <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
+            </label>
+            <label>Prędkość %
+              <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
+            </label>
+            <label>Długość h
+              <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
+            </label>
+            <label>Resend min (min)
+              <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
+            </label>
+            <label>Resend max (min)
+              <input type="number" data-setting="expedition_resend_max_m" min="0" step="0.1" />
+            </label>
+            <label>Wake min (s)
+              <input type="number" data-setting="expedition_wake_min_s" min="0" step="0.1" />
+            </label>
+            <label>Wake max (s)
+              <input type="number" data-setting="expedition_wake_max_s" min="0" step="0.1" />
+            </label>
+            <label>Między flotami min (s)
+              <input type="number" data-setting="expedition_between_min_s" min="0" step="0.1" />
+            </label>
+            <label>Między flotami max (s)
+              <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
+            </label>
+          </div>
+          <p class="hint">Skład: wyłącz · ×1 na flotę · równo (stock ÷ sloty).</p>
+          <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/panel.js"></script>
+</body>
+</html>

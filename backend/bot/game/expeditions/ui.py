@@ -1,0 +1,286 @@
+"""UI wysyłki ekspo — tylko human_click / type_text."""
+
+from __future__ import annotations
+
+import random
+import time
+from typing import Any
+
+from backend.bot.browser.human.delays import human_delay
+from backend.bot.browser.input.click import human_click
+from backend.bot.browser.input.keyboard import press_shortcut, type_text
+from backend.bot.core.control import control
+from backend.bot.game.expeditions.compose import SHIP_META
+from backend.bot.log import logger
+
+
+def scan_fleetdispatch(page) -> dict[str, Any]:
+    """Odczyt zmiennych JS ze strony Flota."""
+    raw = page.evaluate(
+        """() => {
+            const ships = (typeof shipsOnPlanet !== 'undefined' && Array.isArray(shipsOnPlanet))
+                ? shipsOnPlanet : [];
+            const cur = (typeof currentPlanet !== 'undefined' && currentPlanet)
+                ? currentPlanet : null;
+            return {
+                shipsOnPlanet: ships,
+                currentPlanet: cur,
+                expeditionCount: typeof expeditionCount !== 'undefined' ? expeditionCount : 0,
+                maxExpeditionCount: typeof maxExpeditionCount !== 'undefined' ? maxExpeditionCount : 0,
+                fleetCount: typeof fleetCount !== 'undefined' ? fleetCount : 0,
+                maxFleetCount: typeof maxFleetCount !== 'undefined' ? maxFleetCount : 0,
+                maxSystem: typeof MAX_SYSTEM !== 'undefined' ? MAX_SYSTEM : 499,
+            };
+        }"""
+    )
+    if not isinstance(raw, dict):
+        return {
+            "shipsOnPlanet": [],
+            "currentPlanet": None,
+            "expeditionCount": 0,
+            "maxExpeditionCount": 0,
+            "fleetCount": 0,
+            "maxFleetCount": 0,
+            "maxSystem": 499,
+        }
+    return raw
+
+
+def _already_on_fleet_page(page) -> bool:
+    """True gdy zakładka Flota jest już otwarta (fleet1 / fleet2 / URL)."""
+    try:
+        url = str(page.url or "")
+    except Exception:
+        url = ""
+    if "fleetdispatch" in url or "component=fleetdispatch" in url:
+        return True
+    # menu aktywne
+    active = page.locator(
+        "#menuTable a[href*='fleetdispatch'].selected, "
+        "#menuTable li.active a[href*='fleetdispatch'], "
+        "#menuTable a[href*='fleetdispatch'].active"
+    )
+    if active.count() > 0:
+        return True
+    # widoczny ekran floty (fleet1 albo fleet2 po continue)
+    for sel in ("#fleet1", "#fleet2", "#fleetdispatchcomponent", "#sendFleet"):
+        loc = page.locator(sel).first
+        try:
+            if loc.count() > 0 and loc.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def open_fleet_page(page) -> None:
+    """Menu Flota — klik tylko gdy nie jesteśmy już na tej zakładce."""
+    if _already_on_fleet_page(page):
+        logger.debug("ekspo: Flota już otwarta — bez kliku")
+        return
+    link = page.locator("#menuTable a[href*='fleetdispatch']").first
+    human_click(link, dismiss=False, scroll=True)
+    human_delay(1.4, 0.5)
+    page.wait_for_selector("#fleet1, #fleetdispatchcomponent", timeout=15000)
+
+
+def switch_home_planet(page, planet_id: str) -> None:
+    """Klik planety w #planetList jeśli nieaktywna."""
+    pid = str(planet_id or "").strip()
+    if not pid:
+        return
+    active = page.locator(f"#planetList #planet-{pid} a.planetlink.active")
+    if active.count() > 0:
+        return
+    link = page.locator(f"#planetList #planet-{pid} a.planetlink").first
+    if link.count() == 0:
+        logger.debug("ekspo: brak planety #%s w planetList", pid)
+        return
+    human_click(link, dismiss=False, scroll=True)
+    human_delay(1.6, 0.55)
+
+
+def _fill_input(page, selector: str, value: str) -> None:
+    loc = page.locator(selector).first
+    human_click(loc, dismiss=False, scroll=True)
+    human_delay(0.25, 0.1)
+    press_shortcut(page, "Control", "a")
+    time.sleep(random.uniform(0.05, 0.12))
+    type_text(page, str(value))
+    # blur — OGame przelicza
+    loc.evaluate("el => el.dispatchEvent(new Event('change', {bubbles: true}))")
+    human_delay(0.35, 0.12)
+
+
+def fill_ships(page, composition: dict[int, int]) -> None:
+    """Wpisz ilości na fleet1."""
+    for ship_id, amount in composition.items():
+        meta = SHIP_META.get(int(ship_id))
+        if not meta or amount <= 0:
+            continue
+        name = meta["input"]
+        sel = f"#shipsChosen input[name='{name}'], input[name='{name}']"
+        _fill_input(page, sel, str(int(amount)))
+
+
+def click_continue_to_fleet2(page) -> None:
+    btn = page.locator("#continueToFleet2.on, #continueToFleet2").first
+    human_click(btn, dismiss=False, scroll=True)
+    human_delay(1.2, 0.4)
+    page.wait_for_selector("#fleet2", timeout=12000)
+
+
+def _input_value(page, selector: str) -> str:
+    loc = page.locator(selector).first
+    if loc.count() == 0:
+        return ""
+    try:
+        return str(loc.input_value() or "").strip()
+    except Exception:
+        return ""
+
+
+def set_target_coords(page, galaxy: int, system: int, position: int = 16) -> None:
+    """Wpisz tylko te pola G/S/pos, które nie mają już dobrej wartości."""
+    want = {
+        "#galaxy": str(int(galaxy)),
+        "#system": str(int(system)),
+        "#position": str(int(position)),
+    }
+    changed = False
+    for sel, value in want.items():
+        current = _input_value(page, sel)
+        if current == value:
+            continue
+        _fill_input(page, sel, value)
+        changed = True
+    if changed:
+        human_delay(1.0, 0.35)
+    else:
+        human_delay(0.35, 0.12)
+
+
+def ensure_mission_expedition(page) -> None:
+    """Upewnij się, że misja 15 jest selected."""
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        btn15 = page.locator("#button15")
+        if btn15.count() and "on" in (btn15.first.get_attribute("class") or ""):
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("misja ekspo niedostępna (#button15)")
+
+    mission = page.locator("#missionButton15").first
+    cls = mission.get_attribute("class") or ""
+    if "selected" not in cls:
+        human_click(mission, dismiss=False, scroll=True)
+        human_delay(0.7, 0.25)
+
+
+def set_speed_percent(page, percent: int) -> None:
+    """Klik paska prędkości (10…100 → data-step 1…10)."""
+    pct = max(10, min(100, (int(percent) // 10) * 10))
+    step = pct // 10
+    current = page.evaluate(
+        """() => {
+            const el = document.querySelector('#speedPercentage');
+            if (!el) return null;
+            const v = el.getAttribute('value');
+            return v == null ? null : Number(v);
+        }"""
+    )
+    if current is not None and int(current) == step:
+        return
+    loc = page.locator(f"#speedPercentage .step[data-step='{step}']").first
+    if loc.count() == 0:
+        logger.debug("ekspo: brak stepu prędkości %s", step)
+        return
+    human_click(loc, dismiss=False, scroll=True)
+    human_delay(0.55, 0.2)
+
+
+def set_expedition_hours(page, hours: int) -> None:
+    """Dropdown długości ekspo (1–4 h) — custom OGame dropdown."""
+    h = max(1, min(4, int(hours)))
+    # native select (ukryty) + custom
+    page.evaluate(
+        """(hours) => {
+            const sel = document.querySelector('#expeditiontime');
+            if (sel) {
+                sel.value = String(hours);
+                sel.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+        }""",
+        h,
+    )
+    # klik w widoczny dropdown przy timeline ekspo
+    drop = page.locator(
+        "#expeditiontimeline .dropdown.currentlySelected a, "
+        "#expeditiontimeline span.dropdown.currentlySelected"
+    ).first
+    if drop.count() == 0:
+        human_delay(0.3, 0.1)
+        return
+    current_txt = (drop.inner_text() or "").strip()
+    if current_txt == str(h):
+        return
+    human_click(drop, dismiss=False, scroll=True)
+    human_delay(0.45, 0.15)
+    opt = page.locator(
+        f".dropdownList a[data-value='{h}'], "
+        f"ul.dropdownList a[data-value='{h}'], "
+        f"a[rel][data-value='{h}']"
+    ).first
+    # OGame często pokazuje listę jako sibling
+    if opt.count() == 0:
+        opt = page.locator(f"a[data-value='{h}']").filter(has_text=str(h)).first
+    if opt.count() == 0:
+        logger.debug("ekspo: nie znalazłem opcji długości %sh", h)
+        return
+    human_click(opt, dismiss=False, scroll=False)
+    human_delay(0.5, 0.18)
+
+
+def click_send_fleet(page) -> None:
+    btn = page.locator("#sendFleet.on, #sendFleet").first
+    cls = btn.get_attribute("class") or ""
+    if "on" not in cls:
+        raise RuntimeError("#sendFleet nie jest aktywny")
+    human_click(btn, dismiss=False, scroll=True)
+    human_delay(1.5, 0.5)
+
+
+def send_one_expedition(
+    page,
+    *,
+    composition: dict[int, int],
+    galaxy: int,
+    system: int,
+    speed_percent: int,
+    duration_h: int,
+) -> None:
+    """Jedna flota: fleet1 → fleet2 → Wyślij (strona Flota już otwarta)."""
+    fleet1 = page.locator("#fleet1")
+    if fleet1.count() == 0 or not fleet1.first.is_visible():
+        back = page.locator("#backToFleet1")
+        if back.count() and back.first.is_visible():
+            human_click(back.first, dismiss=False, scroll=True)
+            human_delay(1.0, 0.35)
+        else:
+            open_fleet_page(page)
+
+    reset = page.locator("#resetall")
+    if reset.count() and reset.first.is_visible():
+        human_click(reset.first, dismiss=False, scroll=True)
+        human_delay(0.45, 0.15)
+
+    fill_ships(page, composition)
+    human_delay(0.6, 0.2)
+    click_continue_to_fleet2(page)
+    set_target_coords(page, galaxy, system, 16)
+    ensure_mission_expedition(page)
+    set_speed_percent(page, speed_percent)
+    set_expedition_hours(page, duration_h)
+    click_send_fleet(page)

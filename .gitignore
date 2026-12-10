@@ -1,0 +1,18 @@
+# Runtime / lokalne
+chrome-ogame-profil/
+runtime/
+logs/
+__pycache__/
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+dist/
+build/
+*.spec.bak
+*.exe
+
+# Dane i sekrety — nie do gita (example zostaje)
+/config/*
+!/config/*.example.json
+backend/integrations/discord/config.json

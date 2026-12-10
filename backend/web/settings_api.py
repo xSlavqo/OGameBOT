@@ -1,0 +1,146 @@
+"""Odczyt / zapis ustawień dla panelu WWW (wpis = zapis)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backend.bot.core.state.settings import as_bool, settings
+
+# Klucze widoczne w panelu (bez legacy allow/probe/explorer).
+EDITABLE_KEYS: tuple[str, ...] = (
+    "lobby_url",
+    "chrome_path",
+    "chrome_profile_dir",
+    "cdp_url",
+    "cdp_port",
+    "account_user",
+    "account_password",
+    "universe_name",
+    "preferred_player",
+    "universe_host",
+    "expedition_enabled",
+    "expedition_slots_limit",
+    "expedition_resend_min_m",
+    "expedition_resend_max_m",
+    "expedition_home_planet_id",
+    "expedition_ships",
+    "expedition_speed_percent",
+    "expedition_duration_h",
+    "expedition_wake_min_s",
+    "expedition_wake_max_s",
+    "expedition_between_min_s",
+    "expedition_between_max_s",
+)
+
+
+def get_settings_payload() -> dict[str, Any]:
+    from backend.bot.game.expeditions.compose import resolve_ship_modes, ship_catalog
+
+    modes = resolve_ship_modes(
+        expedition_ships=settings.expedition_ships,
+        allow_ships=settings.expedition_allow_ships,
+        send_probe=bool(settings.expedition_send_probe),
+        send_explorer=bool(settings.expedition_send_explorer),
+    )
+    values: dict[str, Any] = {
+        "lobby_url": str(settings.lobby_url or ""),
+        "chrome_path": str(settings.chrome_path or ""),
+        "chrome_profile_dir": str(settings.chrome_profile_dir or ""),
+        "cdp_url": str(settings.cdp_url or ""),
+        "cdp_port": int(settings.cdp_port or 9223),
+        "account_user": str(settings.account_user or ""),
+        "account_password": str(settings.account_password or ""),
+        "universe_name": str(settings.universe_name or ""),
+        "preferred_player": str(settings.preferred_player or ""),
+        "universe_host": str(settings.universe_host or ""),
+        "expedition_enabled": bool(settings.expedition_enabled),
+        "expedition_slots_limit": int(settings.expedition_slots_limit or 0),
+        "expedition_resend_min_m": float(settings.expedition_resend_min_m or 2),
+        "expedition_resend_max_m": float(settings.expedition_resend_max_m or 8),
+        "expedition_home_planet_id": str(settings.expedition_home_planet_id or ""),
+        "expedition_ships": modes,
+        "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
+        "expedition_duration_h": int(settings.expedition_duration_h or 1),
+        "expedition_wake_min_s": float(settings.expedition_wake_min_s or 3),
+        "expedition_wake_max_s": float(settings.expedition_wake_max_s or 15),
+        "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
+        "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
+    }
+    return {
+        "ok": True,
+        "values": values,
+        "ship_catalog": ship_catalog(),
+    }
+
+
+def apply_settings_patch(body: dict[str, Any]) -> dict[str, Any]:
+    """Zapisz podane klucze. Zwraca {ok, message, values?}."""
+    if not isinstance(body, dict):
+        return {"ok": False, "message": "zły JSON"}
+
+    # UI czasem wysyła {patch: {...}}
+    if "patch" in body and isinstance(body.get("patch"), dict):
+        body = body["patch"]
+
+    changed: list[str] = []
+    for key, raw in body.items():
+        if key not in EDITABLE_KEYS:
+            continue
+        try:
+            _apply_one(key, raw)
+            changed.append(key)
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "message": f"{key}: {exc}"}
+
+    if not changed:
+        return {"ok": False, "message": "brak znanych kluczy"}
+    return {"ok": True, "message": "zapisano", "changed": changed}
+
+
+def _apply_one(key: str, raw: Any) -> None:
+    if key == "cdp_port":
+        settings.cdp_port = max(1, min(65535, int(raw or 9223)))
+        return
+    if key == "expedition_enabled":
+        settings.expedition_enabled = as_bool(raw, True)
+        return
+    if key == "expedition_slots_limit":
+        settings.expedition_slots_limit = max(0, int(raw or 0))
+        return
+    if key == "expedition_speed_percent":
+        pct = int(raw or 100)
+        settings.expedition_speed_percent = max(10, min(100, (pct // 10) * 10))
+        return
+    if key == "expedition_duration_h":
+        settings.expedition_duration_h = max(1, min(4, int(raw or 1)))
+        return
+    if key == "expedition_ships":
+        from backend.bot.game.expeditions.compose import normalize_ship_modes
+
+        settings.expedition_ships = normalize_ship_modes(raw)
+        return
+    if key in (
+        "expedition_resend_min_m",
+        "expedition_resend_max_m",
+        "expedition_wake_min_s",
+        "expedition_wake_max_s",
+        "expedition_between_min_s",
+        "expedition_between_max_s",
+    ):
+        setattr(settings, key, max(0.0, float(raw or 0)))
+        return
+    if key in (
+        "lobby_url",
+        "chrome_path",
+        "chrome_profile_dir",
+        "cdp_url",
+        "account_user",
+        "account_password",
+        "universe_name",
+        "preferred_player",
+        "universe_host",
+        "expedition_home_planet_id",
+    ):
+        setattr(settings, key, str(raw if raw is not None else ""))
+        return
+    raise ValueError("nieobsługiwany klucz")
