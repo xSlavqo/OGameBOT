@@ -9,7 +9,7 @@ from backend.bot.browser.chrome import find_game_page, is_game_url, reload_page
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.control import StopRequested, control
 from backend.bot.core.control.flags import STATE_RUNNING
-from backend.bot.core.state.settings import settings
+from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.expeditions.compose import (
     all_own_expos_at_zero,
     divide_fleets,
@@ -26,6 +26,10 @@ from backend.bot.game.expeditions.ui import (
     switch_home_planet,
 )
 from backend.bot.game.expeditions.flights import register_sent
+from backend.bot.game.expeditions.messages import (
+    all_own_expos_returning,
+    scan_expedition_reports,
+)
 from backend.bot.game.fleet_watch import (
     get_live_snapshot,
     refresh_eventlist_now,
@@ -48,12 +52,17 @@ _zero_reload_streak = 0
 # po powrocie ekspo gra dalej pokazuje 5/5 → reload + pauza 5 min przed kolejną próbą
 _slots_blocked_until = 0.0
 _FULL_SLOTS_RETRY_S = 5.0 * 60.0
+# skan wiadomości raz na falę (gdy wszystkie ekspo już wracają)
+_reports_scanned_for_wave = False
+_reports_scan_busy = False
+_reports_ready_at: float | None = None
 
 
 def tick_expeditions(context) -> None:
     """
     Co tick silnika:
     - gdy wszystkie ekspo na 0sek. → poczekaj na opóźnienie gry, potem odśwież,
+    - gdy cała fala wraca → skan wiadomości ekspo (łup),
     - gdy 0 własnych ekspo → zaplanuj ready_at (3–15 s),
     - gdy now >= ready_at → fala aż wolne sloty = 0,
     - gdy fala urwała się w połowie → uzupełnij pozostałe sloty,
@@ -61,20 +70,47 @@ def tick_expeditions(context) -> None:
     """
     global _wake_ready_at, _wave_busy, _wait_until_seen_expo, _fill_remaining
     global _zero_since, _zero_grace_s, _zero_reload_streak, _slots_blocked_until
+    global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
 
-    if not bool(settings.expedition_enabled):
+    force_msg_scan = as_bool(settings.expedition_scan_messages_now, False)
+
+    if not bool(settings.expedition_enabled) and not force_msg_scan:
         _wake_ready_at = None
         _fill_remaining = False
         _wait_until_seen_expo = False
         _slots_blocked_until = 0.0
+        _reports_scanned_for_wave = False
+        _reports_ready_at = None
         return
 
-    if _wave_busy:
+    if _wave_busy or _reports_scan_busy:
+        return
+
+    # test / dogonienie: skan historii wiadomości ekspo (flaga wyłącza się po skanie)
+    if force_msg_scan:
+        logger.notify("Ekspo msg: ręczny skan historii (expedition_scan_messages_now)")
+        try:
+            _scan_wave_reports(context)
+        finally:
+            settings.expedition_scan_messages_now = False
+        return
+
+    if not bool(settings.expedition_enabled):
         return
 
     snap = get_live_snapshot()
     trips = snap.get("trips") or []
     own = own_expedition_count(trips)
+
+    # hold/outbound znowu widać → nowa fala w locie, skan znów możliwy później
+    if any(
+        t.get("is_own", True)
+        and int(t.get("mission_type") or 0) == 15
+        and str(t.get("phase") or "") in ("outbound", "hold")
+        for t in trips
+    ):
+        _reports_scanned_for_wave = False
+        _reports_ready_at = None
 
     # Wszystkie ekspo na 0sek. (tylko live) → czekaj na opóźnienie gry, potem odśwież
     source = str(snap.get("source") or "")
@@ -109,6 +145,25 @@ def tick_expeditions(context) -> None:
     if own > 0:
         _zero_reload_streak = 0
         _slots_blocked_until = 0.0
+
+    # cała fala wraca → skan raportów ekspo (raz)
+    if (
+        own > 0
+        and source == "live"
+        and all_own_expos_returning(trips)
+        and not _reports_scanned_for_wave
+        and not _fill_remaining
+    ):
+        now = time.time()
+        if _reports_ready_at is None:
+            delay = random.uniform(3.0, 8.0)
+            _reports_ready_at = now + delay
+            logger.debug("ekspo msg: fala wraca — skan za %.1fs", delay)
+            return
+        if now < _reports_ready_at:
+            return
+        _scan_wave_reports(context)
+        return
 
     if own > 0 and not _fill_remaining:
         _wake_ready_at = None
@@ -211,6 +266,37 @@ def _handle_slots_still_full(page, *, used: int, maximum: int) -> None:
     control.set_state(STATE_RUNNING, "w grze — podgląd flot")
 
 
+def _scan_wave_reports(context) -> None:
+    """Po starcie powrotów fali: Wiadomości → Floty → Ekspedycje → parse."""
+    global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
+    page = find_game_page(context)
+    if page is None:
+        return
+    try:
+        url = page.url or ""
+    except Exception:
+        return
+    if not is_game_url(url):
+        return
+
+    _reports_scan_busy = True
+    _reports_ready_at = None
+    try:
+        control.set_state(STATE_RUNNING, "odczyt raportów ekspo")
+        scan_expedition_reports(page)
+        _reports_scanned_for_wave = True
+        control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+    except StopRequested:
+        raise
+    except Exception as exc:
+        logger.error("ekspo msg skan: %s", exc)
+        # nie spamuj — oznacz jako zrobione w tej fali
+        _reports_scanned_for_wave = True
+        control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+    finally:
+        _reports_scan_busy = False
+
+
 def _confirm_zero_reload(context) -> None:
     """Odśwież grę po 0sek. + grace — potwierdzenie czy floty zniknęły."""
     global _last_zero_reload_at, _zero_reload_streak, _zero_since, _zero_grace_s
@@ -262,6 +348,11 @@ def _between_fleets_pause() -> None:
 
 def _run_wave(page) -> tuple[int, int]:
     """Wysyła falę; zwraca (wysłane, zaplanowane)."""
+    global _reports_scanned_for_wave, _reports_ready_at
+    # nowa fala — pozwól na skan po kolejnym hold→return
+    _reports_scanned_for_wave = False
+    _reports_ready_at = None
+
     home_id = str(settings.expedition_home_planet_id or "").strip()
     if home_id:
         switch_home_planet(page, home_id)
@@ -332,9 +423,10 @@ def _run_wave(page) -> tuple[int, int]:
         fleets[-1],
     )
 
-    occupied = occupied_expo_systems(get_live_snapshot().get("trips") or [])
+    occupied = occupied_expo_systems(get_live_snapshot().get("fleets") or [])
     speed = int(settings.expedition_speed_percent or 100)
     hours = int(settings.expedition_duration_h or 1)
+    per_system = max(1, int(settings.expedition_per_system or 2))
     planned = len(fleets)
 
     logger.notify("Ekspo: wysyłam %s flot (wolne %s)", planned, free)
@@ -344,8 +436,10 @@ def _run_wave(page) -> tuple[int, int]:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
 
-        system = nearest_free_system(home_system, occupied, max_system=max_system)
-        occupied.add(system)
+        system = nearest_free_system(
+            home_system, occupied, max_system=max_system, max_per_system=per_system
+        )
+        occupied[system] = int(occupied.get(system) or 0) + 1
 
         if i > 0:
             open_fleet_page(page)
@@ -408,9 +502,10 @@ def _run_wave(page) -> tuple[int, int]:
             try:
                 info = refresh_eventlist_now(page)
                 logger.debug("ekspo: ruch flot odświeżony (%s)", info.get("count"))
-                occupied = occupied_expo_systems(
-                    get_live_snapshot().get("trips") or []
-                )
+                # eventlista może jeszcze nie pokazać świeżej floty — nie zaniżaj
+                fresh = occupied_expo_systems(get_live_snapshot().get("fleets") or [])
+                for sys_no, n in fresh.items():
+                    occupied[sys_no] = max(int(occupied.get(sys_no) or 0), n)
             except Exception as exc:
                 logger.debug("ekspo refresh eventlist: %s", exc)
 

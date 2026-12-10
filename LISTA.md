@@ -57,8 +57,9 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 
 - `backend/bot/game/expeditions/` — wake → Flota → Wyślij; po każdej wysyłce odświeżenie eventlisty; 0sek. → reload
 - skład: wszystkie typy; tryb `off` / `×1` / `równo` (stock÷sloty); MT lub DT wymagane
-- loty: własne ID (`E-….`), skład przy wysyłce, delta statków/surowców na powrocie, utrata floty
-- bilans: suma delt (statki ± / łup) z zakończonych lotów → `runtime/expo_flights.json` + panel
+- loty: własne ID (`E-….`), skład przy wysyłce (podgląd w ruchu floty)
+- po hold→return całej fali: Wiadomości → Floty → Ekspedycje → skan raportów po `msg_id`
+- statystyki: `runtime/expo_reports.json` + panel Statystyki (podsumowanie z okresem + historia)
 - ustawienia WWW: lista statków + tryby, prędkość, długość + planeta ekspo
 
 ## Stuby / później

@@ -58,11 +58,15 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_send_explorer": False,
     "expedition_speed_percent": 100,
     "expedition_duration_h": 1,
+    # max ekspo na ten sam układ :16 — potem najbliższy układ obok
+    "expedition_per_system": 2,
     "expedition_wake_min_s": 3.0,
     "expedition_wake_max_s": 15.0,
     # pauza między kolejnymi flotami w tej samej fali (sekundy)
     "expedition_between_min_s": 2.0,
     "expedition_between_max_s": 2.0,
+    # jednorazowy skan skrzynki ekspo (test / dogonienie historii) — po skanie bot wyłącza
+    "expedition_scan_messages_now": False,
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
     "bot_autostart_delay_s": 5,

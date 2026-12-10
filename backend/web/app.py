@@ -127,6 +127,7 @@ def create_app(runner: Any) -> FastAPI:
             "ship_catalog": data.get("ship_catalog"),
             "expedition_speed_percent": values.get("expedition_speed_percent"),
             "expedition_duration_h": values.get("expedition_duration_h"),
+            "expedition_per_system": values.get("expedition_per_system"),
             "expedition_wake_min_s": values.get("expedition_wake_min_s"),
             "expedition_wake_max_s": values.get("expedition_wake_max_s"),
             "expedition_resend_min_m": values.get("expedition_resend_min_m"),

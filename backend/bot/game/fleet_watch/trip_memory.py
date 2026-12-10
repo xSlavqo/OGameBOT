@@ -27,10 +27,92 @@ _loaded = False
 
 
 def own_trip_key(fleet: dict[str, Any]) -> str:
+    """misja|start|cel|kotwica — kotwica (id powrotu) rozdziela floty na ten sam cel."""
     mission = str(int(fleet.get("mission_type") or 0))
     origin = str(fleet.get("origin_coords") or "")
     dest = str(fleet.get("dest_coords") or "")
-    return "|".join([mission, origin, dest])
+    parts = [mission, origin, dest]
+    anchor = str(fleet.get("trip_anchor") or "")
+    if anchor:
+        parts.append(anchor)
+    return "|".join(parts)
+
+
+def _event_num(fleet: dict[str, Any]) -> int:
+    try:
+        return int(str(fleet.get("event_id") or "").strip())
+    except ValueError:
+        return 0
+
+
+def group_own_fleets(
+    fleets: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], list[str], list[dict[str, Any]]]:
+    """
+    Własne wiersze eventlisty → jedna grupa na flotę.
+
+    Gra nadaje wierszom jednej floty kolejne id:
+    ekspo: dolot n, eksplo n+1, powrót n+2; inne misje: lot n, powrót n+1.
+    Kotwica = id powrotu (przy braku (R) — przewidywane id powrotu).
+    Ustawia fleet["trip_anchor"]; zwraca (groups, order, foreign).
+    """
+    foreign: list[dict[str, Any]] = []
+    own: list[dict[str, Any]] = []
+    for f in fleets:
+        if f.get("is_own", True):
+            own.append(f)
+        else:
+            foreign.append(f)
+
+    # id powrotów / lotów w obrębie tej samej misji i trasy
+    rets: dict[str, set[int]] = {}
+    outs: dict[str, set[int]] = {}
+    for f in own:
+        n = _event_num(f)
+        if n <= 0:
+            continue
+        bucket = own_trip_key({**f, "trip_anchor": ""})
+        (rets if f.get("return_flight") else outs).setdefault(bucket, set()).add(n)
+
+    for f in own:
+        n = _event_num(f)
+        if n <= 0:
+            f["trip_anchor"] = ""
+            continue
+        if f.get("return_flight"):
+            f["trip_anchor"] = str(n)
+            continue
+        bucket = own_trip_key({**f, "trip_anchor": ""})
+        b_rets = rets.get(bucket) or set()
+        b_outs = outs.get(bucket) or set()
+        expo = int(f.get("mission_type") or 0) == 15
+        if n + 1 in b_rets:
+            anchor = n + 1
+        elif expo and n + 2 in b_rets:
+            anchor = n + 2
+        elif expo and n + 1 in b_outs:
+            # dolot z widocznym eksplo, bez (R) w DOM
+            anchor = n + 2
+        else:
+            anchor = n + 1
+        f["trip_anchor"] = str(anchor)
+
+    groups: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for f in own:
+        key = own_trip_key(f)
+        if key not in groups:
+            groups[key] = {"outs": [], "ret": None}
+            order.append(key)
+        if f.get("return_flight"):
+            prev = groups[key]["ret"]
+            if prev is None or int(f.get("arrival_time") or 0) < int(
+                prev.get("arrival_time") or 0
+            ):
+                groups[key]["ret"] = f
+        else:
+            groups[key]["outs"].append(f)
+    return groups, order, foreign
 
 
 def foreign_trip_key(fleet: dict[str, Any]) -> str:
@@ -69,7 +151,7 @@ def sync_from_fleets(fleets: list[dict[str, Any]], now: int | None = None) -> No
         trips = {k: dict(v) for k, v in _cache.items()}
         active: set[str] = set()
 
-        groups, order, foreign = _group_fleets(fleets)
+        groups, order, foreign = group_own_fleets(fleets)
         for key in order:
             g = groups[key]
             rec = trips.get(key) or _blank_own(key, g)
@@ -147,31 +229,6 @@ def _blank_foreign(key: str, fleet: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _group_fleets(
-    fleets: list[dict[str, Any]],
-) -> tuple[dict[str, dict[str, Any]], list[str], list[dict[str, Any]]]:
-    groups: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    foreign: list[dict[str, Any]] = []
-    for f in fleets:
-        if not f.get("is_own", True):
-            foreign.append(f)
-            continue
-        key = own_trip_key(f)
-        if key not in groups:
-            groups[key] = {"outs": [], "ret": None}
-            order.append(key)
-        if f.get("return_flight"):
-            prev = groups[key]["ret"]
-            if prev is None or int(f.get("arrival_time") or 0) < int(
-                prev.get("arrival_time") or 0
-            ):
-                groups[key]["ret"] = f
-        else:
-            groups[key]["outs"].append(f)
-    return groups, order, foreign
-
-
 def _apply_own(
     rec: dict[str, Any],
     outs: list[dict[str, Any]],
@@ -238,9 +295,19 @@ def _apply_expo(
     hold_at = int(rec.get("hold_at") or 0)
     ret_at = int(rec.get("ret_at") or 0)
 
-    # dokładna długość eksplo = hold_at - out_at (ETA holdu liczy też czas do dolotu)
+    # dokładna długość eksplo = hold_at - out_at
+    # (za krótkie gap = zły pomiar ETA, nie prawdziwa eksplo — bierz default)
+    default_hold = _default_hold_s()
     if out_at > 0 and hold_at > out_at:
-        rec["hold_dur_s"] = hold_at - out_at
+        gap = hold_at - out_at
+        if gap >= max(300, default_hold // 4):
+            rec["hold_dur_s"] = gap
+        else:
+            rec["hold_dur_s"] = max(int(rec.get("hold_dur_s") or 0), default_hold)
+            rec["out_at"] = hold_at - int(rec["hold_dur_s"])
+            out_at = int(rec["out_at"])
+    elif hold_at > 0 and int(rec.get("hold_dur_s") or 0) < max(300, default_hold // 4):
+        rec["hold_dur_s"] = default_hold
 
     # symetria: czas dolotu = czas powrotu
     flight_dur = 0
@@ -256,14 +323,18 @@ def _apply_expo(
         if out_at > 0:
             rec["depart_at"] = out_at - flight_dur
         elif hold_at > 0:
-            hold_dur = int(rec.get("hold_dur_s") or 0) or _default_hold_s()
+            hold_dur = int(rec.get("hold_dur_s") or 0) or default_hold
+            if hold_dur < max(300, default_hold // 4):
+                hold_dur = default_hold
             out_at = hold_at - hold_dur
             if out_at > 0:
                 rec["out_at"] = out_at
                 rec["hold_dur_s"] = hold_dur
                 rec["depart_at"] = out_at - flight_dur
         elif ret_at > 0:
-            hold_dur = int(rec.get("hold_dur_s") or 0) or _default_hold_s()
+            hold_dur = int(rec.get("hold_dur_s") or 0) or default_hold
+            if hold_dur < max(300, default_hold // 4):
+                hold_dur = default_hold
             hold_at = ret_at - flight_dur
             out_at = hold_at - hold_dur
             if hold_at > 0:

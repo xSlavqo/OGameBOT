@@ -1,0 +1,276 @@
+"""
+Raporty ekspo ze skrzynki wiadomości.
+
+Deduplikacja po msg_id → runtime/expo_reports.json.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.game.expeditions.compose import SHIP_META
+
+PROJECT_DIR = Path(__file__).resolve().parents[4]
+REPORTS_PATH = PROJECT_DIR / "runtime" / "expo_reports.json"
+
+_RECENT_MAX = 2000
+
+SHIP_LABELS = {sid: meta["short"] for sid, meta in SHIP_META.items()}
+
+_lock = threading.RLock()
+_reports: list[dict[str, Any]] = []
+_by_id: set[str] = set()
+_loaded = False
+
+
+def add_if_new(report: dict[str, Any]) -> bool:
+    """Dopisz raport jeśli msg_id nowe. Zwraca True gdy zapisano."""
+    msg_id = str(report.get("msg_id") or "").strip()
+    if not msg_id:
+        return False
+    with _lock:
+        _ensure_loaded()
+        if msg_id in _by_id:
+            return False
+        row = _normalize(report)
+        _reports.insert(0, row)
+        _by_id.add(msg_id)
+        del _reports[_RECENT_MAX:]
+        _rebuild_ids()
+        _persist()
+        return True
+
+
+def add_many(reports: list[dict[str, Any]]) -> int:
+    """Dodaj wiele; zwraca ile nowych."""
+    n = 0
+    for r in reports:
+        if add_if_new(r):
+            n += 1
+    return n
+
+
+def get_recent_reports(limit: int = 200) -> list[dict[str, Any]]:
+    with _lock:
+        _ensure_loaded()
+        return [dict(r) for r in _reports[: max(0, int(limit))]]
+
+
+def get_all_reports() -> list[dict[str, Any]]:
+    with _lock:
+        _ensure_loaded()
+        return [dict(r) for r in _reports]
+
+
+def aggregate_stats(
+    reports: list[dict[str, Any]] | None = None,
+    *,
+    period: str = "all",
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """
+    Podsumowanie dla okresu.
+    period: today | yesterday | days2 | week | month | all
+    """
+    with _lock:
+        _ensure_loaded()
+        rows = [dict(r) for r in (reports if reports is not None else _reports)]
+
+    now = float(now_ts if now_ts is not None else time.time())
+    filtered = filter_by_period(rows, period, now_ts=now)
+
+    by_result: dict[str, int] = {}
+    metal = crystal = deuterium = dark_matter = 0
+    ships_sum: dict[str, int] = {}
+    with_loot = 0
+    nav_faster = 0
+    nav_slower = 0
+
+    for r in filtered:
+        result = str(r.get("result") or "unknown")
+        by_result[result] = by_result.get(result, 0) + 1
+
+        res = r.get("resources") or {}
+        m = int(res.get("metal") or 0)
+        c = int(res.get("crystal") or 0)
+        d = int(res.get("deuterium") or 0)
+        dm = int(r.get("dark_matter") or 0)
+        metal += m
+        crystal += c
+        deuterium += d
+        dark_matter += dm
+
+        ships = r.get("ships") or {}
+        names = r.get("ship_names") if isinstance(r.get("ship_names"), dict) else {}
+        gained = False
+        if isinstance(ships, dict):
+            for sid, amount in ships.items():
+                n = int(amount or 0)
+                if n <= 0:
+                    continue
+                gained = True
+                label = str(names.get(str(sid)) or "").strip()
+                if not label:
+                    try:
+                        label = SHIP_LABELS.get(int(sid), str(sid))
+                    except (TypeError, ValueError):
+                        label = str(sid)
+                ships_sum[label] = ships_sum.get(label, 0) + n
+
+        if m or c or d or dm or gained:
+            with_loot += 1
+
+        nav = r.get("navigation")
+        if isinstance(nav, dict):
+            mult = float(nav.get("returnTimeMultiplier") or 1)
+            hours = float(nav.get("returnTimeAbsoluteIncreaseHours") or 0)
+            if hours > 0 or mult > 1:
+                nav_slower += 1
+            elif mult < 1:
+                nav_faster += 1
+
+    return {
+        "period": period,
+        "reports": len(filtered),
+        "with_loot": with_loot,
+        "by_result": dict(sorted(by_result.items())),
+        "resources": {
+            "metal": metal,
+            "crystal": crystal,
+            "deuterium": deuterium,
+        },
+        "dark_matter": dark_matter,
+        "ships": {
+            k: ships_sum[k] for k in sorted(ships_sum.keys()) if ships_sum[k]
+        },
+        "navigation": {
+            "faster": nav_faster,
+            "slower": nav_slower,
+        },
+    }
+
+
+def filter_by_period(
+    reports: list[dict[str, Any]],
+    period: str,
+    *,
+    now_ts: float | None = None,
+) -> list[dict[str, Any]]:
+    """Filtr listy raportów po okresie (czas lokalny)."""
+    p = str(period or "all").strip().lower()
+    if p in ("", "all", "wszystko"):
+        return list(reports)
+
+    now = datetime.fromtimestamp(float(now_ts if now_ts is not None else time.time()))
+    start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if p in ("today", "dziś", "dzis"):
+        start = start_of_today
+        end = start_of_today + timedelta(days=1)
+    elif p in ("yesterday", "ostatni_dzień", "ostatni_dzien", "day1"):
+        start = start_of_today - timedelta(days=1)
+        end = start_of_today
+    elif p in ("days2", "2dni", "2_dni"):
+        start = start_of_today - timedelta(days=2)
+        end = start_of_today + timedelta(days=1)
+    elif p in ("week", "tydzień", "tydzien", "7d"):
+        start = start_of_today - timedelta(days=7)
+        end = start_of_today + timedelta(days=1)
+    elif p in ("month", "miesiąc", "miesiac", "30d"):
+        start = start_of_today - timedelta(days=30)
+        end = start_of_today + timedelta(days=1)
+    else:
+        return list(reports)
+
+    start_ts = start.timestamp()
+    end_ts = end.timestamp()
+    out: list[dict[str, Any]] = []
+    for r in reports:
+        ts = float(r.get("ts") or 0)
+        if start_ts <= ts < end_ts:
+            out.append(r)
+    return out
+
+
+def _normalize(report: dict[str, Any]) -> dict[str, Any]:
+    resources = report.get("resources") if isinstance(report.get("resources"), dict) else {}
+    ships_raw = report.get("ships") if isinstance(report.get("ships"), dict) else {}
+    ships: dict[str, int] = {}
+    for k, v in ships_raw.items():
+        try:
+            n = int(v or 0)
+        except (TypeError, ValueError):
+            continue
+        if n:
+            ships[str(k)] = n
+
+    nav = report.get("navigation")
+    if nav is not None and not isinstance(nav, dict):
+        nav = None
+
+    return {
+        "msg_id": str(report.get("msg_id") or "").strip(),
+        "ts": int(report.get("ts") or 0),
+        "coords": str(report.get("coords") or "").strip(),
+        "result": str(report.get("result") or "unknown").strip() or "unknown",
+        "resources": {
+            "metal": int(resources.get("metal") or 0),
+            "crystal": int(resources.get("crystal") or 0),
+            "deuterium": int(resources.get("deuterium") or 0),
+        },
+        "dark_matter": int(report.get("dark_matter") or 0),
+        "ships": ships,
+        "ship_names": {
+            str(k): str(v)
+            for k, v in (
+                report.get("ship_names") if isinstance(report.get("ship_names"), dict) else {}
+            ).items()
+            if v
+        },
+        "navigation": nav,
+        "depletion": int(report.get("depletion") or 0),
+        "size": int(report.get("size") or 0),
+    }
+
+
+def _ensure_loaded() -> None:
+    global _loaded
+    if _loaded:
+        return
+    raw = load_file(REPORTS_PATH)
+    rows = raw.get("reports") if isinstance(raw, dict) else None
+    cleaned: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            msg_id = str(row.get("msg_id") or "").strip()
+            if not msg_id or msg_id in seen:
+                continue
+            seen.add(msg_id)
+            cleaned.append(_normalize(row))
+    _reports.clear()
+    _reports.extend(cleaned[:_RECENT_MAX])
+    _rebuild_ids()
+    _loaded = True
+
+
+def _rebuild_ids() -> None:
+    _by_id.clear()
+    for r in _reports:
+        mid = str(r.get("msg_id") or "")
+        if mid:
+            _by_id.add(mid)
+
+
+def _persist() -> None:
+    save_file_atomic(
+        REPORTS_PATH,
+        {"reports": [dict(r) for r in _reports]},
+    )

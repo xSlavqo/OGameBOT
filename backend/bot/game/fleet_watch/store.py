@@ -287,26 +287,33 @@ def get_live_snapshot() -> dict[str, Any]:
     try:
         from backend.bot.game.expeditions.flights import (
             attach_to_trips,
-            get_expo_stats,
-            get_recent_flights,
             sync_with_trips,
         )
 
         sync_with_trips(trips, source=source)
         trips = attach_to_trips(trips)
-        recent_flights = get_recent_flights()
-        expo_stats = get_expo_stats()
     except Exception:
-        recent_flights = []
+        pass
+
+    try:
+        from backend.bot.game.expeditions.reports import (
+            aggregate_stats,
+            get_recent_reports,
+        )
+
+        recent_reports = get_recent_reports(300)
+        expo_stats = aggregate_stats(recent_reports, period="all")
+    except Exception:
+        recent_reports = []
         expo_stats = {
-            "flights": 0,
-            "returned": 0,
-            "lost": 0,
-            "ship_loss": 0,
-            "ship_gain": 0,
+            "period": "all",
+            "reports": 0,
             "with_loot": 0,
-            "ships_delta": {},
-            "cargo": {},
+            "by_result": {},
+            "resources": {"metal": 0, "crystal": 0, "deuterium": 0},
+            "dark_matter": 0,
+            "ships": {},
+            "navigation": {"faster": 0, "slower": 0},
         }
 
     expo_slots = {
@@ -335,7 +342,7 @@ def get_live_snapshot() -> dict[str, Any]:
         "source": source,
         "fleets": live_rows,
         "trips": trips,
-        "recent_flights": recent_flights,
+        "recent_reports": recent_reports,
         "expo_stats": expo_stats,
         "counts": {
             "total": len(live_rows),
@@ -390,26 +397,10 @@ def build_trips(fleets: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
     Inne własne: lot + powrót → A → B → A.
     Przyjazne/wrogie: jeden odcinek A → B.
     """
-    groups: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    foreign: list[dict[str, Any]] = []
+    from backend.bot.game.fleet_watch.trip_memory import group_own_fleets
 
-    for f in fleets:
-        if not f.get("is_own", True):
-            foreign.append(f)
-            continue
-        key = _trip_key(f)
-        if key not in groups:
-            groups[key] = {"outs": [], "ret": None}
-            order.append(key)
-        if f.get("return_flight"):
-            prev = groups[key]["ret"]
-            if prev is None or int(f.get("arrival_time") or 0) < int(
-                prev.get("arrival_time") or 0
-            ):
-                groups[key]["ret"] = f
-        else:
-            groups[key]["outs"].append(f)
+    # jedna grupa na flotę (po id wierszy z gry), nie na parę start/cel
+    groups, order, foreign = group_own_fleets(fleets)
 
     trips: list[dict[str, Any]] = []
     for key in order:
@@ -617,6 +608,7 @@ def _make_expo_from_return_only(ret: dict[str, Any], now: int) -> dict[str, Any]
         "return_flight": False,
         "eta_s": 0,
         "leg_duration_s": 0,
+        "trip_anchor": str(ret.get("trip_anchor") or ""),
     }
     synthetic_out = {
         **base,
@@ -649,6 +641,18 @@ def _make_expo_trip(
     ret_arr = int(rec.get("ret_at") or 0)
     if ret is not None and ret_arr <= 0:
         ret_arr = int(ret.get("arrival_time") or 0)
+
+    # za krótki gap out↔hold = zły pomiar ETA → oś czasu się skleja
+    default_hold = _default_hold_duration_s()
+    min_hold = max(300, default_hold // 4)
+    hold_dur = int(rec.get("hold_dur_s") or 0)
+    if out_arr > 0 and hold_arr > out_arr and (hold_arr - out_arr) < min_hold:
+        hold_dur = max(hold_dur, default_hold)
+        out_arr = hold_arr - hold_dur
+    elif hold_dur < min_hold and hold_arr > 0:
+        hold_dur = max(hold_dur, default_hold)
+        if out_arr <= 0 or (hold_arr > out_arr and (hold_arr - out_arr) < min_hold):
+            out_arr = hold_arr - hold_dur
 
     out_eta = max(0, out_arr - now) if out_arr else 0
     hold_eta = max(0, hold_arr - now) if hold_arr else 0
@@ -755,7 +759,16 @@ def _make_expo_trip(
     else:
         cargo = dict(out.get("cargo") or hold.get("cargo") or {})
     return {
-        "trip_id": f"15|{origin_coords}|{dest_coords}",
+        "trip_id": "|".join(
+            x
+            for x in (
+                "15",
+                origin_coords,
+                dest_coords,
+                str((ret or hold or out).get("trip_anchor") or ""),
+            )
+            if x
+        ),
         "mission_type": 15,
         "mission_label": "Ekspedycja",
         "phase": phase,
@@ -938,7 +951,16 @@ def _make_trip(
         ret_view = None
 
     return {
-        "trip_id": f"{mission}|{origin_coords}|{dest_coords}",
+        "trip_id": "|".join(
+            x
+            for x in (
+                str(mission),
+                origin_coords,
+                dest_coords,
+                str((ret or out or {}).get("trip_anchor") or ""),
+            )
+            if x
+        ),
         "mission_type": mission,
         "mission_label": label,
         "phase": phase,
@@ -1035,17 +1057,6 @@ def _leg_done(leg: dict[str, Any] | None) -> dict[str, Any]:
         }
     )
     return base
-
-
-def _trip_key(fleet: dict[str, Any]) -> str:
-    """
-    Paruj własne lot + (R).
-    W OGame przy ekspo origin/dest w (R) zostają dom → :16 (bez odwracania).
-    """
-    mission = str(int(fleet.get("mission_type") or 0))
-    origin = str(fleet.get("origin_coords") or "")
-    dest = str(fleet.get("dest_coords") or "")
-    return "|".join([mission, origin, dest])
 
 
 def _enrich(fleet: dict[str, Any], now: int) -> dict[str, Any]:

@@ -27,7 +27,7 @@ body {
   grid-template-columns: 240px minmax(0, 1fr) 210px;
   gap: 0.85rem;
   height: 100vh;
-  /* miejsce pod stałe przyciski: Ustawienia / Ekspo / Logi / Reset */
+  /* miejsce pod stałe przyciski: Ustawienia / Statystyki / Logi / Reset */
   padding: 2.55rem 0.85rem 0.75rem;
   align-items: stretch;
 }
@@ -136,11 +136,11 @@ dd.alert {
 }
 
 .btn-settings {
-  right: 15.2rem;
+  right: 16.6rem;
 }
 
-.btn-expo {
-  right: 10.4rem;
+.btn-stats {
+  right: 9.8rem;
 }
 
 .btn-logs {
@@ -474,11 +474,11 @@ dd.alert {
   }
 
   .btn-settings {
-    right: 14.2rem;
+    right: 15.4rem;
   }
 
-  .btn-expo {
-    right: 9.6rem;
+  .btn-stats {
+    right: 9rem;
   }
 
   .btn-logs {
@@ -700,7 +700,8 @@ dd.alert {
 .fleet-route-rail {
   position: relative;
   height: 8px;
-  margin: 1.55rem 0.65rem 1.55rem;
+  /* góra: etykieta odcinka (~16px nad osią + wysokość) + zegar pod nią */
+  margin: 2.4rem 0.65rem 1.55rem;
   border-radius: 999px;
   background: #1a2030;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
@@ -1000,6 +1001,349 @@ dd.alert {
 
 .flight-ships .ship-delta.gain { color: #7dca9a; font-weight: 700; }
 .flight-ships .ship-delta.loss { color: #e08a8a; font-weight: 700; }
+
+/* —— Statystyki (nie ruszamy .fleet-route / .fleets-list) —— */
+.settings-panel.stats-panel {
+  width: min(1120px, calc(100vw - 1.25rem));
+  max-height: calc(100vh - 2.2rem);
+  display: flex;
+  flex-direction: column;
+  padding: 1.05rem 1.2rem 1.15rem;
+  background:
+    radial-gradient(900px 280px at 8% -20%, rgba(61, 126, 166, 0.22), transparent 55%),
+    radial-gradient(700px 260px at 92% 0%, rgba(61, 143, 106, 0.12), transparent 50%),
+    linear-gradient(180deg, #22283a 0%, #1a1f2e 100%);
+  border: 1px solid #334058;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
+}
+
+.stats-panel .settings-head {
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.55rem;
+}
+
+.stats-panel .settings-head h2 {
+  margin-right: auto;
+  font-size: 1.2rem;
+}
+
+.stats-panel .stats-tabs {
+  display: inline-flex;
+  gap: 0.2rem;
+  margin: 0 0 0.9rem;
+  padding: 0.22rem;
+  border-radius: 12px;
+  background: rgba(10, 14, 22, 0.55);
+  border: 1px solid #2a3548;
+}
+
+.stats-panel .stats-tab {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  color: #9aa8bc;
+  border-radius: 9px;
+  padding: 0.48rem 1.05rem;
+  font-size: 0.88rem;
+  font-weight: 650;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.stats-panel .stats-tab.active {
+  color: #fff;
+  background: linear-gradient(180deg, #3f89b4 0%, #2f6f94 100%);
+  box-shadow: 0 6px 16px rgba(47, 111, 148, 0.35);
+}
+
+.stats-panel .stats-period-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.stats-panel .stats-period-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 10.5rem;
+  font-size: 0.84rem;
+  font-family: inherit;
+  color: var(--text);
+  background: #121820;
+  border: 1px solid #3a465c;
+  border-radius: 8px;
+  padding: 0.38rem 0.65rem;
+}
+
+.stats-pane {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.stats-pane[hidden] {
+  display: none !important;
+}
+
+.stats-body {
+  flex: 1 1 auto;
+  min-height: 20rem;
+  max-height: calc(100vh - 9.5rem);
+  overflow: auto;
+  padding: 0.15rem 0.1rem 0.4rem;
+}
+
+.stats-hero {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0.75rem;
+  margin-bottom: 0.95rem;
+}
+
+.stats-hero-kpi {
+  min-width: 7.2rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(40, 52, 72, 0.95), rgba(18, 24, 34, 0.95));
+  border: 1px solid #3a4a62;
+}
+
+.stats-hero-kpi.accent {
+  border-color: #3d6e58;
+  background: linear-gradient(160deg, rgba(36, 72, 56, 0.95), rgba(18, 28, 24, 0.95));
+}
+
+.stats-hero-num {
+  font-size: 1.7rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.stats-hero-cap {
+  margin-top: 0.2rem;
+  font-size: 0.74rem;
+  color: #a7b4c7;
+}
+
+.stats-hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-content: center;
+  padding: 0.55rem 0.7rem;
+  border-radius: 14px;
+  background: rgba(12, 16, 24, 0.45);
+  border: 1px solid #2c384c;
+}
+
+.stats-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #d5deea;
+  background: #1b2534;
+  border: 1px solid #334457;
+}
+
+.stats-pill b {
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.stats-pill.result-ressources,
+.stats-pill.result-resources { background: #3a3018; border-color: #6a5730; color: #f0d49a; }
+.stats-pill.result-darkmatter { background: #2a1f3d; border-color: #56407a; color: #d0b8ff; }
+.stats-pill.result-shipwrecks { background: #163528; border-color: #2f6a4d; color: #9ee0bb; }
+.stats-pill.result-navigation { background: #173248; border-color: #2f6388; color: #9fd0f3; }
+.stats-pill.result-nothing { background: #252b35; border-color: #414957; color: #b0b8c3; }
+
+.stats-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.95rem;
+}
+
+@media (max-width: 860px) {
+  .stats-hero { grid-template-columns: 1fr 1fr; }
+  .stats-hero-pills { grid-column: 1 / -1; }
+  .stats-cols { grid-template-columns: 1fr; }
+}
+
+.stats-card {
+  background: linear-gradient(180deg, rgba(24, 30, 42, 0.98), rgba(14, 18, 26, 0.98));
+  border: 1px solid #334058;
+  border-radius: 16px;
+  padding: 0.85rem 0.95rem 0.95rem;
+  min-height: 14rem;
+}
+
+.stats-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.stats-card-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #edf3fb;
+}
+
+.stats-card-tag {
+  font-size: 0.7rem;
+  color: #8fa0b5;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stats-meters { display: grid; gap: 0.55rem; }
+
+.stats-meter-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.22rem;
+}
+
+.stats-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #6f8199;
+  flex: 0 0 auto;
+}
+
+.stats-meter-label { font-size: 0.84rem; color: #c5d0df; }
+.stats-meter-val {
+  margin-left: auto;
+  font-size: 0.92rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.stats-meter-val.gain { color: #86d9ab; }
+
+.stats-meter-track {
+  height: 0.42rem;
+  border-radius: 999px;
+  background: #10161f;
+  border: 1px solid #243041;
+  overflow: hidden;
+}
+
+.stats-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4a90b8, #7ec4e8);
+}
+
+.stats-meter.kind-metal .stats-meter-fill { background: linear-gradient(90deg, #8a93a1, #d5dbe4); }
+.stats-meter.kind-crystal .stats-meter-fill { background: linear-gradient(90deg, #2f7eb8, #7ec8ff); }
+.stats-meter.kind-deuterium .stats-meter-fill { background: linear-gradient(90deg, #2f9a68, #6fe0a6); }
+.stats-meter.kind-am .stats-meter-fill { background: linear-gradient(90deg, #7a52c9, #c4a6ff); }
+.stats-meter.kind-ship .stats-meter-fill { background: linear-gradient(90deg, #2f9a68, #7ee0b0); }
+
+.stats-nav-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem; }
+.stats-nav-pill {
+  display: inline-flex;
+  gap: 0.3rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  border: 1px solid transparent;
+}
+.stats-nav-pill.up { background: #163528; border-color: #2f6a4d; color: #9ee0bb; }
+.stats-nav-pill.down { background: #3a2020; border-color: #7a3d3d; color: #f0a8a8; }
+.stats-empty-card { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.84rem; }
+
+.stats-history-wrap {
+  overflow: auto;
+  border: 1px solid #334058;
+  border-radius: 14px;
+  background: rgba(12, 16, 24, 0.55);
+}
+
+.stats-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  min-width: 820px;
+}
+
+.stats-history-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  background: #1a2434;
+  color: #9aabc0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.7rem 0.75rem;
+  border-bottom: 1px solid #334058;
+}
+
+.stats-history-table td {
+  padding: 0.7rem 0.75rem;
+  border-bottom: 1px solid #232c3c;
+  vertical-align: top;
+}
+
+.stats-td-date { white-space: nowrap; color: #c2cfdf; font-variant-numeric: tabular-nums; }
+.stats-td-coords {
+  white-space: nowrap;
+  color: #8fb0cc;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.stats-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.28rem;
+  margin: 0.12rem 0.28rem 0.12rem 0;
+  padding: 0.22rem 0.48rem;
+  border-radius: 8px;
+  background: #182232;
+  border: 1px solid #314257;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.stats-chip-label { color: #93a4b8; }
+.stats-chip-val { font-weight: 750; font-variant-numeric: tabular-nums; color: #eef4fb; }
+.stats-chip.kind-ship .stats-chip-val { color: #86d9ab; }
+.stats-empty { color: var(--muted); }
+
+.stats-badge {
+  display: inline-block;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: #243044;
+  color: #c5d2e0;
+}
+.stats-badge.result-ressources,
+.stats-badge.result-resources { background: #3d3420; color: #e2c478; }
+.stats-badge.result-darkmatter { background: #2a2040; color: #c4a6ff; }
+.stats-badge.result-shipwrecks { background: #1e3d2c; color: #86d9ab; }
+.stats-badge.result-navigation { background: #1e3348; color: #7eb6e0; }
+.stats-badge.result-nothing { background: #2a2f38; color: #9aa3ad; }
 
 .expo-history-panel {
   width: min(720px, 100%);

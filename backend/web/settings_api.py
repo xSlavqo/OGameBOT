@@ -26,10 +26,12 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_ships",
     "expedition_speed_percent",
     "expedition_duration_h",
+    "expedition_per_system",
     "expedition_wake_min_s",
     "expedition_wake_max_s",
     "expedition_between_min_s",
     "expedition_between_max_s",
+    "expedition_scan_messages_now",
     "bot_autostart_on_gui_launch",
     "bot_autostart_delay_s",
 )
@@ -63,10 +65,12 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
         "expedition_duration_h": int(settings.expedition_duration_h or 1),
+        "expedition_per_system": int(settings.expedition_per_system or 2),
         "expedition_wake_min_s": float(settings.expedition_wake_min_s or 3),
         "expedition_wake_max_s": float(settings.expedition_wake_max_s or 15),
         "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
+        "expedition_scan_messages_now": bool(settings.expedition_scan_messages_now),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
         "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 5),
     }
@@ -108,6 +112,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "expedition_enabled":
         settings.expedition_enabled = as_bool(raw, True)
         return
+    if key == "expedition_scan_messages_now":
+        settings.expedition_scan_messages_now = as_bool(raw, False)
+        return
     if key == "bot_autostart_on_gui_launch":
         settings.bot_autostart_on_gui_launch = as_bool(raw, True)
         return
@@ -123,6 +130,9 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "expedition_duration_h":
         settings.expedition_duration_h = max(1, min(4, int(raw or 1)))
+        return
+    if key == "expedition_per_system":
+        settings.expedition_per_system = max(1, min(20, int(raw or 2)))
         return
     if key == "expedition_ships":
         from backend.bot.game.expeditions.compose import normalize_ship_modes

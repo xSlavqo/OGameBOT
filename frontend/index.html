@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css" />
+  <link rel="stylesheet" href="/css/panel.css?v=fleets3" />
 </head>
 <body>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
-  <button type="button" id="btn-expo" class="btn-top btn-expo" title="Bilans i historia ekspo">Ekspo</button>
+  <button type="button" id="btn-stats" class="btn-top btn-stats" title="Statystyki ekspo">Statystyki</button>
   <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
   <button type="button" id="btn-reset" class="btn-top btn-reset" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
 
@@ -51,6 +51,9 @@
           </label>
           <label>Długość h
             <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
+          </label>
+          <label title="Ile ekspo na ten sam układ :16 — potem najbliższy układ obok">Na układ
+            <input type="number" data-setting="expedition_per_system" min="1" max="20" step="1" />
           </label>
         </div>
       </section>
@@ -106,15 +109,36 @@
     </div>
   </div>
 
-  <div id="expo-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel expo-history-panel" role="dialog" aria-modal="true" aria-labelledby="expo-history-title">
+  <div id="stats-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel stats-panel" role="dialog" aria-modal="true" aria-labelledby="stats-title">
       <header class="settings-head">
-        <h2 id="expo-history-title">Ekspedycje</h2>
-        <button type="button" id="expo-history-close" class="settings-close" title="Zamknij">×</button>
+        <h2 id="stats-title">Statystyki</h2>
+        <label class="stats-period-wrap">
+          Okres
+          <select id="stats-period" aria-label="Okres podsumowania">
+            <option value="all" selected>Wszystko</option>
+            <option value="today">Dziś (0–24)</option>
+            <option value="yesterday">Ostatni dzień</option>
+            <option value="days2">2 dni</option>
+            <option value="week">Tydzień</option>
+            <option value="month">Miesiąc</option>
+          </select>
+        </label>
+        <button type="button" id="stats-close" class="settings-close" title="Zamknij">×</button>
       </header>
-      <p class="hint settings-hint">Bilans i historia zakończonych lotów ekspo.</p>
-      <div id="expo-results" class="expo-results">
-        <p class="fleets-empty">Brak zakończonych ekspo.</p>
+      <div class="stats-tabs" role="tablist">
+        <button type="button" class="stats-tab active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
+        <button type="button" class="stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
+      </div>
+      <div id="stats-summary" class="stats-pane" data-stats-pane="summary">
+        <div id="stats-summary-body" class="stats-body">
+          <p class="fleets-empty">Brak raportów ekspo.</p>
+        </div>
+      </div>
+      <div id="stats-history" class="stats-pane" data-stats-pane="history" hidden>
+        <div id="stats-history-body" class="stats-body">
+          <p class="fleets-empty">Brak raportów ekspo.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -202,6 +226,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js"></script>
+  <script src="/js/panel.js?v=fleets3"></script>
 </body>
 </html>

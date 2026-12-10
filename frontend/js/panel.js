@@ -149,93 +149,388 @@ function flightMetaHtml(t) {
   return `<div class="flight-meta">${id}${badge}</div>`;
 }
 
-function fmtSigned(n) {
-  const v = Number(n) || 0;
-  if (v > 0) return `+${v.toLocaleString("pl-PL")}`;
-  return v.toLocaleString("pl-PL");
+let _statsReports = [];
+let _statsPeriod = "all";
+
+const RESULT_LABELS = {
+  nothing: "Nic",
+  ressources: "Surowce",
+  resources: "Surowce",
+  darkmatter: "Antymateria",
+  shipwrecks: "Statki",
+  navigation: "Nawigacja",
+  pirates: "Piraci",
+  aliens: "Obcy",
+  item: "Przedmiot",
+};
+
+const SHIP_SHORT = {
+  202: "MT",
+  203: "DT",
+  204: "LM",
+  205: "CM",
+  206: "Krążownik",
+  207: "OW",
+  208: "Kolonizator",
+  209: "Recykler",
+  210: "Sonda",
+  211: "Bombowiec",
+  213: "Niszczyciel",
+  214: "GS",
+  215: "Pancernik",
+  218: "Rozpruwacz",
+  219: "Pionier",
+};
+
+function resultLabel(r) {
+  const key = String(r || "").toLowerCase();
+  return RESULT_LABELS[key] || key || "?";
 }
 
-function expoBalanceHtml(stats) {
-  if (!stats || !Number(stats.flights)) return "";
-  const n = Number(stats.flights) || 0;
-  const meta = [
-    `${n} lot${n === 1 ? "" : n < 5 ? "y" : "ów"}`,
-    stats.returned ? `OK ${stats.returned}` : "",
-    stats.lost ? `utrata ${stats.lost}` : "",
-    stats.with_loot ? `łup ${stats.with_loot}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function shipLabel(sid, names) {
+  const key = String(sid);
+  if (SHIP_SHORT[key]) return SHIP_SHORT[key];
+  if (names && names[key]) return names[key];
+  return `#${key}`;
+}
 
-  const shipParts = Object.entries(stats.ships_delta || {}).map(([k, v]) => {
-    const n = Number(v) || 0;
-    const cls = n > 0 ? "gain" : n < 0 ? "loss" : "";
-    return `<span class="ship-delta ${cls}">${esc(k)} ${esc(fmtSigned(n))}</span>`;
+function fmtNum(n) {
+  return (Number(n) || 0).toLocaleString("pl-PL");
+}
+
+function periodBounds(period, now = new Date()) {
+  const startToday = new Date(now);
+  startToday.setHours(0, 0, 0, 0);
+  const endToday = new Date(startToday);
+  endToday.setDate(endToday.getDate() + 1);
+  const p = String(period || "today");
+  if (p === "all") return null;
+  if (p === "today") return { start: startToday.getTime(), end: endToday.getTime() };
+  if (p === "yesterday") {
+    const start = new Date(startToday);
+    start.setDate(start.getDate() - 1);
+    return { start: start.getTime(), end: startToday.getTime() };
+  }
+  if (p === "days2") {
+    const start = new Date(startToday);
+    start.setDate(start.getDate() - 2);
+    return { start: start.getTime(), end: endToday.getTime() };
+  }
+  if (p === "week") {
+    const start = new Date(startToday);
+    start.setDate(start.getDate() - 7);
+    return { start: start.getTime(), end: endToday.getTime() };
+  }
+  if (p === "month") {
+    const start = new Date(startToday);
+    start.setDate(start.getDate() - 30);
+    return { start: start.getTime(), end: endToday.getTime() };
+  }
+  return null;
+}
+
+function filterReportsByPeriod(reports, period) {
+  const bounds = periodBounds(period);
+  if (!bounds) return Array.isArray(reports) ? reports.slice() : [];
+  return (reports || []).filter((r) => {
+    const ts = (Number(r.ts) || 0) * 1000;
+    return ts >= bounds.start && ts < bounds.end;
   });
-  const ships =
-    shipParts.length > 0
-      ? `<div class="expo-balance-row"><span class="expo-balance-label">Statki</span> ${shipParts.join(" · ")}</div>`
-      : `<div class="expo-balance-row muted">Statki: bez zmian</div>`;
+}
 
-  const cargoParts = Object.entries(stats.cargo || {})
-    .filter(([, v]) => Number(v) > 0)
+function aggregateReports(reports) {
+  const byResult = {};
+  let metal = 0;
+  let crystal = 0;
+  let deuterium = 0;
+  let darkMatter = 0;
+  const ships = {};
+  let withLoot = 0;
+  let navFaster = 0;
+  let navSlower = 0;
+  for (const r of reports || []) {
+    const result = String(r.result || "unknown");
+    byResult[result] = (byResult[result] || 0) + 1;
+    const res = r.resources || {};
+    const m = Number(res.metal) || 0;
+    const c = Number(res.crystal) || 0;
+    const d = Number(res.deuterium) || 0;
+    const dm = Number(r.dark_matter) || 0;
+    metal += m;
+    crystal += c;
+    deuterium += d;
+    darkMatter += dm;
+    let gained = false;
+    for (const [sid, amount] of Object.entries(r.ships || {})) {
+      const n = Number(amount) || 0;
+      if (n <= 0) continue;
+      gained = true;
+      ships[sid] = (ships[sid] || 0) + n;
+    }
+    if (m || c || d || dm || gained) withLoot += 1;
+    const nav = r.navigation;
+    if (nav && typeof nav === "object") {
+      const mult = Number(nav.returnTimeMultiplier);
+      const hours = Number(nav.returnTimeAbsoluteIncreaseHours) || 0;
+      if (hours > 0 || (Number.isFinite(mult) && mult > 1)) navSlower += 1;
+      else if (Number.isFinite(mult) && mult < 1) navFaster += 1;
+    }
+  }
+  return {
+    reports: (reports || []).length,
+    with_loot: withLoot,
+    by_result: byResult,
+    resources: { metal, crystal, deuterium },
+    dark_matter: darkMatter,
+    ships,
+    navigation: { faster: navFaster, slower: navSlower },
+  };
+}
+
+function foundItemsOf(r) {
+  const parts = [];
+  const res = r.resources || {};
+  if (Number(res.metal) > 0) parts.push({ kind: "metal", label: "Metal", n: Number(res.metal) });
+  if (Number(res.crystal) > 0) parts.push({ kind: "crystal", label: "Kryształ", n: Number(res.crystal) });
+  if (Number(res.deuterium) > 0) parts.push({ kind: "deuterium", label: "Deuter", n: Number(res.deuterium) });
+  if (Number(r.dark_matter) > 0) parts.push({ kind: "am", label: "AM", n: Number(r.dark_matter) });
+  const nav = r.navigation;
+  if (nav && typeof nav === "object") {
+    const mult = Number(nav.returnTimeMultiplier);
+    const hours = Number(nav.returnTimeAbsoluteIncreaseHours) || 0;
+    if (hours > 0 || (Number.isFinite(mult) && mult > 1)) {
+      parts.push({ kind: "nav-slow", label: "Nawig. wolniej", n: hours > 0 ? `+${hours}h` : `×${mult}` });
+    } else if (Number.isFinite(mult) && mult < 1) {
+      parts.push({ kind: "nav-fast", label: "Nawig. szybciej", n: `×${mult.toFixed(2)}` });
+    }
+  }
+  return parts;
+}
+
+function shipsOf(r) {
+  const names = r.ship_names || {};
+  return Object.entries(r.ships || {})
+    .map(([sid, n]) => ({ sid, label: shipLabel(sid, names), n: Number(n) || 0 }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => a.sid.localeCompare(b.sid, undefined, { numeric: true }));
+}
+
+function foundHtml(items, empty = "—") {
+  if (!items.length) return `<span class="stats-empty">${esc(empty)}</span>`;
+  return items
+    .map((it) => {
+      const val = typeof it.n === "number" ? fmtNum(it.n) : String(it.n);
+      return `<span class="stats-chip kind-${esc(it.kind)}"><span class="stats-chip-label">${esc(it.label)}</span><span class="stats-chip-val">${esc(val)}</span></span>`;
+    })
+    .join("");
+}
+
+function statsShipsChipsHtml(ships, empty = "—") {
+  if (!ships.length) return `<span class="stats-empty">${esc(empty)}</span>`;
+  return ships
     .map(
-      ([k, v]) =>
-        `<span class="ship-delta gain">${esc(k)} +${esc(Number(v).toLocaleString("pl-PL"))}</span>`
-    );
-  const cargo =
-    cargoParts.length > 0
-      ? `<div class="expo-balance-row"><span class="expo-balance-label">Łup</span> ${cargoParts.join(" · ")}</div>`
-      : `<div class="expo-balance-row muted">Łup: brak</div>`;
+      (s) =>
+        `<span class="stats-chip kind-ship"><span class="stats-chip-label">${esc(s.label)}</span><span class="stats-chip-val">+${esc(fmtNum(s.n))}</span></span>`
+    )
+    .join("");
+}
 
-  return `
-    <div class="expo-balance">
-      <h3 class="expo-results-title">Bilans ekspo</h3>
-      <div class="expo-balance-meta">${esc(meta)}</div>
-      ${ships}
-      ${cargo}
+function formatReportDate(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return "—";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function pctBar(n, max) {
+  const v = Number(n) || 0;
+  const m = Math.max(1, Number(max) || 1);
+  return Math.max(0, Math.min(100, Math.round((v / m) * 100)));
+}
+
+function renderStatsSummary(reports) {
+  const box = document.getElementById("stats-summary-body");
+  if (!box) return;
+  const filtered = filterReportsByPeriod(reports, _statsPeriod);
+  const stats = aggregateReports(filtered);
+  if (!stats.reports) {
+    box.innerHTML = '<p class="fleets-empty">Brak raportów w tym okresie.</p>';
+    return;
+  }
+
+  const resultChips = Object.entries(stats.by_result)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => {
+      const key = String(k || "unknown").toLowerCase();
+      return `<span class="stats-pill result-${esc(key)}"><b>${esc(v)}</b>${esc(resultLabel(k))}</span>`;
+    })
+    .join("");
+
+  const foundRows = [
+    { label: "Metal", n: stats.resources.metal, kind: "metal" },
+    { label: "Kryształ", n: stats.resources.crystal, kind: "crystal" },
+    { label: "Deuter", n: stats.resources.deuterium, kind: "deuterium" },
+    { label: "Antymateria", n: stats.dark_matter, kind: "am" },
+  ];
+  const foundMax = Math.max(1, ...foundRows.map((r) => Number(r.n) || 0));
+  const nav = stats.navigation || {};
+  const foundBlocks = foundRows
+    .map((row) => {
+      const p = pctBar(row.n, foundMax);
+      return `
+        <div class="stats-meter kind-${esc(row.kind)}">
+          <div class="stats-meter-head">
+            <span class="stats-dot"></span>
+            <span class="stats-meter-label">${esc(row.label)}</span>
+            <span class="stats-meter-val">${esc(fmtNum(row.n))}</span>
+          </div>
+          <div class="stats-meter-track"><div class="stats-meter-fill" style="width:${p}%"></div></div>
+        </div>`;
+    })
+    .join("");
+  const navBlock =
+    nav.faster || nav.slower
+      ? `<div class="stats-nav-row">
+          <span class="stats-nav-pill up">↑ szybciej <b>${esc(nav.faster || 0)}</b></span>
+          <span class="stats-nav-pill down">↓ wolniej <b>${esc(nav.slower || 0)}</b></span>
+        </div>`
+      : "";
+
+  const nameMap = {};
+  for (const r of filtered) {
+    for (const [sid, name] of Object.entries(r.ship_names || {})) {
+      if (name) nameMap[sid] = name;
+    }
+  }
+  const shipEntries = Object.entries(stats.ships || {})
+    .filter(([, v]) => Number(v) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]));
+  const shipMax = Math.max(1, ...shipEntries.map(([, n]) => Number(n) || 0));
+  const shipBlocks = shipEntries.length
+    ? shipEntries
+        .map(([sid, n]) => {
+          const p = pctBar(n, shipMax);
+          return `
+            <div class="stats-meter kind-ship">
+              <div class="stats-meter-head">
+                <span class="stats-dot"></span>
+                <span class="stats-meter-label">${esc(shipLabel(sid, nameMap))}</span>
+                <span class="stats-meter-val gain">+${esc(fmtNum(n))}</span>
+              </div>
+              <div class="stats-meter-track"><div class="stats-meter-fill" style="width:${p}%"></div></div>
+            </div>`;
+        })
+        .join("")
+    : `<p class="stats-empty-card">Brak znalezionych statków</p>`;
+
+  const lootPct = Math.round(((Number(stats.with_loot) || 0) / Math.max(1, stats.reports)) * 100);
+
+  box.innerHTML = `
+    <div class="stats-summary">
+      <div class="stats-hero">
+        <div class="stats-hero-kpi">
+          <div class="stats-hero-num">${esc(stats.reports)}</div>
+          <div class="stats-hero-cap">raportów</div>
+        </div>
+        <div class="stats-hero-kpi accent">
+          <div class="stats-hero-num">${esc(stats.with_loot)}</div>
+          <div class="stats-hero-cap">z łupem · ${esc(lootPct)}%</div>
+        </div>
+        <div class="stats-hero-pills">${resultChips}</div>
+      </div>
+      <div class="stats-cols">
+        <section class="stats-card">
+          <div class="stats-card-head">
+            <h3>Znaleziono</h3>
+            <span class="stats-card-tag">surowce / AM</span>
+          </div>
+          <div class="stats-meters">${foundBlocks}${navBlock}</div>
+        </section>
+        <section class="stats-card">
+          <div class="stats-card-head">
+            <h3>Statki</h3>
+            <span class="stats-card-tag">łup floty</span>
+          </div>
+          <div class="stats-meters">${shipBlocks}</div>
+        </section>
+      </div>
     </div>`;
 }
 
-function renderExpoResults(recent, stats) {
-  const box = document.getElementById("expo-results");
+function renderStatsHistory(reports) {
+  const box = document.getElementById("stats-history-body");
   if (!box) return;
-  const rows = Array.isArray(recent) ? recent.slice(0, 40) : [];
-  const balance = expoBalanceHtml(stats);
-  if (!rows.length && !balance) {
-    box.innerHTML = '<p class="fleets-empty">Brak zakończonych ekspo.</p>';
+  const rows = filterReportsByPeriod(reports, _statsPeriod).slice(0, 120);
+  if (!rows.length) {
+    box.innerHTML = '<p class="fleets-empty">Brak raportów w tym okresie.</p>';
     return;
   }
-  const list =
-    rows.length === 0
-      ? ""
-      : `<h3 class="expo-results-title">Historia ekspo</h3>` +
-        rows
-          .map((r) => {
-            const lost =
-              r.flight_status === "lost" || r.flight_outcome === "total_loss";
-            const ships = flightShipsHtml(r);
-            const cargo = cargoLine(r.cargo);
-            return `
-          <article class="expo-result${lost ? " lost" : ""}">
-            ${flightMetaHtml(r)}
-            <div class="expo-result-dest">[${esc(r.dest_coords || "?")}]</div>
-            ${ships}
-            ${cargo ? `<div class="fleet-cargo">${esc(cargo)}</div>` : ""}
-          </article>`;
-          })
-          .join("");
-  box.innerHTML = balance + list;
+  const body = rows
+    .map((r) => {
+      const found = foundItemsOf(r);
+      const ships = shipsOf(r);
+      return `
+        <tr>
+          <td class="stats-td-date">${esc(formatReportDate(r.ts))}</td>
+          <td class="stats-td-coords">[${esc(r.coords || "?")}]</td>
+          <td><span class="stats-badge result-${esc(String(r.result || "unknown").toLowerCase())}">${esc(resultLabel(r.result))}</span></td>
+          <td class="stats-td-found">${foundHtml(found)}</td>
+          <td class="stats-td-ships">${statsShipsChipsHtml(ships)}</td>
+        </tr>`;
+    })
+    .join("");
+  box.innerHTML = `
+    <div class="stats-history-wrap">
+      <table class="stats-history-table">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Cel</th>
+            <th>Wynik</th>
+            <th>Znaleziono</th>
+            <th>Statki</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>`;
 }
 
-function openExpoHistory() {
-  const overlay = document.getElementById("expo-overlay");
+function renderStatsPanel(reports) {
+  _statsReports = Array.isArray(reports) ? reports : [];
+  renderStatsSummary(_statsReports);
+  renderStatsHistory(_statsReports);
+}
+
+function openStats() {
+  const overlay = document.getElementById("stats-overlay");
   if (overlay) overlay.hidden = false;
+  renderStatsPanel(_statsReports);
 }
 
-function closeExpoHistory() {
-  const overlay = document.getElementById("expo-overlay");
+function closeStats() {
+  const overlay = document.getElementById("stats-overlay");
   if (overlay) overlay.hidden = true;
+}
+
+function setStatsTab(name) {
+  const tab = String(name || "summary");
+  document.querySelectorAll(".stats-tab").forEach((btn) => {
+    const on = btn.getAttribute("data-stats-tab") === tab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".stats-pane").forEach((pane) => {
+    pane.hidden = pane.getAttribute("data-stats-pane") !== tab;
+  });
 }
 
 function formatClock(ts) {
@@ -279,14 +574,27 @@ function tripRouteModel(t, aName, aCoords, bName, bCoords) {
     legTs(hold, "start_at") ||
     legTs(ret, "start_at");
 
-  const outAt = legTs(out, "arrival_time");
+  let outAt = legTs(out, "arrival_time");
   const holdAt = legTs(hold, "arrival_time");
   const retAt = legTs(ret, "arrival_time");
 
+  // zły pomiar: out≈hold → etykiety i stopy siedzą w tym samym miejscu
+  const minHold = 900;
+  let startAt = start;
+  if (expo && holdAt > 0 && outAt > 0 && holdAt - outAt < minHold) {
+    const flight =
+      (retAt > holdAt ? retAt - holdAt : 0) ||
+      legTs(out, "duration_s") ||
+      legTs(ret, "duration_s") ||
+      0;
+    outAt = holdAt - Math.max(minHold, 3600);
+    if (flight > 0) startAt = outAt - flight;
+  }
+
   const stops = [];
-  if (start > 0) {
+  if (startAt > 0) {
     stops.push({
-      at: start,
+      at: startAt,
       kind: "start",
       place: aName,
       coords: aCoords,
@@ -379,13 +687,18 @@ function tripTimelineHtml(t, aName, aCoords, bName, bCoords) {
       const active =
         !done && nowPct >= left && nowPct < right + 0.01 ? " active" : "";
       const past = nowPct >= right ? " past" : "";
-      return `
-        <div class="fleet-route-seg${active}${past}" style="left:${left}%;width:${width}%">
-          <span class="fleet-route-seg-lab">
+      // bardzo krótki odcinek (zły hold) — bez etykiety, żeby nie siedziała na stopach
+      const lab =
+        width < 2.5
+          ? ""
+          : `<span class="fleet-route-seg-lab">
             <span class="act">${esc(s.action)}</span>
             <span class="arrow">→</span>
             <span class="dst" title="${esc(s.toward)}">${esc(dst)}</span>
-          </span>
+          </span>`;
+      return `
+        <div class="fleet-route-seg${active}${past}" style="left:${left}%;width:${width}%">
+          ${lab}
         </div>`;
     })
     .join("");
@@ -636,7 +949,7 @@ async function refreshFleets() {
   try {
     const data = await (await fetch("/api/fleets")).json();
     renderFleets(data);
-    renderExpoResults(data.recent_flights || [], data.expo_stats || null);
+    renderStatsPanel(data.recent_reports || []);
   } catch (err) {
     /* panel może jeszcze nie mieć danych */
   }
@@ -987,19 +1300,33 @@ document.getElementById("settings-overlay").addEventListener("click", (ev) => {
   }
 });
 
-document.getElementById("btn-expo").addEventListener("click", () => {
-  openExpoHistory();
+document.getElementById("btn-stats").addEventListener("click", () => {
+  openStats();
 });
 
-document.getElementById("expo-history-close").addEventListener("click", () => {
-  closeExpoHistory();
+document.getElementById("stats-close").addEventListener("click", () => {
+  closeStats();
 });
 
-document.getElementById("expo-overlay").addEventListener("click", (ev) => {
-  if (ev.target === document.getElementById("expo-overlay")) {
-    closeExpoHistory();
+document.getElementById("stats-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("stats-overlay")) {
+    closeStats();
   }
 });
+
+document.querySelectorAll(".stats-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setStatsTab(btn.getAttribute("data-stats-tab"));
+  });
+});
+
+const statsPeriod = document.getElementById("stats-period");
+if (statsPeriod) {
+  statsPeriod.addEventListener("change", () => {
+    _statsPeriod = String(statsPeriod.value || "all");
+    renderStatsPanel(_statsReports);
+  });
+}
 
 document.getElementById("btn-logs").addEventListener("click", () => {
   openLogs();
@@ -1031,7 +1358,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     closeLogs();
     closeSettings();
-    closeExpoHistory();
+    closeStats();
   }
 });
 

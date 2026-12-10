@@ -1,4 +1,4 @@
-"""Podział składu ekspo + wybór najbliższego wolnego układu :16."""
+"""Podział składu ekspo + wybór układu :16 (do 2 flot na układ)."""
 
 from __future__ import annotations
 
@@ -140,33 +140,49 @@ def stock_by_id(ships_on_planet: list[dict[str, Any]] | None) -> dict[int, int]:
     return out
 
 
-def occupied_expo_systems(trips: list[dict[str, Any]] | None) -> set[int]:
-    """Układy zajęte własnymi ekspo w locie (cel …:16)."""
-    used: set[int] = set()
-    for t in own_expedition_trips(trips):
-        coords = str(t.get("dest_coords") or "")
+def occupied_expo_systems(fleets: list[dict[str, Any]] | None) -> dict[int, int]:
+    """
+    Układ → liczba własnych ekspo w locie (cel …:16).
+
+    Liczy surowe wiersze eventlisty, nie trasy: trasy z tym samym start/cel
+    są sklejane w jedną. Każda ekspo ma dokładnie jeden wiersz (R).
+    """
+    used: dict[int, int] = {}
+    for f in fleets or []:
+        if not f.get("is_own", True):
+            continue
+        if int(f.get("mission_type") or 0) != 15 or not f.get("return_flight"):
+            continue
+        coords = str(f.get("dest_coords") or "")
         parts = coords.split(":")
         if len(parts) == 3 and parts[2] == "16":
             try:
-                used.add(int(parts[1]))
+                sys = int(parts[1])
             except ValueError:
-                pass
+                continue
+            used[sys] = int(used.get(sys) or 0) + 1
     return used
 
 
 def nearest_free_system(
     home_system: int,
-    occupied: set[int],
+    occupied: dict[int, int],
     *,
     max_system: int = 499,
+    max_per_system: int = 2,
 ) -> int:
-    """Ten sam układ jeśli wolny, potem ±1, ±2…"""
+    """Ten sam układ jeśli < max_per_system flot, potem ±1, ±2…"""
     home = max(1, min(int(home_system), max_system))
-    if home not in occupied:
+    limit = max(1, int(max_per_system))
+
+    def _count(sys: int) -> int:
+        return int(occupied.get(sys) or 0)
+
+    if _count(home) < limit:
         return home
     for dist in range(1, max_system + 1):
         for candidate in (home - dist, home + dist):
-            if 1 <= candidate <= max_system and candidate not in occupied:
+            if 1 <= candidate <= max_system and _count(candidate) < limit:
                 return candidate
     return home
 
