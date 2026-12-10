@@ -291,17 +291,17 @@ def click_play_on_universe(page) -> bool:
         _rank if _rank > 0 else "?",
         len(matches),
     )
-    # window.open z features → okrojony popup, często niewidoczny dla CDP.
-    # Wejście w TEJ SAMEJ karcie — Playwright zawsze widzi URL.
-    _force_join_in_same_tab(page)
+    # Lobby loading wymaga ORYGINALNEJ zakładki („Nie zamykaj oryginalnej zakładki!”).
+    # window.open z features → okrojony popup; bez features → zwykła karta, lobby zostaje.
+    _force_join_as_full_tab(page)
     _listen_for_new_pages(page)
     human_delay(1.0, 0.4)
     human_click(play_btn.first, dismiss=False, scroll=True, checks=True)
     return True
 
 
-def _force_join_in_same_tab(page) -> None:
-    """Graj: zamiast popup → nawigacja w bieżącej karcie (niezawodne dla CDP)."""
+def _force_join_as_full_tab(page) -> None:
+    """Graj: nowa pełna karta (nie popup i nie same-tab — loading wtedy wiszą)."""
     try:
         page.evaluate(
             """() => {
@@ -310,15 +310,15 @@ def _force_join_in_same_tab(page) -> None:
                 window.open = function (url, target, features) {
                     if (url) {
                         window.__ogameJoinUrl = String(url);
-                        window.location.href = url;
-                        return window;
+                        // puste features = normalna karta; lobby zostaje otwarte
+                        return orig(url, target || '_blank', '');
                     }
-                    return orig(url, target, 'popup=0');
+                    return orig(url, target, '');
                 };
                 window.__ogameOpenPatched = true;
             }"""
         )
-        logger.debug("Sesja: window.open → ta sama karta")
+        logger.debug("Sesja: window.open → nowa pełna karta (lobby zostaje)")
     except Exception as exc:
         logger.warning("Sesja: patch window.open — %s", exc)
 
