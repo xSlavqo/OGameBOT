@@ -275,11 +275,27 @@ def _run_wave(page) -> tuple[int, int]:
     )
     used = int(scan.get("expeditionCount") or 0)
     maximum = int(scan.get("maxExpeditionCount") or 0)
-    free = max(0, maximum - used)
-    if free <= 0:
+    expo_free = max(0, maximum - used)
+    if expo_free <= 0:
         # ekspo „wróciły”, a UI dalej 5/5 — reload + 5 min przerwy
         _handle_slots_still_full(page, used=used, maximum=maximum)
         return 0, 0
+
+    # ekspo zajmuje też slot floty — bez wolnej floty nie wysyłaj
+    fleet_used = int(scan.get("fleetCount") or 0)
+    fleet_max = int(scan.get("maxFleetCount") or 0)
+    if fleet_max > 0:
+        fleet_free = max(0, fleet_max - fleet_used)
+        if fleet_free <= 0:
+            logger.notify(
+                "Ekspo: flota pełna %s/%s — nie wysyłam",
+                fleet_used,
+                fleet_max,
+            )
+            return 0, 0
+        free = min(expo_free, fleet_free)
+    else:
+        free = expo_free
 
     cur = scan.get("currentPlanet") or {}
     galaxy = int(cur.get("galaxy") or 1)
