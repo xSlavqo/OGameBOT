@@ -11,8 +11,8 @@
   "universe_host": "",
   "expedition_enabled": true,
   "expedition_slots_limit": 1,
-  "expedition_resend_min_m": 2.0,
-  "expedition_resend_max_m": 8.0,
+  "expedition_resend_min_m": 1.0,
+  "expedition_resend_max_m": 2.0,
   "expedition_home_planet_id": "",
   "expedition_ships": {
     "transporterSmall": "split",
@@ -28,6 +28,11 @@
   "expedition_between_min_s": 2.0,
   "expedition_between_max_s": 2.0,
   "expedition_scan_messages_now": false,
+  "eventbox_interval_min_m": 10.0,
+  "eventbox_interval_max_m": 15.0,
+  "eventbox_alert_min_m": 1.0,
+  "eventbox_alert_max_m": 3.0,
+  "attack_ping_repeat_m": 3.0,
   "bot_autostart_on_gui_launch": true,
   "bot_autostart_delay_s": 5
 }

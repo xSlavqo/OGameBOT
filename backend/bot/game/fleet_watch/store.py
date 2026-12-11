@@ -22,6 +22,13 @@ _slots: dict[str, int] = {
     "fleet_max": 0,
     "expedition_max": 0,
 }
+# ostatnie liczniki z fetchEventBox
+_eventbox: dict[str, Any] = {
+    "hostile": 0,
+    "neutral": 0,
+    "friendly": 0,
+    "updated_at": 0.0,
+}
 
 
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
@@ -33,6 +40,20 @@ def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
             _slots["fleet_max"] = fm
         if em > 0:
             _slots["expedition_max"] = em
+
+
+def save_eventbox_counters(counters: dict[str, Any]) -> None:
+    """Zapisz liczniki z getAjaxEventbox / fetchEventBox."""
+    with _lock:
+        _eventbox["hostile"] = int(counters.get("hostile") or 0)
+        _eventbox["neutral"] = int(counters.get("neutral") or 0)
+        _eventbox["friendly"] = int(counters.get("friendly") or 0)
+        _eventbox["updated_at"] = time.time()
+
+
+def get_eventbox_state() -> dict[str, Any]:
+    with _lock:
+        return dict(_eventbox)
 
 
 def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live") -> None:

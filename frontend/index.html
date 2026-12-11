@@ -27,6 +27,8 @@
         <div><dt>Stan</dt><dd id="state">—</dd></div>
         <div><dt>Komunikat</dt><dd id="message">—</dd></div>
         <div><dt>Uwaga</dt><dd id="notice">—</dd></div>
+        <div><dt>Ekspo</dt><dd id="expo-timer">—</dd></div>
+        <div><dt>Eventbox</dt><dd id="eventbox-timer">—</dd></div>
       </dl>
 
       <section class="expo-settings" aria-label="Ekspedycje">
@@ -220,12 +222,27 @@
             <label>Między flotami max (s)
               <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
             </label>
+            <label>Eventbox min (min)
+              <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
+            </label>
+            <label>Eventbox max (min)
+              <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
+            </label>
+            <label>Eventbox przy ataku min (min)
+              <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
+            </label>
+            <label>Eventbox przy ataku max (min)
+              <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
+            </label>
+            <label>Ping ataku co (min)
+              <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
+            </label>
           </div>
         </section>
       </div>
     </div>
   </div>
 
-  <script src="/js/panel.js?v=fleets3"></script>
+  <script src="/js/panel.js?v=eventbox1"></script>
 </body>
 </html>

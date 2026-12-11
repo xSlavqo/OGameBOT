@@ -192,11 +192,14 @@ def _safe_page_url(page) -> str:
 
 
 def is_game_url(url: str) -> bool:
-    """True = karta uniwersum (nie lobby)."""
+    """True = karta uniwersum (nie lobby, nie standalone Imperium/Symulator)."""
     u = (url or "").lower()
     if "ogame.gameforge.com" not in u:
         return False
     if "lobby.ogame" in u:
+        return False
+    # Imperium / Symulator — osobna karta, bez eventlisty
+    if "page=standalone" in u:
         return False
     # s278-pl…/game/… albo page=ingame
     if "/game/" in u or "page=ingame" in u or "component=overview" in u:

@@ -1,9 +1,10 @@
-"""Trigger fali ekspo: wake delay → planeta → Flota → pętla wysyłek."""
+"""Trigger fali ekspo: powrót → eventbox → przerwa resend → planeta → Flota → wysyłki."""
 
 from __future__ import annotations
 
 import random
 import time
+from typing import Any
 
 from backend.bot.browser.chrome import find_game_page, is_game_url, reload_page
 from backend.bot.browser.human.delays import human_delay
@@ -15,6 +16,7 @@ from backend.bot.game.expeditions.compose import (
     divide_fleets,
     occupied_expo_systems,
     own_expedition_count,
+    own_expedition_trips_any,
     plan_wave_systems,
     resolve_ship_modes,
     stock_by_id,
@@ -38,18 +40,17 @@ from backend.bot.game.fleet_watch import (
 from backend.bot.log import logger
 
 _wake_ready_at: float | None = None
+_resend_ready_at: float | None = None
 _wave_busy = False
 # po pełnej fali czekamy, aż eventlista znów pokaże ekspo (anti double-send)
 _wait_until_seen_expo = False
 # urwała się fala — dokończ wolne sloty mimo że już coś leci
 _fill_remaining = False
-_last_zero_reload_at = 0.0
-_ZERO_RELOAD_GAP_S = 40.0
-# OGame bywa dokłada losowe opóźnienie po ETA=0 — nie odświeżaj od razu
-_zero_since: float | None = None
-_zero_grace_s: float = 0.0
-_zero_reload_streak = 0
-# po powrocie ekspo gra dalej pokazuje 5/5 → reload + pauza 5 min przed kolejną próbą
+# potwierdzenie powrotu: 0sek → eventbox → resend
+_return_confirm_at: float | None = None
+_return_retry_left = 0
+_return_confirmed = False
+# po F5 przy niezgodności slotów — blokada 5 min
 _slots_blocked_until = 0.0
 _FULL_SLOTS_RETRY_S = 5.0 * 60.0
 # skan wiadomości raz na falę (gdy wszystkie ekspo już wracają)
@@ -58,27 +59,54 @@ _reports_scan_busy = False
 _reports_ready_at: float | None = None
 
 
+def get_expedition_timer() -> dict[str, Any]:
+    """Dla panelu: faza cyklu ekspo + następny termin."""
+    now = time.time()
+    if _wave_busy:
+        return {"phase": "sending", "next_at": None}
+    if _slots_blocked_until > now:
+        return {"phase": "slots_blocked", "next_at": _slots_blocked_until}
+    if _return_confirm_at is not None and _return_confirm_at > now:
+        return {"phase": "return_confirm", "next_at": _return_confirm_at}
+    if _return_confirm_at is not None and _return_confirm_at <= now:
+        return {"phase": "return_confirm", "next_at": now}
+    if _resend_ready_at is not None:
+        return {"phase": "resend_pause", "next_at": _resend_ready_at}
+    if _wake_ready_at is not None:
+        return {"phase": "wake", "next_at": _wake_ready_at}
+    snap = get_live_snapshot()
+    own = own_expedition_count(snap.get("trips") or [])
+    if own > 0:
+        return {"phase": "flying", "next_at": None}
+    return {"phase": "idle", "next_at": None}
+
+
 def tick_expeditions(context) -> None:
     """
     Co tick silnika:
-    - gdy wszystkie ekspo na 0sek. → poczekaj na opóźnienie gry, potem odśwież,
+    - gdy wszystkie ekspo na 0sek. → eventbox (3–10 s, ponowienia) → przerwa resend,
     - gdy cała fala wraca → skan wiadomości ekspo (łup),
-    - gdy 0 własnych ekspo → zaplanuj ready_at (3–15 s),
-    - gdy now >= ready_at → fala aż wolne sloty = 0,
+    - gdy 0 własnych ekspo (start) → wake 3–15 s,
+    - gdy now >= ready → fala,
     - gdy fala urwała się w połowie → uzupełnij pozostałe sloty,
-    - gdy po powrocie nadal 5/5 → odśwież i czekaj 5 min.
+    - gdy sloty Flota ≠ eventlista → F5 / eventbox.
     """
-    global _wake_ready_at, _wave_busy, _wait_until_seen_expo, _fill_remaining
-    global _zero_since, _zero_grace_s, _zero_reload_streak, _slots_blocked_until
+    global _wake_ready_at, _resend_ready_at, _wave_busy, _wait_until_seen_expo
+    global _fill_remaining, _slots_blocked_until
+    global _return_confirm_at, _return_retry_left, _return_confirmed
     global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
 
     force_msg_scan = as_bool(settings.expedition_scan_messages_now, False)
 
     if not bool(settings.expedition_enabled) and not force_msg_scan:
         _wake_ready_at = None
+        _resend_ready_at = None
         _fill_remaining = False
         _wait_until_seen_expo = False
         _slots_blocked_until = 0.0
+        _return_confirm_at = None
+        _return_retry_left = 0
+        _return_confirmed = False
         _reports_scanned_for_wave = False
         _reports_ready_at = None
         return
@@ -101,6 +129,7 @@ def tick_expeditions(context) -> None:
     snap = get_live_snapshot()
     trips = snap.get("trips") or []
     own = own_expedition_count(trips)
+    own_any = len(own_expedition_trips_any(trips))
 
     # hold/outbound znowu widać → nowa fala w locie, skan znów możliwy później
     if any(
@@ -112,39 +141,25 @@ def tick_expeditions(context) -> None:
         _reports_scanned_for_wave = False
         _reports_ready_at = None
 
-    # Wszystkie ekspo na 0sek. (tylko live) → czekaj na opóźnienie gry, potem odśwież
+    # Wszystkie ekspo na 0sek. (także wiszące) → eventbox → przerwa resend
     source = str(snap.get("source") or "")
     if (
-        own > 0
+        own_any > 0
         and source == "live"
         and all_own_expos_at_zero(trips)
         and not _fill_remaining
     ):
         _wake_ready_at = None
-        now = time.time()
-        if _zero_since is None:
-            # pierwsze trafienie w 0sek — dłuższa pauza przy kolejnych reloadach
-            lo, hi = (35.0, 75.0) if _zero_reload_streak == 0 else (50.0, 110.0)
-            _zero_grace_s = random.uniform(lo, hi)
-            _zero_since = now
-            logger.debug(
-                "ekspo: 0sek. — czekam %.0fs (opóźnienie powrotu, streak=%s)",
-                _zero_grace_s,
-                _zero_reload_streak,
-            )
-            return
-        if now < _zero_since + _zero_grace_s:
-            return
-        _zero_since = None
-        _confirm_zero_reload(context)
+        _handle_return_confirm(context)
         return
 
-    # coś jeszcze leci z ETA > 0 — reset czekania na 0sek
-    _zero_since = None
-    _zero_grace_s = 0.0
-    if own > 0:
-        _zero_reload_streak = 0
-        _slots_blocked_until = 0.0
+    # w trakcie potwierdzania, a lista już pusta (eventbox zadziałał)
+    if _return_confirm_at is not None or _return_retry_left > 0:
+        if own_any == 0:
+            _finish_return_confirm()
+            return
+        _handle_return_confirm(context)
+        return
 
     # cała fala wraca → skan raportów ekspo (raz)
     if (
@@ -167,15 +182,15 @@ def tick_expeditions(context) -> None:
 
     if own > 0 and not _fill_remaining:
         _wake_ready_at = None
+        _resend_ready_at = None
         _wait_until_seen_expo = False
+        _return_confirmed = False
         return
 
-    if own == 0:
+    if own == 0 and own_any == 0:
         _fill_remaining = False
-        _zero_reload_streak = 0
-        _zero_since = None
 
-    # po „powrocie” nadal 5/5 — nie spamuj Flotą, czekaj na kolejny reload
+    # po F5 przy niezgodności — nie spamuj Flotą
     now = time.time()
     if _slots_blocked_until > now:
         return
@@ -183,19 +198,27 @@ def tick_expeditions(context) -> None:
     if _wait_until_seen_expo and not _fill_remaining:
         return
 
-    if not _fill_remaining:
-        if _wake_ready_at is None:
-            lo = float(settings.expedition_wake_min_s or 3.0)
-            hi = float(settings.expedition_wake_max_s or 15.0)
-            if hi < lo:
-                lo, hi = hi, lo
-            delay = random.uniform(lo, hi)
-            _wake_ready_at = now + delay
-            logger.debug("ekspo: wszystkie w domu — wake za %.1fs", delay)
+    # przerwa resend (po potwierdzonym powrocie) — odliczanie w panelu
+    if _resend_ready_at is not None:
+        if now < _resend_ready_at:
             return
-
-        if now < _wake_ready_at:
-            return
+        _resend_ready_at = None
+        # po przerwie od razu fala (bez dodatkowego wake)
+    elif not _fill_remaining:
+        # start bota / 0 ekspo bez wcześniejszego powrotu → krótki wake
+        if not _return_confirmed:
+            if _wake_ready_at is None:
+                lo = float(settings.expedition_wake_min_s or 3.0)
+                hi = float(settings.expedition_wake_max_s or 15.0)
+                if hi < lo:
+                    lo, hi = hi, lo
+                delay = random.uniform(lo, hi)
+                _wake_ready_at = now + delay
+                logger.debug("ekspo: wszystkie w domu — wake za %.1fs", delay)
+                return
+            if now < _wake_ready_at:
+                return
+        _wake_ready_at = None
     elif _wake_ready_at is not None and now < _wake_ready_at:
         return
 
@@ -211,6 +234,7 @@ def tick_expeditions(context) -> None:
 
     _wave_busy = True
     _wake_ready_at = None
+    _return_confirmed = False
     sent = 0
     planned = 0
     try:
@@ -245,25 +269,139 @@ def tick_expeditions(context) -> None:
             _fill_remaining = False
 
 
-def _handle_slots_still_full(page, *, used: int, maximum: int) -> None:
+def _handle_return_confirm(context) -> None:
     """
-    Ekspo czasowo wróciły, a gra dalej ma 5/5.
-    Odśwież stronę i zablokuj kolejną falę na 5 min.
+    Ostatnia ekspo na 0sek. → czekaj 3–10 s → eventbox → ponowienia → F5.
+    Po sukcesie (0 ekspo) → przerwa resend.
     """
-    global _slots_blocked_until, _wake_ready_at
-    _wake_ready_at = None
-    _slots_blocked_until = time.time() + _FULL_SLOTS_RETRY_S
-    logger.notify(
-        "Ekspo: po powrocie nadal %s/%s — odświeżam, kolejna próba za 5 min",
-        used,
-        maximum,
-    )
-    control.set_state(STATE_RUNNING, "ekspo 5/5 po powrocie — odświeżenie")
+    global _return_confirm_at, _return_retry_left
+
+    now = time.time()
+    if _return_confirm_at is None and _return_retry_left <= 0:
+        delay = random.uniform(3.0, 10.0)
+        _return_confirm_at = now + delay
+        _return_retry_left = 3
+        logger.debug("ekspo: powrót — eventbox za %.1fs", delay)
+        return
+
+    if _return_confirm_at is not None and now < _return_confirm_at:
+        return
+
+    page = find_game_page(context)
+    if page is None:
+        _return_confirm_at = now + random.uniform(5.0, 12.0)
+        return
+    try:
+        url = page.url or ""
+    except Exception:
+        _return_confirm_at = now + random.uniform(5.0, 12.0)
+        return
+    if not is_game_url(url):
+        _return_confirm_at = now + random.uniform(5.0, 12.0)
+        return
+
+    control.set_state(STATE_RUNNING, "ekspo powrót — eventbox")
+    try:
+        info = refresh_eventlist_now(page)
+    except Exception as exc:
+        logger.debug("ekspo return eventbox: %s", exc)
+        info = {"ok": False, "own_expo_count": -1}
+
+    # snapshot z wiszącymi 0sek. (nie tylko „jeszcze lecą”)
+    snap = get_live_snapshot()
+    own_snap = len(own_expedition_trips_any(snap.get("trips") or []))
+    own_after = int(info.get("own_expo_count") or -1)
+    if own_after < 0:
+        own_after = own_snap
+
+    if own_after <= 0 and own_snap <= 0:
+        _finish_return_confirm()
+        control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+        return
+
+    _return_retry_left -= 1
+    if _return_retry_left > 0:
+        wait = random.uniform(20.0, 40.0)
+        _return_confirm_at = time.time() + wait
+        logger.debug(
+            "ekspo: nadal %s ekspo po eventbox — ponów za %.0fs (zostało %s)",
+            max(own_after, own_snap),
+            wait,
+            _return_retry_left,
+        )
+        control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+        return
+
+    # 3 próby nie pomogły → F5
+    logger.notify("Ekspo: powrót nie zniknął po eventbox — F5")
     try:
         reload_page(page)
     except Exception as exc:
-        logger.debug("ekspo stuck-slots reload: %s", exc)
+        logger.debug("ekspo return F5: %s", exc)
+    _finish_return_confirm()
     control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+
+
+def _finish_return_confirm() -> None:
+    """Eventbox potwierdził 0 ekspo (albo F5) → start przerwy resend."""
+    global _return_confirm_at, _return_retry_left, _return_confirmed
+    global _resend_ready_at, _wake_ready_at
+
+    _return_confirm_at = None
+    _return_retry_left = 0
+    _return_confirmed = True
+    _wake_ready_at = None
+
+    lo = float(settings.expedition_resend_min_m or 1.0)
+    hi = float(settings.expedition_resend_max_m or 2.0)
+    if hi < lo:
+        lo, hi = hi, lo
+    delay_m = random.uniform(lo, hi)
+    _resend_ready_at = time.time() + delay_m * 60.0
+    logger.notify(
+        "Ekspo: powrót potwierdzony — przerwa %.1f min przed kolejną falą",
+        delay_m,
+    )
+
+
+def _check_slots_vs_eventlist(page, scan: dict[str, Any]) -> bool:
+    """
+    Porównaj expeditionCount ze strony Flota z unikalnymi ekspo na eventliście.
+    True = można wysyłać; False = odświeżono / zablokowano.
+    """
+    global _slots_blocked_until, _wake_ready_at
+
+    slots_used = int(scan.get("expeditionCount") or 0)
+    snap = get_live_snapshot()
+    list_used = own_expedition_count(snap.get("trips") or [])
+
+    if slots_used > 0 and list_used <= 0:
+        _wake_ready_at = None
+        _slots_blocked_until = time.time() + _FULL_SLOTS_RETRY_S
+        logger.notify(
+            "Ekspo: sloty %s, eventlista 0 — F5, kolejna próba za 5 min",
+            slots_used,
+        )
+        control.set_state(STATE_RUNNING, "ekspo sloty ≠ lista — F5")
+        try:
+            reload_page(page)
+        except Exception as exc:
+            logger.debug("ekspo slots F5: %s", exc)
+        control.set_state(STATE_RUNNING, "w grze — podgląd flot")
+        return False
+
+    if list_used > 0 and slots_used <= 0:
+        logger.debug(
+            "ekspo: eventlista %s, sloty 0 — eventbox",
+            list_used,
+        )
+        try:
+            refresh_eventlist_now(page)
+        except Exception as exc:
+            logger.debug("ekspo slots eventbox: %s", exc)
+        return False
+
+    return True
 
 
 def _scan_wave_reports(context) -> None:
@@ -290,43 +428,10 @@ def _scan_wave_reports(context) -> None:
         raise
     except Exception as exc:
         logger.error("ekspo msg skan: %s", exc)
-        # nie spamuj — oznacz jako zrobione w tej fali
         _reports_scanned_for_wave = True
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     finally:
         _reports_scan_busy = False
-
-
-def _confirm_zero_reload(context) -> None:
-    """Odśwież grę po 0sek. + grace — potwierdzenie czy floty zniknęły."""
-    global _last_zero_reload_at, _zero_reload_streak, _zero_since, _zero_grace_s
-    now = time.time()
-    if now - _last_zero_reload_at < _ZERO_RELOAD_GAP_S:
-        return
-    page = find_game_page(context)
-    if page is None:
-        return
-    try:
-        url = page.url or ""
-    except Exception:
-        return
-    if not is_game_url(url):
-        return
-    _last_zero_reload_at = now
-    _zero_reload_streak += 1
-    # po reloadzie znowu wymagaj grace, gdyby flota dalej wisiała na 0sek
-    _zero_since = None
-    _zero_grace_s = 0.0
-    logger.notify(
-        "Ekspo: 0sek. + opóźnienie — odświeżam (próba %s)",
-        _zero_reload_streak,
-    )
-    control.set_state(STATE_RUNNING, "ekspo 0sek. — odświeżenie")
-    try:
-        reload_page(page)
-    except Exception as exc:
-        logger.debug("ekspo reload: %s", exc)
-    control.set_state(STATE_RUNNING, "w grze — podgląd flot")
 
 
 def _between_fleets_pause() -> None:
@@ -349,7 +454,6 @@ def _between_fleets_pause() -> None:
 def _run_wave(page) -> tuple[int, int]:
     """Wysyła falę; zwraca (wysłane, zaplanowane)."""
     global _reports_scanned_for_wave, _reports_ready_at
-    # nowa fala — pozwól na skan po kolejnym hold→return
     _reports_scanned_for_wave = False
     _reports_ready_at = None
 
@@ -364,15 +468,17 @@ def _run_wave(page) -> tuple[int, int]:
         fleet_max=int(scan.get("maxFleetCount") or 0),
         expedition_max=int(scan.get("maxExpeditionCount") or 0),
     )
+
+    if not _check_slots_vs_eventlist(page, scan):
+        return 0, 0
+
     used = int(scan.get("expeditionCount") or 0)
     maximum = int(scan.get("maxExpeditionCount") or 0)
     expo_free = max(0, maximum - used)
     if expo_free <= 0:
-        # ekspo „wróciły”, a UI dalej 5/5 — reload + 5 min przerwy
-        _handle_slots_still_full(page, used=used, maximum=maximum)
+        logger.notify("Ekspo: brak wolnych slotów %s/%s", used, maximum)
         return 0, 0
 
-    # ekspo zajmuje też slot floty — bez wolnej floty nie wysyłaj
     fleet_used = int(scan.get("fleetCount") or 0)
     fleet_max = int(scan.get("maxFleetCount") or 0)
     if fleet_max > 0:
@@ -505,7 +611,6 @@ def _run_wave(page) -> tuple[int, int]:
                 system,
                 composition,
             )
-            # wczytaj nową flotę do panelu
             try:
                 info = refresh_eventlist_now(page)
                 logger.debug("ekspo: ruch flot odświeżony (%s)", info.get("count"))

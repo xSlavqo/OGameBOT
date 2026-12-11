@@ -11,6 +11,47 @@ function esc(text) {
     .replace(/"/g, "&quot;");
 }
 
+function formatCountdown(nextAt) {
+  if (!nextAt) return null;
+  const left = Math.max(0, Math.floor(Number(nextAt) - Date.now() / 1000));
+  const m = Math.floor(left / 60);
+  const s = left % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function formatExpoTimer(timer) {
+  if (!timer || typeof timer !== "object") return "—";
+  const phase = String(timer.phase || "idle");
+  const labels = {
+    flying: "w locie",
+    wake: "start za",
+    resend_pause: "następna fala za",
+    return_confirm: "potwierdzam powrót",
+    slots_blocked: "blokada slotów",
+    sending: "wysyłka…",
+    idle: "bezczynność",
+  };
+  const label = labels[phase] || phase;
+  const cd = formatCountdown(timer.next_at);
+  if (cd && (phase === "wake" || phase === "resend_pause" || phase === "return_confirm" || phase === "slots_blocked")) {
+    return `${label} ${cd}`;
+  }
+  return label;
+}
+
+function formatEventboxTimer(eb) {
+  if (!eb || typeof eb !== "object") return "—";
+  const parts = [];
+  if (eb.alert_mode) parts.push("ATAK");
+  const cd = formatCountdown(eb.next_at);
+  if (cd) parts.push(`za ${cd}`);
+  const h = Number(eb.hostile || 0);
+  const n = Number(eb.neutral || 0);
+  const f = Number(eb.friendly || 0);
+  parts.push(`h${h}/n${n}/f${f}`);
+  return parts.join(" · ");
+}
+
 async function refreshStatus() {
   try {
     const data = await (await fetch("/api/status")).json();
@@ -19,6 +60,14 @@ async function refreshStatus() {
     const notice = document.getElementById("notice");
     notice.textContent = data.notice || "—";
     notice.classList.toggle("alert", Boolean(data.notice));
+
+    const expoEl = document.getElementById("expo-timer");
+    if (expoEl) expoEl.textContent = formatExpoTimer(data.expedition_timer);
+    const ebEl = document.getElementById("eventbox-timer");
+    if (ebEl) {
+      ebEl.textContent = formatEventboxTimer(data.eventbox);
+      ebEl.classList.toggle("alert", Boolean(data.eventbox && data.eventbox.alert_mode));
+    }
 
     const alive = Boolean(data.alive);
     document.getElementById("btn-start").disabled = alive;

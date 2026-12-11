@@ -14,11 +14,10 @@ from backend.bot.browser import start_chrome
 from backend.bot.core.control import StopRequested, control
 from backend.bot.core.control.flags import STATE_ERROR, STATE_IDLE, STATE_RUNNING, STATE_STOPPED
 from backend.bot.core.session import bootstrap_game_session
-from backend.bot.core.session.activity import reset_keepalive, tick_keepalive_f5
 from backend.bot.core.session.errors import SessionLost
 from backend.bot.core.session.recover import recover_lost_session
 from backend.bot.game.expeditions import tick_expeditions
-from backend.bot.game.fleet_watch import tick_fleet_watch
+from backend.bot.game.fleet_watch import tick_eventbox, tick_fleet_watch
 from backend.bot.game.planet_watch import tick_planet_watch
 from backend.bot.log import logger
 from backend.bot.safety.antibot import bind_playwright
@@ -57,7 +56,6 @@ def run_bot() -> None:
                 control.set_state(STATE_ERROR, "brak sesji gry")
                 return
 
-            reset_keepalive()
             control.set_state(STATE_RUNNING, "w grze — podgląd flot")
             logger.notify("W grze — podgląd flot aktywny")
             _loop_until_stop(context)
@@ -82,6 +80,7 @@ def _loop_until_stop(context) -> None:
         control.raise_if_soft_stop()
 
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
+        context = _safe_tick(context, "eventbox", tick_eventbox)
         context = _safe_tick(context, "planet_watch", tick_planet_watch)
         context = _safe_tick(context, "expeditions", tick_expeditions)
 
@@ -91,15 +90,6 @@ def _loop_until_stop(context) -> None:
             raise
         except SessionLost as exc:
             context = _handle_session_lost(context, exc.reason)
-
-        try:
-            tick_keepalive_f5(context)
-        except StopRequested:
-            raise
-        except SessionLost as exc:
-            context = _handle_session_lost(context, exc.reason)
-        except Exception as exc:
-            logger.debug("keepalive tick — %s", exc)
 
         time.sleep(0.5)
 

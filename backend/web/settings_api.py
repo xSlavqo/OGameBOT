@@ -32,6 +32,11 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_between_min_s",
     "expedition_between_max_s",
     "expedition_scan_messages_now",
+    "eventbox_interval_min_m",
+    "eventbox_interval_max_m",
+    "eventbox_alert_min_m",
+    "eventbox_alert_max_m",
+    "attack_ping_repeat_m",
     "bot_autostart_on_gui_launch",
     "bot_autostart_delay_s",
 )
@@ -59,8 +64,8 @@ def get_settings_payload() -> dict[str, Any]:
         "universe_host": str(settings.universe_host or ""),
         "expedition_enabled": bool(settings.expedition_enabled),
         "expedition_slots_limit": int(settings.expedition_slots_limit or 0),
-        "expedition_resend_min_m": float(settings.expedition_resend_min_m or 2),
-        "expedition_resend_max_m": float(settings.expedition_resend_max_m or 8),
+        "expedition_resend_min_m": float(settings.expedition_resend_min_m or 1),
+        "expedition_resend_max_m": float(settings.expedition_resend_max_m or 2),
         "expedition_home_planet_id": str(settings.expedition_home_planet_id or ""),
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
@@ -71,6 +76,11 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
         "expedition_scan_messages_now": bool(settings.expedition_scan_messages_now),
+        "eventbox_interval_min_m": float(settings.eventbox_interval_min_m or 10),
+        "eventbox_interval_max_m": float(settings.eventbox_interval_max_m or 15),
+        "eventbox_alert_min_m": float(settings.eventbox_alert_min_m or 1),
+        "eventbox_alert_max_m": float(settings.eventbox_alert_max_m or 3),
+        "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
         "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 5),
     }
@@ -146,6 +156,11 @@ def _apply_one(key: str, raw: Any) -> None:
         "expedition_wake_max_s",
         "expedition_between_min_s",
         "expedition_between_max_s",
+        "eventbox_interval_min_m",
+        "eventbox_interval_max_m",
+        "eventbox_alert_min_m",
+        "eventbox_alert_max_m",
+        "attack_ping_repeat_m",
     ):
         setattr(settings, key, max(0.0, float(raw or 0)))
         return

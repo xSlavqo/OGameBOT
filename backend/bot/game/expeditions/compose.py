@@ -301,14 +301,21 @@ def own_expedition_count(trips: list[dict[str, Any]] | None) -> int:
     return len(own_expedition_trips(trips))
 
 
-def all_own_expos_at_zero(trips: list[dict[str, Any]] | None) -> bool:
-    """True gdy w snapshocie widać własne ekspo i żadna już nie leci (0sek.)."""
-    expos: list[dict[str, Any]] = []
+def own_expedition_trips_any(trips: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Własne ekspo w snapshocie — także te na 0sek. / phase=done (wiszące)."""
+    out: list[dict[str, Any]] = []
     for t in trips or []:
         if not t.get("is_own", True):
             continue
-        if int(t.get("mission_type") or 0) == 15:
-            expos.append(t)
+        if int(t.get("mission_type") or 0) != 15:
+            continue
+        out.append(t)
+    return out
+
+
+def all_own_expos_at_zero(trips: list[dict[str, Any]] | None) -> bool:
+    """True gdy w snapshocie widać własne ekspo i żadna już nie leci (0sek.)."""
+    expos = own_expedition_trips_any(trips)
     if not expos:
         return False
     for t in expos:

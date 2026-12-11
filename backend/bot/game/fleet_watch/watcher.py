@@ -89,43 +89,13 @@ def tick_fleet_watch(context) -> dict[str, Any]:
 
 def refresh_eventlist_now(page) -> dict[str, Any]:
     """
-    Po wysyłce floty: poproś OGame o AJAX eventlisty i wczytaj do store.
+    Po wysyłce / powrocie ekspo: getAjaxEventbox + parse.
     Omija throttle tick_fleet_watch.
     """
     global _last_live_at
-    try:
-        page.evaluate(
-            """() => {
-                try {
-                    if (typeof getAjaxEventbox === 'function') getAjaxEventbox();
-                } catch (e) {}
-                try {
-                    if (typeof refreshFleetEvents === 'function') refreshFleetEvents(true);
-                } catch (e) {}
-                try {
-                    if (typeof updateEventBox === 'function') updateEventBox();
-                } catch (e) {}
-            }"""
-        )
-    except Exception as exc:
-        logger.debug("fleet_watch refresh ajax: %s", exc)
+    from backend.bot.game.fleet_watch.eventbox import apply_eventbox_and_parse
 
-    time.sleep(1.2)
-
-    try:
-        parsed = parse_event_fleets_from_page(page)
-    except Exception as exc:
-        logger.debug("fleet_watch refresh parse: %s", exc)
-        return {"ok": False, "reason": f"parse:{exc}", "count": 0}
-
-    fleets = list(parsed.get("fleets") or [])
-    if not parsed.get("ready") and not fleets:
-        return {"ok": False, "reason": "not_ready", "count": 0}
-
-    _last_live_at = time.time()
-    if fleets and has_any_fleets():
-        sync_live_fleets(fleets)
-    else:
-        save_fleets(fleets, source="live")
-
-    return {"ok": True, "reason": "refresh", "count": len(fleets)}
+    info = apply_eventbox_and_parse(page)
+    if info.get("ok"):
+        _last_live_at = time.time()
+    return info

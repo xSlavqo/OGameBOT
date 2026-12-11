@@ -38,8 +38,8 @@ _DEFAULTS: dict[str, Any] = {
     # Ekspedycje
     "expedition_enabled": True,
     "expedition_slots_limit": 1,
-    "expedition_resend_min_m": 2.0,
-    "expedition_resend_max_m": 8.0,
+    "expedition_resend_min_m": 1.0,
+    "expedition_resend_max_m": 2.0,
     "expedition_home_planet_id": "",
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
@@ -67,6 +67,12 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_between_max_s": 2.0,
     # jednorazowy skan skrzynki ekspo (test / dogonienie historii) — po skanie bot wyłącza
     "expedition_scan_messages_now": False,
+    # Eventbox: cykliczne getAjaxEventbox (minuty)
+    "eventbox_interval_min_m": 10.0,
+    "eventbox_interval_max_m": 15.0,
+    "eventbox_alert_min_m": 1.0,
+    "eventbox_alert_max_m": 3.0,
+    "attack_ping_repeat_m": 3.0,
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
     "bot_autostart_delay_s": 5,

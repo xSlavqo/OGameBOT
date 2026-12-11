@@ -24,7 +24,7 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 | Karta gry | zamyka lobby; `universe_host` (np. `s278-pl`) z URL |
 | Po wejściu | fleet / planet / ekspo |
 | Sesja / wylogowanie | po ruchu bez nicka → lobby → login → Graj; bez lobby → nowa karta + zamknięcie starych; fail → kill Chrome i start od zera |
-| Keepalive F5 | losowo co 20–40 min bezczynności (ruch odsuwa timer) |
+| Eventbox | `getAjaxEventbox()` co 10–15 min (przy ataku 1–3 min + pingi Discord); po powrocie ekspo → eventbox → przerwa resend; F5 tylko przy niezgodności slotów |
 
 ## Chrome OGame
 
@@ -55,12 +55,12 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 
 ## Ekspedycje
 
-- `backend/bot/game/expeditions/` — wake → Flota → Wyślij; po każdej wysyłce odświeżenie eventlisty; 0sek. → reload
+- `backend/bot/game/expeditions/` — powrót → eventbox → przerwa resend → Flota → Wyślij; po każdej wysyłce eventbox
 - skład: wszystkie typy; tryb `off` / `×1` / `równo` (stock÷sloty); MT lub DT wymagane
 - loty: własne ID (`E-….`), skład przy wysyłce (podgląd w ruchu floty)
 - po hold→return całej fali: Wiadomości → Floty → Ekspedycje → skan raportów po `msg_id`
 - statystyki: `runtime/expo_reports.json` + panel Statystyki (podsumowanie z okresem + historia)
-- ustawienia WWW: lista statków + tryby, prędkość, długość + planeta ekspo
+- ustawienia WWW: lista statków + tryby, prędkość, długość, planeta ekspo, eventbox / ping ataku
 
 ## Stuby / później
 

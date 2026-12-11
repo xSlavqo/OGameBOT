@@ -22,6 +22,27 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.core.state.version import read_version
 
         snap = control.get_snapshot()
+        expedition_timer: dict[str, Any] = {"phase": "idle", "next_at": None}
+        eventbox: dict[str, Any] = {
+            "hostile": 0,
+            "neutral": 0,
+            "friendly": 0,
+            "updated_at": 0,
+            "next_at": 0,
+            "alert_mode": False,
+        }
+        try:
+            from backend.bot.game.expeditions import get_expedition_timer
+
+            expedition_timer = get_expedition_timer()
+        except Exception:
+            pass
+        try:
+            from backend.bot.game.fleet_watch import get_eventbox_timer
+
+            eventbox = get_eventbox_timer()
+        except Exception:
+            pass
         return {
             "alive": bool(request.app.state.runner.is_alive),
             "state": snap.get("state"),
@@ -30,6 +51,8 @@ def create_app(runner: Any) -> FastAPI:
             "soft_stop": snap.get("soft_stop"),
             "hard_stop": snap.get("hard_stop"),
             "version": read_version(),
+            "expedition_timer": expedition_timer,
+            "eventbox": eventbox,
         }
 
     @app.get("/api/logs")

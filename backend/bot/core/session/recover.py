@@ -22,7 +22,6 @@ from backend.bot.browser.chrome import (
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.control import control
 from backend.bot.core.control.flags import STATE_RUNNING
-from backend.bot.core.session.activity import reset_keepalive
 from backend.bot.core.session.guard import is_recovering, set_recovering, session_check_suppressed
 from backend.bot.core.session.lobby import bootstrap_game_session
 from backend.bot.core.state.settings import settings
@@ -50,7 +49,6 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
                 ctx, ok = bootstrap_game_session(context)
                 if ok:
                     _close_all_other_tabs(ctx)
-                    reset_keepalive()
                     control.clear_notice()
                     logger.notify("Sesja: wróciłem przez lobby")
                     return ctx, True
@@ -62,7 +60,6 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
                 ctx, ok = bootstrap_game_session(context)
                 if ok:
                     _close_all_other_tabs(ctx)
-                    reset_keepalive()
                     control.clear_notice()
                     logger.notify("Sesja: wróciłem przez nową kartę lobby")
                     return ctx, True
@@ -73,7 +70,6 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
             logger.notify("Sesja: restartuję Chrome od zera")
             ctx, ok = _full_chrome_restart(old_context=context)
             if ok:
-                reset_keepalive()
                 control.clear_notice()
                 logger.notify("Sesja: wróciłem po restarcie Chrome")
                 return ctx, True

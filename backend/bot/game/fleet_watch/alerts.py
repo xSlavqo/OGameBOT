@@ -1,14 +1,15 @@
-"""Ping Discord przy nowym wrogim ataku."""
+"""Ping Discord przy wrogim ataku — pierwszy + powtórzenia."""
 
 from __future__ import annotations
 
 import time
 from typing import Any
 
+from backend.bot.core.state.settings import settings
 from backend.bot.log import logger
 
-# event_id już zgłoszone (bez powtórek przy sync)
-_announced: set[str] = set()
+# event_id → ostatni ping (unix)
+_announced: dict[str, float] = {}
 
 _ATTACK_MISSIONS = {1, 2, 9}
 
@@ -20,11 +21,12 @@ def notify_new_hostiles(
     now: int | None = None,
 ) -> None:
     """
-    Nowe wrogie loty (atak / ACS / niszcz, nie powrót) → Discord @everyone.
+    Wrogie loty (atak / ACS / niszcz, nie powrót):
+    - nowy → Discord @everyone od razu,
+    - nadal na liście → ping co attack_ping_repeat_m.
     """
     ts = int(now if now is not None else time.time())
-    prev_ids = {_hostile_id(f) for f in prev if _is_inbound_hostile(f)}
-    prev_ids.discard("")
+    repeat_s = max(30.0, float(settings.attack_ping_repeat_m or 3.0) * 60.0)
 
     live_ids: set[str] = set()
     for f in current:
@@ -34,15 +36,23 @@ def notify_new_hostiles(
         if not hid:
             continue
         live_ids.add(hid)
-        if hid in prev_ids or hid in _announced:
+        last = _announced.get(hid)
+        if last is None:
+            _announced[hid] = float(ts)
+            _ping_attack(f, ts, repeat=False)
             continue
-        _announced.add(hid)
-        _ping_attack(f, ts)
+        if (ts - last) >= repeat_s:
+            _announced[hid] = float(ts)
+            _ping_attack(f, ts, repeat=True)
 
-    # zniknęły z listy → wolno znów pingnąć przy kolejnym takim samym id
     for old in list(_announced):
         if old not in live_ids:
-            _announced.discard(old)
+            _announced.pop(old, None)
+
+
+def attack_active() -> bool:
+    """True gdy mamy aktywny (nieodwołany) atak na liście pingów."""
+    return bool(_announced)
 
 
 def _is_inbound_hostile(fleet: dict[str, Any]) -> bool:
@@ -68,7 +78,7 @@ def _hostile_id(fleet: dict[str, Any]) -> str:
     )
 
 
-def _ping_attack(fleet: dict[str, Any], now: int) -> None:
+def _ping_attack(fleet: dict[str, Any], now: int, *, repeat: bool) -> None:
     origin = str(fleet.get("origin_name") or "?").strip() or "?"
     o_coords = str(fleet.get("origin_coords") or "?")
     dest = str(fleet.get("dest_name") or "?").strip() or "?"
@@ -89,8 +99,9 @@ def _ping_attack(fleet: dict[str, Any], now: int) -> None:
         total = int(fleet.get("ships_total") or 0)
         ships_txt = f"statki: {total}" if total else "skład nieznany"
 
+    prefix = f"{kind} (nadal)!" if repeat else f"{kind}!"
     msg = (
-        f"{kind}! {origin} [{o_coords}] -> {dest} [{d_coords}] "
+        f"{prefix} {origin} [{o_coords}] -> {dest} [{d_coords}] "
         f"| ETA {eta} | {ships_txt}"
     )
     try:
