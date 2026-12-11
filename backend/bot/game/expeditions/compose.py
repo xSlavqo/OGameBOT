@@ -187,6 +187,31 @@ def nearest_free_system(
     return home
 
 
+def plan_wave_systems(
+    home_system: int,
+    occupied: dict[int, int],
+    count: int,
+    *,
+    max_system: int = 499,
+    max_per_system: int = 2,
+) -> list[int]:
+    """
+    Cele całej fali, posortowane od najdalszego.
+
+    Dalekie lecą pierwsze, bliskie ostatnie → powroty fali bardziej się zbiegają.
+    """
+    taken = dict(occupied)
+    systems: list[int] = []
+    for _ in range(max(0, int(count))):
+        sys = nearest_free_system(
+            home_system, taken, max_system=max_system, max_per_system=max_per_system
+        )
+        taken[sys] = int(taken.get(sys) or 0) + 1
+        systems.append(sys)
+    systems.sort(key=lambda s: abs(s - int(home_system)), reverse=True)
+    return systems
+
+
 def divide_fleets(
     *,
     free_slots: int,

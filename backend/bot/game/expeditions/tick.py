@@ -13,9 +13,9 @@ from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.expeditions.compose import (
     all_own_expos_at_zero,
     divide_fleets,
-    nearest_free_system,
     occupied_expo_systems,
     own_expedition_count,
+    plan_wave_systems,
     resolve_ship_modes,
     stock_by_id,
 )
@@ -428,18 +428,25 @@ def _run_wave(page) -> tuple[int, int]:
     hours = int(settings.expedition_duration_h or 1)
     per_system = max(1, int(settings.expedition_per_system or 2))
     planned = len(fleets)
+    systems = plan_wave_systems(
+        home_system,
+        occupied,
+        planned,
+        max_system=max_system,
+        max_per_system=per_system,
+    )
 
-    logger.notify("Ekspo: wysyłam %s flot (wolne %s)", planned, free)
+    logger.notify(
+        "Ekspo: wysyłam %s flot (wolne %s), układy od najdalszego: %s",
+        planned,
+        free,
+        systems,
+    )
     sent = 0
 
-    for i, composition in enumerate(fleets):
+    for i, (composition, system) in enumerate(zip(fleets, systems)):
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
-
-        system = nearest_free_system(
-            home_system, occupied, max_system=max_system, max_per_system=per_system
-        )
-        occupied[system] = int(occupied.get(system) or 0) + 1
 
         if i > 0:
             open_fleet_page(page)
@@ -498,14 +505,10 @@ def _run_wave(page) -> tuple[int, int]:
                 system,
                 composition,
             )
-            # wczytaj nową flotę do panelu / zajętych układów
+            # wczytaj nową flotę do panelu
             try:
                 info = refresh_eventlist_now(page)
                 logger.debug("ekspo: ruch flot odświeżony (%s)", info.get("count"))
-                # eventlista może jeszcze nie pokazać świeżej floty — nie zaniżaj
-                fresh = occupied_expo_systems(get_live_snapshot().get("fleets") or [])
-                for sys_no, n in fresh.items():
-                    occupied[sys_no] = max(int(occupied.get(sys_no) or 0), n)
             except Exception as exc:
                 logger.debug("ekspo refresh eventlist: %s", exc)
 
