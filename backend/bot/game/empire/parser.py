@@ -70,7 +70,9 @@ def normalize_empire(data: dict[str, Any]) -> dict[str, Any]:
         planet = {key: raw.get(key) for key in _PLANET_META}
         planet["id"] = str(raw.get("id") or "")
         planet["name"] = _clean(raw.get("name"))
-        planet["production_hourly"] = list((raw.get("production") or {}).get("hourly") or [])
+        planet["coordinates"] = _clean(raw.get("coordinates")).strip("[]")
+        planet["energy"] = _clean(_TAG_RE.sub(" ", str(raw.get("energy") or "")))
+        planet["production_hourly"] = _hourly(raw.get("production"))
         values: dict[str, Any] = {}
         texts: dict[str, str] = {}
         for group in groups:
@@ -85,6 +87,16 @@ def normalize_empire(data: dict[str, Any]) -> dict[str, Any]:
         planets.append(planet)
 
     return {"groups": groups, "planets": planets}
+
+
+def _hourly(production: Any) -> list[float]:
+    """[metal, kryształ, deuter] na godzinę; gra daje słownik {"0": …, "1": …, "2": …}."""
+    hourly = (production or {}).get("hourly") if isinstance(production, dict) else None
+    if isinstance(hourly, list):
+        hourly = dict(enumerate(hourly))
+    if not isinstance(hourly, dict):
+        return [0, 0, 0]
+    return [hourly.get(str(i), hourly.get(i)) or 0 for i in range(3)]
 
 
 def _clean(value: Any) -> str:
