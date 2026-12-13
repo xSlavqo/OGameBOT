@@ -584,7 +584,10 @@ function setStatsTab(name) {
 
 let empirePollTimer = null;
 let empireTab = "planets";
+let empireProdPeriod = "hourly";
 let lastEmpireData = null;
+
+const EMPIRE_PROD_SUFFIX = { hourly: "/ h", daily: "/ dzień", weekly: "/ tydz." };
 
 const EMPIRE_STATUS = {
   idle: "gotowe",
@@ -674,9 +677,70 @@ function empireSum(planets, group, key) {
   return any ? fmtNum(sum) : "—";
 }
 
+function renderEmpireUniverse(u) {
+  const el = document.getElementById("empire-universe");
+  if (!el) return;
+  if (!u || !u.name) {
+    el.innerHTML = "";
+    return;
+  }
+  const donut = [u.donut_galaxy ? "galaktyki" : "", u.donut_system ? "układy" : ""].filter(Boolean).join(" + ");
+  const items = [
+    ["Świat", `${u.name} (${u.host || "—"})`],
+    ["Ekonomia", `x${u.speed_economy}`],
+    ["Floty", `pokojowe x${u.speed_fleet_peaceful} · wojenne x${u.speed_fleet_war} · holding x${u.speed_fleet_holding}`],
+    ["Zawijanie mapy", donut || "brak"],
+    ["Gracz", `${u.player_name} · ${u.player_class || "—"}`],
+    ["Sojusz", u.alliance_tag ? `[${u.alliance_tag}] ${u.alliance_name}` : "brak"],
+    ["Sondy na skan", u.probe_quantity],
+    ["Wersja gry", u.version],
+  ];
+  el.innerHTML = items
+    .map(([k, v]) => `<span class="empire-uitem"><span class="muted">${esc(k)}</span> ${esc(v)}</span>`)
+    .join("");
+}
+
+function empireInfoRows(planets, colspan) {
+  const row = (label, cellFn, sum = "") =>
+    `<tr><th>${label}</th>${planets.map((p) => `<td>${cellFn(p)}</td>`).join("")}<td class="empire-sum">${sum}</td></tr>`;
+  const total = (fn) => fmtNum(planets.reduce((acc, p) => acc + (Number(fn(p)) || 0), 0));
+  return (
+    `<tr class="empire-group"><th colspan="${colspan}">Planeta</th></tr>` +
+    row("Temperatura", (p) => esc(p.temperature || "—")) +
+    row("Średnica", (p) => esc(p.diameter || "—")) +
+    row("Pola", (p) => `${fmtNum(p.fieldUsed)} / ${fmtNum(p.fieldMax)}`, `${total((p) => p.fieldUsed)} / ${total((p) => p.fieldMax)}`) +
+    row("Energia (saldo)", (p) => {
+      const neg = String(p.energy || "").startsWith("-");
+      return `<span class="${neg ? "empire-neg" : ""}">${esc(p.energy || "0")}</span>`;
+    }) +
+    row("Energia produkcja", (p) => fmtNum(p.energy_produced), total((p) => p.energy_produced)) +
+    row("Energia zużycie", (p) => fmtNum(p.energy_used), total((p) => p.energy_used)) +
+    row("Księżyc", (p) => (p.moon_id ? "tak" : "—")) +
+    row("Przenoszenie", (p) => (p.moving ? "w toku" : "—"))
+  );
+}
+
+function empireProtectedRows(planets, colspan) {
+  const labels = { metal: "Metal", crystal: "Kryształ", deuterium: "Deuter" };
+  let rows = `<tr class="empire-group"><th colspan="${colspan}" title="Pola metalHide / crystalHide / deuteriumHide z gry">Chronione przed rabunkiem</th></tr>`;
+  Object.entries(labels).forEach(([key, label]) => {
+    let sum = 0;
+    const cells = planets
+      .map((p) => {
+        const n = Number((p.protected || {})[key]) || 0;
+        sum += n;
+        return `<td>${fmtNum(n)}</td>`;
+      })
+      .join("");
+    rows += `<tr><th>${label}</th>${cells}<td class="empire-sum">${fmtNum(sum)}</td></tr>`;
+  });
+  return rows;
+}
+
 function renderEmpire(data) {
   const body = document.getElementById("empire-body");
   if (!body || !data) return;
+  renderEmpireUniverse(data.universe);
 
   const status = data.status || {};
   const state = String(status.state || "idle");
@@ -706,27 +770,31 @@ function renderEmpire(data) {
     .map(
       (p) => `<th>
         <div class="empire-pname">${esc(p.name)}</div>
-        <div class="empire-pmeta">[${esc(p.coordinates)}] · ${esc(p.fieldUsed)}/${esc(p.fieldMax)}</div>
+        <div class="empire-pmeta">[${esc(p.coordinates)}]</div>
       </th>`
     )
     .join("");
 
-  const prodLabels = ["Metal / h", "Kryształ / h", "Deuter / h"];
-  let rows = `<tr class="empire-group"><th colspan="${planets.length + 2}">Produkcja</th></tr>`;
+  const colspan = planets.length + 2;
+  const suffix = EMPIRE_PROD_SUFFIX[empireProdPeriod] || "";
+  const prodLabels = ["Metal", "Kryształ", "Deuter"].map((name) => `${name} ${suffix}`);
+  let rows = empireInfoRows(planets, colspan);
+  rows += `<tr class="empire-group"><th colspan="${colspan}">Produkcja</th></tr>`;
   prodLabels.forEach((label, i) => {
     let sum = 0;
     const cells = planets
       .map((p) => {
-        const n = Number((p.production_hourly || [])[i]) || 0;
+        const n = Number(((p.production || {})[empireProdPeriod] || [])[i]) || 0;
         sum += n;
         return `<td>${fmtNum(n)}</td>`;
       })
       .join("");
     rows += `<tr><th>${label}</th>${cells}<td class="empire-sum">${fmtNum(sum)}</td></tr>`;
   });
+  rows += empireProtectedRows(planets, colspan);
 
   groups.forEach((group) => {
-    rows += `<tr class="empire-group"><th colspan="${planets.length + 2}">${esc(group.label)}</th></tr>`;
+    rows += `<tr class="empire-group"><th colspan="${colspan}">${esc(group.label)}</th></tr>`;
     (group.items || []).forEach((item) => {
       const cells = planets.map((p) => `<td>${empireCell(p, item.key)}</td>`).join("");
       rows += `<tr><th>${esc(item.label)}</th>${cells}<td class="empire-sum">${empireSum(
@@ -1560,6 +1628,11 @@ document.querySelectorAll(".empire-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     setEmpireTab(btn.getAttribute("data-empire-tab"));
   });
+});
+
+document.getElementById("empire-prod-period").addEventListener("change", (ev) => {
+  empireProdPeriod = String(ev.target.value || "hourly");
+  if (lastEmpireData) renderEmpire(lastEmpireData);
 });
 
 document.getElementById("btn-logs").addEventListener("click", () => {

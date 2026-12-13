@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=empire1" />
+  <link rel="stylesheet" href="/css/panel.css?v=empire2" />
 </head>
 <body>
   <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
@@ -155,9 +155,20 @@
         <button type="button" id="empire-refresh" class="btn primary" title="Bot otworzy Imperium w grze i odczyta dane">Odśwież</button>
         <button type="button" id="empire-close" class="settings-close" title="Zamknij">×</button>
       </header>
-      <div class="stats-tabs" role="tablist">
-        <button type="button" class="empire-tab active" data-empire-tab="planets" role="tab" aria-selected="true">Planety</button>
-        <button type="button" class="empire-tab" data-empire-tab="moons" role="tab" aria-selected="false">Księżyce</button>
+      <div id="empire-universe" class="empire-universe"></div>
+      <div class="empire-toolbar">
+        <div class="stats-tabs" role="tablist">
+          <button type="button" class="empire-tab active" data-empire-tab="planets" role="tab" aria-selected="true">Planety</button>
+          <button type="button" class="empire-tab" data-empire-tab="moons" role="tab" aria-selected="false">Księżyce</button>
+        </div>
+        <label class="stats-period-wrap">
+          Produkcja
+          <select id="empire-prod-period" aria-label="Okres produkcji">
+            <option value="hourly" selected>na godzinę</option>
+            <option value="daily">na dzień</option>
+            <option value="weekly">na tydzień</option>
+          </select>
+        </label>
       </div>
       <div id="empire-body" class="stats-body empire-body">
         <p class="fleets-empty">Brak danych — kliknij „Odśwież”.</p>
@@ -263,6 +274,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=empire1"></script>
+  <script src="/js/panel.js?v=empire2"></script>
 </body>
 </html>

@@ -55,6 +55,7 @@ def get_empire_snapshot() -> dict[str, Any]:
         "status": status,
         "updated_at": updated_at,
         "age_s": max(0.0, time.time() - updated_at) if updated_at else None,
+        "universe": dict(data.get("universe") or {}),
         "groups": list(data.get("groups") or []),
         "planets": list(data.get("planets") or []),
         "moon_groups": list(data.get("moon_groups") or []),
