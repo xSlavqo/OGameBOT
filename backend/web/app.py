@@ -123,6 +123,23 @@ def create_app(runner: Any) -> FastAPI:
 
         return get_planets_snapshot()
 
+    @app.get("/api/empire")
+    def empire() -> dict[str, Any]:
+        """Ostatni skan Imperium + status zlecenia."""
+        from backend.bot.game.empire import get_empire_snapshot
+
+        return get_empire_snapshot()
+
+    @app.post("/api/empire/refresh")
+    def empire_refresh(request: Request) -> dict[str, Any]:
+        """Zleć botowi otwarcie Imperium (klik w grze przy najbliższym obrocie pętli)."""
+        from backend.bot.game.empire import request_empire_scan
+
+        if not request.app.state.runner.is_alive:
+            return {"ok": False, "message": "bot nie działa"}
+        ok, message = request_empire_scan()
+        return {"ok": ok, "message": message}
+
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
         from backend.web.settings_api import get_settings_payload

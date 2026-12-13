@@ -582,6 +582,167 @@ function setStatsTab(name) {
   });
 }
 
+let empirePollTimer = null;
+let empireTab = "planets";
+let lastEmpireData = null;
+
+const EMPIRE_STATUS = {
+  idle: "gotowe",
+  queued: "w kolejce",
+  scanning: "skanuję…",
+  error: "błąd",
+};
+
+function openEmpire() {
+  const overlay = document.getElementById("empire-overlay");
+  if (!overlay) return;
+  overlay.hidden = false;
+  refreshEmpire();
+  if (empirePollTimer) clearInterval(empirePollTimer);
+  empirePollTimer = setInterval(refreshEmpire, 2000);
+}
+
+function closeEmpire() {
+  const overlay = document.getElementById("empire-overlay");
+  if (overlay) overlay.hidden = true;
+  if (empirePollTimer) {
+    clearInterval(empirePollTimer);
+    empirePollTimer = null;
+  }
+}
+
+function setEmpireTab(name) {
+  empireTab = name === "moons" ? "moons" : "planets";
+  document.querySelectorAll(".empire-tab").forEach((btn) => {
+    const on = btn.getAttribute("data-empire-tab") === empireTab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  if (lastEmpireData) renderEmpire(lastEmpireData);
+}
+
+async function refreshEmpire() {
+  try {
+    lastEmpireData = await (await fetch("/api/empire")).json();
+    renderEmpire(lastEmpireData);
+  } catch (err) {
+    const statusEl = document.getElementById("empire-status");
+    if (statusEl) statusEl.textContent = "brak połączenia";
+  }
+}
+
+async function requestEmpireScan() {
+  const btn = document.getElementById("empire-refresh");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await post("/api/empire/refresh");
+    const statusEl = document.getElementById("empire-status");
+    if (statusEl && data && data.message) statusEl.textContent = data.message;
+  } finally {
+    setTimeout(refreshEmpire, 300);
+  }
+}
+
+function empireAgeText(ageS) {
+  if (ageS == null) return "nigdy nie skanowano";
+  const min = Math.floor(Number(ageS) / 60);
+  if (min < 1) return "aktualne przed chwilą";
+  if (min < 60) return `aktualne ${min} min temu`;
+  const h = Math.floor(min / 60);
+  return `aktualne ${h} h ${min % 60} min temu`;
+}
+
+function empireCell(planet, key) {
+  const text = (planet.texts || {})[key];
+  if (text) return esc(text);
+  const value = (planet.values || {})[key];
+  if (value == null || value === "") return "—";
+  return Number.isFinite(Number(value)) ? fmtNum(value) : esc(value);
+}
+
+function empireSum(planets, group, key) {
+  if (group === "research") return empireCell(planets[0], key);
+  let sum = 0;
+  let any = false;
+  planets.forEach((p) => {
+    const n = Number((p.values || {})[key]);
+    if (Number.isFinite(n)) {
+      sum += n;
+      any = true;
+    }
+  });
+  return any ? fmtNum(sum) : "—";
+}
+
+function renderEmpire(data) {
+  const body = document.getElementById("empire-body");
+  if (!body || !data) return;
+
+  const status = data.status || {};
+  const state = String(status.state || "idle");
+  const statusEl = document.getElementById("empire-status");
+  if (statusEl) {
+    statusEl.textContent = EMPIRE_STATUS[state] || state;
+    statusEl.title = status.message || "";
+    statusEl.classList.toggle("live", state === "idle" && Boolean(data.updated_at));
+    statusEl.classList.toggle("memory", state === "queued" || state === "scanning");
+  }
+  const ageEl = document.getElementById("empire-age");
+  if (ageEl) ageEl.textContent = empireAgeText(data.age_s);
+  const btn = document.getElementById("empire-refresh");
+  if (btn) btn.disabled = state === "queued" || state === "scanning";
+
+  const moons = empireTab === "moons";
+  const planets = (moons ? data.moons : data.planets) || [];
+  const groups = (moons ? data.moon_groups : data.groups) || [];
+  if (!planets.length) {
+    body.innerHTML = `<p class="fleets-empty">${
+      moons ? "Brak księżyców w ostatnim skanie." : "Brak danych — kliknij „Odśwież”."
+    }</p>`;
+    return;
+  }
+
+  const head = planets
+    .map(
+      (p) => `<th>
+        <div class="empire-pname">${esc(p.name)}</div>
+        <div class="empire-pmeta">[${esc(p.coordinates)}] · ${esc(p.fieldUsed)}/${esc(p.fieldMax)}</div>
+      </th>`
+    )
+    .join("");
+
+  const prodLabels = ["Metal / h", "Kryształ / h", "Deuter / h"];
+  let rows = `<tr class="empire-group"><th colspan="${planets.length + 2}">Produkcja</th></tr>`;
+  prodLabels.forEach((label, i) => {
+    let sum = 0;
+    const cells = planets
+      .map((p) => {
+        const n = Number((p.production_hourly || [])[i]) || 0;
+        sum += n;
+        return `<td>${fmtNum(n)}</td>`;
+      })
+      .join("");
+    rows += `<tr><th>${label}</th>${cells}<td class="empire-sum">${fmtNum(sum)}</td></tr>`;
+  });
+
+  groups.forEach((group) => {
+    rows += `<tr class="empire-group"><th colspan="${planets.length + 2}">${esc(group.label)}</th></tr>`;
+    (group.items || []).forEach((item) => {
+      const cells = planets.map((p) => `<td>${empireCell(p, item.key)}</td>`).join("");
+      rows += `<tr><th>${esc(item.label)}</th>${cells}<td class="empire-sum">${empireSum(
+        planets,
+        group.key,
+        item.key
+      )}</td></tr>`;
+    });
+  });
+
+  body.innerHTML = `<table class="empire-table">
+    <thead><tr><th></th>${head}<th class="empire-sum">Suma</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 function formatClock(ts) {
   const n = Number(ts);
   if (!n) return "";
@@ -1377,6 +1538,30 @@ if (statsPeriod) {
   });
 }
 
+document.getElementById("btn-empire").addEventListener("click", () => {
+  openEmpire();
+});
+
+document.getElementById("empire-close").addEventListener("click", () => {
+  closeEmpire();
+});
+
+document.getElementById("empire-refresh").addEventListener("click", () => {
+  requestEmpireScan();
+});
+
+document.getElementById("empire-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("empire-overlay")) {
+    closeEmpire();
+  }
+});
+
+document.querySelectorAll(".empire-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setEmpireTab(btn.getAttribute("data-empire-tab"));
+  });
+});
+
 document.getElementById("btn-logs").addEventListener("click", () => {
   openLogs();
 });
@@ -1408,6 +1593,7 @@ document.addEventListener("keydown", (ev) => {
     closeLogs();
     closeSettings();
     closeStats();
+    closeEmpire();
   }
 });
 

@@ -135,6 +135,10 @@ dd.alert {
   cursor: wait;
 }
 
+.btn-empire {
+  right: 23.2rem;
+}
+
 .btn-settings {
   right: 16.6rem;
 }
@@ -471,6 +475,10 @@ dd.alert {
 
   .settings-grid label.span-2 {
     grid-column: auto;
+  }
+
+  .btn-empire {
+    right: 21.6rem;
   }
 
   .btn-settings {
@@ -1038,7 +1046,8 @@ dd.alert {
   border: 1px solid #2a3548;
 }
 
-.stats-panel .stats-tab {
+.stats-panel .stats-tab,
+.stats-panel .empire-tab {
   appearance: none;
   -webkit-appearance: none;
   border: 0;
@@ -1052,7 +1061,8 @@ dd.alert {
   cursor: pointer;
 }
 
-.stats-panel .stats-tab.active {
+.stats-panel .stats-tab.active,
+.stats-panel .empire-tab.active {
   color: #fff;
   background: linear-gradient(180deg, #3f89b4 0%, #2f6f94 100%);
   box-shadow: 0 6px 16px rgba(47, 111, 148, 0.35);
@@ -1078,6 +1088,83 @@ dd.alert {
   border: 1px solid #3a465c;
   border-radius: 8px;
   padding: 0.38rem 0.65rem;
+}
+
+.empire-panel .settings-head h2 {
+  margin-right: 0;
+}
+
+.empire-panel #empire-age {
+  margin-right: auto;
+  font-size: 0.8rem;
+}
+
+.empire-panel #empire-refresh {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 0.38rem 0.9rem;
+}
+
+.empire-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.empire-table th,
+.empire-table td {
+  padding: 0.28rem 0.6rem;
+  border-bottom: 1px solid #2a3144;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.empire-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #1f2536;
+  text-align: center;
+  vertical-align: bottom;
+}
+
+.empire-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #1c2131;
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.empire-table thead th:first-child {
+  left: 0;
+  z-index: 3;
+}
+
+.empire-table .empire-group th {
+  padding-top: 0.7rem;
+  color: var(--text);
+  font-weight: 650;
+  background: #222a3d;
+}
+
+.empire-table .empire-sum {
+  color: #8eb8d6;
+  font-weight: 600;
+}
+
+.empire-pname {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.empire-pmeta {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .stats-pane {

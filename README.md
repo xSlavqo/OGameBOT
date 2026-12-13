@@ -50,3 +50,5 @@ python scripts/install_startup.py
 | `runtime/expo_flights.json` | własne loty ekspo (ID, skład) |
 | `runtime/expo_reports.json` | raporty ekspo (statystyki) |
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
+| `runtime/empire.json` | ostatni skan Imperium (panel → „Imperium” → Odśwież) |
+| `runtime/empire_raw.json` | surowe dane Imperium z gry (do debugowania) |

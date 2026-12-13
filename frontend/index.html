@@ -4,9 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=fleets3" />
+  <link rel="stylesheet" href="/css/panel.css?v=empire1" />
 </head>
 <body>
+  <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
   <button type="button" id="btn-stats" class="btn-top btn-stats" title="Statystyki ekspo">Statystyki</button>
   <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
@@ -145,6 +146,25 @@
     </div>
   </div>
 
+  <div id="empire-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel stats-panel empire-panel" role="dialog" aria-modal="true" aria-labelledby="empire-title">
+      <header class="settings-head">
+        <h2 id="empire-title">Imperium</h2>
+        <span id="empire-age" class="muted">—</span>
+        <span id="empire-status" class="pill">—</span>
+        <button type="button" id="empire-refresh" class="btn primary" title="Bot otworzy Imperium w grze i odczyta dane">Odśwież</button>
+        <button type="button" id="empire-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <div class="stats-tabs" role="tablist">
+        <button type="button" class="empire-tab active" data-empire-tab="planets" role="tab" aria-selected="true">Planety</button>
+        <button type="button" class="empire-tab" data-empire-tab="moons" role="tab" aria-selected="false">Księżyce</button>
+      </div>
+      <div id="empire-body" class="stats-body empire-body">
+        <p class="fleets-empty">Brak danych — kliknij „Odśwież”.</p>
+      </div>
+    </div>
+  </div>
+
   <div id="settings-overlay" class="settings-overlay" hidden>
     <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <header class="settings-head">
@@ -243,6 +263,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=eventbox1"></script>
+  <script src="/js/panel.js?v=empire1"></script>
 </body>
 </html>

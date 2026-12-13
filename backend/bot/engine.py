@@ -16,6 +16,7 @@ from backend.bot.core.control.flags import STATE_ERROR, STATE_IDLE, STATE_RUNNIN
 from backend.bot.core.session import bootstrap_game_session
 from backend.bot.core.session.errors import SessionLost
 from backend.bot.core.session.recover import recover_lost_session
+from backend.bot.game.empire import tick_empire
 from backend.bot.game.expeditions import tick_expeditions
 from backend.bot.game.fleet_watch import tick_eventbox, tick_fleet_watch
 from backend.bot.game.planet_watch import tick_planet_watch
@@ -82,6 +83,7 @@ def _loop_until_stop(context) -> None:
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
         context = _safe_tick(context, "eventbox", tick_eventbox)
         context = _safe_tick(context, "planet_watch", tick_planet_watch)
+        context = _safe_tick(context, "empire", tick_empire)
         context = _safe_tick(context, "expeditions", tick_expeditions)
 
         try:
