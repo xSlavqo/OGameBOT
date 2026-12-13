@@ -105,6 +105,6 @@ def _ping_attack(fleet: dict[str, Any], now: int, *, repeat: bool) -> None:
         f"| ETA {eta} | {ships_txt}"
     )
     try:
-        logger.notify(msg, ping=True)
+        logger.notify(msg, ping=True, kind="alert")
     except Exception as exc:
         logger.debug("fleet alert discord: %s", exc)

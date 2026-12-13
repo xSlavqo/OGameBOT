@@ -37,8 +37,11 @@ from backend.bot.game.fleet_watch import (
     refresh_eventlist_now,
     save_fleet_slots,
 )
+from backend.bot.game.expeditions.daily import tick_daily_summary
+from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
 
+_wave_started_at = 0.0
 _wake_ready_at: float | None = None
 _resend_ready_at: float | None = None
 _wave_busy = False
@@ -95,6 +98,8 @@ def tick_expeditions(context) -> None:
     global _fill_remaining, _slots_blocked_until
     global _return_confirm_at, _return_retry_left, _return_confirmed
     global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
+
+    tick_daily_summary()
 
     force_msg_scan = as_bool(settings.expedition_scan_messages_now, False)
 
@@ -333,7 +338,7 @@ def _handle_return_confirm(context) -> None:
         return
 
     # 3 próby nie pomogły → F5
-    logger.notify("Ekspo: powrót nie zniknął po eventbox — F5")
+    logger.notify("Ekspo: powrót nie zniknął po eventbox — F5", kind="warn")
     try:
         reload_page(page)
     except Exception as exc:
@@ -358,8 +363,8 @@ def _finish_return_confirm() -> None:
         lo, hi = hi, lo
     delay_m = random.uniform(lo, hi)
     _resend_ready_at = time.time() + delay_m * 60.0
-    logger.notify(
-        "Ekspo: powrót potwierdzony — przerwa %.1f min przed kolejną falą",
+    logger.debug(
+        "ekspo: powrót potwierdzony — przerwa %.1f min przed kolejną falą",
         delay_m,
     )
 
@@ -421,8 +426,18 @@ def _scan_wave_reports(context) -> None:
     _reports_ready_at = None
     try:
         control.set_state(STATE_RUNNING, "odczyt raportów ekspo")
-        scan_expedition_reports(page)
+        added = scan_expedition_reports(page)
         _reports_scanned_for_wave = True
+        if added:
+            label = time.strftime("%H:%M", time.localtime(_wave_started_at)) if _wave_started_at else "?"
+            stats = aggregate_stats(added)
+            logger.notify(
+                "**Łup fali %s** (%s raportów)\n%s",
+                label,
+                len(added),
+                format_loot(stats),
+                kind="loot",
+            )
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:
         raise
@@ -453,7 +468,9 @@ def _between_fleets_pause() -> None:
 
 def _run_wave(page) -> tuple[int, int]:
     """Wysyła falę; zwraca (wysłane, zaplanowane)."""
-    global _reports_scanned_for_wave, _reports_ready_at
+    global _reports_scanned_for_wave, _reports_ready_at, _wave_started_at
+    if not _fill_remaining or not _wave_started_at:
+        _wave_started_at = time.time()
     _reports_scanned_for_wave = False
     _reports_ready_at = None
 
@@ -542,8 +559,8 @@ def _run_wave(page) -> tuple[int, int]:
         max_per_system=per_system,
     )
 
-    logger.notify(
-        "Ekspo: wysyłam %s flot (wolne %s), układy od najdalszego: %s",
+    logger.debug(
+        "ekspo: wysyłam %s flot (wolne %s), układy od najdalszego: %s",
         planned,
         free,
         systems,
@@ -591,7 +608,7 @@ def _run_wave(page) -> tuple[int, int]:
                     duration_h=hours,
                 )
                 ok_send = True
-                logger.notify("Ekspo: retry [%s] OK", i + 1)
+                logger.debug("ekspo: retry [%s] OK", i + 1)
             except Exception as exc2:
                 logger.error("ekspo retry [%s] fail: %s", i + 1, exc2)
                 break
@@ -604,8 +621,8 @@ def _run_wave(page) -> tuple[int, int]:
                 system=system,
                 origin_coords=origin_coords,
             )
-            logger.notify(
-                "Ekspo %s → %s:%s:16 %s",
+            logger.debug(
+                "ekspo %s → %s:%s:16 %s",
                 flight_id,
                 galaxy,
                 system,
@@ -621,5 +638,37 @@ def _run_wave(page) -> tuple[int, int]:
             break
         _between_fleets_pause()
 
-    logger.notify("Ekspo: fala zakończona (%s/%s)", sent, planned)
+    if sent > 0:
+        logger.notify(
+            "**Fala %s** — wysłano %s/%s ekspedycji%s",
+            time.strftime("%H:%M", time.localtime(_wave_started_at)),
+            sent,
+            planned,
+            _return_window_text(),
+            kind="wave",
+        )
     return sent, planned
+
+
+def _return_window_text() -> str:
+    """„. Powrót ok. 19:12–19:20” z eventlisty; pusto gdy brak czasów."""
+    ends: list[int] = []
+    for t in get_live_snapshot().get("trips") or []:
+        if not t.get("is_own", True) or int(t.get("mission_type") or 0) != 15:
+            continue
+        ret = t.get("return") or {}
+        end = int(ret.get("arrival_time") or 0)
+        if end <= 0:
+            hold = t.get("hold") or {}
+            out = t.get("outbound") or {}
+            hold_end = int(hold.get("arrival_time") or 0)
+            flight = int(out.get("duration_s") or 0)
+            if hold_end > 0 and flight > 0:
+                end = hold_end + flight
+        if end > time.time():
+            ends.append(end)
+    if not ends:
+        return ""
+    first = time.strftime("%H:%M", time.localtime(min(ends)))
+    last = time.strftime("%H:%M", time.localtime(max(ends)))
+    return f". Powrót ok. {first}" if first == last else f". Powrót ok. {first}–{last}"

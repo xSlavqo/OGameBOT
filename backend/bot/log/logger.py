@@ -183,7 +183,14 @@ class BotLogger:
             return
         self._logger.info(message, *args)
 
-    def notify(self, message: str, *args: object, ping: bool = False) -> None:
+    def notify(
+        self,
+        message: str,
+        *args: object,
+        ping: bool = False,
+        kind: str = "",
+    ) -> None:
+        """kind (wave / loot / daily / warn / alert) → kolorowy embed na Discordzie."""
         prefix = "[USER] "
         msg = str(message)
         if not msg.startswith("[USER]"):
@@ -191,7 +198,11 @@ class BotLogger:
         self._logger.info(
             msg,
             *args,
-            extra={"user_notify": True, "discord_ping": bool(ping)},
+            extra={
+                "user_notify": True,
+                "discord_ping": bool(ping),
+                "discord_kind": str(kind or ""),
+            },
         )
         try:
             text = msg % args if args else msg

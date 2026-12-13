@@ -41,6 +41,15 @@ _QueueItem = tuple[str, str | Path]
 _ALLOW_EVERYONE = discord.AllowedMentions(everyone=True)
 _NO_MENTIONS = discord.AllowedMentions.none()
 
+# notify(kind=...) → kolor paska embeda
+_KIND_COLORS = {
+    "wave": 0x3498DB,
+    "loot": 0x2ECC71,
+    "daily": 0xF1C40F,
+    "warn": 0xE67E22,
+    "alert": 0xE74C3C,
+}
+
 _started = False
 _mail_queue: queue.Queue[_QueueItem] | None = None
 
@@ -134,6 +143,11 @@ def start_discord_bot() -> bool:
                 want_ping = record.levelno >= logging.ERROR or bool(
                     getattr(record, "discord_ping", False)
                 )
+                kind = str(getattr(record, "discord_kind", "") or "")
+                if kind in _KIND_COLORS:
+                    body = record.getMessage().replace("[USER] ", "", 1)
+                    msg_queue.put_nowait(("embed", (body[:3900], kind, want_ping)))
+                    return
                 if want_ping:
                     text = f"@everyone\n{text}"
                 msg_queue.put_nowait(("log", text[:1900]))
@@ -202,6 +216,18 @@ def start_discord_bot() -> bool:
                             file=discord.File(path),
                             allowed_mentions=_NO_MENTIONS,
                         )
+                    continue
+
+                if kind == "embed":
+                    body, color_kind, ping = item
+                    await log_channel.send(
+                        content="@everyone" if ping else None,
+                        embed=discord.Embed(
+                            description=body,
+                            color=_KIND_COLORS[color_kind],
+                        ),
+                        allowed_mentions=_ALLOW_EVERYONE if ping else _NO_MENTIONS,
+                    )
                     continue
 
                 text = str(item)

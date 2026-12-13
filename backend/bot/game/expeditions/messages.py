@@ -52,7 +52,7 @@ def open_expedition_messages(page) -> None:
 def scan_expedition_reports(page) -> list[dict[str, Any]]:
     """
     Otwórz skrzynkę ekspo i odczytaj .msg.
-    Zapisuje nowe msg_id do runtime; zwraca listę sparsowanych (wszystkie na stronie).
+    Zapisuje nowe msg_id do runtime; zwraca tylko nowe raporty.
     """
     control.raise_if_hard_stop()
     open_expedition_messages(page)
@@ -98,12 +98,8 @@ def scan_expedition_reports(page) -> list[dict[str, Any]]:
             parsed.append(row)
 
     added = add_many(parsed)
-    logger.notify(
-        "Ekspo msg: %s na stronie, +%s nowych",
-        len(parsed),
-        added,
-    )
-    return parsed
+    logger.debug("ekspo msg: %s na stronie, +%s nowych", len(parsed), len(added))
+    return added
 
 
 def all_own_expos_returning(trips: list[dict[str, Any]] | None) -> bool:

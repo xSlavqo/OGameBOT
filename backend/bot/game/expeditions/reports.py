@@ -46,13 +46,54 @@ def add_if_new(report: dict[str, Any]) -> bool:
         return True
 
 
-def add_many(reports: list[dict[str, Any]]) -> int:
-    """Dodaj wiele; zwraca ile nowych."""
-    n = 0
-    for r in reports:
-        if add_if_new(r):
-            n += 1
-    return n
+def add_many(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dodaj wiele; zwraca tylko nowe (do sumy łupu fali)."""
+    return [r for r in reports if add_if_new(r)]
+
+
+_RESULT_LABELS = {
+    "ressources": "zasoby",
+    "resources": "zasoby",
+    "shipwrecks": "statki",
+    "ships": "statki",
+    "darkmatter": "DM",
+    "nothing": "nic",
+    "navigation": "nawigacja",
+    "fleetLost": "strata",
+    "combatAliens": "obcy",
+    "combatPirates": "piraci",
+    "trader": "handlarz",
+    "items": "przedmiot",
+}
+
+
+def short_num(n: int) -> str:
+    """1234567 → 1.2M, 64000 → 64k."""
+    n = int(n or 0)
+    if abs(n) >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if abs(n) >= 1_000:
+        return f"{n / 1_000:.0f}k"
+    return str(n)
+
+
+def format_loot(stats: dict[str, Any]) -> str:
+    """Wynik aggregate_stats → linie tekstu na Discord."""
+    res = stats.get("resources") or {}
+    lines = [
+        f"M {short_num(res.get('metal', 0))} | K {short_num(res.get('crystal', 0))}"
+        f" | D {short_num(res.get('deuterium', 0))} | DM {short_num(stats.get('dark_matter', 0))}"
+    ]
+    ships = stats.get("ships") or {}
+    if ships:
+        lines.append("Statki: " + ", ".join(f"{k}+{v}" for k, v in ships.items()))
+    by_result = stats.get("by_result") or {}
+    if by_result:
+        parts = sorted(by_result.items(), key=lambda kv: -kv[1])
+        lines.append(
+            "Wyniki: " + ", ".join(f"{n} {_RESULT_LABELS.get(k, k)}" for k, n in parts)
+        )
+    return "\n".join(lines)
 
 
 def get_recent_reports(limit: int = 200) -> list[dict[str, Any]]:
@@ -114,12 +155,11 @@ def aggregate_stats(
                 if n <= 0:
                     continue
                 gained = True
-                label = str(names.get(str(sid)) or "").strip()
-                if not label:
-                    try:
-                        label = SHIP_LABELS.get(int(sid), str(sid))
-                    except (TypeError, ValueError):
-                        label = str(sid)
+                try:
+                    label = SHIP_LABELS.get(int(sid), "")
+                except (TypeError, ValueError):
+                    label = ""
+                label = label or str(names.get(str(sid)) or "").strip() or str(sid)
                 ships_sum[label] = ships_sum.get(label, 0) + n
 
         if m or c or d or dm or gained:
