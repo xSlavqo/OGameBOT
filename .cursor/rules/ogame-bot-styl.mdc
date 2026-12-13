@@ -8,7 +8,7 @@ alwaysApply: true
 ## Skąd to jest
 - Warstwa przeglądarki / input / JSON / Discord: wzorzec z `plemiona.pl`.
 - Logika gry: tylko OGame (nie kopiuj tasków TW).
-- Lista plików: `LISTA.md` w root projektu.
+- Start / config / worker: `README.md` w root projektu.
 
 ## Język i odpowiedzi (jak w nauce Pythona)
 - Po polsku, krótko, prosto.
