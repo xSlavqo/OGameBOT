@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -13,7 +14,13 @@ STARTUP_DIR = (
     / "Programs"
     / "Startup"
 )
-STARTUP_FILE = STARTUP_DIR / "OGameBOT Tray.cmd"
+STARTUP_TRAY = STARTUP_DIR / "OGameBOT Tray.cmd"
+STARTUP_WORKERS = STARTUP_DIR / "Bot Cursor Workers.cmd"
+
+WORKER_SRC = ROOT_DIR / "scripts" / "start_cursor_worker.ps1"
+CURSOR_DIR = Path(os.environ["USERPROFILE"]) / ".cursor"
+WORKER_DST = CURSOR_DIR / "start-ogamebot-worker.ps1"
+ENSURE_DST = CURSOR_DIR / "ensure-bot-workers.ps1"
 
 
 def _pythonw_path() -> str:
@@ -25,7 +32,7 @@ def _pythonw_path() -> str:
     return str(exe)
 
 
-def build_startup_script() -> str:
+def build_tray_startup() -> str:
     pythonw = _pythonw_path()
     launcher = ROOT_DIR / "tray_launcher.py"
     return (
@@ -35,15 +42,36 @@ def build_startup_script() -> str:
     )
 
 
-def install() -> Path:
+def build_workers_startup() -> str:
+    return (
+        "@echo off\n"
+        f'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
+        f'-File "{ENSURE_DST}"\n'
+    )
+
+
+def install_worker_script() -> Path:
+    CURSOR_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(WORKER_SRC, WORKER_DST)
+    return WORKER_DST
+
+
+def install() -> list[Path]:
     STARTUP_DIR.mkdir(parents=True, exist_ok=True)
-    STARTUP_FILE.write_text(build_startup_script(), encoding="utf-8")
-    return STARTUP_FILE
+    worker = install_worker_script()
+    STARTUP_TRAY.write_text(build_tray_startup(), encoding="utf-8")
+    STARTUP_WORKERS.write_text(build_workers_startup(), encoding="utf-8")
+    # Stary osobny plik OGame — jeden wspólny ensure wystarczy
+    old = STARTUP_DIR / "OGameBOT Cursor Worker.cmd"
+    if old.is_file():
+        old.unlink()
+    return [STARTUP_TRAY, STARTUP_WORKERS, worker]
 
 
 def main() -> None:
-    path = install()
-    print(f"Autostart zapisany: {path}")
+    paths = install()
+    for path in paths:
+        print(f"Autostart zapisany: {path}")
 
 
 if __name__ == "__main__":

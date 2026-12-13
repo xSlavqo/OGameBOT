@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ STATUS_URL = f"{PANEL_URL}api/status"
 START_TIMEOUT_S = 20.0
 START_POLL_S = 0.5
 STATUS_POLL_S = 2.0
+WORKER_CHECK_S = 15 * 60  # co 15 min: ogamebot-pc + plemiona-pc
 ICON_SIZE = 64
 
 COLOR_WORK = (46, 160, 67, 255)
@@ -69,6 +71,40 @@ def _ensure_single_instance() -> bool:
         return True
     _MUTEX_HANDLE = handle
     return kernel32.GetLastError() != 183
+
+
+def _ensure_cursor_workers() -> None:
+    """Start/check: ogamebot-pc + plemiona-pc (ensure-bot-workers.ps1)."""
+    home = Path(os.environ.get("USERPROFILE", ""))
+    script = home / ".cursor" / "ensure-bot-workers.ps1"
+    if not script.is_file():
+        script = home / ".cursor" / "start-ogamebot-worker.ps1"
+    if not script.is_file():
+        script = ROOT_DIR / "scripts" / "start_cursor_worker.ps1"
+    if not script.is_file():
+        _LOG.warning("tray: brak skryptu cursor worker (%s)", script)
+        return
+    try:
+        subprocess.Popen(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(script),
+            ],
+            cwd=str(ROOT_DIR),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        _LOG.info("tray: ensure cursor workers %s", script)
+    except Exception as exc:
+        _LOG.warning("tray: nie udalo sie ensure cursor workers: %s", exc)
 
 
 def _load_font(size: int) -> ImageFont.ImageFont:
@@ -121,6 +157,11 @@ class TrayLauncher:
 
     def run(self) -> None:
         self._ensure_server_started()
+        threading.Thread(
+            target=self._worker_watch_loop,
+            name="tray-cursor-worker",
+            daemon=True,
+        ).start()
         self._icon = pystray.Icon(
             "ogamebot",
             _draw_circle_icon(fill=COLOR_OFF),
@@ -143,6 +184,12 @@ class TrayLauncher:
         _LOG.info("tray: start ikonki")
         self._icon.run()
         self._stop.set()
+
+    def _worker_watch_loop(self) -> None:
+        """Od razu + co WORKER_CHECK_S: upewnij sie, ze workery zyja."""
+        while not self._stop.is_set():
+            _ensure_cursor_workers()
+            self._stop.wait(timeout=WORKER_CHECK_S)
 
     def _status_loop(self) -> None:
         while not self._stop.is_set():
