@@ -186,6 +186,12 @@ def _plan_planet(
         state["levels"][21] = 0
 
     steps: list[dict[str, Any]] = []
+    unlock_skip = ""
+    if gate["open"] and state["levels"][21] < 1 and not block_sats:
+        unlock_skip = _queue_shipyard_unlock(state, steps, slots, facilities, speed, tmax, energy_k, sat_one)
+        # Stocznia w kolejce jeszcze nie działa — satelit w tej wizycie nie dokładamy.
+        state["levels"][21] = 0
+
     _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed)
 
     deferred: list[str] = []
@@ -243,7 +249,7 @@ def _plan_planet(
         "steps": steps,
         "ranking": [_public_rank(row) for row in ranking],
         "deferred": list(dict.fromkeys(deferred)),
-        "skipped": "" if steps else _skip_reason(ranking),
+        "skipped": "" if steps else (unlock_skip or _skip_reason(ranking)),
         "after": {
             "levels": {str(mine): state["levels"][mine] for mine in (*_MINES, _SOLAR)},
             "satellites": state["sats"],
@@ -262,6 +268,29 @@ def _coalesce_satellites(steps: list[dict], facilities: dict, shipyard: int) -> 
     merged = _sat_step(total, facilities, shipyard, "jedna paczka satelit na dopełnienie kolejki")
     merged["start_s"] = 0
     return [merged, *other]
+
+
+def _queue_shipyard_unlock(state, steps, slots, facilities, speed, tmax, energy_k, sat_one) -> str:
+    """Roboty do 2, potem stocznia 0→1. Pusty string = OK albo coś już weszło; inaczej powód skip."""
+    while state["levels"][14] < 2 and len(_slot_steps(steps)) < slots:
+        step = _building_step(14, state["levels"][14], facilities, "żeby odblokować stocznię")
+        if not _package_affordable(state, [step]):
+            return "" if steps else "Fabryka robotów: nie starczy na start"
+        _apply(state, step, speed, tmax, energy_k, sat_one)
+        facilities["robotics"] = state["levels"][14]
+        steps.append(step)
+    if state["levels"][14] < 2:
+        return "" if steps else "brak slotu na fabrykę robotów"
+    if state["levels"][21] >= 1:
+        return ""
+    if len(_slot_steps(steps)) >= slots:
+        return "" if steps else "brak slotu na stocznię"
+    step = _building_step(21, state["levels"][21], facilities, "żeby budować satelity")
+    if not _package_affordable(state, [step]):
+        return "" if steps else "Stocznia: nie starczy na start"
+    _apply(state, step, speed, tmax, energy_k, sat_one)
+    steps.append(step)
+    return ""
 
 
 def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed) -> None:

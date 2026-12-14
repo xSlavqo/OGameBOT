@@ -48,14 +48,26 @@ def open_planet(page, planet_id: str, name: str) -> bool:
     return False
 
 
+_STATION_IDS = {14, 21}
+
+
 def enqueue(page, step: dict) -> bool:
+    tech_id = int(step.get("id") or 0)
+    on_station = step.get("kind") != "satellites" and tech_id in _STATION_IDS
+    if on_station:
+        if not open_facilities(page):
+            return False
     before = building_signature(read_supplies(page))
     _dismiss_block(page)
     if step.get("kind") == "satellites":
         ok = _click_satellites(page, int(step.get("count") or 1))
+    elif on_station:
+        ok = _click_station(page, tech_id)
     else:
-        ok = _click_building(page, int(step.get("id") or 0))
+        ok = _click_building(page, tech_id)
     if not ok:
+        if on_station:
+            open_supplies(page)
         return False
     human_delay(0.7, 0.25)
     _dismiss_block(page)
@@ -71,14 +83,17 @@ def enqueue(page, step: dict) -> bool:
             logger.info("Autobudowa: satelitów nie widać w kolejce stoczni")
             return False
         return True
-    target = (int(step.get("id") or 0), int(step.get("to") or 0))
+    target = (tech_id, int(step.get("to") or 0))
+    ok_queue = True
     if target not in building_signature(after) and target not in before:
         logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
-        return False
-    if target in before and target not in building_signature(after):
+        ok_queue = False
+    elif target in before and target not in building_signature(after):
         logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
-        return False
-    return True
+        ok_queue = False
+    if on_station:
+        open_supplies(page)
+    return ok_queue
 
 
 def _click_building(page, tech_id: int) -> bool:
@@ -101,6 +116,32 @@ def _click_building(page, tech_id: int) -> bool:
     button = page.locator(f"#technologydetails button.upgrade[data-technology='{tech_id}']").first
     if button.count() == 0 or not _button_ok(button):
         logger.info("Autobudowa: brak przycisku ulepszenia %s", tech_id)
+        return False
+    human_click(button, dismiss=False, scroll=True)
+    return True
+
+
+def _click_station(page, tech_id: int) -> bool:
+    """Stacja: roboty (14) i stocznia (21) w #technologies."""
+    if tech_id <= 0:
+        return False
+    tile = page.locator(f"#technologies [data-technology='{tech_id}']").first
+    if tile.count() == 0:
+        logger.info("Autobudowa: brak kafelka %s na Stacji", tech_id)
+        return False
+    status = tile.get_attribute("data-status") or ""
+    if status in ("off", "disabled"):
+        logger.info("Autobudowa: kafelek %s na Stacji jest zablokowany", tech_id)
+        return False
+    small = page.locator(f"#technologies button.upgrade[data-technology='{tech_id}']").first
+    if small.count() > 0 and _button_ok(small):
+        human_click(small, dismiss=False, scroll=True)
+        return True
+    human_click(tile, dismiss=False, scroll=True)
+    human_delay(0.8, 0.3)
+    button = page.locator(f"#technologydetails button.upgrade[data-technology='{tech_id}']").first
+    if button.count() == 0 or not _button_ok(button):
+        logger.info("Autobudowa: brak przycisku ulepszenia %s na Stacji", tech_id)
         return False
     human_click(button, dismiss=False, scroll=True)
     return True
