@@ -136,6 +136,8 @@ def read_supplies(page) -> dict[str, Any]:
     balance = _int(energy.get("amount")) if energy else None
     if produced is None and balance is not None:
         produced, used = balance, 0
+    elif produced is not None and balance is not None and produced - (used or 0) != balance:
+        used = produced - balance
     building = raw.get("building") if isinstance(raw.get("building"), dict) else {}
     shipyard = raw.get("shipyard") if isinstance(raw.get("shipyard"), dict) else {}
     levels = raw.get("levels") if isinstance(raw.get("levels"), dict) else {}
@@ -171,11 +173,12 @@ def building_signature(snap: dict[str, Any]) -> list[tuple[int, int]]:
 
 
 def _energy_from_tip(text: str) -> tuple[int | None, int | None]:
+    """Dymek: Dostępne, Produkcja (+), Zużycie (−). Przy minusie „Dostępne” też ma −, więc zużycie = ostatni minus."""
     plus = _PLUS_RE.findall(text or "")
     minus = _MINUS_RE.findall(text or "")
     if not plus or not minus:
         return None, None
-    return _pl_int(plus[0]), _pl_int(minus[0])
+    return _pl_int(plus[0]), _pl_int(minus[-1])
 
 
 def _dom_amount(node) -> int:
