@@ -135,6 +135,10 @@ dd.alert {
   cursor: wait;
 }
 
+.btn-autobuild {
+  right: 38rem;
+}
+
 .btn-calc {
   right: 29.8rem;
 }
@@ -479,6 +483,10 @@ dd.alert {
 
   .settings-grid label.span-2 {
     grid-column: auto;
+  }
+
+  .btn-autobuild {
+    right: 35.6rem;
   }
 
   .btn-calc {
@@ -1201,6 +1209,73 @@ dd.alert {
 .empire-table .empire-sum {
   color: #8eb8d6;
   font-weight: 600;
+}
+
+.autobuild-panel {
+  width: min(920px, 100%);
+}
+
+.autobuild-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.autobuild-planet {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #2a3548;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.35);
+}
+
+.autobuild-planet h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.autobuild-planet.is-off {
+  opacity: 0.55;
+}
+
+.autobuild-switch {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.autobuild-planet p {
+  margin: 0.15rem 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.autobuild-steps {
+  width: 100%;
+  margin-top: 0.45rem;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.autobuild-steps th,
+.autobuild-steps td {
+  padding: 0.28rem 0.4rem;
+  text-align: left;
+  border-bottom: 1px solid #2a3144;
+  vertical-align: top;
+}
+
+.autobuild-steps th {
+  color: #7a8499;
+  font-weight: 600;
+}
+
+.autobuild-steps .num {
+  text-align: right;
+  white-space: nowrap;
 }
 
 .calc-panel .calc-account {

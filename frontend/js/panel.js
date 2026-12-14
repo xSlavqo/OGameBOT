@@ -1126,6 +1126,155 @@ function closeCalc() {
   document.getElementById("calc-overlay").hidden = true;
 }
 
+function escText(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
+
+function fmtNum(value) {
+  const n = Math.round(Number(value) || 0);
+  return n.toLocaleString("pl-PL");
+}
+
+function fmtDur(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return s + " s";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return h + " h " + m + " min";
+  return m + " min";
+}
+
+function fmtCost(cost) {
+  const parts = [];
+  if (cost.metal) parts.push(fmtNum(cost.metal) + " m");
+  if (cost.crystal) parts.push(fmtNum(cost.crystal) + " k");
+  if (cost.deuterium) parts.push(fmtNum(cost.deuterium) + " d");
+  return parts.join(" · ") || "0";
+}
+
+let autobuildTimer = null;
+let autobuildClock = null;
+
+function fmtClock(unix) {
+  if (!unix) return "—";
+  return new Date(Number(unix) * 1000).toLocaleString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function fmtLeft(unix) {
+  const sec = Number(unix) - Date.now() / 1000;
+  if (sec <= 0) return "koniec";
+  return "za " + fmtDur(sec);
+}
+
+function renderAutobuild(data) {
+  const body = document.getElementById("autobuild-body");
+  const meta = document.getElementById("autobuild-meta");
+  const note = document.getElementById("autobuild-note");
+  note.textContent = data.note || "";
+  meta.textContent = data.live ? "włączone" : "wyłączone";
+  const planets = data.planets || [];
+  if (!planets.length) {
+    body.innerHTML = '<p class="fleets-empty">Brak planet w Imperium.</p>';
+    return;
+  }
+  body.innerHTML = planets.map(renderAutobuildPlanet).join("");
+  tickAutobuildClocks();
+}
+
+function renderAutobuildPlanet(planet) {
+  const lv = planet.levels || {};
+  const res = planet.resources || {};
+  const seen = planet.seen_at ? "odczyt " + fmtClock(planet.seen_at) : "brak odczytu";
+  const energy = planet.energy_balance == null
+    ? ""
+    : " · energia " + fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used);
+  const queueRows = (planet.queue || []).map((row) => {
+    const what = escText(row.name) + (row.to ? " → " + row.to : "");
+    const pay = row.paid ? "surowce już zeszły" : fmtCost(row.cost || {});
+    return "<tr><td>" + what + "</td><td>" + escText(row.state) + "</td><td>" + fmtClock(row.end) + "</td><td class=\"num\" data-end=\"" + row.end + "\">" + fmtLeft(row.end) + "</td><td>" + pay + "</td></tr>";
+  }).join("");
+  const planRows = (planet.plan || []).map((row) => {
+    return "<tr><td>" + escText(row.label) + "</td><td>" + fmtClock(row.start) + "</td><td>" + fmtClock(row.end) + "</td><td class=\"num\" data-end=\"" + row.end + "\">" + fmtLeft(row.end) + "</td><td>" + escText(row.reason || "") + "</td></tr>";
+  }).join("");
+  const back = planet.return_at
+    ? "<p>Wejdzie " + fmtClock(planet.return_at) + " (<span data-end=\"" + planet.return_at + "\">" + fmtLeft(planet.return_at) + "</span>).</p>"
+    : "";
+  const levels = planet.seen_at
+    ? "<p>Kopalnie " + (lv["1"] || 0) + "/" + (lv["2"] || 0) + "/" + (lv["3"] || 0) +
+      " · elektrownia " + (lv["4"] || 0) + " · satelity " + (planet.satellites || 0) + energy + "</p>" +
+      "<p>Surowce " + fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) +
+      " · produkcja/h " + (planet.hourly || []).map(fmtNum).join(" / ") +
+      (planet.hourly_from === "imperium" ? " (z Imperium)" : "") + "</p>"
+    : "";
+  const queueTable = queueRows
+    ? "<table class=\"autobuild-steps\"><thead><tr><th>Teraz</th><th>Stan</th><th>Koniec</th><th>Zostało</th><th>Surowce</th></tr></thead><tbody>" + queueRows + "</tbody></table>"
+    : "<p>Kolejka pusta.</p>";
+  const planTable = planRows
+    ? "<table class=\"autobuild-steps\"><thead><tr><th>Plan</th><th>Start</th><th>Koniec</th><th>Zostało</th><th>Dlaczego</th></tr></thead><tbody>" + planRows + "</tbody></table>"
+    : "";
+  const on = planet.enabled !== false;
+  return (
+    "<article class=\"autobuild-planet" + (on ? "" : " is-off") + "\">" +
+    "<h3>" + escText(planet.name) +
+    " <span class=\"muted\">" + escText(planet.coords || "") + " · " + seen + "</span>" +
+    "<label class=\"autobuild-switch\"><input type=\"checkbox\" data-planet=\"" + escText(planet.id) + "\"" +
+    (on ? " checked" : "") + " /> buduj</label></h3>" +
+    "<p>" + escText(planet.status || "") + "</p>" +
+    levels +
+    (planet.seen_at ? queueTable : "") +
+    planTable +
+    back +
+    "</article>"
+  );
+}
+
+function tickAutobuildClocks() {
+  document.querySelectorAll("#autobuild-body [data-end]").forEach((el) => {
+    el.textContent = fmtLeft(el.getAttribute("data-end"));
+  });
+}
+
+async function refreshAutobuild() {
+  const body = document.getElementById("autobuild-body");
+  try {
+    const data = await (await fetch("/api/autobuild/plan")).json();
+    renderAutobuild(data);
+  } catch (err) {
+    if (body && !body.querySelector(".autobuild-planet")) {
+      body.innerHTML = '<p class="fleets-empty">Nie udało się policzyć planu.</p>';
+    }
+  }
+}
+
+async function openAutobuild() {
+  document.getElementById("autobuild-overlay").hidden = false;
+  document.getElementById("autobuild-body").innerHTML = '<p class="fleets-empty">Liczę plan…</p>';
+  await refreshAutobuild();
+  if (autobuildTimer) clearInterval(autobuildTimer);
+  if (autobuildClock) clearInterval(autobuildClock);
+  autobuildTimer = setInterval(refreshAutobuild, 10000);
+  autobuildClock = setInterval(tickAutobuildClocks, 1000);
+}
+
+function closeAutobuild() {
+  document.getElementById("autobuild-overlay").hidden = true;
+  if (autobuildTimer) clearInterval(autobuildTimer);
+  if (autobuildClock) clearInterval(autobuildClock);
+  autobuildTimer = null;
+  autobuildClock = null;
+}
+
 function setCalcTab(name) {
   calcTab = name === "build" ? "build" : "flight";
   document.querySelectorAll(".calc-tab").forEach((btn) => {
@@ -1874,6 +2023,36 @@ document.getElementById("empire-prod-period").addEventListener("change", (ev) =>
   if (lastEmpireData) renderEmpire(lastEmpireData);
 });
 
+document.getElementById("btn-autobuild").addEventListener("click", () => {
+  openAutobuild();
+});
+
+document.getElementById("autobuild-body").addEventListener("change", async (ev) => {
+  const box = ev.target.closest("[data-planet]");
+  if (!box) return;
+  box.disabled = true;
+  try {
+    await fetch("/api/autobuild/planet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: box.getAttribute("data-planet"), enabled: box.checked }),
+    });
+    await refreshAutobuild();
+  } finally {
+    box.disabled = false;
+  }
+});
+
+document.getElementById("autobuild-close").addEventListener("click", () => {
+  closeAutobuild();
+});
+
+document.getElementById("autobuild-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("autobuild-overlay")) {
+    closeAutobuild();
+  }
+});
+
 document.getElementById("btn-calc").addEventListener("click", () => {
   openCalc();
 });
@@ -1975,6 +2154,7 @@ document.addEventListener("keydown", (ev) => {
     closeStats();
     closeEmpire();
     closeCalc();
+    closeAutobuild();
   }
 });
 

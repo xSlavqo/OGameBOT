@@ -140,6 +140,22 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_empire_scan()
         return {"ok": ok, "message": message}
 
+    @app.get("/api/autobuild/plan")
+    def autobuild_plan() -> dict[str, Any]:
+        """Podgląd kolejki autobudowy (bez klikania w grze)."""
+        from backend.web.autobuild_api import autobuild_plan as build_plan
+
+        return build_plan()
+
+    @app.post("/api/autobuild/planet")
+    async def autobuild_planet(request: Request) -> dict[str, Any]:
+        """Włącz albo wyłącz autobudowę na jednej planecie."""
+        from backend.web.autobuild_api import set_planet_enabled
+
+        body = await request.json()
+        body = body if isinstance(body, dict) else {}
+        return set_planet_enabled(body.get("id"), bool(body.get("enabled")))
+
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:
         """Dane do kalkulatora: planety (poziomy, statki), napędy, prędkości świata."""

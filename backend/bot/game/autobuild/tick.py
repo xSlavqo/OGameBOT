@@ -1,0 +1,251 @@
+"""
+Autobudowa na żywo, gdy przełącznik w panelu jest włączony.
+
+Wchodzi na planetę w chwili, gdy kolejka spadnie do 2 i policzone surowce
+starczą na następną budowę. Dokłada pozycje do 5.
+"""
+
+from __future__ import annotations
+
+import time
+
+from backend.bot.browser.chrome import find_game_page
+from backend.bot.browser.human.delays import human_delay
+from backend.bot.core.control import control
+from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, planet_on
+from backend.bot.game.autobuild.queue import chain_queue, occupied_at, patch_planet, seed_steps, wake_at
+from backend.bot.game.autobuild.schedule import next_visit
+from backend.bot.game.autobuild.read import read_supplies
+from backend.bot.game.autobuild.store import load_stan, save_stan
+from backend.bot.game.autobuild.ui import enqueue, open_planet, open_supplies
+from backend.bot.game.empire.store import get_empire_snapshot
+from backend.bot.log import logger
+
+_pause_until = 0.0
+
+
+def tick_autobuild(context) -> None:
+    global _pause_until
+    cfg = autobuild_settings()
+    if not cfg.get("enabled"):
+        return
+    now = time.time()
+    if now < _pause_until:
+        return
+
+    page = find_game_page(context)
+    if page is None:
+        return
+
+    empire = get_empire_snapshot()
+    speed = float((empire.get("universe") or {}).get("speed_economy") or 1) or 1
+    planets = [raw for raw in (empire.get("planets") or []) if isinstance(raw, dict) and int(raw.get("type") or 1) == 1]
+    stan = load_stan()
+    due, later = _due_planets(planets, stan, now, speed, cfg)
+    if not due:
+        _sleep_until(later, now)
+        return
+
+    try:
+        open_supplies(page)
+    except Exception as exc:
+        logger.info("Autobudowa: nie otworzyłem Surowców — %s", exc)
+        _pause_until = now + 60
+        return
+
+    for raw in due:
+        control.raise_if_hard_stop()
+        control.raise_if_soft_stop()
+        _visit(page, raw, speed, cfg, stan)
+        human_delay(2.2, 0.8)
+
+    save_stan(stan)
+    now = time.time()
+    _, later = _due_planets(planets, stan, now, speed, cfg)
+    # Chwila oddechu po turze. Następna planeta, która już czeka, wchodzi zaraz potem.
+    _pause_until = now + 8
+    if later is not None and later > _pause_until:
+        _pause_until = later
+
+
+def _due_planets(planets, stan, now, speed, cfg) -> tuple[list, float | None]:
+    """Planety na teraz oraz najbliższa godzina, gdy inna będzie gotowa."""
+    due = []
+    later = None
+    soonest = None
+    for raw in planets:
+        pid = str(raw.get("id") or "")
+        if not planet_on(cfg, pid):
+            continue
+        record = (stan.get("planets") or {}).get(pid)
+        visit = next_visit(raw, record, now, speed, cfg)
+        at = visit["at"]
+        if at is None:
+            continue
+        if at <= now + 1:
+            due.append((at, raw))
+            continue
+        if later is None or at < later:
+            later = at
+            soonest = (raw.get("name"), visit)
+    if later is not None and soonest is not None and not due:
+        name, visit = soonest
+        if visit["kind"] == "resources":
+            logger.info(
+                "Autobudowa: %s — kolejka do 2 o %s, surowce na %s o %s",
+                name,
+                _clock(visit["slot_at"]),
+                visit["label"],
+                _clock(later),
+            )
+        else:
+            logger.info("Autobudowa: %s — wejście %s (%s)", name, _clock(later), visit["label"] or "odczyt")
+    due.sort(key=lambda pair: pair[0])
+    return [raw for _, raw in due], later
+
+
+def _sleep_until(later: float | None, now: float) -> None:
+    global _pause_until
+    if later is None:
+        _pause_until = now + 30 * 60
+        logger.info("Autobudowa: nic nie wchodzi w ciągu 2 dni, sprawdzę za 30 min")
+        return
+    _pause_until = later
+
+
+def _visit(page, raw, speed, cfg, stan) -> None:
+    pid = str(raw.get("id") or "")
+    name = str(raw.get("name") or "")
+    if not open_planet(page, pid, name):
+        return
+    snap = read_supplies(page)
+    _fill_gaps_from_empire(snap, raw)
+    logger.info(
+        "Autobudowa: %s — surowce %s / %s / %s",
+        name,
+        _fmt(snap["resources"].get("metal")),
+        _fmt(snap["resources"].get("crystal")),
+        _fmt(snap["resources"].get("deuterium")),
+    )
+    if not any(name and name in head for head in snap.get("headers") or []):
+        logger.info("Autobudowa: %s — zły nagłówek, nic nie klikam", name)
+        return
+    if not snap.get("has_building_box"):
+        logger.info("Autobudowa: %s — nie widzę skrzynki budowy, nic nie klikam", name)
+        return
+
+    facilities = _facilities(raw, snap, speed)
+    items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
+    record = _record(snap, items)
+    stan.setdefault("planets", {})[pid] = record
+    save_stan(stan)
+
+    slots = occupied_at(items, time.time())
+    refill_at = int(cfg["refill_at"])
+    if slots > refill_at:
+        soon = wake_at(items, time.time(), refill_at)
+        wait = soon - time.time()
+        if 0 < wait <= 90:
+            logger.info("Autobudowa: %s — kolejka spadnie do %s za %s s, czekam na miejscu", name, refill_at, int(wait))
+            human_delay(wait + 3, 1)
+            fresh = read_supplies(page)
+            facilities = _facilities(raw, fresh, speed)
+            items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
+            record = _record(fresh, items)
+            stan["planets"][pid] = record
+            save_stan(stan)
+            slots = occupied_at(items, time.time())
+        if slots > refill_at:
+            logger.info("Autobudowa: %s — w kolejce %s budowy, czekam aż spadnie do %s", name, slots, refill_at)
+            return
+
+    free = int(cfg["queue_slots"]) - slots
+    if free <= 0:
+        return
+    now = time.time()
+    block = _sats_blocked(items, now) or bool(snap.get("shipyard_running"))
+    steps = plan_fill(
+        patch_planet(raw, record, now),
+        speed,
+        cfg,
+        seed=seed_steps(items, now),
+        slot_limit=free,
+        block_sats=block,
+    )
+    if not steps:
+        logger.info("Autobudowa: %s — nic nie wchodzi na teraz", name)
+        return
+
+    for step in steps:
+        control.raise_if_hard_stop()
+        label = step.get("name") or "pozycja"
+        if step.get("kind") == "satellites":
+            label = f"{step.get('count')}× satelita"
+        logger.info("Autobudowa: %s — %s", name, label)
+        if not enqueue(page, step):
+            break
+        human_delay(0.9, 0.35)
+        fresh = read_supplies(page)
+        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
+        record = _record(fresh, items)
+        stan["planets"][pid] = record
+        save_stan(stan)
+        if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
+            break
+
+
+def _record(snap, items) -> dict:
+    return {
+        "seen_at": time.time(),
+        "resources": dict(snap.get("resources") or {}),
+        "hourly": list(snap.get("hourly") or [0, 0, 0]),
+        "storage": dict(snap.get("storage") or {}),
+        "energy_produced": snap.get("energy_produced"),
+        "energy_used": snap.get("energy_used"),
+        "levels": dict(snap.get("levels") or {}),
+        "sats": snap.get("sats"),
+        "queue": items,
+    }
+
+
+def _facilities(raw, snap, speed) -> dict:
+    values = raw.get("values") or {}
+    levels = snap.get("levels") or {}
+    return {
+        "robotics": int(levels.get(14, values.get("14") or 0)),
+        "nanite": int(levels.get(15, values.get("15") or 0)),
+        "speed": speed,
+    }
+
+
+def _fill_gaps_from_empire(snap: dict, raw: dict) -> None:
+    """Pasek czasem nie oddaje liczb. Wtedy zostają te z ostatniego Imperium."""
+    values = raw.get("values") or {}
+    names = ("metal", "crystal", "deuterium")
+    if sum(int(snap["resources"].get(name) or 0) for name in names) == 0:
+        empire_sum = sum(int(values.get(name) or 0) for name in names)
+        if empire_sum > 0:
+            snap["resources"] = {name: int(values.get(name) or 0) for name in names}
+            logger.info("Autobudowa: pasek nie podał surowców, biorę ilości z Imperium")
+    if sum(int(x or 0) for x in snap.get("hourly") or []) == 0:
+        hourly = ((raw.get("production") or {}).get("hourly")) or []
+        if any(int(x or 0) for x in hourly):
+            snap["hourly"] = [int(hourly[i] if i < len(hourly) else 0) for i in range(3)]
+    storage = snap.get("storage") or {}
+    if all(int(storage.get(name) or 0) <= 10_000 for name in names):
+        keys = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
+        empire_storage = {name: int(values.get(key) or 0) for name, key in keys.items()}
+        if any(amount > 10_000 for amount in empire_storage.values()):
+            snap["storage"] = empire_storage
+
+
+def _fmt(value) -> str:
+    return f"{int(value or 0):,}".replace(",", " ")
+
+
+def _clock(ts: float) -> str:
+    return time.strftime("%d.%m %H:%M", time.localtime(ts))
+
+
+def _sats_blocked(items, now) -> bool:
+    return any(int(item.get("id") or 0) == 21 and float(item.get("end") or 0) > now for item in items)
