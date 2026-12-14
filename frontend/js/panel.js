@@ -2084,7 +2084,7 @@ function renderAutobuildPlanet(planet) {
         '<div class="ab-item-sub">start ' + fmtClock(row.start) + " · koniec " + fmtClock(row.end) +
         (row.paid ? " · opłacone" : " · " + fmtCost(row.cost || {})) + "</div></div></div>" +
         '<div class="ab-item-time"><span class="ab-countdown" data-end="' + row.end + '">' + fmtLeft(row.end) +
-        "</span><span class="ab-item-hint\">do końca</span></div></div>";
+        '</span><span class="ab-item-hint">do końca</span></div></div>';
     }).join("") + "</div>"
     : "";
 
