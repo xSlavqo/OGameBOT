@@ -76,6 +76,16 @@ _DEFAULTS: dict[str, Any] = {
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
     "bot_autostart_delay_s": 5,
+    "autobuild": {
+        "enabled": False,
+        "live": False,
+        "ratio": [3, 2, 1],
+        "energy_reserve_pct": 5,
+        "queue_slots": 5,
+        "refill_at": 2,
+        "storage_build_pct": 50,
+        "planets": {},
+    },
 }
 
 _ensured = False

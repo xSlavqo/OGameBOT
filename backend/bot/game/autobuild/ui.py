@@ -1,0 +1,153 @@
+"""Kliki w Surowcach: mała strzałka, a jak jej nie ma — szczegóły. Bez +5 i bez wyburzania."""
+
+from __future__ import annotations
+
+from backend.bot.browser.human.delays import human_delay
+from backend.bot.browser.input.click import human_click
+from backend.bot.browser.input.keyboard import press_key, press_shortcut, type_text
+from backend.bot.game.autobuild.read import building_signature, read_supplies
+from backend.bot.game.expeditions.ui import switch_home_planet
+from backend.bot.log import logger
+
+
+def open_supplies(page) -> None:
+    url = page.url or ""
+    if "component=supplies" in url:
+        return
+    link = page.locator("a[href*='component=supplies']").first
+    human_click(link, dismiss=False, scroll=True)
+    human_delay(1.2, 0.4)
+
+
+def open_planet(page, planet_id: str, name: str) -> bool:
+    switch_home_planet(page, str(planet_id))
+    human_delay(0.6, 0.2)
+    if not name:
+        return True
+    for _ in range(8):
+        headers = page.locator("h2")
+        count = headers.count()
+        for i in range(count):
+            text = headers.nth(i).inner_text() or ""
+            if name in text:
+                return True
+        human_delay(0.45, 0.15)
+    logger.info("Autobudowa: nie widzę nagłówka %s", name)
+    return False
+
+
+def enqueue(page, step: dict) -> bool:
+    before = building_signature(read_supplies(page))
+    _dismiss_block(page)
+    if step.get("kind") == "satellites":
+        ok = _click_satellites(page, int(step.get("count") or 1))
+    else:
+        ok = _click_building(page, int(step.get("id") or 0))
+    if not ok:
+        return False
+    human_delay(0.7, 0.25)
+    _dismiss_block(page)
+    after = read_supplies(page)
+    if step.get("kind") == "satellites":
+        text = (after.get("shipyard_text") or "").lower()
+        appeared = "satelita" in text or _has_id(after.get("shipyard_running"), 212)
+        if not appeared:
+            for item in after.get("shipyard_waiting") or []:
+                if int(item.get("id") or 0) == 212:
+                    appeared = True
+        if not appeared:
+            logger.info("Autobudowa: satelitów nie widać w kolejce stoczni")
+            return False
+        return True
+    target = (int(step.get("id") or 0), int(step.get("to") or 0))
+    if target not in building_signature(after) and target not in before:
+        logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
+        return False
+    if target in before and target not in building_signature(after):
+        logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
+        return False
+    return True
+
+
+def _click_building(page, tech_id: int) -> bool:
+    if tech_id <= 0:
+        return False
+    tile = page.locator(f"#producers [data-technology='{tech_id}']").first
+    if tile.count() == 0:
+        logger.info("Autobudowa: brak kafelka %s", tech_id)
+        return False
+    status = tile.get_attribute("data-status") or ""
+    if status in ("off", "disabled"):
+        logger.info("Autobudowa: kafelek %s jest zablokowany", tech_id)
+        return False
+    small = page.locator(f"#producers button.upgrade[data-technology='{tech_id}']").first
+    if small.count() > 0 and _button_ok(small):
+        human_click(small, dismiss=False, scroll=True)
+        return True
+    human_click(tile, dismiss=False, scroll=True)
+    human_delay(0.8, 0.3)
+    button = page.locator(f"#technologydetails button.upgrade[data-technology='{tech_id}']").first
+    if button.count() == 0 or not _button_ok(button):
+        logger.info("Autobudowa: brak przycisku ulepszenia %s", tech_id)
+        return False
+    human_click(button, dismiss=False, scroll=True)
+    return True
+
+
+def _click_satellites(page, count: int) -> bool:
+    tile = page.locator("#producers [data-technology='212']").first
+    if tile.count() == 0:
+        return False
+    status = tile.get_attribute("data-status") or ""
+    if status in ("off", "disabled"):
+        logger.info("Autobudowa: satelity zablokowane (często stocznia w rozbudowie)")
+        return False
+    human_click(tile, dismiss=False, scroll=True)
+    human_delay(0.8, 0.3)
+    field = page.locator("#technologydetails #build_amount, #build_amount").first
+    button = page.locator("#technologydetails button.upgrade[data-technology='212']").first
+    if field.count() == 0 or button.count() == 0 or not _button_ok(button):
+        logger.info("Autobudowa: formularz satelitów niedostępny")
+        return False
+    _fill_amount(page, field, count)
+    human_click(button, dismiss=False, scroll=True)
+    return True
+
+
+def _fill_amount(page, loc, count: int) -> None:
+    human_click(loc, dismiss=False, scroll=True)
+    human_delay(0.2, 0.08)
+    press_shortcut(page, "Control", "a")
+    type_text(page, str(max(1, int(count))))
+    loc.evaluate("el => el.dispatchEvent(new Event('change', {bubbles: true}))")
+
+
+def _button_ok(button) -> bool:
+    if button.count() == 0:
+        return False
+    cls = button.get_attribute("class") or ""
+    if "downgrade" in cls or "buildmulti" in cls:
+        return False
+    if button.get_attribute("disabled") is not None:
+        return False
+    return True
+
+
+def _dismiss_block(page) -> None:
+    boxes = page.locator("#errorBoxDecision, #errorBoxNotify, .ui-dialog")
+    if boxes.count() == 0:
+        return
+    text = (boxes.first.inner_text() or "").lower()
+    words = ("ostatnie miejsce", "ostatnie pole", "kolejka jest pełna", "nie masz wystarczającej", "stocznia jest rozbudowywana")
+    if not any(word in text for word in words):
+        return
+    no = page.locator("a.btn_no, button.btn_no, .ui-dialog button").filter(has_text="Nie").first
+    if no.count() > 0:
+        human_click(no, dismiss=False, scroll=False)
+    else:
+        press_key(page, "Escape")
+    human_delay(0.4, 0.15)
+
+
+def _has_id(running, tech_id: int) -> bool:
+    return isinstance(running, dict) and int(running.get("id") or 0) == tech_id

@@ -4,9 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=calc2" />
+  <link rel="stylesheet" href="/css/panel.css?v=autobuild7" />
 </head>
 <body>
+  <button type="button" id="btn-autobuild" class="btn-top btn-autobuild" title="Podgląd autobudowy">Autobudowa</button>
   <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
   <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
@@ -32,6 +33,17 @@
         <div><dt>Ekspo</dt><dd id="expo-timer">—</dd></div>
         <div><dt>Eventbox</dt><dd id="eventbox-timer">—</dd></div>
       </dl>
+
+      <section class="expo-settings" aria-label="Autobudowa">
+        <div class="expo-head">
+          <h2>Autobudowa</h2>
+          <label class="expo-enabled-wrap">
+            <input type="checkbox" data-setting="autobuild_enabled" />
+            włączone
+          </label>
+        </div>
+        <p class="hint">Gdy w kolejce zostaną 2 budowy, bot uzupełnia ją do 5.</p>
+      </section>
 
       <section class="expo-settings" aria-label="Ekspedycje">
         <div class="expo-head">
@@ -143,6 +155,20 @@
         <div id="stats-history-body" class="stats-body">
           <p class="fleets-empty">Brak raportów ekspo.</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="autobuild-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel autobuild-panel" role="dialog" aria-modal="true" aria-labelledby="autobuild-title">
+      <header class="settings-head">
+        <h2 id="autobuild-title">Autobudowa</h2>
+        <span id="autobuild-meta" class="muted">—</span>
+        <button type="button" id="autobuild-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <p id="autobuild-note" class="hint"></p>
+      <div id="autobuild-body" class="stats-body">
+        <p class="fleets-empty">Otwórz, żeby zobaczyć plan.</p>
       </div>
     </div>
   </div>
@@ -388,6 +414,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=calc2"></script>
+  <script src="/js/panel.js?v=autobuild7"></script>
 </body>
 </html>

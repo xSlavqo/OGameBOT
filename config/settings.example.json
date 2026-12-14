@@ -34,5 +34,15 @@
   "eventbox_alert_max_m": 3.0,
   "attack_ping_repeat_m": 3.0,
   "bot_autostart_on_gui_launch": true,
-  "bot_autostart_delay_s": 5
+  "bot_autostart_delay_s": 5,
+  "autobuild": {
+    "enabled": false,
+    "live": false,
+    "ratio": [3, 2, 1],
+    "energy_reserve_pct": 5,
+    "queue_slots": 5,
+    "refill_at": 2,
+    "storage_build_pct": 50,
+    "planets": {}
+  }
 }

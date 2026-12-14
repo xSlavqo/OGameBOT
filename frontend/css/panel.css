@@ -130,9 +130,64 @@ dd.alert {
   background: #252b3d;
 }
 
+.autobuild-panel {
+  width: min(920px, 96vw);
+}
+
+.autobuild-planet {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #2a3548;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.35);
+  margin-bottom: 0.75rem;
+}
+
+.autobuild-planet h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.autobuild-planet.is-off {
+  opacity: 0.55;
+}
+
+.autobuild-planet p {
+  margin: 0.15rem 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.autobuild-switch {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.autobuild-steps {
+  width: 100%;
+  margin-top: 0.45rem;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.autobuild-steps th,
+.autobuild-steps td {
+  padding: 0.2rem 0.35rem;
+  text-align: left;
+  border-bottom: 1px solid #243044;
+}
+
 .btn-top:disabled {
   opacity: 0.5;
   cursor: wait;
+}
+
+.btn-autobuild {
+  right: 36.6rem;
 }
 
 .btn-calc {
@@ -479,6 +534,10 @@ dd.alert {
 
   .settings-grid label.span-2 {
     grid-column: auto;
+  }
+
+  .btn-autobuild {
+    right: 34.2rem;
   }
 
   .btn-calc {
