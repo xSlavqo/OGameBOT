@@ -115,8 +115,12 @@ def mine_hourly(
     plasma: int,
     *,
     geologist: bool = True,
+    energy: float = 1.0,
 ) -> int:
-    """Produkcja tej kopalni na godzinę, razem z bazą pozycji. Poziom 0 → sama baza."""
+    """Produkcja tej kopalni na godzinę, razem z bazą pozycji. Poziom 0 → sama baza.
+
+    energy: wytwarzana / zużywana (max 1). Przy niedoborze gra tnie kopalnię, bazy nie.
+    """
     if mine_id not in _MINES:
         return 0
     placed = position_factor(mine_id, slot)
@@ -129,30 +133,40 @@ def mine_hourly(
     else:
         natural = 0
         base = 10.0 * level * (1.1 ** level) * deut_temp_factor(tmax)
-    scaled = _floor(base * speed) if level > 0 else 0
+    scaled = _floor(base * speed * min(1.0, max(0.0, energy))) if level > 0 else 0
     bonus = _PLASMA_PER_LEVEL[mine_id] * max(0, plasma)
     if geologist:
         bonus += _GEOLOGIST
     return _floor(natural + scaled * (1 + bonus))
 
 
+def energy_ratio(produced, used) -> float:
+    """Wytwarzana / zużywana energia, max 1. Brak odczytu → 1."""
+    try:
+        produced = float(produced)
+        used = float(used)
+    except (TypeError, ValueError):
+        return 1.0
+    if used <= 0:
+        return 1.0
+    return min(1.0, max(0.0, produced / used))
+
+
 def planned_hourly(
-    observed: list[float],
     levels: dict,
     speed: float,
     tmax: int,
     slot: int,
     plasma: int,
     *,
+    energy: float = 1.0,
     geologist: bool = True,
 ) -> list[int]:
-    """Wzór, a gdy odczyt z gry jest wyższy — zostaje odczyt."""
+    """Produkcja ze wzoru — to ona rozstrzyga. Odczyt z gry tylko ją sprawdza."""
     out = []
-    for index, mine_id in enumerate(_MINES):
+    for mine_id in _MINES:
         level = levels.get(mine_id, levels.get(str(mine_id), 0))
-        calc = mine_hourly(mine_id, int(level or 0), speed, tmax, slot, plasma, geologist=geologist)
-        seen = float(observed[index] if index < len(observed) else 0)
-        out.append(int(round(seen if seen > calc else calc)))
+        out.append(mine_hourly(mine_id, int(level or 0), speed, tmax, slot, plasma, geologist=geologist, energy=energy))
     return out
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from backend.bot.game.calc.production import planned_hourly, planet_slot, temperature_max
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_report, planet_on
 from backend.bot.game.autobuild.queue import (
     finished_levels,
@@ -15,7 +14,7 @@ from backend.bot.game.autobuild.queue import (
     seed_steps,
 )
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
-from backend.bot.game.autobuild.store import load_stan, save_stan
+from backend.bot.game.autobuild.store import load_stan
 from backend.bot.game.empire.store import get_empire_snapshot
 
 _RES = ("metal", "crystal", "deuterium")
@@ -31,16 +30,11 @@ def build_status() -> dict[str, Any]:
     refill_at = int(cfg["refill_at"])
     slots_max = int(cfg["queue_slots"])
     planets = []
-    changed = False
     for raw in empire.get("planets") or []:
         if not isinstance(raw, dict) or int(raw.get("type") or 1) != 1:
             continue
         record = records.get(str(raw.get("id") or ""))
-        if isinstance(record, dict) and _remember_hourly(record, raw, speed, now):
-            changed = True
         planets.append(_planet(raw, record, now, speed, cfg, refill_at, slots_max))
-    if changed:
-        save_stan(stan)
     return {
         "ok": True,
         "live": bool(cfg.get("enabled")),
@@ -57,33 +51,11 @@ def build_status() -> dict[str, Any]:
     }
 
 
-def _remember_hourly(record: dict, raw: dict, speed: float, now: float) -> bool:
-    """Zapisuje policzoną produkcję. Odczyt z gry zostaje w polu hourly."""
-    levels = finished_levels(record, now)
-    values = raw.get("values") or {}
-    try:
-        plasma = int(values.get("122") or 0)
-    except (TypeError, ValueError):
-        plasma = 0
-    calc = planned_hourly(
-        record.get("hourly") or [0, 0, 0],
-        levels,
-        speed,
-        temperature_max(raw.get("temperature")),
-        planet_slot(raw.get("coordinates")),
-        plasma,
-    )
-    if list(record.get("hourly_calc") or []) == calc:
-        return False
-    record["hourly_calc"] = calc
-    return True
-
-
 def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any]:
     name = raw.get("name")
     coords = raw.get("coordinates")
     on = planet_on(cfg, raw.get("id"))
-    record = prepare_record(record, raw) if isinstance(record, dict) else record
+    record = prepare_record(record, raw, speed) if isinstance(record, dict) else record
     if not isinstance(record, dict):
         return {
             "id": raw.get("id"),
@@ -147,8 +119,9 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
             "4": int(levels.get("4") or 0),
         },
         "satellites": record.get("sats"),
-        "hourly": [int(x or 0) for x in (record.get("hourly_calc") or record.get("hourly") or [0, 0, 0])],
-        "hourly_from": _hourly_source(record),
+        "hourly": _hourly_now(record),
+        "hourly_seen": record.get("hourly_seen"),
+        "hourly_from": "wzór",
         "energy_produced": None if produced is None else int(produced),
         "energy_used": None if used is None else int(used),
         "energy_balance": balance,
@@ -160,12 +133,17 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
     }
 
 
-def _hourly_source(record: dict) -> str:
-    calc = record.get("hourly_calc")
-    seen = [int(x or 0) for x in (record.get("hourly") or [0, 0, 0])]
-    if calc and [int(x or 0) for x in calc] != seen:
-        return "wzór"
-    return record.get("hourly_from") or "pasek"
+def _hourly_now(record: dict) -> list[int]:
+    """Wzór z chwili odczytu + kopalnie, które od tamtej pory się skończyły."""
+    now = time.time()
+    hourly = [int(x or 0) for x in (record.get("hourly") or [0, 0, 0])]
+    for item in record.get("queue") or []:
+        if float(item.get("end") or 0) > now:
+            continue
+        delta = item.get("hourly_delta") or [0, 0, 0]
+        for i in range(3):
+            hourly[i] += int(delta[i] if i < len(delta) else 0)
+    return hourly
 
 
 def _status_line(visit: dict, slots: int, refill_at: int, now: float) -> str:

@@ -15,7 +15,7 @@ from backend.bot.core.control import control
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, planet_on
 from backend.bot.game.autobuild.queue import chain_queue, occupied_at, patch_planet, seed_steps, wake_at
 from backend.bot.game.autobuild.read import read_supplies
-from backend.bot.game.autobuild.schedule import next_visit
+from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.autobuild.ui import enqueue, open_planet, open_supplies
 from backend.bot.game.empire.store import get_empire_snapshot
@@ -136,6 +136,8 @@ def _visit(page, raw, speed, cfg, stan) -> None:
     facilities = _facilities(raw, snap, speed)
     items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
     record = _record(snap, items)
+    alerts = stan.setdefault("hourly_alerts", {})
+    alerts[pid] = _check_formula(name, raw, record, speed, alerts.get(pid))
     stan.setdefault("planets", {})[pid] = record
     save_stan(stan)
 
@@ -164,7 +166,7 @@ def _visit(page, raw, speed, cfg, stan) -> None:
     now = time.time()
     block = _sats_blocked(items, now) or bool(snap.get("shipyard_running"))
     steps = plan_fill(
-        patch_planet(raw, record, now),
+        patch_planet(raw, prepare_record(record, raw, speed), now),
         speed,
         cfg,
         seed=seed_steps(items, now),
@@ -197,7 +199,7 @@ def _record(snap, items) -> dict:
     return {
         "seen_at": time.time(),
         "resources": dict(snap.get("resources") or {}),
-        "hourly": list(snap.get("hourly") or [0, 0, 0]),
+        "hourly_seen": list(snap.get("hourly") or [0, 0, 0]),
         "storage": dict(snap.get("storage") or {}),
         "energy_produced": snap.get("energy_produced"),
         "energy_used": snap.get("energy_used"),
@@ -226,16 +228,39 @@ def _fill_gaps_from_empire(snap: dict, raw: dict) -> None:
         if empire_sum > 0:
             snap["resources"] = {name: int(values.get(name) or 0) for name in names}
             logger.info("Autobudowa: pasek nie podał surowców, biorę ilości z Imperium")
-    if sum(int(x or 0) for x in snap.get("hourly") or []) == 0:
-        hourly = ((raw.get("production") or {}).get("hourly")) or []
-        if any(int(x or 0) for x in hourly):
-            snap["hourly"] = [int(hourly[i] if i < len(hourly) else 0) for i in range(3)]
     storage = snap.get("storage") or {}
     if all(int(storage.get(name) or 0) <= 10_000 for name in names):
         keys = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
         empire_storage = {name: int(values.get(key) or 0) for name, key in keys.items()}
         if any(amount > 10_000 for amount in empire_storage.values()):
             snap["storage"] = empire_storage
+
+
+def _check_formula(name, raw, record, speed, last: str | None) -> str:
+    """Odczyt z paska sprawdza wzór. Różnica → Discord (raz na ten sam rozjazd)."""
+    calc = prepare_record(record, raw, speed)["hourly"]
+    seen = record.get("hourly_seen") or [0, 0, 0]
+    resources = record.get("resources") or {}
+    storage = record.get("storage") or {}
+    labels = ("metal", "kryształ", "deuter")
+    diffs = []
+    for i, res in enumerate(("metal", "crystal", "deuterium")):
+        got = int(seen[i] if i < len(seen) else 0)
+        want = int(calc[i])
+        full = int(resources.get(res) or 0) >= int(storage.get(res) or 10_000)
+        if got == 0 and full:
+            continue
+        if abs(got - want) > max(5, want * 0.02):
+            diffs.append(f"{labels[i]}: wzór {_fmt(want)}/h, gra {_fmt(got)}/h")
+    signature = "; ".join(diffs)
+    if signature and signature != last:
+        logger.notify(
+            "Autobudowa: %s — produkcja z gry różni się od wzoru (%s). Liczę dalej ze wzoru, sprawdź czemu.",
+            name,
+            signature,
+            kind="warn",
+        )
+    return signature
 
 
 def _fmt(value) -> str:

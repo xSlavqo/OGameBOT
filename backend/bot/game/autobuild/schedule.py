@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.bot.game.autobuild.planner import plan_fill, plan_report
 from backend.bot.game.autobuild.queue import occupied_at, patch_planet, seed_steps, wake_at
+from backend.bot.game.calc.production import energy_ratio, mine_hourly, planet_slot, planned_hourly, temperature_max
 
 _HORIZON_S = 48 * 3600
 
@@ -14,7 +15,7 @@ def next_visit(raw: dict[str, Any], record, now: float, speed: float, cfg: dict[
     """at = kiedy wejść. None znaczy: przez najbliższe 2 dni i tak nic nie wejdzie."""
     if not isinstance(record, dict) or _needs_read(record):
         return {"at": now, "slot_at": now, "label": "", "kind": "read", "why": ""}
-    record = prepare_record(record, raw)
+    record = prepare_record(record, raw, speed)
     items = list(record.get("queue") or [])
     refill_at = int(cfg["refill_at"])
     slots = occupied_at(items, now)
@@ -82,22 +83,34 @@ def _sats_blocked(record, moment) -> bool:
 
 def _needs_read(record: dict) -> bool:
     resources = record.get("resources") or {}
-    hourly = record.get("hourly") or [0, 0, 0]
-    metal = int(resources.get("metal") or 0) + int(resources.get("crystal") or 0) + int(resources.get("deuterium") or 0)
-    return metal == 0 and sum(int(x or 0) for x in hourly) == 0
+    total = int(resources.get("metal") or 0) + int(resources.get("crystal") or 0) + int(resources.get("deuterium") or 0)
+    return total == 0 and not record.get("levels")
 
 
-def prepare_record(record: dict, raw: dict) -> dict:
-    """Uzupełnia produkcję i magazyn z Imperium, gdy pasek ich nie podał."""
+def prepare_record(record: dict, raw: dict, speed: float) -> dict:
+    """Produkcja ze wzoru (poziomy z odczytu) + przyrost po każdej kopalni w kolejce. Magazyn z Imperium, gdy większy."""
     copy = dict(record)
-    hourly = copy.get("hourly") or [0, 0, 0]
-    copy["hourly_from"] = "pasek"
-    if sum(int(x or 0) for x in hourly) == 0:
-        empire = ((raw.get("production") or {}).get("hourly")) or []
-        if any(int(x or 0) for x in empire):
-            copy["hourly"] = [int(empire[i] if i < len(empire) else 0) for i in range(3)]
-            copy["hourly_from"] = "imperium"
     values = raw.get("values") or {}
+    tmax = temperature_max(raw.get("temperature"))
+    slot = planet_slot(raw.get("coordinates"))
+    plasma = int(values.get("122") or 0)
+    energy = energy_ratio(copy.get("energy_produced"), copy.get("energy_used"))
+    levels = {str(key): int(level or 0) for key, level in (copy.get("levels") or {}).items()}
+    copy["hourly"] = planned_hourly(levels, speed, tmax, slot, plasma, energy=energy)
+    queue = []
+    for item in copy.get("queue") or []:
+        item = dict(item)
+        mine = int(item.get("id") or 0)
+        if mine in (1, 2, 3):
+            to = int(item.get("to") or 0)
+            delta = [0, 0, 0]
+            delta[mine - 1] = (
+                mine_hourly(mine, to, speed, tmax, slot, plasma, energy=energy)
+                - mine_hourly(mine, to - 1, speed, tmax, slot, plasma, energy=energy)
+            )
+            item["hourly_delta"] = delta
+        queue.append(item)
+    copy["queue"] = queue
     keys = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
     storage = dict(copy.get("storage") or {})
     for name, key in keys.items():

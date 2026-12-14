@@ -9,6 +9,7 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.calc.costs import building_time_s, level_cost, unit_cost, unit_time_s
 from backend.bot.game.calc.data import BUILDINGS, UNITS
 from backend.bot.game.calc.production import (
+    energy_ratio,
     mine_energy,
     mine_hourly,
     planned_hourly,
@@ -143,7 +144,6 @@ def _plan_planet(
     tmax = temperature_max(raw.get("temperature"))
     slot = planet_slot(raw.get("coordinates"))
     plasma = _int(values.get("122"))
-    hourly = planned_hourly(_hourly(raw), levels, speed, tmax, slot, plasma)
     resources = {name: float(_int(values.get(name))) for name in _RES_NAME}
     storage = {
         mine: max(10_000, _int(values.get(key)))
@@ -151,6 +151,10 @@ def _plan_planet(
     }
     produced = _int(raw.get("energy_produced"))
     used = _int(raw.get("energy_used"))
+    hourly = planned_hourly(
+        levels, speed, tmax, slot, plasma,
+        energy=energy_ratio(raw.get("energy_produced"), raw.get("energy_used")),
+    )
     sats = _int(values.get("212"))
     facilities = {"robotics": levels[14], "nanite": levels[15], "speed": speed}
     factors = {
@@ -569,11 +573,6 @@ def _value(cost: dict[str, float], ratio: list[float]) -> float:
         + float(cost.get("crystal") or 0) * (metal / crystal)
         + float(cost.get("deuterium") or 0) * (metal / deut)
     )
-
-
-def _hourly(raw: dict[str, Any]) -> list[float]:
-    hourly = ((raw.get("production") or {}).get("hourly")) or [0, 0, 0]
-    return [float(hourly[i] if i < len(hourly) else 0) for i in range(3)]
 
 
 def _int(value: Any) -> int:
