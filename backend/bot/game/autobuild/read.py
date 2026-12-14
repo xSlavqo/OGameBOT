@@ -136,6 +136,10 @@ def read_supplies(page) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return _empty()
     bar = raw.get("bar") if isinstance(raw.get("bar"), dict) else {}
+    # Nowe OGame: reloadResources({ resources: { metal, … }, honorScore })
+    nested = bar.get("resources")
+    if isinstance(nested, dict) and any(k in nested for k in ("metal", "crystal", "deuterium")):
+        bar = nested
     resources: dict[str, int] = {}
     storage: dict[str, int] = {}
     hourly: list[int] = []
