@@ -189,8 +189,33 @@ def _plan_planet(
     unlock_skip = ""
     if gate["open"] and state["levels"][21] < 1 and not block_sats:
         unlock_skip = _queue_shipyard_unlock(state, steps, slots, facilities, speed, tmax, energy_k, sat_one)
-        # Stocznia w kolejce jeszcze nie działa — satelit w tej wizycie nie dokładamy.
+        # Stocznia w kolejce jeszcze nie działa — satelit / eko dopiero po jej końcu.
         state["levels"][21] = 0
+        if steps:
+            return {
+                "id": raw.get("id"),
+                "name": raw.get("name"),
+                "coords": raw.get("coordinates"),
+                "temperature_max": tmax,
+                "levels": {str(mine): levels[mine] for mine in (*_MINES, _SOLAR)},
+                "satellites": sats,
+                "resources": {name: int(resources[name]) for name in _RES_NAME},
+                "storage": {name: storage[_MINES[i]] for i, name in enumerate(_RES_NAME)},
+                "hourly": [int(x) for x in hourly],
+                "energy": {"produced": produced, "used": used, "balance": produced - used},
+                "deut_open": gate["open"],
+                "gate": gate,
+                "shipyard": levels[21],
+                "steps": steps,
+                "ranking": [],
+                "deferred": [],
+                "skipped": "",
+                "after": {
+                    "levels": {str(mine): state["levels"][mine] for mine in (*_MINES, _SOLAR)},
+                    "satellites": state["sats"],
+                    "energy_balance": int(state["produced"] - state["used"]),
+                },
+            }
 
     _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed)
 
@@ -271,25 +296,32 @@ def _coalesce_satellites(steps: list[dict], facilities: dict, shipyard: int) -> 
 
 
 def _queue_shipyard_unlock(state, steps, slots, facilities, speed, tmax, energy_k, sat_one) -> str:
-    """Roboty do 2, potem stocznia 0→1. Pusty string = OK albo coś już weszło; inaczej powód skip."""
-    while state["levels"][14] < 2 and len(_slot_steps(steps)) < slots:
-        step = _building_step(14, state["levels"][14], facilities, "żeby odblokować stocznię")
-        if not _package_affordable(state, [step]):
-            return "" if steps else "Fabryka robotów: nie starczy na start"
-        _apply(state, step, speed, tmax, energy_k, sat_one)
-        facilities["robotics"] = state["levels"][14]
-        steps.append(step)
-    if state["levels"][14] < 2:
-        return "" if steps else "brak slotu na fabrykę robotów"
+    """Cały łańcuch naraz (roboty→2, stocznia→1) albo nic. Wymaga surowców na wszystkie kroki od razu."""
     if state["levels"][21] >= 1:
         return ""
-    if len(_slot_steps(steps)) >= slots:
-        return "" if steps else "brak slotu na stocznię"
-    step = _building_step(21, state["levels"][21], facilities, "żeby budować satelity")
-    if not _package_affordable(state, [step]):
-        return "" if steps else "Stocznia: nie starczy na start"
-    _apply(state, step, speed, tmax, energy_k, sat_one)
-    steps.append(step)
+    probe = _clone(state)
+    fac = dict(facilities)
+    planned: list[dict[str, Any]] = []
+    while probe["levels"][14] < 2:
+        step = _building_step(14, probe["levels"][14], fac, "żeby odblokować stocznię")
+        planned.append(step)
+        _apply(probe, step, speed, tmax, energy_k, sat_one)
+        fac["robotics"] = probe["levels"][14]
+    if probe["levels"][21] < 1:
+        step = _building_step(21, probe["levels"][21], fac, "żeby budować satelity")
+        planned.append(step)
+        _apply(probe, step, speed, tmax, energy_k, sat_one)
+    if not planned:
+        return ""
+    if len(planned) > slots:
+        return "brak slotu na roboty i stocznię"
+    if not _package_affordable(state, planned):
+        return "nie starczy surowców na roboty i stocznię"
+    for step in planned:
+        _apply(state, step, speed, tmax, energy_k, sat_one)
+        if int(step["id"]) == 14:
+            facilities["robotics"] = state["levels"][14]
+        steps.append(step)
     return ""
 
 

@@ -51,23 +51,43 @@ def open_planet(page, planet_id: str, name: str) -> bool:
 _STATION_IDS = {14, 21}
 
 
+def is_station_step(step: dict) -> bool:
+    return step.get("kind") != "satellites" and int(step.get("id") or 0) in _STATION_IDS
+
+
+def enqueue_station(page, steps: list[dict]) -> bool:
+    """Jedna wizyta na Stacji: wszystkie roboty/stocznia pod rząd, potem Surowce."""
+    if not steps:
+        return True
+    if not open_facilities(page):
+        return False
+    ok = True
+    for step in steps:
+        if not _enqueue_on_page(page, step, station=True):
+            ok = False
+            break
+        human_delay(0.9, 0.35)
+    open_supplies(page)
+    return ok
+
+
 def enqueue(page, step: dict) -> bool:
+    if is_station_step(step):
+        return enqueue_station(page, [step])
+    return _enqueue_on_page(page, step, station=False)
+
+
+def _enqueue_on_page(page, step: dict, *, station: bool) -> bool:
     tech_id = int(step.get("id") or 0)
-    on_station = step.get("kind") != "satellites" and tech_id in _STATION_IDS
-    if on_station:
-        if not open_facilities(page):
-            return False
     before = building_signature(read_supplies(page))
     _dismiss_block(page)
     if step.get("kind") == "satellites":
         ok = _click_satellites(page, int(step.get("count") or 1))
-    elif on_station:
+    elif station:
         ok = _click_station(page, tech_id)
     else:
         ok = _click_building(page, tech_id)
     if not ok:
-        if on_station:
-            open_supplies(page)
         return False
     human_delay(0.7, 0.25)
     _dismiss_block(page)
@@ -84,16 +104,13 @@ def enqueue(page, step: dict) -> bool:
             return False
         return True
     target = (tech_id, int(step.get("to") or 0))
-    ok_queue = True
     if target not in building_signature(after) and target not in before:
         logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
-        ok_queue = False
-    elif target in before and target not in building_signature(after):
+        return False
+    if target in before and target not in building_signature(after):
         logger.info("Autobudowa: %s %s→%s nie widać w kolejce", step.get("name"), step.get("from"), step.get("to"))
-        ok_queue = False
-    if on_station:
-        open_supplies(page)
-    return ok_queue
+        return False
+    return True
 
 
 def _click_building(page, tech_id: int) -> bool:
