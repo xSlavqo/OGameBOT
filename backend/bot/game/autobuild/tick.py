@@ -275,23 +275,6 @@ def _visit(page, raw, speed, cfg, stan) -> None:
                 time.time(),
             )
             upsert_planet_live(pid, {"queue_shipyard": [item]}, speed=speed)
-            # Satelity dają energię dopiero po zbudowaniu — bez kopalni w międzyczasie.
-            items, record = _wait_satellites(page, name, facilities, stan, pid, raw, speed, fac)
-            slots = occupied_at(items, time.time())
-            free = int(cfg["queue_slots"]) - slots
-            if free <= 0:
-                return
-            now = time.time()
-            steps = plan_fill(
-                patch_planet(raw, prepare_record(record, raw, speed), now),
-                speed,
-                cfg,
-                seed=seed_steps(items, now),
-                slot_limit=free,
-                block_sats=_sats_blocked(items, now),
-            )
-            i = 0
-            continue
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
         items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
@@ -524,39 +507,3 @@ def _wait_shipyard_unlock(page, name, items, facilities, stan, pid, raw, speed, 
     record = _store_record(stan, pid, fresh, items, fac, raw, speed)
     return items, record
 
-
-def _wait_satellites(page, name, facilities, stan, pid, raw, speed, fac) -> tuple[list, dict]:
-    """Czeka aż stocznia skończy satelity — dopiero potem wolno dokładać kopalnie."""
-    open_supplies(page)
-    fresh = read_supplies(page)
-    items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-    record = _store_record(stan, pid, fresh, items, fac, raw, speed)
-    logger.info("Autobudowa: %s — czekam na satelity (energia), bez kopalni w międzyczasie", name)
-    guard = 0
-    while guard < 80:
-        control.raise_if_hard_stop()
-        now = time.time()
-        ship_q = _shipyard_queue(fresh, fac, speed, now)
-        busy = [row for row in ship_q if int(row.get("id") or 0) == 212]
-        if not busy:
-            if not _has_shipyard_sats(fresh):
-                break
-        ends = [float(row.get("next_end") or 0) for row in busy if float(row.get("next_end") or 0) > now]
-        left = (min(ends) - now) if ends else 8
-        human_delay(min(20, max(3, left * 0.5)), 1.5)
-        fresh = read_supplies(page)
-        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        record = _store_record(stan, pid, fresh, items, fac, raw, speed)
-        guard += 1
-    return items, record
-
-
-def _has_shipyard_sats(snap: dict) -> bool:
-    running = snap.get("shipyard_running")
-    if isinstance(running, dict) and int(running.get("id") or 0) == 212:
-        return True
-    for item in snap.get("shipyard_waiting") or []:
-        if int(item.get("id") or 0) == 212:
-            return True
-    text = (snap.get("shipyard_text") or "").lower()
-    return "satelit" in text
