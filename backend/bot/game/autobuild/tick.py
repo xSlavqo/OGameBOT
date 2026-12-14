@@ -27,6 +27,7 @@ from backend.bot.game.autobuild.read import read_facilities, read_supplies
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.autobuild.ui import enqueue, open_facilities, open_planet, open_supplies
+from backend.bot.game.empire.live import shipyard_item_from_order, upsert_planet_live
 from backend.bot.game.empire.store import get_empire_snapshot, request_empire_scan
 from backend.bot.log import logger
 
@@ -47,6 +48,12 @@ def tick_autobuild(context) -> None:
     if page is None:
         return
 
+    try:
+        from backend.bot.game.empire.live import migrate_stan_queues_into_empire
+
+        migrate_stan_queues_into_empire()
+    except Exception:
+        pass
     empire = get_empire_snapshot()
     _refresh_empire_if_old(empire, now)
     speed = float((empire.get("universe") or {}).get("speed_economy") or 1) or 1
@@ -94,6 +101,8 @@ def _refresh_empire_if_old(empire: dict, now: float) -> None:
 
 def _due_planets(planets, stan, now, speed, cfg) -> tuple[list, float | None]:
     """Planety na teraz oraz najbliższa godzina, gdy inna będzie gotowa."""
+    from backend.bot.game.autobuild.status import _record_from_empire
+
     due = []
     later = None
     soonest = None
@@ -101,7 +110,8 @@ def _due_planets(planets, stan, now, speed, cfg) -> tuple[list, float | None]:
         pid = str(raw.get("id") or "")
         if not planet_on(cfg, pid):
             continue
-        record = (stan.get("planets") or {}).get(pid)
+        meta = (stan.get("planets") or {}).get(pid)
+        record = _record_from_empire(raw, meta)
         visit = next_visit(raw, record, now, speed, cfg)
         at = visit["at"]
         if at is None:
@@ -207,6 +217,15 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         logger.info("Autobudowa: %s — %s", name, label)
         if not enqueue(page, step):
             break
+        if step.get("kind") == "satellites":
+            item = shipyard_item_from_order(
+                int(step.get("count") or 1),
+                int(fac.get("21") or 0),
+                int(fac.get("15") or 0),
+                speed,
+                time.time(),
+            )
+            upsert_planet_live(pid, {"queue_shipyard": [item]}, speed=speed)
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
         items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
@@ -216,13 +235,69 @@ def _visit(page, raw, speed, cfg, stan) -> None:
 
 
 def _store_record(stan, pid, snap, items, fac, raw, speed) -> dict:
+    now = time.time()
     record = prepare_record(_record(snap, items, fac), raw, speed)
     record["hourly_paused"] = hourly_paused(record)
-    sync_finished(record, raw, speed, time.time())
-    clean = {key: value for key, value in record.items() if key != "_calc"}
-    stan.setdefault("planets", {})[pid] = clean
+    sync_finished(record, raw, speed, now)
+    shipyard_q = _shipyard_queue(snap, fac, speed, now)
+    storage_caps = {}
+    for name, key in (("metal", "metalStorage"), ("crystal", "crystalStorage"), ("deuterium", "deuteriumStorage")):
+        storage_caps[key] = int((record.get("storage") or {}).get(name) or 10_000)
+    upsert_planet_live(
+        pid,
+        {
+            "resources": dict(record.get("resources") or {}),
+            "levels": dict(record.get("levels") or {}),
+            "storage_caps": storage_caps,
+            "sats": record.get("sats"),
+            "energy_produced": record.get("energy_produced"),
+            "energy_used": record.get("energy_used"),
+            "seen_at": float(record.get("seen_at") or now),
+            "queue_buildings": list(record.get("queue") or items),
+            "queue_shipyard": shipyard_q,
+            "sources": {"supplies_at": now},
+        },
+        speed=speed,
+    )
+    # stan: tylko meta bota
+    meta = stan.setdefault("planets", {}).setdefault(pid, {})
+    meta["facilities"] = dict(fac)
+    meta["hourly_seen"] = list(snap.get("hourly") or [0, 0, 0])
+    meta["hourly_paused"] = list(record.get("hourly_paused") or [])
+    meta["seen_at"] = float(record.get("seen_at") or now)
     save_stan(stan)
     return record
+
+
+def _shipyard_queue(snap, fac, speed, now: float) -> list[dict]:
+    """Live stocznia → remaining/unit_s/next_end (satelity po sztuce)."""
+    out = []
+    running = snap.get("shipyard_running")
+    if isinstance(running, dict) and int(running.get("id") or 0) == 212:
+        end = float(running.get("end") or now)
+        start = float(running.get("start") or now)
+        # DOM często nie podaje ilości — zakładamy 1 w running; waiting osobno
+        count = max(1, int(running.get("to") or running.get("count") or 1))
+        unit_s = max(1, int((end - start) if end > start else 0)) or max(
+            1, int(shipyard_item_from_order(1, int(fac.get("21") or 0), int(fac.get("15") or 0), speed, now)["unit_s"])
+        )
+        # jeśli to paczka, remaining=count i next_end=end pierwszej
+        out.append(
+            {
+                "id": 212,
+                "name": "Satelita słoneczny",
+                "remaining": count,
+                "unit_s": unit_s,
+                "next_end": end if count == 1 else min(end, start + unit_s),
+                "start": start,
+            }
+        )
+    for wait in snap.get("shipyard_waiting") or []:
+        if int(wait.get("id") or 0) != 212:
+            continue
+        count = max(1, int(wait.get("to") or wait.get("count") or 1))
+        out.append(shipyard_item_from_order(count, int(fac.get("21") or 0), int(fac.get("15") or 0), speed, now))
+    return out
 
 
 def _record(snap, items, fac) -> dict:

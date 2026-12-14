@@ -224,6 +224,7 @@ def _plan_planet(
         for mine in _allowed_mines(gate)
     ]
     ranking.sort(key=lambda row: (row["roi_h"] is None, row["roi_h"] or 0))
+    steps = _coalesce_satellites(steps, facilities, state["levels"][21])
 
     return {
         "id": raw.get("id"),
@@ -249,6 +250,18 @@ def _plan_planet(
             "energy_balance": int(state["produced"] - state["used"]),
         },
     }
+
+
+def _coalesce_satellites(steps: list[dict], facilities: dict, shipyard: int) -> list[dict]:
+    """Jedna paczka satelit na wizytę zamiast wielu kliknięć przed każdym eko."""
+    sats = [step for step in steps if step.get("kind") == "satellites"]
+    other = [step for step in steps if step.get("kind") != "satellites"]
+    if len(sats) <= 1:
+        return steps
+    total = sum(max(1, int(step.get("count") or 1)) for step in sats)
+    merged = _sat_step(total, facilities, shipyard, "jedna paczka satelit na dopełnienie kolejki")
+    merged["start_s"] = 0
+    return [merged, *other]
 
 
 def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed) -> None:

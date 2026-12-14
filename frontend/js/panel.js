@@ -2042,8 +2042,8 @@ function renderAutobuildPlanet(planet) {
     ? "<p>Kopalnie " + (lv["1"] || 0) + "/" + (lv["2"] || 0) + "/" + (lv["3"] || 0) +
       " · elektrownia " + (lv["4"] || 0) + " · satelity " + (planet.satellites || 0) + energy + "</p>" +
       "<p>Surowce " + fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) +
-      " · produkcja/h " + (planet.hourly || []).map(fmtNum).join(" / ") +
-      (planet.hourly_from === "imperium" ? " (z Imperium)" : planet.hourly_from === "wzór" ? " (wzór)" : "") +
+      " · teraz/h " + (planet.hourly_current || planet.hourly || []).map(fmtNum).join(" / ") +
+      " · potencjał/h " + (planet.hourly_potential || planet.hourly || []).map(fmtNum).join(" / ") +
       (planet.hourly_paused && planet.hourly_paused.length
         ? " · pauza magazynu: " + planet.hourly_paused.join(", ")
         : "") + "</p>"

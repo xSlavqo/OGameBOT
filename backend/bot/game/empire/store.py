@@ -41,9 +41,34 @@ def set_status(state: str, message: str = "") -> None:
         _set_status(state, message)
 
 
+def load_empire_data() -> dict[str, Any]:
+    """Surowy plik Imperium (do zapisu live / mózgu)."""
+    with _lock:
+        data = load_file(EMPIRE_PATH)
+        return data if isinstance(data, dict) else {}
+
+
+def save_empire_data(data: dict[str, Any]) -> None:
+    with _lock:
+        save_file_atomic(EMPIRE_PATH, data)
+
+
 def save_empire(data: dict[str, Any], raw: dict[str, Any]) -> None:
-    save_file_atomic(EMPIRE_PATH, data)
-    save_file_atomic(EMPIRE_RAW_PATH, raw)
+    with _lock:
+        previous = load_file(EMPIRE_PATH)
+        prev_planets = previous.get("planets") if isinstance(previous, dict) else []
+        try:
+            from backend.bot.game.empire.live import merge_scan_planets, recompute_production
+
+            data["planets"] = merge_scan_planets(list(data.get("planets") or []), list(prev_planets or []))
+            speed = float((data.get("universe") or {}).get("speed_economy") or 1) or 1
+            for planet in data.get("planets") or []:
+                if isinstance(planet, dict) and int(planet.get("type") or 1) == 1:
+                    recompute_production(planet, speed)
+        except Exception:
+            pass
+        save_file_atomic(EMPIRE_PATH, data)
+        save_file_atomic(EMPIRE_RAW_PATH, raw)
 
 
 def get_empire_snapshot() -> dict[str, Any]:

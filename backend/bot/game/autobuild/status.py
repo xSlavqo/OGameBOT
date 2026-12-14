@@ -20,10 +20,46 @@ from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.empire.store import get_empire_snapshot
 
 _RES = ("metal", "crystal", "deuterium")
+_STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
+
+
+def _record_from_empire(raw: dict, meta) -> dict | None:
+    """Stan gry z Imperium + meta z stan.json (facilities / hourly_seen)."""
+    if raw.get("queue_buildings") is None and not isinstance(meta, dict):
+        return meta if isinstance(meta, dict) else None
+    values = raw.get("values") or {}
+    record = {
+        "seen_at": raw.get("seen_at") or (meta or {}).get("seen_at"),
+        "resources": {name: int(values.get(name) or 0) for name in _RES},
+        "storage": {name: int(values.get(key) or 10_000) for name, key in _STORAGE_KEYS.items()},
+        "hourly_seen": list((meta or {}).get("hourly_seen") or [0, 0, 0]),
+        "hourly_paused": list((raw.get("production") or {}).get("paused") or (meta or {}).get("hourly_paused") or []),
+        "energy_produced": raw.get("energy_produced"),
+        "energy_used": raw.get("energy_used"),
+        "levels": {str(k): int(values.get(str(k)) or 0) for k in ("1", "2", "3", "4", "12", "14", "15", "21", "22", "23", "24")},
+        "sats": int(values.get("212") or 0),
+        "queue": list(raw.get("queue_buildings") or (meta or {}).get("queue") or []),
+        "facilities": dict((meta or {}).get("facilities") or {}),
+    }
+    if not record["seen_at"] and not record["queue"]:
+        return meta if isinstance(meta, dict) else None
+    return record
+
+
+_migrated = False
 
 
 def build_status() -> dict[str, Any]:
+    global _migrated
     now = time.time()
+    if not _migrated:
+        try:
+            from backend.bot.game.empire.live import migrate_stan_queues_into_empire
+
+            migrate_stan_queues_into_empire()
+        except Exception:
+            pass
+        _migrated = True
     cfg = autobuild_settings()
     empire = get_empire_snapshot()
     speed = float((empire.get("universe") or {}).get("speed_economy") or 1) or 1
@@ -37,21 +73,19 @@ def build_status() -> dict[str, Any]:
         if not isinstance(raw, dict) or int(raw.get("type") or 1) != 1:
             continue
         pid = str(raw.get("id") or "")
-        record = records.get(pid)
+        record = _record_from_empire(raw, records.get(pid))
         if isinstance(record, dict):
             record = prepare_record(record, raw, speed)
             if sync_finished(record, raw, speed, now):
-                records[pid] = {key: value for key, value in record.items() if key != "_calc"}
+                # meta w stan; kolejka już w Imperium przez mózg / upsert
+                meta = {k: record.get(k) for k in ("facilities", "hourly_seen", "hourly_paused", "seen_at") if k in record}
+                records[pid] = meta
                 changed = True
             else:
-                records[pid] = record
+                records[pid] = {k: record.get(k) for k in ("facilities", "hourly_seen", "hourly_paused", "seen_at") if k in record} or record
         planets.append(_planet(raw, record, now, speed, cfg, refill_at, slots_max))
     if changed:
-        stan["planets"] = {
-            key: {k: v for k, v in (value or {}).items() if k != "_calc"}
-            if isinstance(value, dict) else value
-            for key, value in records.items()
-        }
+        stan["planets"] = records
         save_stan(stan)
     return {
         "ok": True,
@@ -143,8 +177,10 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
         },
         "satellites": record.get("sats"),
         "hourly": hourly,
+        "hourly_potential": list((raw.get("production") or {}).get("potential") or hourly),
+        "hourly_current": list((raw.get("production") or {}).get("current") or hourly),
         "hourly_seen": record.get("hourly_seen"),
-        "hourly_paused": paused,
+        "hourly_paused": paused or list((raw.get("production") or {}).get("paused") or []),
         "hourly_from": "wzór",
         "energy_produced": None if produced is None else int(produced),
         "energy_used": None if used is None else int(used),
