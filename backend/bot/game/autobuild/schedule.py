@@ -89,7 +89,7 @@ def _needs_read(record: dict) -> bool:
 
 
 def prepare_record(record: dict, raw: dict, speed: float) -> dict:
-    """Produkcja ze wzoru (poziomy z odczytu) + przyrost po każdej kopalni w kolejce. Magazyn z Imperium, gdy większy."""
+    """Produkcja ze wzoru + meta do projekcji. Magazyn z Imperium, gdy większy."""
     copy = dict(record)
     values = raw.get("values") or {}
     tmax = temperature_max(raw.get("temperature"))
@@ -97,6 +97,7 @@ def prepare_record(record: dict, raw: dict, speed: float) -> dict:
     plasma = int(values.get("122") or 0)
     energy = energy_ratio(copy.get("energy_produced"), copy.get("energy_used"))
     levels = {str(key): int(level or 0) for key, level in (copy.get("levels") or {}).items()}
+    copy["_calc"] = {"speed": speed, "tmax": tmax, "slot": slot, "plasma": plasma}
     copy["hourly"] = planned_hourly(levels, speed, tmax, slot, plasma, energy=energy)
     queue = []
     for item in copy.get("queue") or []:

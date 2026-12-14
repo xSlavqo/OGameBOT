@@ -14,7 +14,6 @@ from backend.bot.game.calc.production import (
     mine_hourly,
     planned_hourly,
     planet_slot,
-    production_factor,
     satellite_energy,
     solar_energy,
     storage_capacity,
@@ -157,9 +156,6 @@ def _plan_planet(
     )
     sats = _int(values.get("212"))
     facilities = {"robotics": levels[14], "nanite": levels[15], "speed": speed}
-    factors = {
-        mine: production_factor(mine, levels[mine], hourly[i], speed, tmax) for i, mine in enumerate(_MINES)
-    }
     ratio = [float(x) for x in cfg["ratio"]]
     slots = int(cfg["queue_slots"] if slot_limit is None else slot_limit)
     storage_pct = float(cfg["storage_build_pct"])
@@ -183,20 +179,20 @@ def _plan_planet(
     }
 
     for step in seed or []:
-        _apply(state, step, factors, speed, tmax, energy_k, sat_one)
+        _apply(state, step, speed, tmax, energy_k, sat_one)
     facilities["nanite"] = state["levels"][15]
     facilities["robotics"] = state["levels"][14]
     if block_sats:
         state["levels"][21] = 0
 
     steps: list[dict[str, Any]] = []
-    _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, factors, speed)
+    _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed)
 
     deferred: list[str] = []
     while len(_slot_steps(steps)) < slots:
         ranking = [
             _score_mine(
-                state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, factors, speed,
+                state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
                 slots - len(_slot_steps(steps)),
             )
             for mine in _allowed_mines(gate)
@@ -217,12 +213,12 @@ def _plan_planet(
             if step["id"] == best["mine"] and step["kind"] == "building":
                 step["roi_h"] = best["roi_h"]
                 step["reason"] = f"ROI {best['roi_h']} h"
-            _apply(state, step, factors, speed, tmax, energy_k, sat_one)
+            _apply(state, step, speed, tmax, energy_k, sat_one)
             steps.append(step)
 
     ranking = [
         _score_mine(
-            state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, factors, speed,
+            state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
             max(0, slots - len(_slot_steps(steps))),
         )
         for mine in _allowed_mines(gate)
@@ -239,7 +235,6 @@ def _plan_planet(
         "resources": {name: int(resources[name]) for name in _RES_NAME},
         "storage": {name: storage[_MINES[i]] for i, name in enumerate(_RES_NAME)},
         "hourly": [int(x) for x in hourly],
-        "factors": {str(mine): round(factors[mine], 3) for mine in _MINES},
         "energy": {"produced": produced, "used": used, "balance": produced - used},
         "deut_open": gate["open"],
         "gate": gate,
@@ -256,7 +251,7 @@ def _plan_planet(
     }
 
 
-def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, factors, speed) -> None:
+def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax, speed) -> None:
     guard = 0
     while _energy_short(state) and len(_slot_steps(steps)) < slots and guard < 8:
         guard += 1
@@ -264,11 +259,11 @@ def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax
         step = _one_energy(state, gate, facilities, tmax, energy_k, sat_one, reason)
         if step is None or not _package_affordable(state, [step]):
             return
-        _apply(state, step, factors, speed, tmax, energy_k, sat_one)
+        _apply(state, step, speed, tmax, energy_k, sat_one)
         steps.append(step)
 
 
-def _score_mine(state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, factors, speed, slots_left):
+def _score_mine(state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed, slots_left):
     level = state["levels"][mine]
     cost = level_cost(mine, level + 1)
     gain = _mine_gain(mine, level, speed, tmax, state["slot"], state["plasma"])
@@ -362,7 +357,7 @@ def _package_affordable(state, package) -> bool:
     return True
 
 
-def _apply(state, step, factors, speed, tmax, energy_k, sat_one) -> None:
+def _apply(state, step, speed, tmax, energy_k, sat_one) -> None:
     pay_at = 0.0 if not step["slot"] else state["free_at"]
     step["start_s"] = int(round(pay_at))
     if not step["slot"]:

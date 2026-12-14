@@ -12,9 +12,18 @@ from typing import Any
 
 from backend.bot.game.calc.costs import building_time_s, level_cost
 from backend.bot.game.calc.data import BUILDINGS
+from backend.bot.game.calc.production import (
+    energy_ratio,
+    mine_energy,
+    planned_hourly,
+    solar_energy,
+    storage_capacity,
+)
+from backend.bot.game.empire.store import apply_planet_progress
 
 _RES = ("metal", "crystal", "deuterium")
 _STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
+_STORAGE_IDS = {22: "metal", 23: "crystal", 24: "deuterium"}
 
 
 def chain_queue(running: dict[str, Any] | None, waiting: list[dict[str, Any]], facilities: dict[str, Any], now: float) -> list[dict[str, Any]]:
@@ -89,13 +98,22 @@ def wake_at(items: list[dict[str, Any]], now: float, refill_at: int) -> float:
 
 
 def project_resources(record: dict[str, Any], now: float) -> dict[str, float]:
-    """Surowce z chwili odczytu + produkcja − koszty pozycji, które zdążyły ruszyć."""
+    return project_state(record, now)["resources"]
+
+
+def project_state(record: dict[str, Any], now: float) -> dict[str, Any]:
+    """Surowce, produkcja, magazyn i energia od odczytu do `now`, z uwzględnieniem skończonych budów."""
     resources = {name: float((record.get("resources") or {}).get(name) or 0) for name in _RES}
-    hourly = [float(x) for x in (record.get("hourly") or [0, 0, 0])]
-    while len(hourly) < 3:
-        hourly.append(0.0)
-    storage = record.get("storage") or {}
-    caps = [float(storage.get(name) or 10_000) for name in _RES]
+    levels = {str(key): int(level or 0) for key, level in (record.get("levels") or {}).items()}
+    storage = {name: float((record.get("storage") or {}).get(name) or 10_000) for name in _RES}
+    produced = float(record["energy_produced"]) if record.get("energy_produced") is not None else None
+    used = float(record["energy_used"]) if record.get("energy_used") is not None else None
+    meta = record.get("_calc") or {}
+    speed = float(meta.get("speed") or 1) or 1
+    tmax = int(meta.get("tmax") or 0)
+    slot = int(meta.get("slot") or 0)
+    plasma = int(meta.get("plasma") or 0)
+    hourly = _hourly_from(levels, speed, tmax, slot, plasma, produced, used)
     cursor = float(record.get("seen_at") or now)
     points: list[tuple[float, str, dict]] = []
     for item in record.get("queue") or []:
@@ -106,17 +124,44 @@ def project_resources(record: dict[str, Any], now: float) -> dict[str, float]:
     for moment, kind, item in points:
         if moment > now:
             break
+        caps = [storage[name] for name in _RES]
         _accrue(resources, hourly, caps, cursor, moment)
         cursor = moment
         if kind == "pay":
             for name in _RES:
                 resources[name] -= float((item.get("cost") or {}).get(name) or 0)
-        else:
-            delta = item.get("hourly_delta") or [0, 0, 0]
-            for i in range(3):
-                hourly[i] += float(delta[i] if i < len(delta) else 0)
+            continue
+        item_id = int(item.get("id") or 0)
+        to_level = int(item.get("to") or 0)
+        levels[str(item_id)] = max(levels.get(str(item_id), 0), to_level)
+        if item_id in (1, 2, 3) and used is not None:
+            used += mine_energy(item_id, to_level) - mine_energy(item_id, to_level - 1)
+        if item_id == 4 and produced is not None:
+            produced += solar_energy(to_level) - solar_energy(to_level - 1)
+        if item_id in _STORAGE_IDS:
+            name = _STORAGE_IDS[item_id]
+            storage[name] = max(storage[name], float(storage_capacity(to_level)))
+        hourly = _hourly_from(levels, speed, tmax, slot, plasma, produced, used)
+    caps = [storage[name] for name in _RES]
     _accrue(resources, hourly, caps, cursor, now)
-    return resources
+    return {
+        "resources": resources,
+        "hourly": [int(x) for x in hourly],
+        "storage": {name: int(storage[name]) for name in _RES},
+        "levels": levels,
+        "energy_produced": None if produced is None else int(produced),
+        "energy_used": None if used is None else int(used),
+    }
+
+
+def _hourly_from(levels, speed, tmax, slot, plasma, produced, used) -> list[float]:
+    return [
+        float(x)
+        for x in planned_hourly(
+            levels, speed, tmax, slot, plasma,
+            energy=energy_ratio(produced, used),
+        )
+    ]
 
 
 def _item(item_id: int, to_level: int, start: float, end: float, *, paid: bool) -> dict[str, Any]:
@@ -179,27 +224,92 @@ def finished_levels(record: dict[str, Any], now: float) -> dict[str, int]:
 
 
 def patch_planet(raw: dict[str, Any], record: dict[str, Any], now: float) -> dict[str, Any]:
-    """Planeta z Imperium, ale surowce, poziomy i energia z ostatniego odczytu."""
+    """Planeta z Imperium, ale surowce / poziomy / energia / produkcja z projekcji odczytu."""
     planet = dict(raw)
     values = dict(raw.get("values") or {})
-    resources = project_resources(record, now)
-    storage = record.get("storage") or {}
+    state = project_state(record, now)
     for name, key in _STORAGE_KEYS.items():
-        values[name] = int(resources.get(name) or 0)
-        if storage.get(name):
-            values[key] = int(storage[name])
-    for key, level in finished_levels(record, now).items():
-        values[key] = int(level)
+        values[name] = int(state["resources"].get(name) or 0)
+        values[key] = int(state["storage"].get(name) or values.get(key) or 10_000)
+    for key, level in state["levels"].items():
+        values[key] = max(int(values.get(key) or 0), int(level))
     if record.get("sats") is not None:
         values["212"] = int(record["sats"])
     planet["values"] = values
-    planet["production"] = {"hourly": list(record.get("hourly") or [0, 0, 0])}
-    produced = record.get("energy_produced")
-    used = record.get("energy_used")
-    if produced is not None and used is not None:
-        planet["energy_produced"] = int(produced)
-        planet["energy_used"] = int(used)
+    planet["production"] = {"hourly": list(state["hourly"])}
+    if state["energy_produced"] is not None and state["energy_used"] is not None:
+        planet["energy_produced"] = state["energy_produced"]
+        planet["energy_used"] = state["energy_used"]
     return planet
+
+
+def sync_finished(record: dict[str, Any], raw: dict[str, Any], speed: float, now: float) -> bool:
+    """Po skończonych budowach: nowy stan bazowy w record + zawsze dopisz postęp do Imperium."""
+    state = project_state(record, now)
+    collapsed = False
+    if any(float(item.get("end") or 0) <= now for item in (record.get("queue") or [])) or _levels_behind(record, now):
+        record["seen_at"] = now
+        record["resources"] = {name: int(state["resources"][name]) for name in _RES}
+        record["levels"] = {key: int(level) for key, level in state["levels"].items()}
+        record["storage"] = dict(state["storage"])
+        record["hourly"] = list(state["hourly"])
+        if state["energy_produced"] is not None:
+            record["energy_produced"] = state["energy_produced"]
+        if state["energy_used"] is not None:
+            record["energy_used"] = state["energy_used"]
+        alive = []
+        for item in record.get("queue") or []:
+            if float(item.get("end") or 0) <= now:
+                continue
+            item = dict(item)
+            if float(item.get("start") or 0) <= now:
+                item["paid"] = True
+                item["cost"] = {name: 0 for name in _RES}
+            alive.append(item)
+        record["queue"] = alive
+        collapsed = True
+    empire_changed = apply_planet_progress(
+        raw.get("id"),
+        {
+            "levels": state["levels"],
+            "storage": {_STORAGE_KEYS[name]: state["storage"].get(name) for name in _RES},
+            "energy_produced": state["energy_produced"],
+            "energy_used": state["energy_used"],
+            "sats": record.get("sats"),
+            "production_hourly": state["hourly"],
+        },
+    )
+    return collapsed or empire_changed
+
+
+def _levels_behind(record: dict, now: float) -> bool:
+    levels = record.get("levels") or {}
+    for item in record.get("queue") or []:
+        if float(item.get("end") or 0) > now:
+            continue
+        key = str(item.get("id") or "")
+        if key and int(item.get("to") or 0) > int(levels.get(key) or 0):
+            return True
+    return False
+
+
+def hourly_paused(record: dict[str, Any]) -> list[str]:
+    """Surowce, przy których pasek pokazał 0/h przy pełnym magazynie → produkcja ze wzoru, spauzowana.
+
+    Gdy surowców jest wyraźnie więcej niż pojemność, odczyt magazynu jest zły — to nie pauza.
+    """
+    seen = record.get("hourly_seen") or [0, 0, 0]
+    resources = record.get("resources") or {}
+    storage = record.get("storage") or {}
+    paused = []
+    for i, name in enumerate(_RES):
+        got = int(seen[i] if i < len(seen) else 0)
+        have = int(resources.get(name) or 0)
+        cap = int(storage.get(name) or 10_000)
+        at_cap = have >= cap and have <= cap + max(100, int(cap * 0.02))
+        if got == 0 and at_cap:
+            paused.append(name)
+    return paused
 
 
 def stamp() -> float:

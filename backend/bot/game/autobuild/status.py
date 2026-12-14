@@ -7,14 +7,16 @@ from typing import Any
 
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_report, planet_on
 from backend.bot.game.autobuild.queue import (
-    finished_levels,
+    hourly_paused,
     occupied_at,
     patch_planet,
     project_resources,
+    project_state,
     seed_steps,
+    sync_finished,
 )
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
-from backend.bot.game.autobuild.store import load_stan
+from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.empire.store import get_empire_snapshot
 
 _RES = ("metal", "crystal", "deuterium")
@@ -30,11 +32,27 @@ def build_status() -> dict[str, Any]:
     refill_at = int(cfg["refill_at"])
     slots_max = int(cfg["queue_slots"])
     planets = []
+    changed = False
     for raw in empire.get("planets") or []:
         if not isinstance(raw, dict) or int(raw.get("type") or 1) != 1:
             continue
-        record = records.get(str(raw.get("id") or ""))
+        pid = str(raw.get("id") or "")
+        record = records.get(pid)
+        if isinstance(record, dict):
+            record = prepare_record(record, raw, speed)
+            if sync_finished(record, raw, speed, now):
+                records[pid] = {key: value for key, value in record.items() if key != "_calc"}
+                changed = True
+            else:
+                records[pid] = record
         planets.append(_planet(raw, record, now, speed, cfg, refill_at, slots_max))
+    if changed:
+        stan["planets"] = {
+            key: {k: v for k, v in (value or {}).items() if k != "_calc"}
+            if isinstance(value, dict) else value
+            for key, value in records.items()
+        }
+        save_stan(stan)
     return {
         "ok": True,
         "live": bool(cfg.get("enabled")),
@@ -55,7 +73,6 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
     name = raw.get("name")
     coords = raw.get("coordinates")
     on = planet_on(cfg, raw.get("id"))
-    record = prepare_record(record, raw, speed) if isinstance(record, dict) else record
     if not isinstance(record, dict):
         return {
             "id": raw.get("id"),
@@ -69,18 +86,21 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
             "return_at": None,
             "status": "Wyłączona." if not on else "Jeszcze nieodczytane.",
         }
+    if "_calc" not in record:
+        record = prepare_record(record, raw, speed)
     items = [item for item in (record.get("queue") or []) if float(item.get("end") or 0) > now]
     slots = occupied_at(record.get("queue") or [], now)
-    resources = project_resources(record, now)
-    levels = finished_levels(record, now)
+    state = project_state(record, now)
+    resources = state["resources"]
+    levels = state["levels"]
     queue_rows = [_queue_row(item, now) for item in items]
-    produced = record.get("energy_produced")
-    used = record.get("energy_used")
+    produced = state["energy_produced"]
+    used = state["energy_used"]
     balance = int(produced) - int(used) if produced is not None and used is not None else None
     if not on:
         return _planet_view(
             raw, record, resources, levels, balance, produced, used, slots,
-            queue_rows, [], None, "Wyłączona.", False,
+            queue_rows, [], None, "Wyłączona.", False, state["hourly"],
         )
     visit = next_visit(raw, record, now, speed, cfg)
     moment = float(visit["at"]) if visit["at"] else now
@@ -102,11 +122,12 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
         status = " ".join(part for part in (status, _shortage(record, visit)) if part)
     return _planet_view(
         raw, record, resources, levels, balance, produced, used, slots,
-        queue_rows, plan_rows, return_at, status, True,
+        queue_rows, plan_rows, return_at, status, True, state["hourly"],
     )
 
 
-def _planet_view(raw, record, resources, levels, balance, produced, used, slots, queue_rows, plan_rows, return_at, status, enabled):
+def _planet_view(raw, record, resources, levels, balance, produced, used, slots, queue_rows, plan_rows, return_at, status, enabled, hourly):
+    paused = hourly_paused(record)
     return {
         "id": raw.get("id"),
         "name": raw.get("name"),
@@ -121,8 +142,9 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
             "4": int(levels.get("4") or 0),
         },
         "satellites": record.get("sats"),
-        "hourly": _hourly_now(record),
+        "hourly": hourly,
         "hourly_seen": record.get("hourly_seen"),
+        "hourly_paused": paused,
         "hourly_from": "wzór",
         "energy_produced": None if produced is None else int(produced),
         "energy_used": None if used is None else int(used),
@@ -133,19 +155,6 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
         "return_at": return_at,
         "status": status,
     }
-
-
-def _hourly_now(record: dict) -> list[int]:
-    """Wzór z chwili odczytu + kopalnie, które od tamtej pory się skończyły."""
-    now = time.time()
-    hourly = [int(x or 0) for x in (record.get("hourly") or [0, 0, 0])]
-    for item in record.get("queue") or []:
-        if float(item.get("end") or 0) > now:
-            continue
-        delta = item.get("hourly_delta") or [0, 0, 0]
-        for i in range(3):
-            hourly[i] += int(delta[i] if i < len(delta) else 0)
-    return hourly
 
 
 def _status_line(visit: dict, slots: int, refill_at: int, now: float) -> str:
@@ -171,7 +180,11 @@ def _shortage(record: dict, visit: dict) -> str:
     slot_at = float(visit["slot_at"])
     start = slot_at
     if step.get("kind") != "satellites":
-        ends = [float(item.get("end") or 0) for item in record.get("queue") or []]
+        ends = [
+            float(item.get("end") or 0)
+            for item in record.get("queue") or []
+            if float(item.get("end") or 0) > slot_at
+        ]
         start = max([slot_at, *ends])
     stock = project_resources(record, start)
     cost = step.get("cost") or {}

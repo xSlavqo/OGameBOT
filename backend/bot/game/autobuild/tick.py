@@ -14,7 +14,15 @@ from backend.bot.browser.chrome import find_game_page
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.control import control
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, planet_on
-from backend.bot.game.autobuild.queue import chain_queue, occupied_at, patch_planet, seed_steps, wake_at
+from backend.bot.game.autobuild.queue import (
+    chain_queue,
+    hourly_paused,
+    occupied_at,
+    patch_planet,
+    seed_steps,
+    sync_finished,
+    wake_at,
+)
 from backend.bot.game.autobuild.read import read_facilities, read_supplies
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
@@ -154,11 +162,9 @@ def _visit(page, raw, speed, cfg, stan) -> None:
 
     facilities = _facilities(fac, speed)
     items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
-    record = _record(snap, items, fac)
+    record = _store_record(stan, pid, snap, items, fac, raw, speed)
     alerts = stan.setdefault("hourly_alerts", {})
     alerts[pid] = _check_formula(name, raw, record, speed, alerts.get(pid))
-    stan.setdefault("planets", {})[pid] = record
-    save_stan(stan)
 
     slots = occupied_at(items, time.time())
     refill_at = int(cfg["refill_at"])
@@ -170,9 +176,7 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             human_delay(wait + 3, 1)
             fresh = read_supplies(page)
             items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-            record = _record(fresh, items, fac)
-            stan["planets"][pid] = record
-            save_stan(stan)
+            record = _store_record(stan, pid, fresh, items, fac, raw, speed)
             slots = occupied_at(items, time.time())
         if slots > refill_at:
             logger.info("Autobudowa: %s — w kolejce %s budowy, czekam aż spadnie do %s", name, slots, refill_at)
@@ -206,11 +210,19 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
         items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        record = _record(fresh, items, fac)
-        stan["planets"][pid] = record
-        save_stan(stan)
+        _store_record(stan, pid, fresh, items, fac, raw, speed)
         if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
             break
+
+
+def _store_record(stan, pid, snap, items, fac, raw, speed) -> dict:
+    record = prepare_record(_record(snap, items, fac), raw, speed)
+    record["hourly_paused"] = hourly_paused(record)
+    sync_finished(record, raw, speed, time.time())
+    clean = {key: value for key, value in record.items() if key != "_calc"}
+    stan.setdefault("planets", {})[pid] = clean
+    save_stan(stan)
+    return record
 
 
 def _record(snap, items, fac) -> dict:
@@ -280,11 +292,14 @@ def _check_formula(name, raw, record, speed, last: str | None) -> str:
     storage = record.get("storage") or {}
     labels = ("metal", "kryształ", "deuter")
     diffs = []
+    paused = set(record.get("hourly_paused") or hourly_paused(record))
     for i, res in enumerate(("metal", "crystal", "deuterium")):
         got = int(seen[i] if i < len(seen) else 0)
         want = int(calc[i])
-        full = int(resources.get(res) or 0) >= int(storage.get(res) or 10_000)
-        if got == 0 and full:
+        have = int(resources.get(res) or 0)
+        cap = int(storage.get(res) or 10_000)
+        at_cap = have >= cap and have <= cap + max(100, int(cap * 0.02))
+        if res in paused or (got == 0 and at_cap):
             continue
         if abs(got - want) > max(5, want * 0.02):
             diffs.append(f"{labels[i]}: wzór {_fmt(want)}/h, gra {_fmt(got)}/h")

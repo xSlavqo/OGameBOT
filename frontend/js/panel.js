@@ -2043,7 +2043,10 @@ function renderAutobuildPlanet(planet) {
       " · elektrownia " + (lv["4"] || 0) + " · satelity " + (planet.satellites || 0) + energy + "</p>" +
       "<p>Surowce " + fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) +
       " · produkcja/h " + (planet.hourly || []).map(fmtNum).join(" / ") +
-      (planet.hourly_from === "imperium" ? " (z Imperium)" : planet.hourly_from === "wzór" ? " (wzór)" : "") + "</p>"
+      (planet.hourly_from === "imperium" ? " (z Imperium)" : planet.hourly_from === "wzór" ? " (wzór)" : "") +
+      (planet.hourly_paused && planet.hourly_paused.length
+        ? " · pauza magazynu: " + planet.hourly_paused.join(", ")
+        : "") + "</p>"
     : "";
   const queueTable = queueRows
     ? "<table class=\"autobuild-steps\"><thead><tr><th>Teraz</th><th>Stan</th><th>Koniec</th><th>Zostało</th><th>Surowce</th></tr></thead><tbody>" + queueRows + "</tbody></table>"

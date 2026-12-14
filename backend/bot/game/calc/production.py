@@ -134,6 +134,8 @@ def mine_hourly(
         natural = 0
         base = 10.0 * level * (1.1 ** level) * deut_temp_factor(tmax)
     scaled = _floor(base * speed * min(1.0, max(0.0, energy))) if level > 0 else 0
+    # TODO: skan boostów planet (przedmioty, np. kryształ na kielbaskowo +10%) i stałej premii ~+2%
+    # (gra liczy ok. +17%, wzór +15%) — dziś wzór jest od nich niższy, Discord zgłasza rozjazd.
     bonus = _PLASMA_PER_LEVEL[mine_id] * max(0, plasma)
     if geologist:
         bonus += _GEOLOGIST
@@ -169,10 +171,3 @@ def planned_hourly(
         out.append(mine_hourly(mine_id, int(level or 0), speed, tmax, slot, plasma, geologist=geologist, energy=energy))
     return out
 
-
-def production_factor(mine_id: int, level: int, hourly: float, speed: float, tmax: int = 0) -> float:
-    """k: ile razy wzór jest większy na tym koncie. Poziom 0 → 1."""
-    formula = mine_formula_per_hour(mine_id, level, tmax) * speed
-    if formula <= 0:
-        return 1.0
-    return max(0.0, (hourly - base_per_hour(mine_id, speed)) / formula)

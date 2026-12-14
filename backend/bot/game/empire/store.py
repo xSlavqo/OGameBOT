@@ -63,6 +63,62 @@ def get_empire_snapshot() -> dict[str, Any]:
     }
 
 
+def apply_planet_progress(planet_id: str, patch: dict[str, Any]) -> bool:
+    """Podnosi w Imperium poziomy / magazyn / energię / produkcję po skończonych budowach. Bez skanu."""
+    pid = str(planet_id or "")
+    if not pid or not patch:
+        return False
+    with _lock:
+        data = load_file(EMPIRE_PATH)
+        planet = next((row for row in (data.get("planets") or []) if str(row.get("id") or "") == pid), None)
+        if not isinstance(planet, dict):
+            return False
+        values = dict(planet.get("values") or {})
+        changed = False
+        for key, level in (patch.get("levels") or {}).items():
+            key = str(key)
+            new = int(level or 0)
+            if new > int(values.get(key) or 0):
+                values[key] = new
+                changed = True
+        for key, amount in (patch.get("storage") or {}).items():
+            new = int(amount or 0)
+            if new > int(values.get(key) or 0):
+                values[key] = new
+                changed = True
+        if patch.get("sats") is not None:
+            new = int(patch["sats"])
+            if new > int(values.get("212") or 0):
+                values["212"] = new
+                changed = True
+        planet["values"] = values
+        if patch.get("energy_produced") is not None:
+            new = int(patch["energy_produced"])
+            if new != int(planet.get("energy_produced") or 0):
+                planet["energy_produced"] = new
+                changed = True
+        if patch.get("energy_used") is not None:
+            new = int(patch["energy_used"])
+            if new != int(planet.get("energy_used") or 0):
+                planet["energy_used"] = new
+                changed = True
+        hourly = patch.get("production_hourly")
+        if isinstance(hourly, list) and len(hourly) >= 3:
+            prod = dict(planet.get("production") or {})
+            old = [int(x or 0) for x in (prod.get("hourly") or [0, 0, 0])[:3]]
+            new = [int(hourly[i] or 0) for i in range(3)]
+            if old != new:
+                prod["hourly"] = new
+                prod["daily"] = [x * 24 for x in new]
+                prod["weekly"] = [x * 168 for x in new]
+                planet["production"] = prod
+                changed = True
+        if not changed:
+            return False
+        save_file_atomic(EMPIRE_PATH, data)
+        return True
+
+
 def _set_status(state: str, message: str) -> None:
     _status["state"] = state
     _status["message"] = message
