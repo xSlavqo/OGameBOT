@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=calc1" />
+  <link rel="stylesheet" href="/css/panel.css?v=calc2" />
 </head>
 <body>
   <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
@@ -184,6 +184,44 @@
         <span id="calc-account" class="muted calc-account">—</span>
         <button type="button" id="calc-close" class="settings-close" title="Zamknij">×</button>
       </header>
+      <details class="calc-params">
+        <summary>Parametry konta i uniwersum <span class="muted">(z Imperium — można zmienić ręcznie)</span></summary>
+        <div class="calc-form">
+          <label>Klasa
+            <select data-param="player_class">
+              <option value="none">bez klasy</option>
+              <option value="collector">Kolekcjoner</option>
+              <option value="general">Generał</option>
+              <option value="discoverer">Odkrywca</option>
+            </select>
+          </label>
+          <label>Napęd spalinowy <input type="number" min="0" data-param="combustion" /></label>
+          <label>Napęd impulsowy <input type="number" min="0" data-param="impulse" /></label>
+          <label>Napęd nadprzestrzenny <input type="number" min="0" data-param="hyperspace" /></label>
+          <label>Techn. nadprzestrzenna <input type="number" min="0" data-param="hyperspace_tech" /></label>
+        </div>
+        <div class="calc-form">
+          <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
+          <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
+          <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
+          <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
+          <label>Galaktyki <input type="number" min="1" data-param="galaxies" /></label>
+          <label>Układy <input type="number" min="1" data-param="systems" /></label>
+          <label>Zużycie deuteru
+            <select data-param="deuterium_factor">
+              <option value="0.5">50%</option>
+              <option value="0.6">60%</option>
+              <option value="0.7">70%</option>
+              <option value="0.8">80%</option>
+              <option value="0.9">90%</option>
+              <option value="1">100%</option>
+            </select>
+          </label>
+          <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
+          <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
+          <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z gry">Z Imperium</button>
+        </div>
+      </details>
       <div class="stats-tabs" role="tablist">
         <button type="button" class="calc-tab active" data-calc-tab="flight" role="tab" aria-selected="true">Lot floty</button>
         <button type="button" class="calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
@@ -239,6 +277,13 @@
           <label class="calc-check">
             <input id="calc-technocrat" type="checkbox" /> Technokrata
           </label>
+        </div>
+        <div class="calc-form">
+          <label>Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
+          <label>Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
+          <label>Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
+          <label title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
+          <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
         </div>
         <div id="calc-build-result" class="calc-result"></div>
       </div>
@@ -343,6 +388,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=calc1"></script>
+  <script src="/js/panel.js?v=calc2"></script>
 </body>
 </html>

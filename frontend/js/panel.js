@@ -1066,8 +1066,7 @@ const FLEETS_SORT_KEY = "ogamebot.fleetsSort";
 let calcMeta = null;
 let calcTab = "flight";
 let calcTimer = null;
-
-const CALC_CLASS = { collector: "Kolekcjoner", general: "Generał", discoverer: "Odkrywca", none: "bez klasy" };
+let calcParamsFilled = false;
 
 function fmtDuration(totalS) {
   let s = Math.max(0, Math.round(Number(totalS) || 0));
@@ -1092,8 +1091,35 @@ async function openCalc() {
     document.getElementById("calc-account").textContent = "brak połączenia";
     return;
   }
+  if (!calcParamsFilled) fillCalcParams();
   renderCalcForms();
   runCalc();
+}
+
+function fillCalcParams() {
+  const params = calcMeta.params || {};
+  document.querySelectorAll("#calc-overlay [data-param]").forEach((el) => {
+    const value = params[el.dataset.param];
+    if (el.type === "checkbox") el.checked = Boolean(value);
+    else el.value = value ?? "";
+  });
+  calcParamsFilled = true;
+}
+
+function readCalcFields(attr) {
+  const out = {};
+  document.querySelectorAll(`#calc-overlay [data-${attr}]`).forEach((el) => {
+    out[el.dataset[attr]] = el.type === "checkbox" ? el.checked : el.value;
+  });
+  return out;
+}
+
+function syncCalcFacilities() {
+  const body = calcBody("calc-build-body");
+  const fac = (body && body.facilities) || {};
+  document.querySelectorAll("#calc-overlay [data-fac]").forEach((el) => {
+    el.value = fac[el.dataset.fac] ?? 0;
+  });
 }
 
 function closeCalc() {
@@ -1114,14 +1140,9 @@ function setCalcTab(name) {
 }
 
 function renderCalcForms() {
-  const acc = calcMeta.account || {};
-  const dr = acc.drives || {};
-  const fs = acc.fleet_speed || {};
-  document.getElementById("calc-account").textContent =
-    `${CALC_CLASS[acc.player_class] || acc.player_class} · napędy ${dr.combustion}/${dr.impulse}/${dr.hyperspace}` +
-    ` · nadprzestrzeń ${acc.hyperspace_tech} · floty x${fs.peaceful}/${fs.war}/${fs.holding}` +
-    ` · ekonomia x${acc.speed_economy}` +
-    (calcMeta.updated_at ? "" : " · brak skanu Imperium — kliknij Odśwież w Imperium");
+  document.getElementById("calc-account").textContent = calcMeta.updated_at
+    ? `dane z Imperium: ${formatReportDate(calcMeta.updated_at)}`
+    : "brak skanu Imperium — kliknij Odśwież w Imperium (albo wpisz parametry ręcznie)";
 
   const options = (calcMeta.bodies || [])
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} [${esc(b.coords)}]${b.moon ? " (k)" : ""}</option>`)
@@ -1145,7 +1166,7 @@ function renderCalcForms() {
     .map(
       (s) => `<label class="calc-ship">
         <span>${esc(s.name)} <span class="calc-have" data-have="${s.id}" title="Wstaw wszystkie z planety"></span></span>
-        <span class="calc-speed">${fmtNum(s.speed)}</span>
+        <span class="calc-speed" data-speed="${s.id}">—</span>
         <input type="number" min="0" data-ship="${s.id}" value="${esc(kept[s.id] || "")}" placeholder="0" />
       </label>`
     )
@@ -1161,6 +1182,7 @@ function renderCalcForms() {
     group("Budynki", items.buildings) + group("Badania", items.research) + group("Statki i obrona", items.units);
   if (prevItem) itemSel.value = prevItem;
   syncCalcLevels();
+  syncCalcFacilities();
 }
 
 function updateCalcHave() {
@@ -1214,6 +1236,11 @@ async function runCalc() {
       to: document.getElementById("calc-to").value,
       mission: document.getElementById("calc-mission").value,
       ships,
+      params: readCalcFields("param"),
+    });
+    Object.entries((data && data.speeds) || {}).forEach(([sid, speed]) => {
+      const el = document.querySelector(`#calc-ships [data-speed="${sid}"]`);
+      if (el) el.textContent = fmtNum(speed);
     });
     renderCalcFlight(data);
   } else {
@@ -1224,6 +1251,8 @@ async function runCalc() {
       to_level: document.getElementById("calc-to-level").value,
       quantity: document.getElementById("calc-qty").value,
       technocrat: document.getElementById("calc-technocrat").checked,
+      params: readCalcFields("param"),
+      facilities: readCalcFields("fac"),
     });
     renderCalcBuild(data);
   }
@@ -1873,7 +1902,21 @@ document.getElementById("calc-from-body").addEventListener("change", () => {
   updateCalcHave();
 });
 
-document.getElementById("calc-build-body").addEventListener("change", syncCalcLevels);
+document.getElementById("calc-build-body").addEventListener("change", () => {
+  syncCalcLevels();
+  syncCalcFacilities();
+});
+
+document.getElementById("calc-params-reset").addEventListener("click", async () => {
+  try {
+    calcMeta = await (await fetch("/api/calc/meta")).json();
+  } catch (err) {
+    return;
+  }
+  fillCalcParams();
+  renderCalcForms();
+  runCalc();
+});
 document.getElementById("calc-item").addEventListener("change", syncCalcLevels);
 
 document.getElementById("calc-ships").addEventListener("click", (ev) => {
