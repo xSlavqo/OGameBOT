@@ -47,6 +47,7 @@ def next_visit(raw: dict[str, Any], record, now: float, speed: float, cfg: dict[
         "at": hi,
         "slot_at": slot_at,
         "label": _label(found[0]) if found else "",
+        "step": found[0] if found else None,
         "kind": "resources",
         "why": "",
     }

@@ -98,6 +98,8 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
     plan_rows = [_plan_row(step, moment) for step in report["steps"]]
     return_at = visit["at"] if visit["at"] and float(visit["at"]) > now + 1 else None
     status = _status_line(visit, slots, refill_at, now)
+    if visit["kind"] == "resources" and visit.get("step"):
+        status = " ".join(part for part in (status, _shortage(record, visit)) if part)
     return _planet_view(
         raw, record, resources, levels, balance, produced, used, slots,
         queue_rows, plan_rows, return_at, status, True,
@@ -161,6 +163,36 @@ def _status_line(visit: dict, slots: int, refill_at: int, now: float) -> str:
     if float(visit["at"]) <= now + 1:
         return f"W kolejce {slots}. Surowce starczą — wejdzie od razu: {label}."
     return f"W kolejce {slots}. Zejdzie do {refill_at} o {_clock(visit['at'])} i wejdzie: {label}."
+
+
+def _shortage(record: dict, visit: dict) -> str:
+    """Czemu czeka: ile surowców będzie w chwili startu pozycji (gra pobiera dopiero wtedy) i ile brakuje."""
+    step = visit["step"]
+    slot_at = float(visit["slot_at"])
+    start = slot_at
+    if step.get("kind") != "satellites":
+        ends = [float(item.get("end") or 0) for item in record.get("queue") or []]
+        start = max([slot_at, *ends])
+    stock = project_resources(record, start)
+    cost = step.get("cost") or {}
+    names = {"metal": "metalu", "crystal": "kryształu", "deuterium": "deuteru"}
+    missing = []
+    for res in _RES:
+        need = int(cost.get(res) or 0)
+        have = int(stock.get(res) or 0)
+        if need > have:
+            missing.append(f"{names[res]}: koszt {_num(need)}, będzie {_num(have)}, brakuje {_num(need - have)}")
+    if not missing:
+        return ""
+    text = f"Ruszyłaby o {_clock(start)} (wtedy gra pobiera koszt) — " + "; ".join(missing) + "."
+    at = float(visit["at"])
+    if step.get("kind") != "satellites" and at > start + 60:
+        text += f" Kolejka budynków pusta od {_clock(start)} do {_clock(at)}."
+    return text
+
+
+def _num(value: int) -> str:
+    return f"{int(value):,}".replace(",", " ")
 
 
 def _clock(ts: float) -> str:
