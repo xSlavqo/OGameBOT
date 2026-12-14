@@ -2002,7 +2002,13 @@ function fmtClock(unix) {
 function fmtLeft(unix) {
   const sec = Number(unix) - Date.now() / 1000;
   if (sec <= 0) return "koniec";
-  return "za " + fmtDuration(sec);
+  return fmtDuration(sec);
+}
+
+function fmtLeftLabel(unix, prefix) {
+  const sec = Number(unix) - Date.now() / 1000;
+  if (sec <= 0) return "koniec";
+  return (prefix || "") + fmtDuration(sec);
 }
 
 function renderAutobuild(data) {
@@ -2021,58 +2027,125 @@ function renderAutobuild(data) {
 }
 
 function renderAutobuildPlanet(planet) {
+  const on = planet.enabled !== false;
   const lv = planet.levels || {};
   const res = planet.resources || {};
   const seen = planet.seen_at ? "odczyt " + fmtClock(planet.seen_at) : "brak odczytu";
-  const energy = planet.energy_balance == null
-    ? ""
-    : " · energia " + fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used);
-  const queueRows = (planet.queue || []).map((row) => {
-    const what = escText(row.name) + (row.to ? " → " + row.to : "");
-    const pay = row.paid ? "surowce już zeszły" : fmtCost(row.cost || {});
-    return "<tr><td>" + what + "</td><td>" + escText(row.state) + "</td><td>" + fmtClock(row.end) + "</td><td class=\"num\" data-end=\"" + row.end + "\">" + fmtLeft(row.end) + "</td><td>" + pay + "</td></tr>";
-  }).join("");
-  const planRows = (planet.plan || []).map((row) => {
-    return "<tr><td>" + escText(row.label) + "</td><td>" + fmtClock(row.start) + "</td><td>" + fmtClock(row.end) + "</td><td class=\"num\" data-end=\"" + row.end + "\">" + fmtLeft(row.end) + "</td><td>" + escText(row.reason || "") + "</td></tr>";
-  }).join("");
-  const back = planet.return_at
-    ? "<p>Wejdzie " + fmtClock(planet.return_at) + " (<span data-end=\"" + planet.return_at + "\">" + fmtLeft(planet.return_at) + "</span>).</p>"
-    : "";
-  const levels = planet.seen_at
-    ? "<p>Kopalnie " + (lv["1"] || 0) + "/" + (lv["2"] || 0) + "/" + (lv["3"] || 0) +
-      " · elektrownia " + (lv["4"] || 0) + " · satelity " + (planet.satellites || 0) + energy + "</p>" +
-      "<p>Surowce " + fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) +
-      " · teraz/h " + (planet.hourly_current || planet.hourly || []).map(fmtNum).join(" / ") +
-      " · potencjał/h " + (planet.hourly_potential || planet.hourly || []).map(fmtNum).join(" / ") +
+  const queue = planet.queue || [];
+  const plan = planet.plan || [];
+  const running = queue.find((row) => row.state === "buduje się");
+  const waiting = queue.filter((row) => row.state !== "buduje się");
+
+  const visit = planet.return_at
+    ? '<div class="ab-visit">Bot wróci <strong>' + fmtClock(planet.return_at) +
+      '</strong> · zostało <span class="ab-countdown" data-end="' + planet.return_at + '">' +
+      fmtLeft(planet.return_at) + "</span></div>"
+    : (on && planet.seen_at ? '<div class="ab-visit is-idle">Czeka na kolejny próg kolejki / surowce</div>' : "");
+
+  const stats = planet.seen_at
+    ? '<div class="ab-stats">' +
+      '<div class="ab-stat"><span class="ab-stat-label">Kopalnie M/K/D</span><span class="ab-stat-value">' +
+      (lv["1"] || 0) + " / " + (lv["2"] || 0) + " / " + (lv["3"] || 0) + "</span></div>" +
+      '<div class="ab-stat"><span class="ab-stat-label">Elektrownia · sat</span><span class="ab-stat-value">' +
+      (lv["4"] || 0) + " · " + fmtNum(planet.satellites || 0) + "</span></div>" +
+      '<div class="ab-stat"><span class="ab-stat-label">Energia</span><span class="ab-stat-value">' +
+      (planet.energy_balance == null ? "—" : fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used)) +
+      "</span></div>" +
+      '<div class="ab-stat"><span class="ab-stat-label">Surowce</span><span class="ab-stat-value">' +
+      fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) + "</span></div>" +
+      '<div class="ab-stat"><span class="ab-stat-label">Produkcja teraz/h</span><span class="ab-stat-value">' +
+      (planet.hourly_current || planet.hourly || []).map(fmtNum).join(" / ") + "</span></div>" +
+      '<div class="ab-stat"><span class="ab-stat-label">Potencjał/h</span><span class="ab-stat-value">' +
+      (planet.hourly_potential || planet.hourly || []).map(fmtNum).join(" / ") +
       (planet.hourly_paused && planet.hourly_paused.length
-        ? " · pauza magazynu: " + planet.hourly_paused.join(", ")
-        : "") + "</p>"
+        ? ' <span class="ab-pause">pauza: ' + planet.hourly_paused.join(", ") + "</span>"
+        : "") +
+      "</span></div></div>"
     : "";
-  const queueTable = queueRows
-    ? "<table class=\"autobuild-steps\"><thead><tr><th>Teraz</th><th>Stan</th><th>Koniec</th><th>Zostało</th><th>Surowce</th></tr></thead><tbody>" + queueRows + "</tbody></table>"
-    : (planet.seen_at ? "<p>Kolejka pusta.</p>" : "");
-  const planTable = planRows
-    ? "<table class=\"autobuild-steps\"><thead><tr><th>Plan</th><th>Start</th><th>Koniec</th><th>Zostało</th><th>Dlaczego</th></tr></thead><tbody>" + planRows + "</tbody></table>"
+
+  const nowBlock = running
+    ? '<div class="ab-now">' +
+      '<div class="ab-now-head"><span class="ab-badge is-run">Buduje się</span>' +
+      '<span class="ab-countdown ab-countdown-lg" data-end="' + running.end + '">' + fmtLeft(running.end) + "</span></div>" +
+      '<div class="ab-now-title">' + escText(running.name) + (running.to ? " → " + running.to : "") + "</div>" +
+      '<div class="ab-now-meta">koniec ' + fmtClock(running.end) +
+      (running.paid ? " · surowce już pobrane" : " · koszt " + fmtCost(running.cost || {})) + "</div>" +
+      abProgress(running.start, running.end) +
+      "</div>"
+    : (planet.seen_at
+      ? '<div class="ab-now is-empty"><span class="ab-badge">Kolejka pusta</span><span>Nic się teraz nie buduje</span></div>'
+      : "");
+
+  const waitList = waiting.length
+    ? '<div class="ab-list">' + waiting.map((row, i) => {
+      return '<div class="ab-item">' +
+        '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 2) + "</span>" +
+        '<div><div class="ab-item-title">' + escText(row.name) + (row.to ? " → " + row.to : "") + "</div>" +
+        '<div class="ab-item-sub">start ' + fmtClock(row.start) + " · koniec " + fmtClock(row.end) +
+        (row.paid ? " · opłacone" : " · " + fmtCost(row.cost || {})) + "</div></div></div>" +
+        '<div class="ab-item-time"><span class="ab-countdown" data-end="' + row.end + '">' + fmtLeft(row.end) +
+        "</span><span class="ab-item-hint\">do końca</span></div></div>";
+    }).join("") + "</div>"
     : "";
-  const on = planet.enabled !== false;
+
+  const queueSection = planet.seen_at
+    ? '<section class="ab-section"><h4>W kolejce gry</h4>' + nowBlock + waitList + "</section>"
+    : "";
+
+  const planSection = plan.length
+    ? '<section class="ab-section"><h4>Plan bota (dołoży)</h4><div class="ab-list">' +
+      plan.map((row, i) => {
+        return '<div class="ab-item is-plan">' +
+          '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 1) + "</span>" +
+          '<div><div class="ab-item-title">' + escText(row.label) + "</div>" +
+          '<div class="ab-item-sub">' + escText(row.reason || "") +
+          (row.cost ? " · " + fmtCost(row.cost) : "") + "</div>" +
+          '<div class="ab-item-sub">start ' + fmtClock(row.start) + " · koniec " + fmtClock(row.end) + "</div></div></div>" +
+          '<div class="ab-item-time">' +
+          '<span class="ab-countdown" data-end="' + row.start + '" data-prefix="start ">' + fmtLeftLabel(row.start, "start ") + "</span>" +
+          '<span class="ab-countdown ab-muted" data-end="' + row.end + '" data-prefix="koniec ">' + fmtLeftLabel(row.end, "koniec ") + "</span>" +
+          "</div></div>";
+      }).join("") + "</div></section>"
+    : (planet.seen_at && on
+      ? '<section class="ab-section"><h4>Plan bota</h4><p class="ab-empty">Na razie nic nie dokłada.</p></section>'
+      : "");
+
   return (
-    "<article class=\"autobuild-planet" + (on ? "" : " is-off") + "\">" +
-    "<h3>" + escText(planet.name) +
-    " <span class=\"muted\">" + escText(planet.coords || "") + " · " + seen + "</span>" +
-    "<label class=\"autobuild-switch\"><input type=\"checkbox\" data-planet=\"" + escText(planet.id) + "\"" +
-    (on ? " checked" : "") + " /> buduj</label></h3>" +
-    "<p>" + escText(planet.status || "") + "</p>" +
-    levels +
-    queueTable +
-    planTable +
-    back +
+    '<article class="autobuild-planet' + (on ? "" : " is-off") + '">' +
+    '<header class="ab-head"><div><h3>' + escText(planet.name) + "</h3>" +
+    '<div class="ab-sub">' + escText(planet.coords || "") + " · " + seen + "</div></div>" +
+    '<label class="autobuild-switch"><input type="checkbox" data-planet="' + escText(planet.id) + '"' +
+    (on ? " checked" : "") + " /> buduj</label></header>" +
+    (planet.status ? '<p class="ab-status">' + escText(planet.status) + "</p>" : "") +
+    visit +
+    stats +
+    queueSection +
+    planSection +
     "</article>"
   );
 }
 
+function abProgress(start, end) {
+  const s = Number(start);
+  const e = Number(end);
+  if (!s || !e || e <= s) return "";
+  return '<div class="ab-progress" data-start="' + s + '" data-end="' + e + '"><i style="width:0%"></i></div>';
+}
+
 function tickAutobuildClocks() {
+  const now = Date.now() / 1000;
   document.querySelectorAll("#autobuild-body [data-end]").forEach((el) => {
-    el.textContent = fmtLeft(el.getAttribute("data-end"));
+    const end = el.getAttribute("data-end");
+    const prefix = el.getAttribute("data-prefix") || "";
+    el.textContent = prefix ? fmtLeftLabel(end, prefix) : fmtLeft(end);
+  });
+  document.querySelectorAll("#autobuild-body .ab-progress").forEach((el) => {
+    const start = Number(el.getAttribute("data-start"));
+    const end = Number(el.getAttribute("data-end"));
+    const bar = el.querySelector("i");
+    if (!bar || !start || !end || end <= start) return;
+    const pct = Math.max(0, Math.min(100, ((now - start) / (end - start)) * 100));
+    bar.style.width = pct.toFixed(1) + "%";
   });
 }
 
