@@ -19,10 +19,11 @@ from backend.bot.game.autobuild.read import read_facilities, read_supplies
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.autobuild.ui import enqueue, open_facilities, open_planet, open_supplies
-from backend.bot.game.empire.store import get_empire_snapshot
+from backend.bot.game.empire.store import get_empire_snapshot, request_empire_scan
 from backend.bot.log import logger
 
 _pause_until = 0.0
+_empire_max_age = random.uniform(8, 16) * 3600
 
 
 def tick_autobuild(context) -> None:
@@ -39,6 +40,7 @@ def tick_autobuild(context) -> None:
         return
 
     empire = get_empire_snapshot()
+    _refresh_empire_if_old(empire, now)
     speed = float((empire.get("universe") or {}).get("speed_economy") or 1) or 1
     planets = [raw for raw in (empire.get("planets") or []) if isinstance(raw, dict) and int(raw.get("type") or 1) == 1]
     stan = load_stan()
@@ -66,6 +68,20 @@ def tick_autobuild(context) -> None:
     _pause_until = now + 8
     if later is not None and later > _pause_until:
         _pause_until = later
+
+
+def _refresh_empire_if_old(empire: dict, now: float) -> None:
+    """Imperium starsze niż 8–16 h (losowo przy każdym skanie) → zlecenie skanu na następny obrót pętli."""
+    global _empire_max_age
+    age = empire.get("age_s")
+    if age is not None and age < _empire_max_age:
+        return
+    if (empire.get("status") or {}).get("state") in ("queued", "scanning"):
+        return
+    ok, _ = request_empire_scan()
+    if ok:
+        logger.info("Autobudowa: Imperium ma %s h, zlecam skan", "?" if age is None else round(age / 3600, 1))
+        _empire_max_age = random.uniform(8, 16) * 3600
 
 
 def _due_planets(planets, stan, now, speed, cfg) -> tuple[list, float | None]:
@@ -217,7 +233,7 @@ def _facilities(fac, speed) -> dict:
 
 
 def _known_facilities(page, old, raw, name) -> dict:
-    """Roboty/nanity/stocznia tej planety: odczyt z Budynków co 8–16 h, między odczytami + własne skończone budowy."""
+    """Roboty/nanity/stocznia tej planety: najwyższe z Budynków (co 8–16 h), Imperium i własnych skończonych budów."""
     now = time.time()
     fac = dict(old.get("facilities") or {})
     if not fac or now >= float(fac.get("next_read") or 0):
@@ -225,12 +241,13 @@ def _known_facilities(page, old, raw, name) -> dict:
         open_supplies(page)
         if "14" in seen and "15" in seen:
             logger.info("Autobudowa: %s — Budynki: roboty %s, nanity %s", name, seen["14"], seen["15"])
-            return {**seen, "next_read": now + random.uniform(8, 16) * 3600}
-        if not fac:
-            values = raw.get("values") or {}
-            fac = {key: int(values.get(key) or 0) for key in ("14", "15", "21")}
-            logger.info("Autobudowa: %s — nie odczytałem Budynków, biorę poziomy z Imperium", name)
-        fac["next_read"] = now
+            fac = {**seen, "next_read": now + random.uniform(8, 16) * 3600}
+        else:
+            logger.info("Autobudowa: %s — nie odczytałem Budynków, spróbuję przy następnym wejściu", name)
+            fac["next_read"] = now
+    values = raw.get("values") or {}
+    for key in ("14", "15", "21"):
+        fac[key] = max(int(fac.get(key) or 0), int(values.get(key) or 0))
     for item in old.get("queue") or []:
         key = str(item.get("id") or "")
         if key in ("14", "15", "21") and float(item.get("end") or 0) <= now:
