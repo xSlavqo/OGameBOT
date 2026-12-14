@@ -4,9 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=empire2" />
+  <link rel="stylesheet" href="/css/panel.css?v=calc1" />
 </head>
 <body>
+  <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
   <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
   <button type="button" id="btn-stats" class="btn-top btn-stats" title="Statystyki ekspo">Statystyki</button>
@@ -176,6 +177,74 @@
     </div>
   </div>
 
+  <div id="calc-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel stats-panel calc-panel" role="dialog" aria-modal="true" aria-labelledby="calc-title">
+      <header class="settings-head">
+        <h2 id="calc-title">Kalkulator</h2>
+        <span id="calc-account" class="muted calc-account">—</span>
+        <button type="button" id="calc-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <div class="stats-tabs" role="tablist">
+        <button type="button" class="calc-tab active" data-calc-tab="flight" role="tab" aria-selected="true">Lot floty</button>
+        <button type="button" class="calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+      </div>
+
+      <div class="calc-pane stats-body" data-calc-pane="flight">
+        <div class="calc-form">
+          <label>Start
+            <select id="calc-from-body" aria-label="Planeta startowa"></select>
+          </label>
+          <label>Współrzędne startu
+            <input id="calc-from" type="text" placeholder="G:S:P" />
+          </label>
+          <label>Cel
+            <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
+          </label>
+          <label>Misja
+            <select id="calc-mission">
+              <option value="peaceful" selected>pokojowa (transport, ekspo)</option>
+              <option value="war">wojenna (atak, szpieg)</option>
+              <option value="holding">zatrzymanie (ACS obrona)</option>
+            </select>
+          </label>
+        </div>
+        <div class="calc-ships-head">
+          <span class="muted">Statki (prędkość z Twoich napędów)</span>
+          <span>
+            <button type="button" id="calc-ships-all" class="btn calc-btn">Wszystkie z planety</button>
+            <button type="button" id="calc-ships-clear" class="btn calc-btn">Wyczyść</button>
+          </span>
+        </div>
+        <div id="calc-ships" class="calc-ships"></div>
+        <div id="calc-flight-result" class="calc-result"></div>
+      </div>
+
+      <div class="calc-pane stats-body" data-calc-pane="build" hidden>
+        <div class="calc-form">
+          <label>Planeta
+            <select id="calc-build-body" aria-label="Planeta budowy"></select>
+          </label>
+          <label>Co
+            <select id="calc-item" aria-label="Budynek, badanie lub statek"></select>
+          </label>
+          <label class="calc-levels">Z poziomu
+            <input id="calc-from-level" type="number" min="0" value="0" />
+          </label>
+          <label class="calc-levels">Na poziom
+            <input id="calc-to-level" type="number" min="1" value="1" />
+          </label>
+          <label class="calc-qty" hidden>Ilość
+            <input id="calc-qty" type="number" min="1" value="1" />
+          </label>
+          <label class="calc-check">
+            <input id="calc-technocrat" type="checkbox" /> Technokrata
+          </label>
+        </div>
+        <div id="calc-build-result" class="calc-result"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="settings-overlay" class="settings-overlay" hidden>
     <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <header class="settings-head">
@@ -274,6 +343,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=empire2"></script>
+  <script src="/js/panel.js?v=calc1"></script>
 </body>
 </html>

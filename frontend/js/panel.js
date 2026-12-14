@@ -1063,6 +1063,216 @@ function renderFleetKinds(trips, counts) {
 }
 
 const FLEETS_SORT_KEY = "ogamebot.fleetsSort";
+let calcMeta = null;
+let calcTab = "flight";
+let calcTimer = null;
+
+const CALC_CLASS = { collector: "Kolekcjoner", general: "Generał", discoverer: "Odkrywca", none: "bez klasy" };
+
+function fmtDuration(totalS) {
+  let s = Math.max(0, Math.round(Number(totalS) || 0));
+  const d = Math.floor(s / 86400);
+  s %= 86400;
+  const hms = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  return d ? `${d} d ${hms}` : hms;
+}
+
+function calcBody(selectId) {
+  const id = document.getElementById(selectId).value;
+  return ((calcMeta && calcMeta.bodies) || []).find((b) => b.id === id) || null;
+}
+
+async function openCalc() {
+  document.getElementById("calc-overlay").hidden = false;
+  try {
+    calcMeta = await (await fetch("/api/calc/meta")).json();
+  } catch (err) {
+    document.getElementById("calc-account").textContent = "brak połączenia";
+    return;
+  }
+  renderCalcForms();
+  runCalc();
+}
+
+function closeCalc() {
+  document.getElementById("calc-overlay").hidden = true;
+}
+
+function setCalcTab(name) {
+  calcTab = name === "build" ? "build" : "flight";
+  document.querySelectorAll(".calc-tab").forEach((btn) => {
+    const on = btn.getAttribute("data-calc-tab") === calcTab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".calc-pane").forEach((pane) => {
+    pane.hidden = pane.getAttribute("data-calc-pane") !== calcTab;
+  });
+  runCalc();
+}
+
+function renderCalcForms() {
+  const acc = calcMeta.account || {};
+  const dr = acc.drives || {};
+  const fs = acc.fleet_speed || {};
+  document.getElementById("calc-account").textContent =
+    `${CALC_CLASS[acc.player_class] || acc.player_class} · napędy ${dr.combustion}/${dr.impulse}/${dr.hyperspace}` +
+    ` · nadprzestrzeń ${acc.hyperspace_tech} · floty x${fs.peaceful}/${fs.war}/${fs.holding}` +
+    ` · ekonomia x${acc.speed_economy}` +
+    (calcMeta.updated_at ? "" : " · brak skanu Imperium — kliknij Odśwież w Imperium");
+
+  const options = (calcMeta.bodies || [])
+    .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} [${esc(b.coords)}]${b.moon ? " (k)" : ""}</option>`)
+    .join("");
+  ["calc-from-body", "calc-build-body"].forEach((id) => {
+    const sel = document.getElementById(id);
+    const prev = sel.value;
+    sel.innerHTML = options;
+    if (prev) sel.value = prev;
+  });
+  const from = calcBody("calc-from-body");
+  const fromInput = document.getElementById("calc-from");
+  const toInput = document.getElementById("calc-to");
+  if (from && !fromInput.value) fromInput.value = from.coords;
+  if (from && !toInput.value) toInput.value = from.coords.replace(/:\d+$/, ":16");
+
+  const ships = document.getElementById("calc-ships");
+  const kept = {};
+  ships.querySelectorAll("input[data-ship]").forEach((inp) => (kept[inp.dataset.ship] = inp.value));
+  ships.innerHTML = (calcMeta.ships || [])
+    .map(
+      (s) => `<label class="calc-ship">
+        <span>${esc(s.name)} <span class="calc-have" data-have="${s.id}" title="Wstaw wszystkie z planety"></span></span>
+        <span class="calc-speed">${fmtNum(s.speed)}</span>
+        <input type="number" min="0" data-ship="${s.id}" value="${esc(kept[s.id] || "")}" placeholder="0" />
+      </label>`
+    )
+    .join("");
+  updateCalcHave();
+
+  const items = calcMeta.items || {};
+  const group = (label, list) =>
+    `<optgroup label="${label}">${(list || []).map((it) => `<option value="${it.id}">${esc(it.name)}</option>`).join("")}</optgroup>`;
+  const itemSel = document.getElementById("calc-item");
+  const prevItem = itemSel.value;
+  itemSel.innerHTML =
+    group("Budynki", items.buildings) + group("Badania", items.research) + group("Statki i obrona", items.units);
+  if (prevItem) itemSel.value = prevItem;
+  syncCalcLevels();
+}
+
+function updateCalcHave() {
+  const body = calcBody("calc-from-body");
+  document.querySelectorAll(".calc-have").forEach((el) => {
+    const n = body ? Number(body.ships[el.dataset.have] || 0) : 0;
+    el.textContent = n ? `(${fmtNum(n)})` : "";
+  });
+}
+
+function isCalcUnit(itemId) {
+  return ((calcMeta && calcMeta.items.units) || []).some((u) => String(u.id) === String(itemId));
+}
+
+function syncCalcLevels() {
+  const itemId = document.getElementById("calc-item").value;
+  const unit = isCalcUnit(itemId);
+  document.querySelectorAll(".calc-levels").forEach((el) => (el.hidden = unit));
+  document.querySelector(".calc-qty").hidden = !unit;
+  if (unit) return;
+  const body = calcBody("calc-build-body");
+  const current = body ? Number(body.levels[itemId] || 0) : 0;
+  document.getElementById("calc-from-level").value = current;
+  document.getElementById("calc-to-level").value = current + 1;
+}
+
+function scheduleCalc() {
+  if (calcTimer) clearTimeout(calcTimer);
+  calcTimer = setTimeout(runCalc, 250);
+}
+
+async function postJson(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+async function runCalc() {
+  if (!calcMeta) return;
+  if (calcTab === "flight") {
+    const ships = {};
+    document.querySelectorAll("#calc-ships input[data-ship]").forEach((inp) => {
+      const n = Number(inp.value) || 0;
+      if (n > 0) ships[inp.dataset.ship] = n;
+    });
+    const data = await postJson("/api/calc/flight", {
+      from: document.getElementById("calc-from").value,
+      to: document.getElementById("calc-to").value,
+      mission: document.getElementById("calc-mission").value,
+      ships,
+    });
+    renderCalcFlight(data);
+  } else {
+    const data = await postJson("/api/calc/build", {
+      body_id: document.getElementById("calc-build-body").value,
+      item_id: document.getElementById("calc-item").value,
+      from_level: document.getElementById("calc-from-level").value,
+      to_level: document.getElementById("calc-to-level").value,
+      quantity: document.getElementById("calc-qty").value,
+      technocrat: document.getElementById("calc-technocrat").checked,
+    });
+    renderCalcBuild(data);
+  }
+}
+
+function renderCalcFlight(data) {
+  const box = document.getElementById("calc-flight-result");
+  if (!data || !data.ok) {
+    box.innerHTML = `<p class="calc-error">${esc((data && data.message) || "błąd")}</p>`;
+    return;
+  }
+  const first = data.rows[0];
+  const rows = data.rows
+    .map(
+      (r) => `<tr>
+        <td>${r.percent}%</td>
+        <td>${fmtDuration(r.seconds)}</td>
+        <td>${fmtDuration(r.seconds * 2)}</td>
+        <td>${fmtNum(r.deuterium)}</td>
+      </tr>`
+    )
+    .join("");
+  box.innerHTML = `
+    <div class="calc-summary">
+      <span><span class="muted">Odległość</span> ${fmtNum(first.distance)}</span>
+      <span><span class="muted">Prędkość floty</span> ${fmtNum(first.speed)}</span>
+      <span><span class="muted">Ładownia</span> ${fmtNum(first.cargo)}</span>
+    </div>
+    <table>
+      <thead><tr><th>Prędkość</th><th>W jedną stronę</th><th>Tam i z powrotem</th><th>Deuter</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function renderCalcBuild(data) {
+  const box = document.getElementById("calc-build-result");
+  if (!data || !data.ok) {
+    box.innerHTML = `<p class="calc-error">${esc((data && data.message) || "błąd")}</p>`;
+    return;
+  }
+  const cell = (label, n) => (n ? `<span><span class="muted">${label}</span> ${fmtNum(n)}</span>` : "");
+  box.innerHTML = `
+    <div class="calc-summary">
+      ${cell("Metal", data.metal)}${cell("Kryształ", data.crystal)}${cell("Deuter", data.deuterium)}${cell("Energia", data.energy)}
+      <span><span class="muted">Czas</span> ${fmtDuration(data.seconds)}</span>
+    </div>
+    <p class="muted">${esc(data.facilities || "")}</p>`;
+}
+
 let lastFleetsData = null;
 
 function loadSavedFleetsSort() {
@@ -1635,6 +1845,60 @@ document.getElementById("empire-prod-period").addEventListener("change", (ev) =>
   if (lastEmpireData) renderEmpire(lastEmpireData);
 });
 
+document.getElementById("btn-calc").addEventListener("click", () => {
+  openCalc();
+});
+
+document.getElementById("calc-close").addEventListener("click", () => {
+  closeCalc();
+});
+
+document.getElementById("calc-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("calc-overlay")) {
+    closeCalc();
+  }
+});
+
+document.querySelectorAll(".calc-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setCalcTab(btn.getAttribute("data-calc-tab"));
+  });
+});
+
+document.getElementById("calc-overlay").addEventListener("input", scheduleCalc);
+
+document.getElementById("calc-from-body").addEventListener("change", () => {
+  const body = calcBody("calc-from-body");
+  if (body) document.getElementById("calc-from").value = body.coords;
+  updateCalcHave();
+});
+
+document.getElementById("calc-build-body").addEventListener("change", syncCalcLevels);
+document.getElementById("calc-item").addEventListener("change", syncCalcLevels);
+
+document.getElementById("calc-ships").addEventListener("click", (ev) => {
+  const have = ev.target.closest(".calc-have");
+  if (!have) return;
+  ev.preventDefault();
+  const body = calcBody("calc-from-body");
+  const input = document.querySelector(`#calc-ships input[data-ship="${have.dataset.have}"]`);
+  if (body && input) input.value = body.ships[have.dataset.have] || "";
+  scheduleCalc();
+});
+
+document.getElementById("calc-ships-all").addEventListener("click", () => {
+  const body = calcBody("calc-from-body");
+  document.querySelectorAll("#calc-ships input[data-ship]").forEach((inp) => {
+    inp.value = body && body.ships[inp.dataset.ship] ? body.ships[inp.dataset.ship] : "";
+  });
+  scheduleCalc();
+});
+
+document.getElementById("calc-ships-clear").addEventListener("click", () => {
+  document.querySelectorAll("#calc-ships input[data-ship]").forEach((inp) => (inp.value = ""));
+  scheduleCalc();
+});
+
 document.getElementById("btn-logs").addEventListener("click", () => {
   openLogs();
 });
@@ -1667,6 +1931,7 @@ document.addEventListener("keydown", (ev) => {
     closeSettings();
     closeStats();
     closeEmpire();
+    closeCalc();
   }
 });
 

@@ -140,6 +140,27 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_empire_scan()
         return {"ok": ok, "message": message}
 
+    @app.get("/api/calc/meta")
+    def calc_meta() -> dict[str, Any]:
+        """Dane do kalkulatora: planety (poziomy, statki), napędy, prędkości świata."""
+        from backend.web.calc_api import calc_meta
+
+        return calc_meta()
+
+    @app.post("/api/calc/flight")
+    async def calc_flight(request: Request) -> dict[str, Any]:
+        from backend.web.calc_api import calc_flight
+
+        body = await request.json()
+        return calc_flight(body if isinstance(body, dict) else {})
+
+    @app.post("/api/calc/build")
+    async def calc_build(request: Request) -> dict[str, Any]:
+        from backend.web.calc_api import calc_build
+
+        body = await request.json()
+        return calc_build(body if isinstance(body, dict) else {})
+
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
         from backend.web.settings_api import get_settings_payload
