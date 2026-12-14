@@ -7,6 +7,7 @@ starczą na następną budowę. Dokłada pozycje do 5.
 
 from __future__ import annotations
 
+import random
 import time
 
 from backend.bot.browser.chrome import find_game_page
@@ -14,10 +15,10 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.control import control
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, planet_on
 from backend.bot.game.autobuild.queue import chain_queue, occupied_at, patch_planet, seed_steps, wake_at
-from backend.bot.game.autobuild.read import read_supplies
+from backend.bot.game.autobuild.read import read_facilities, read_supplies
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
-from backend.bot.game.autobuild.ui import enqueue, open_planet, open_supplies
+from backend.bot.game.autobuild.ui import enqueue, open_facilities, open_planet, open_supplies
 from backend.bot.game.empire.store import get_empire_snapshot
 from backend.bot.log import logger
 
@@ -117,6 +118,8 @@ def _visit(page, raw, speed, cfg, stan) -> None:
     name = str(raw.get("name") or "")
     if not open_planet(page, pid, name):
         return
+    old = (stan.get("planets") or {}).get(pid) or {}
+    fac = _known_facilities(page, old, raw, name)
     snap = read_supplies(page)
     _fill_gaps_from_empire(snap, raw)
     logger.info(
@@ -133,9 +136,9 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         logger.info("Autobudowa: %s — nie widzę skrzynki budowy, nic nie klikam", name)
         return
 
-    facilities = _facilities(raw, snap, speed)
+    facilities = _facilities(fac, speed)
     items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
-    record = _record(snap, items)
+    record = _record(snap, items, fac)
     alerts = stan.setdefault("hourly_alerts", {})
     alerts[pid] = _check_formula(name, raw, record, speed, alerts.get(pid))
     stan.setdefault("planets", {})[pid] = record
@@ -150,9 +153,8 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             logger.info("Autobudowa: %s — kolejka spadnie do %s za %s s, czekam na miejscu", name, refill_at, int(wait))
             human_delay(wait + 3, 1)
             fresh = read_supplies(page)
-            facilities = _facilities(raw, fresh, speed)
             items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-            record = _record(fresh, items)
+            record = _record(fresh, items, fac)
             stan["planets"][pid] = record
             save_stan(stan)
             slots = occupied_at(items, time.time())
@@ -188,16 +190,17 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
         items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        record = _record(fresh, items)
+        record = _record(fresh, items, fac)
         stan["planets"][pid] = record
         save_stan(stan)
         if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
             break
 
 
-def _record(snap, items) -> dict:
+def _record(snap, items, fac) -> dict:
     return {
         "seen_at": time.time(),
+        "facilities": dict(fac),
         "resources": dict(snap.get("resources") or {}),
         "hourly_seen": list(snap.get("hourly") or [0, 0, 0]),
         "storage": dict(snap.get("storage") or {}),
@@ -209,14 +212,30 @@ def _record(snap, items) -> dict:
     }
 
 
-def _facilities(raw, snap, speed) -> dict:
-    values = raw.get("values") or {}
-    levels = snap.get("levels") or {}
-    return {
-        "robotics": int(levels.get(14, levels.get("14", values.get("14") or 0)) or 0),
-        "nanite": int(levels.get(15, levels.get("15", values.get("15") or 0)) or 0),
-        "speed": speed,
-    }
+def _facilities(fac, speed) -> dict:
+    return {"robotics": int(fac.get("14") or 0), "nanite": int(fac.get("15") or 0), "speed": speed}
+
+
+def _known_facilities(page, old, raw, name) -> dict:
+    """Roboty/nanity/stocznia tej planety: odczyt z Budynków co 8–16 h, między odczytami + własne skończone budowy."""
+    now = time.time()
+    fac = dict(old.get("facilities") or {})
+    if not fac or now >= float(fac.get("next_read") or 0):
+        seen = read_facilities(page) if open_facilities(page) else {}
+        open_supplies(page)
+        if "14" in seen and "15" in seen:
+            logger.info("Autobudowa: %s — Budynki: roboty %s, nanity %s", name, seen["14"], seen["15"])
+            return {**seen, "next_read": now + random.uniform(8, 16) * 3600}
+        if not fac:
+            values = raw.get("values") or {}
+            fac = {key: int(values.get(key) or 0) for key in ("14", "15", "21")}
+            logger.info("Autobudowa: %s — nie odczytałem Budynków, biorę poziomy z Imperium", name)
+        fac["next_read"] = now
+    for item in old.get("queue") or []:
+        key = str(item.get("id") or "")
+        if key in ("14", "15", "21") and float(item.get("end") or 0) <= now:
+            fac[key] = max(int(fac.get(key) or 0), int(item.get("to") or 0))
+    return fac
 
 
 def _fill_gaps_from_empire(snap: dict, raw: dict) -> None:

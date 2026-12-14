@@ -111,6 +111,26 @@ _READ_JS = r"""
 """
 
 
+_FACILITIES_JS = r"""
+() => {
+    const out = {};
+    for (const id of ["14", "15", "21"]) {
+        const level = document.querySelector(`[data-technology='${id}'] span.level`);
+        if (level) out[id] = Number(level.getAttribute("data-value") || 0);
+    }
+    return out;
+}
+"""
+
+
+def read_facilities(page) -> dict[str, int]:
+    """Zakładka Budynki: Fabryka robotów (14), nanitów (15), stocznia (21). Brak kafelka → brak klucza."""
+    raw = page.evaluate(_FACILITIES_JS)
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): _int(value) for key, value in raw.items()}
+
+
 def read_supplies(page) -> dict[str, Any]:
     raw = page.evaluate(_READ_JS)
     if not isinstance(raw, dict):

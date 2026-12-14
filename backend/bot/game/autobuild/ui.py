@@ -19,6 +19,18 @@ def open_supplies(page) -> None:
     human_delay(1.2, 0.4)
 
 
+def open_facilities(page) -> bool:
+    if "component=facilities" in (page.url or ""):
+        return True
+    link = page.locator("a[href*='component=facilities']").first
+    if link.count() == 0:
+        logger.info("Autobudowa: nie widzę linku do Budynków")
+        return False
+    human_click(link, dismiss=False, scroll=True)
+    human_delay(1.2, 0.4)
+    return "component=facilities" in (page.url or "")
+
+
 def open_planet(page, planet_id: str, name: str) -> bool:
     switch_home_planet(page, str(planet_id))
     human_delay(0.6, 0.2)
