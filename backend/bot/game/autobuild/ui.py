@@ -5,7 +5,7 @@ from __future__ import annotations
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_key, press_shortcut, type_text
-from backend.bot.game.autobuild.read import building_signature, read_supplies
+from backend.bot.game.autobuild.read import building_signature, read_supplies, read_technology_energy
 from backend.bot.game.expeditions.ui import switch_home_planet
 from backend.bot.log import logger
 
@@ -56,19 +56,18 @@ def is_station_step(step: dict) -> bool:
 
 
 def enqueue_station(page, steps: list[dict]) -> bool:
-    """Jedna wizyta na Stacji: wszystkie roboty/stocznia pod rząd, potem Surowce."""
+    """Jedna wizyta na Stacji: roboty/stocznia pod rząd, potem powrót na Surowce."""
     if not steps:
         return True
     if not open_facilities(page):
         return False
-    ok = True
     for step in steps:
         if not _enqueue_on_page(page, step, station=True):
-            ok = False
-            break
+            open_supplies(page)
+            return False
         human_delay(0.9, 0.35)
     open_supplies(page)
-    return ok
+    return True
 
 
 def enqueue(page, step: dict) -> bool:
@@ -82,11 +81,11 @@ def _enqueue_on_page(page, step: dict, *, station: bool) -> bool:
     before = building_signature(read_supplies(page))
     _dismiss_block(page)
     if step.get("kind") == "satellites":
-        ok = _click_satellites(page, int(step.get("count") or 1))
+        ok = _click_satellites(page, step)
     elif station:
-        ok = _click_station(page, tech_id)
+        ok = _click_station(page, step)
     else:
-        ok = _click_building(page, tech_id)
+        ok = _click_building(page, step)
     if not ok:
         return False
     human_delay(0.7, 0.25)
@@ -113,7 +112,8 @@ def _enqueue_on_page(page, step: dict, *, station: bool) -> bool:
     return True
 
 
-def _click_building(page, tech_id: int) -> bool:
+def _click_building(page, step: dict) -> bool:
+    tech_id = int(step.get("id") or 0)
     if tech_id <= 0:
         return False
     tile = page.locator(f"#producers [data-technology='{tech_id}']").first
@@ -124,12 +124,10 @@ def _click_building(page, tech_id: int) -> bool:
     if status in ("off", "disabled"):
         logger.info("Autobudowa: kafelek %s jest zablokowany", tech_id)
         return False
-    small = page.locator(f"#producers button.upgrade[data-technology='{tech_id}']").first
-    if small.count() > 0 and _button_ok(small):
-        human_click(small, dismiss=False, scroll=True)
-        return True
+    # Panel najpierw — stąd energia_delta; mała strzałka omija szczegóły.
     human_click(tile, dismiss=False, scroll=True)
     human_delay(0.8, 0.3)
+    _attach_panel_energy(page, step)
     button = page.locator(f"#technologydetails button.upgrade[data-technology='{tech_id}']").first
     if button.count() == 0 or not _button_ok(button):
         logger.info("Autobudowa: brak przycisku ulepszenia %s", tech_id)
@@ -138,8 +136,9 @@ def _click_building(page, tech_id: int) -> bool:
     return True
 
 
-def _click_station(page, tech_id: int) -> bool:
+def _click_station(page, step: dict) -> bool:
     """Stacja: roboty (14) i stocznia (21) w #technologies."""
+    tech_id = int(step.get("id") or 0)
     if tech_id <= 0:
         return False
     tile = page.locator(f"#technologies [data-technology='{tech_id}']").first
@@ -150,12 +149,9 @@ def _click_station(page, tech_id: int) -> bool:
     if status in ("off", "disabled"):
         logger.info("Autobudowa: kafelek %s na Stacji jest zablokowany", tech_id)
         return False
-    small = page.locator(f"#technologies button.upgrade[data-technology='{tech_id}']").first
-    if small.count() > 0 and _button_ok(small):
-        human_click(small, dismiss=False, scroll=True)
-        return True
     human_click(tile, dismiss=False, scroll=True)
     human_delay(0.8, 0.3)
+    _attach_panel_energy(page, step)
     button = page.locator(f"#technologydetails button.upgrade[data-technology='{tech_id}']").first
     if button.count() == 0 or not _button_ok(button):
         logger.info("Autobudowa: brak przycisku ulepszenia %s na Stacji", tech_id)
@@ -164,7 +160,8 @@ def _click_station(page, tech_id: int) -> bool:
     return True
 
 
-def _click_satellites(page, count: int) -> bool:
+def _click_satellites(page, step: dict) -> bool:
+    count = int(step.get("count") or 1)
     tile = page.locator("#producers [data-technology='212']").first
     if tile.count() == 0:
         return False
@@ -174,6 +171,7 @@ def _click_satellites(page, count: int) -> bool:
         return False
     human_click(tile, dismiss=False, scroll=True)
     human_delay(0.8, 0.3)
+    _attach_panel_energy(page, step)
     field = page.locator("#technologydetails #build_amount, #build_amount").first
     button = page.locator("#technologydetails button.upgrade[data-technology='212']").first
     if field.count() == 0 or button.count() == 0 or not _button_ok(button):
@@ -182,6 +180,15 @@ def _click_satellites(page, count: int) -> bool:
     _fill_amount(page, field, count)
     human_click(button, dismiss=False, scroll=True)
     return True
+
+
+def _attach_panel_energy(page, step: dict) -> None:
+    """Z otwartego panelu: energy_delta (budynek) albo sat_energy (212)."""
+    info = read_technology_energy(page)
+    if info.get("energy_delta") is not None:
+        step["energy_delta"] = int(info["energy_delta"])
+    if info.get("sat_energy") is not None:
+        step["sat_energy"] = int(info["sat_energy"])
 
 
 def _fill_amount(page, loc, count: int) -> None:

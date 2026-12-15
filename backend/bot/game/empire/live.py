@@ -6,19 +6,22 @@ Imperium = serce. Ta warstwa zapisuje korekty (Surowce, koniec budowy/satelity).
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 from backend.bot.game.calc.costs import unit_time_s
 from backend.bot.game.calc.production import (
+    crawler_energy_used,
+    energy_production_factor,
     energy_ratio,
     mine_energy,
     planned_hourly,
     planet_slot,
     satellite_energy,
-    solar_energy,
     storage_capacity,
     temperature_max,
+    total_energy_produced,
 )
 from backend.bot.game.empire.store import load_empire_data, save_empire_data
 
@@ -26,19 +29,23 @@ _RES = ("metal", "crystal", "deuterium")
 _STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
 _STORAGE_IDS = {22: "metal", 23: "crystal", 24: "deuterium"}
 _MINES = (1, 2, 3)
+_BUILDING_TEXT_KEYS = ("1", "2", "3", "4", "12", "14", "15", "21", "22", "23", "24", "212")
 
 
 def recompute_production(planet: dict[str, Any], speed: float) -> dict[str, Any]:
     """Ustawia production.potential / current / hourly / paused."""
     values = dict(planet.get("values") or {})
-    levels = {str(i): int(values.get(str(i)) or 0) for i in (*_MINES, 4, 12, 22, 23, 24, 14, 15, 21, 212)}
+    levels = {
+        str(i): int(values.get(str(i)) or 0)
+        for i in (*_MINES, 4, 12, 22, 23, 24, 14, 15, 21, 212, 113, 217)
+    }
     tmax = temperature_max(planet.get("temperature"))
     slot = planet_slot(planet.get("coordinates"))
     plasma = int(values.get("122") or 0)
     produced = planet.get("energy_produced")
     used = planet.get("energy_used")
     if produced is None or used is None:
-        produced, used = _energy_from_levels(levels, tmax)
+        produced, used = _energy_from_levels(levels, tmax, **_energy_boost_flags(planet))
         planet["energy_produced"] = produced
         planet["energy_used"] = used
     ratio = energy_ratio(produced, used)
@@ -69,14 +76,189 @@ def recompute_production(planet: dict[str, Any], speed: float) -> dict[str, Any]
     return prod
 
 
-def _energy_from_levels(levels: dict, tmax: int) -> tuple[int, int]:
-    produced = solar_energy(int(levels.get("4") or 0)) + int(levels.get("212") or 0) * satellite_energy(tmax)
+def _energy_from_levels(
+    levels: dict,
+    tmax: int,
+    *,
+    collector: bool = False,
+    engineer: bool = True,
+    commanding_staff: bool = True,
+) -> tuple[int, int]:
+    """Pełny bilans: słońce + fuzyjna(tech 113) + satelity × boosty; zużycie kopalń + pełzacze."""
+    factor = energy_production_factor(
+        collector=collector,
+        engineer=engineer,
+        commanding_staff=commanding_staff,
+    )
+    produced = total_energy_produced(
+        solar=int(levels.get("4") or 0),
+        fusion=int(levels.get("12") or 0),
+        energy_tech=int(levels.get("113") or 0),
+        sats=int(levels.get("212") or 0),
+        tmax=tmax,
+        factor=factor,
+    )
     used = sum(mine_energy(mine, int(levels.get(str(mine)) or 0)) for mine in _MINES)
+    used += crawler_energy_used(
+        int(levels.get("217") or 0),
+        int(levels.get("1") or 0),
+        int(levels.get("2") or 0),
+        int(levels.get("3") or 0),
+    )
     return int(produced), int(used)
 
 
+def _energy_boost_flags(planet: dict[str, Any] | None = None) -> dict[str, bool]:
+    """Klasa z Imperium; oficerów jak geolog przy kopalniach — domyślnie włączone."""
+    collector = False
+    data = load_empire_data()
+    uni = data.get("universe") or {}
+    cls = str(uni.get("player_class") or "")
+    if cls in ("Kolekcjoner", "Collector", "collector"):
+        collector = True
+    officers = uni.get("officers") if isinstance(uni.get("officers"), dict) else {}
+    return {
+        "collector": collector,
+        "engineer": bool(officers.get("engineer", True)),
+        "commanding_staff": bool(officers.get("commanding_staff", True)),
+    }
+
+
+def _sync_planet_derived(planet: dict[str, Any], speed: float, *, keep_live_energy: bool = False) -> None:
+    """
+    Pełny łańcuch po zmianie planety: energia → produkcja → texts → bilans.
+    Pasek/skan/delty = prawda. Wzór tylko gdy jeszcze nie było żadnego odczytu.
+    """
+    values = dict(planet.get("values") or {})
+    levels = {
+        str(i): int(values.get(str(i)) or 0)
+        for i in (*_MINES, 4, 12, 22, 23, 24, 14, 15, 21, 212, 113, 217)
+    }
+    tmax = temperature_max(planet.get("temperature"))
+    # keep_live_energy albo już mamy liczby z paska/skanu/delt → nie nadpisuj wzorem
+    have_live = planet.get("energy_produced") is not None and planet.get("energy_used") is not None
+    if keep_live_energy or have_live:
+        produced = int(planet.get("energy_produced") or 0)
+        used = int(planet.get("energy_used") or 0)
+    else:
+        flags = _energy_boost_flags(planet)
+        produced, used = _energy_from_levels(levels, tmax, **flags)
+        planet["energy_produced"] = produced
+        planet["energy_used"] = used
+    balance = int(produced) - int(used)
+    planet["energy"] = f"+{balance}" if balance >= 0 else str(balance)
+    planet["values"] = values
+    recompute_production(planet, speed)
+    _sync_texts(planet)
+
+
+def _sync_texts(planet: dict[str, Any]) -> None:
+    """texts pod WWW = values + nawias z aktywnej kolejki Imperium."""
+    values = planet.get("values") or {}
+    texts = dict(planet.get("texts") or {})
+    now = time.time()
+    building_to = {}
+    for item in planet.get("queue_buildings") or []:
+        if float(item.get("end") or 0) <= now:
+            continue
+        key = str(item.get("id") or "")
+        if key:
+            building_to[key] = int(item.get("to") or 0)
+    sat_remaining = 0
+    for item in planet.get("queue_shipyard") or []:
+        if int(item.get("id") or 0) != 212:
+            continue
+        if int(item.get("remaining") or 0) <= 0:
+            continue
+        if float(item.get("next_end") or item.get("end") or 0) <= 0:
+            continue
+        sat_remaining += int(item.get("remaining") or 0)
+    for key in _BUILDING_TEXT_KEYS:
+        have = int(values.get(key) or 0)
+        if key == "212":
+            texts[key] = f"{have} ( {sat_remaining} )" if sat_remaining > 0 else str(have)
+            continue
+        to = building_to.get(key)
+        if to is not None and to > have:
+            texts[key] = f"{have} ( {to} )"
+        else:
+            texts[key] = str(have)
+    planet["texts"] = texts
+
+
+def satellite_energy_milestones(planet: dict[str, Any], now: float | None = None) -> list[dict[str, Any]]:
+    """Projekcja: kiedy +1 satelita / +energia (po sztuce z queue_shipyard)."""
+    now = float(now if now is not None else time.time())
+    sat_one = _sat_energy_one(planet)
+    have = int((planet.get("values") or {}).get("212") or 0)
+    out = []
+    for item in planet.get("queue_shipyard") or []:
+        if int(item.get("id") or 0) != 212:
+            continue
+        remaining = int(item.get("remaining") or 0)
+        unit_s = max(1, int(item.get("unit_s") or 1))
+        next_end = float(item.get("next_end") or 0)
+        if remaining <= 0 or next_end <= 0:
+            continue
+        for k in range(remaining):
+            at = next_end + k * unit_s
+            count_after = have + k + 1
+            out.append({"at": at, "sats": count_after, "energy_delta": sat_one, "sats_delta": 1})
+        have += remaining
+    return out
+
+
+_ORPHAN_TEXT = re.compile(r"^\s*(\d+)\s*\(\s*(\d+)\s*\)\s*$")
+
+
+def _close_orphan_texts(planet: dict[str, Any]) -> bool:
+    """Gdy texts ma N ( M ) a kolejka pusta — uznaj ukończone (naprawa skanu)."""
+    values = dict(planet.get("values") or {})
+    texts = planet.get("texts") or {}
+    now = time.time()
+    changed = False
+    has_building_q = any(float(item.get("end") or 0) > now for item in (planet.get("queue_buildings") or []))
+    has_ship_q = any(
+        int(item.get("id") or 0) == 212 and int(item.get("remaining") or 0) > 0
+        for item in (planet.get("queue_shipyard") or [])
+    )
+    for key in _BUILDING_TEXT_KEYS:
+        m = _ORPHAN_TEXT.match(str(texts.get(key) or ""))
+        if not m:
+            continue
+        shown = int(m.group(1))
+        pending = int(m.group(2))
+        have = int(values.get(key) or 0)
+        if key == "212":
+            if has_ship_q:
+                continue
+            # "6 ( 1 )" → +1 sztuka gdy values jeszcze = 6
+            if have == shown and pending > 0:
+                values["212"] = have + pending
+                if planet.get("energy_produced") is not None and planet.get("energy_used") is not None:
+                    planet["energy_produced"] = int(planet["energy_produced"]) + _sat_energy_one(planet) * pending
+                changed = True
+            continue
+        if has_building_q:
+            continue
+        # budynek: "6 ( 7 )" → poziom docelowy 7
+        to = pending
+        if to > have:
+            values[key] = to
+            sid = int(key)
+            if sid in _STORAGE_IDS:
+                name = _STORAGE_IDS[sid]
+                values[_STORAGE_KEYS[name]] = max(
+                    int(values.get(_STORAGE_KEYS[name]) or 0), storage_capacity(to)
+                )
+            changed = True
+    if changed:
+        planet["values"] = values
+    return changed
+
+
 def merge_scan_planets(scanned: list[dict], previous: list[dict]) -> list[dict]:
-    """Skan nadpisuje planetę, ale zachowuje kolejki / seen_at / sources.supplies_at."""
+    """Skan nadpisuje planetę, ale zachowuje kolejki (z deltami) / sat_energy / seen_at."""
     old_by_id = {str(p.get("id") or ""): p for p in previous if isinstance(p, dict)}
     out = []
     for planet in scanned:
@@ -84,7 +266,8 @@ def merge_scan_planets(scanned: list[dict], previous: list[dict]) -> list[dict]:
             continue
         pid = str(planet.get("id") or "")
         old = old_by_id.get(pid) or {}
-        for key in ("queue_buildings", "queue_shipyard", "seen_at"):
+        # kolejki z energy_delta zostają — skan nie zna niedokończonych delt
+        for key in ("queue_buildings", "queue_shipyard", "seen_at", "sat_energy"):
             if old.get(key) is not None and planet.get(key) is None:
                 planet[key] = old[key]
         sources = dict(old.get("sources") or {})
@@ -96,24 +279,25 @@ def merge_scan_planets(scanned: list[dict], previous: list[dict]) -> list[dict]:
     return out
 
 
-def upsert_planet_live(planet_id: str, patch: dict[str, Any], *, speed: float | None = None) -> bool:
-    """Nadpisuje wybrane pola planety w Imperium i przelicza produkcję."""
+def upsert_planet_live(planet_id: str, patch: dict[str, Any], *, speed: float | None = None) -> dict[str, Any] | None:
+    """Nadpisuje wybrane pola planety w Imperium i pełny łańcuch reakcji. Zwraca świeżą kopię."""
     pid = str(planet_id or "")
     if not pid or not patch:
-        return False
+        return None
     data = load_empire_data()
     planet = next((row for row in (data.get("planets") or []) if str(row.get("id") or "") == pid), None)
     if not isinstance(planet, dict):
-        return False
+        return None
     if speed is None:
         speed = float((data.get("universe") or {}).get("speed_economy") or 1) or 1
-    _apply_patch(planet, patch)
-    recompute_production(planet, speed)
+    keep_energy = _apply_patch(planet, patch)
+    _sync_planet_derived(planet, speed, keep_live_energy=keep_energy)
     save_empire_data(data)
-    return True
+    return dict(planet)
 
 
-def _apply_patch(planet: dict, patch: dict) -> None:
+def _apply_patch(planet: dict, patch: dict) -> bool:
+    """Nakłada patch. True = zostaw energię z paska (świeży supplies)."""
     values = dict(planet.get("values") or {})
     for key, level in (patch.get("levels") or {}).items():
         values[str(key)] = int(level or 0)
@@ -125,13 +309,23 @@ def _apply_patch(planet: dict, patch: dict) -> None:
     if patch.get("sats") is not None:
         values["212"] = int(patch["sats"])
     planet["values"] = values
-    for key in ("energy_produced", "energy_used", "seen_at", "queue_buildings", "queue_shipyard"):
+    for key in ("energy_produced", "energy_used", "seen_at", "queue_buildings", "queue_shipyard", "sat_energy"):
         if key in patch:
             planet[key] = patch[key]
+    keep_energy = False
     if patch.get("sources"):
         sources = dict(planet.get("sources") or {})
         sources.update(patch["sources"])
         planet["sources"] = sources
+        if patch["sources"].get("supplies_at") and (
+            "energy_produced" in patch or "energy_used" in patch
+        ):
+            keep_energy = True
+    # pasek podał liczby → zostaw; wzór tylko gdy energii jeszcze nie było
+    if "energy_produced" in patch or "energy_used" in patch:
+        if planet.get("energy_produced") is not None and planet.get("energy_used") is not None:
+            keep_energy = True
+    return keep_energy
 
 
 def shipyard_item_from_order(count: int, shipyard: int, nanite: int, speed: float, now: float) -> dict[str, Any]:
@@ -148,12 +342,107 @@ def shipyard_item_from_order(count: int, shipyard: int, nanite: int, speed: floa
     }
 
 
+def append_building(
+    planet_id: str,
+    item_id: int,
+    to_level: int,
+    *,
+    name: str = "",
+    paid: bool = True,
+    now: float | None = None,
+    speed: float | None = None,
+) -> dict[str, Any] | None:
+    """
+    Zdarzenie: dodano budowę. Czas z kalkulatora na danych Imperium → zapis kolejki.
+    start = max(now, koniec ostatniej w kolejce); end = start + building_time_s.
+    """
+    from backend.bot.game.calc.costs import building_time_s, level_cost
+    from backend.bot.game.calc.data import BUILDINGS
+
+    pid = str(planet_id or "")
+    item_id = int(item_id or 0)
+    to_level = int(to_level or 0)
+    if not pid or item_id <= 0 or to_level <= 0:
+        return None
+    data = load_empire_data()
+    planet = next((row for row in (data.get("planets") or []) if str(row.get("id") or "") == pid), None)
+    if not isinstance(planet, dict):
+        return None
+    if speed is None:
+        speed = float((data.get("universe") or {}).get("speed_economy") or 1) or 1
+    now = float(now if now is not None else time.time())
+    values = planet.get("values") or {}
+    robotics = int(values.get("14") or 0)
+    nanite = int(values.get("15") or 0)
+    queue = [dict(item) for item in (planet.get("queue_buildings") or []) if float(item.get("end") or 0) > now]
+    for item in queue:
+        bid = int(item.get("id") or 0)
+        to = int(item.get("to") or 0)
+        if bid == 14:
+            robotics = max(robotics, to)
+        if bid == 15:
+            nanite = max(nanite, to)
+    cursor = now
+    if queue:
+        cursor = max(cursor, max(float(item.get("end") or 0) for item in queue))
+    from_level = max(int(values.get(str(item_id)) or 0), to_level - 1)
+    for item in queue:
+        if int(item.get("id") or 0) == item_id:
+            from_level = max(from_level, int(item.get("to") or 0))
+    seconds = max(
+        1,
+        int(building_time_s(item_id, from_level, to_level, robotics=robotics, nanite=nanite, speed=speed)),
+    )
+    meta = BUILDINGS.get(item_id)
+    label = name or (meta[1] if meta else f"#{item_id}")
+    cost = level_cost(item_id, to_level) if not paid else {"metal": 0, "crystal": 0, "deuterium": 0}
+    entry = {
+        "id": item_id,
+        "name": label,
+        "to": to_level,
+        "start": cursor,
+        "end": cursor + seconds,
+        "paid": bool(paid),
+        "cost": {k: int(cost.get(k) or 0) for k in _RES},
+    }
+    queue.append(entry)
+    return upsert_planet_live(pid, {"queue_buildings": queue, "seen_at": now}, speed=speed)
+
+
+_ENERGY_PRODUCERS = {4, 12}  # słońce / fuzyjna → +produced; kopalnie 1/2/3 → +used
+
+
+def _sat_energy_one(planet: dict[str, Any]) -> int:
+    """Stała z panelu satelity, inaczej szacunek ze wzoru × boosty."""
+    if planet.get("sat_energy") is not None:
+        return max(0, int(planet["sat_energy"]))
+    tmax = temperature_max(planet.get("temperature"))
+    flags = _energy_boost_flags(planet)
+    factor = energy_production_factor(**flags)
+    return int(satellite_energy(tmax) * factor)
+
+
+def _apply_building_energy_delta(planet: dict[str, Any], item: dict[str, Any]) -> None:
+    """Koniec budynku: dolicz deltę z panelu (bez przeliczania całego bilansu)."""
+    if item.get("energy_delta") is None:
+        return
+    if planet.get("energy_produced") is None or planet.get("energy_used") is None:
+        return  # bez paska/skanu — zostaje wzór przy sync
+    delta = int(item["energy_delta"])
+    if delta == 0:
+        return
+    item_id = int(item.get("id") or 0)
+    if item_id in _ENERGY_PRODUCERS:
+        planet["energy_produced"] = int(planet["energy_produced"]) + delta
+    else:
+        planet["energy_used"] = int(planet["energy_used"]) + delta
+
+
 def apply_finished(planet: dict[str, Any], speed: float, now: float) -> bool:
-    """Końce budynków + każda ukończona satelita. True = coś się zmieniło."""
+    """Końce budynków + każda ukończona satelita (po sztuce). True = coś się zmieniło."""
     changed = False
     values = dict(planet.get("values") or {})
-    tmax = temperature_max(planet.get("temperature"))
-    sat_one = satellite_energy(tmax)
+    energy_touched = False
 
     buildings = list(planet.get("queue_buildings") or [])
     alive_b = []
@@ -171,18 +460,17 @@ def apply_finished(planet: dict[str, Any], speed: float, now: float) -> bool:
             values[_STORAGE_KEYS[name]] = max(
                 int(values.get(_STORAGE_KEYS[name]) or 0), storage_capacity(to_level)
             )
-        if item_id in _MINES:
-            used = int(planet.get("energy_used") or 0)
-            used += mine_energy(item_id, to_level) - mine_energy(item_id, to_level - 1)
-            planet["energy_used"] = used
-        if item_id == 4:
-            produced = int(planet.get("energy_produced") or 0)
-            produced += solar_energy(to_level) - solar_energy(to_level - 1)
-            planet["energy_produced"] = produced
+        # energia dopiero przy końcu — nie w chwili kliknięcia
+        planet["values"] = values
+        before_p, before_u = planet.get("energy_produced"), planet.get("energy_used")
+        _apply_building_energy_delta(planet, item)
+        if planet.get("energy_produced") != before_p or planet.get("energy_used") != before_u:
+            energy_touched = True
     planet["queue_buildings"] = alive_b
 
     shipyard = list(planet.get("queue_shipyard") or [])
     alive_s = []
+    sat_one = _sat_energy_one(planet)
     for item in shipyard:
         item = dict(item)
         if int(item.get("id") or 0) != 212:
@@ -200,25 +488,33 @@ def apply_finished(planet: dict[str, Any], speed: float, now: float) -> bool:
         if next_end > now:
             alive_s.append(item)
             continue
+        # Jedna lub kilka zaległych sztuk; reszta zostaje w kolejce.
         done = int((now - next_end) // unit_s) + 1
         done = max(1, min(remaining, done))
         values["212"] = int(values.get("212") or 0) + done
-        planet["energy_produced"] = int(planet.get("energy_produced") or 0) + done * sat_one
         remaining -= done
         changed = True
+        if planet.get("energy_produced") is not None and planet.get("energy_used") is not None:
+            planet["energy_produced"] = int(planet["energy_produced"]) + sat_one * done
+            energy_touched = True
         if remaining > 0:
             item["remaining"] = remaining
             item["next_end"] = next_end + done * unit_s
             alive_s.append(item)
     planet["queue_shipyard"] = alive_s
     planet["values"] = values
+    if _close_orphan_texts(planet):
+        changed = True
     if changed:
         for item in planet["queue_buildings"]:
             if float(item.get("start") or 0) <= now and not item.get("paid"):
                 item["paid"] = True
                 item["cost"] = {name: 0 for name in _RES}
         _accrue_resources(planet, now, speed)
-        recompute_production(planet, speed)
+        # delty już doliczone — nie licz bilansu od zera wzorem
+        _sync_planet_derived(planet, speed, keep_live_energy=energy_touched or (
+            planet.get("energy_produced") is not None and planet.get("energy_used") is not None
+        ))
     return changed
 
 
@@ -246,7 +542,7 @@ def _accrue_resources(planet: dict, now: float, speed: float) -> None:
 
 
 def tick_empire_brain() -> bool:
-    """Co obrót pętli: końce budów/satelit na wszystkich planetach. Bez przeglądarki."""
+    """Co obrót pętli: końce budów/satelit + orphan texts na wszystkich planetach."""
     data = load_empire_data()
     speed = float((data.get("universe") or {}).get("speed_economy") or 1) or 1
     now = time.time()
@@ -256,8 +552,12 @@ def tick_empire_brain() -> bool:
             continue
         if apply_finished(planet, speed, now):
             changed = True
+            continue
+        if _close_orphan_texts(planet):
+            _sync_planet_derived(planet, speed, keep_live_energy=False)
+            changed = True
         elif "potential" not in (planet.get("production") or {}):
-            recompute_production(planet, speed)
+            _sync_planet_derived(planet, speed, keep_live_energy=False)
             changed = True
     if changed:
         save_empire_data(data)
@@ -303,7 +603,7 @@ def migrate_stan_queues_into_empire() -> int:
         planet["values"] = values
         planet["queue_shipyard"] = list(planet.get("queue_shipyard") or [])
         planet["sources"] = {"supplies_at": planet["seen_at"], "migrated_from_stan": True}
-        recompute_production(planet, speed)
+        _sync_planet_derived(planet, speed, keep_live_energy=False)
         moved += 1
     if moved:
         save_empire_data(data)

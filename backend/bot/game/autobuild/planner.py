@@ -72,9 +72,14 @@ def plan_fill(
     seed: list[dict[str, Any]] | None = None,
     slot_limit: int,
     block_sats: bool = False,
+    moment: float | None = None,
 ) -> list[dict[str, Any]]:
     """Nowe pozycje do doklejenia za kolejką, która już stoi na planecie."""
-    return list(_plan_report(raw, speed, cfg, seed=seed, slot_limit=slot_limit, block_sats=block_sats)["steps"])
+    return list(
+        _plan_report(
+            raw, speed, cfg, seed=seed, slot_limit=slot_limit, block_sats=block_sats, moment=moment
+        )["steps"]
+    )
 
 
 def plan_report(
@@ -85,13 +90,49 @@ def plan_report(
     seed: list[dict[str, Any]] | None = None,
     slot_limit: int,
     block_sats: bool = False,
+    preview: bool = False,
+    moment: float | None = None,
 ) -> dict[str, Any]:
     """Te same nowe pozycje plus zdanie, czemu nic nie weszło."""
-    return _plan_report(raw, speed, cfg, seed=seed, slot_limit=slot_limit, block_sats=block_sats)
+    return _plan_report(
+        raw,
+        speed,
+        cfg,
+        seed=seed,
+        slot_limit=slot_limit,
+        block_sats=block_sats,
+        preview=preview,
+        moment=moment,
+    )
 
 
-def _plan_report(raw, speed, cfg, *, seed, slot_limit, block_sats) -> dict[str, Any]:
-    planet = _plan_planet(raw, speed, cfg, seed=seed, slot_limit=slot_limit, block_sats=block_sats)
+def _future_transports(raw, moment) -> list[dict[str, Any]]:
+    """Ładunki transportu, które dolecą po chwili `moment` (czas symulacji = 0)."""
+    start = time.time() if moment is None else float(moment)
+    coords = str((raw or {}).get("coordinates") or "")
+    try:
+        from backend.bot.game.fleet_watch.store import incoming_transports
+    except Exception:
+        return []
+    out = []
+    for row in incoming_transports(coords, after=start):
+        item = dict(row)
+        item["at_s"] = float(row["at"]) - start
+        out.append(item)
+    return out
+
+
+def _plan_report(raw, speed, cfg, *, seed, slot_limit, block_sats, preview=False, moment=None) -> dict[str, Any]:
+    planet = _plan_planet(
+        raw,
+        speed,
+        cfg,
+        seed=seed,
+        slot_limit=slot_limit,
+        block_sats=block_sats,
+        preview=preview,
+        deliveries=_future_transports(raw, moment),
+    )
     return {"steps": list(planet.get("steps") or []), "skipped": planet.get("skipped") or ""}
 
 
@@ -137,6 +178,8 @@ def _plan_planet(
     seed: list[dict[str, Any]] | None = None,
     slot_limit: int | None = None,
     block_sats: bool = False,
+    preview: bool = False,
+    deliveries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     values = raw.get("values") or {}
     levels = {item: _int(values.get(str(item))) for item in (*_MINES, _SOLAR, 14, 15, 21, 22, 23, 24)}
@@ -176,6 +219,9 @@ def _plan_planet(
         "storage": dict(storage),
         "slot": slot,
         "plasma": plasma,
+        # Podgląd: satelity z dalszych kroków płacone w chwili startu, nie z puli „teraz”.
+        "defer_sats": bool(preview),
+        "deliveries": list(deliveries or []),
     }
 
     for step in seed or []:
@@ -235,8 +281,16 @@ def _plan_planet(
             if row["package"] and row["affordable"] and row["roi_h"] is not None and _slots_of(row["package"]) <= left
         ]
         if not ready:
-            break
-        best = ready[0]
+            # Bot klika tylko to, na co starcza od razu. Podgląd czeka, aż produkcja uzbiera koszt.
+            if not preview:
+                break
+            picked = _pick_when_affordable(state, ranking, left)
+            if picked is None:
+                break
+            best, extra = picked
+            state["free_at"] = float(state["free_at"]) + extra
+        else:
+            best = ready[0]
         for row in ranking:
             if row["roi_h"] is not None and best["roi_h"] is not None and row["roi_h"] < best["roi_h"] and not row["affordable"]:
                 deferred.append(f"{row['name']} {row['from']}→{row['to']} (ROI {row['roi_h']} h) — nie starczy na start")
@@ -415,16 +469,63 @@ def _package(state, mine, cost, gate, storage_pct, sat_one, energy_k, facilities
     return pieces, ""
 
 
+_AHEAD_HORIZON_S = 14 * 24 * 3600
+
+
+def _pay_at(state, step) -> float:
+    if step["slot"] or state.get("defer_sats"):
+        return float(state["free_at"])
+    return 0.0
+
+
+def _pick_when_affordable(state, ranking, left):
+    """Najlepsze ROI, na które starczy po doliczeniu produkcji (maks. 14 dni)."""
+    remain = _AHEAD_HORIZON_S - float(state["free_at"])
+    if remain <= 60:
+        return None
+    for row in ranking:
+        package = row.get("package") or []
+        if row.get("roi_h") is None or not package or _slots_of(package) > left:
+            continue
+        wait = _seconds_until_affordable(state, package, remain)
+        if wait is None:
+            continue
+        return row, wait
+    return None
+
+
+def _seconds_until_affordable(state, package, limit: float) -> float | None:
+    if _package_affordable(state, package):
+        return 0.0
+    probe = _clone(state)
+    probe["free_at"] = float(state["free_at"]) + limit
+    if not _package_affordable(probe, package):
+        return None
+    lo, hi = 0.0, float(limit)
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        probe = _clone(state)
+        probe["free_at"] = float(state["free_at"]) + mid
+        if _package_affordable(probe, package):
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
 def _package_affordable(state, package) -> bool:
     probe = _clone(state)
     for step in package:
-        pay_at = 0.0 if not step["slot"] else probe["free_at"]
+        deferred = bool(probe.get("defer_sats")) and not step["slot"]
+        pay_at = _pay_at(probe, step)
         stock = _stock_at(probe, pay_at)
         if not _enough(stock, step["cost"]):
             return False
-        if not step["slot"]:
+        if not step["slot"] and not deferred:
             for name in _RES_NAME:
                 probe["t0"][name] -= step["cost"][name]
+        elif deferred:
+            probe["builds"].append(_build_event(step, pay_at))
         else:
             probe["builds"].append(_build_event(step, pay_at))
             probe["free_at"] = pay_at + step["seconds"]
@@ -432,11 +533,15 @@ def _package_affordable(state, package) -> bool:
 
 
 def _apply(state, step, speed, tmax, energy_k, sat_one) -> None:
-    pay_at = 0.0 if not step["slot"] else state["free_at"]
+    deferred = bool(state.get("defer_sats")) and not step["slot"]
+    pay_at = _pay_at(state, step)
     step["start_s"] = int(round(pay_at))
     if not step["slot"]:
-        for name in _RES_NAME:
-            state["t0"][name] -= step["cost"][name]
+        if deferred:
+            state["builds"].append(_build_event(step, pay_at))
+        else:
+            for name in _RES_NAME:
+                state["t0"][name] -= step["cost"][name]
         state["sats"] += int(step.get("count") or 0)
         state["produced"] += int(step.get("count") or 0) * sat_one * energy_k
         return
@@ -466,13 +571,19 @@ def _stock_at(state, when: float) -> dict[str, float]:
     for build in state["builds"]:
         points.append((build["start"], "pay", build))
         points.append((build["end"], "done", build))
-    points.sort(key=lambda row: (row[0], 0 if row[1] == "pay" else 1))
+    for drop in state.get("deliveries") or []:
+        points.append((float(drop.get("at_s") or 0), "drop", drop))
+    kind_order = {"drop": 0, "pay": 1, "done": 2}
+    points.sort(key=lambda row: (row[0], kind_order.get(row[1], 9)))
     for moment, kind, build in points:
         if moment > when:
             break
         _accrue(res, hourly, storage, cursor, moment)
         cursor = moment
-        if kind == "pay":
+        if kind == "drop":
+            for name in _RES_NAME:
+                res[name] += float(build.get(name) or 0)
+        elif kind == "pay":
             for name in _RES_NAME:
                 res[name] -= build["cost"][name]
         else:
@@ -514,6 +625,8 @@ def _clone(state) -> dict:
         "storage": dict(state["storage"]),
         "slot": state.get("slot") or 0,
         "plasma": state.get("plasma") or 0,
+        "defer_sats": bool(state.get("defer_sats")),
+        "deliveries": list(state.get("deliveries") or []),
     }
 
 

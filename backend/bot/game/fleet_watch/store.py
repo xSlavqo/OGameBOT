@@ -7,11 +7,14 @@ Lot + powrót → jedna trasa A → B → A.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any
 
 _lock = threading.RLock()
+# Dolot już zszedł z eventlisty, a planeta jeszcze nie była odczytana.
+_landed_transports: list[dict[str, Any]] = []
 _snapshot: dict[str, Any] = {
     "updated_at": 0.0,
     "source": "empty",
@@ -250,6 +253,69 @@ def _cargo_delivery_coords(fleet: dict[str, Any]) -> str:
     return dest
 
 
+_CARGO_RES = {"Metal": "metal", "Kryształ": "crystal", "Deuter": "deuterium"}
+
+
+def _same_coords(a: str, b: str) -> bool:
+    def norm(text: str) -> str:
+        m = re.search(r"(\d+)\s*:\s*(\d+)\s*:\s*(\d+)", str(text or ""))
+        if not m:
+            return ""
+        return f"{int(m.group(1))}:{int(m.group(2))}:{int(m.group(3))}"
+
+    left, right = norm(a), norm(b)
+    return bool(left) and left == right
+
+
+def _resource_drop(fleet: dict[str, Any]) -> dict[str, Any] | None:
+    """Ładunek, który naprawdę ląduje na planecie. Pusty, gdy flota nic nie przywozi."""
+    if fleet.get("relation") == "hostile":
+        return None
+    dest = _cargo_delivery_coords(fleet)
+    if not dest or _is_pos16(dest):
+        return None
+    cargo = fleet.get("cargo") or {}
+    if not isinstance(cargo, dict):
+        return None
+    row = {
+        "at": float(fleet.get("arrival_time") or 0),
+        "metal": 0,
+        "crystal": 0,
+        "deuterium": 0,
+        "coords": dest,
+        "label": str(fleet.get("mission_label") or "Dolot"),
+    }
+    for key, amount in cargo.items():
+        name = _CARGO_RES.get(str(key))
+        if name:
+            row[name] += int(amount or 0)
+    if not (row["metal"] or row["crystal"] or row["deuterium"]) or row["at"] <= 0:
+        return None
+    return row
+
+
+def incoming_transports(coords: str, after: float = 0) -> list[dict[str, Any]]:
+    """Surowce dolatujące na planetę po `after`. Liczy się ładunek i czas, nie typ misji."""
+    if not str(coords or "").strip():
+        return []
+    ts = float(after or 0)
+    with _lock:
+        fleets = list(_snapshot.get("fleets") or []) + list(_landed_transports)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for fleet in fleets:
+        row = _resource_drop(fleet)
+        if row is None or row["at"] <= ts or not _same_coords(row["coords"], coords):
+            continue
+        key = _fleet_key(fleet) or f"{int(row['at'])}|{row['coords']}|{row['metal']}|{row['crystal']}|{row['deuterium']}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+    out.sort(key=lambda row: row["at"])
+    return out
+
+
 def incoming_cargo_by_coords(now: int | None = None) -> dict[str, dict[str, int]]:
     """
     Surowce w drodze do planety: suma cargo flot jeszcze w locie,
@@ -285,9 +351,24 @@ def _drop_landed(fleets: list[dict[str, Any]], now: int) -> list[dict[str, Any]]
     for f in fleets:
         arrival = int(f.get("arrival_time") or 0)
         if arrival > 0 and arrival <= now:
+            _remember_landed_transport(f, now)
             continue
         out.append(f)
     return out
+
+
+def _remember_landed_transport(fleet: dict[str, Any], now: int) -> None:
+    """Zostaw ładunek po zniknięciu z listy, aż planeta zostanie odczytana."""
+    if _resource_drop(fleet) is None:
+        return
+    key = _fleet_key(fleet)
+    if any(_fleet_key(row) == key for row in _landed_transports):
+        return
+    _landed_transports.append(dict(fleet))
+    keep_after = now - 6 * 3600
+    _landed_transports[:] = [
+        row for row in _landed_transports if int(row.get("arrival_time") or 0) > keep_after
+    ]
 
 
 def get_live_snapshot() -> dict[str, Any]:

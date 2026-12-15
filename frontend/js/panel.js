@@ -656,9 +656,30 @@ function empireAgeText(ageS) {
 }
 
 function empireCell(planet, key) {
+  const value = (planet.values || {})[key];
+  const have = Number.isFinite(Number(value)) ? Number(value) : null;
+  const now = Date.now() / 1000;
+  if (key === "212") {
+    let remaining = 0;
+    (planet.queue_shipyard || []).forEach((item) => {
+      if (Number(item.id) !== 212) return;
+      const rem = Number(item.remaining) || 0;
+      if (rem > 0) remaining += rem;
+    });
+    if (have != null && remaining > 0) return esc(`${have} ( ${remaining} )`);
+    if (have != null) return fmtNum(have);
+  } else {
+    let to = null;
+    (planet.queue_buildings || []).forEach((item) => {
+      if (String(item.id) !== String(key)) return;
+      if (Number(item.end) <= now) return;
+      to = Number(item.to) || to;
+    });
+    if (have != null && to != null && to > have) return esc(`${have} ( ${to} )`);
+    if (have != null) return Number.isFinite(have) ? fmtNum(have) : esc(value);
+  }
   const text = (planet.texts || {})[key];
   if (text) return esc(text);
-  const value = (planet.values || {})[key];
   if (value == null || value === "") return "—";
   return Number.isFinite(Number(value)) ? fmtNum(value) : esc(value);
 }
@@ -1970,6 +1991,8 @@ document.getElementById("logs-body").addEventListener("scroll", () => {
 
 let autobuildTimer = null;
 let autobuildClock = null;
+let autobuildSelectedId = "";
+let lastAutobuildData = null;
 
 function escText(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -2012,6 +2035,7 @@ function fmtLeftLabel(unix, prefix) {
 }
 
 function renderAutobuild(data) {
+  lastAutobuildData = data;
   const body = document.getElementById("autobuild-body");
   const meta = document.getElementById("autobuild-meta");
   const note = document.getElementById("autobuild-note");
@@ -2022,8 +2046,41 @@ function renderAutobuild(data) {
     body.innerHTML = '<p class="fleets-empty">Brak planet w Imperium.</p>';
     return;
   }
-  body.innerHTML = planets.map(renderAutobuildPlanet).join("");
+  if (!planets.some((p) => String(p.id) === String(autobuildSelectedId))) {
+    autobuildSelectedId = String(planets[0].id || "");
+  }
+  const selected = planets.find((p) => String(p.id) === String(autobuildSelectedId)) || planets[0];
+  body.innerHTML =
+    '<div class="autobuild-layout">' +
+    '<div class="autobuild-detail">' + renderAutobuildPlanet(selected) + "</div>" +
+    '<aside class="autobuild-nav" aria-label="Planety">' +
+    planets.map(renderAutobuildNavItem).join("") +
+    "</aside></div>";
   tickAutobuildClocks();
+}
+
+function renderAutobuildNavItem(planet) {
+  const on = planet.enabled !== false;
+  const id = String(planet.id || "");
+  const active = id === String(autobuildSelectedId);
+  const queue = planet.queue || [];
+  const running = queue.find((row) => row.state === "buduje się");
+  const hint = running
+    ? escText(running.name) + (running.to ? " → " + running.to : "")
+    : (planet.return_at ? "powrót " + fmtClock(planet.return_at) : (on ? "czeka" : "wyłączona"));
+  return (
+    '<button type="button" class="autobuild-nav-item' +
+    (active ? " is-active" : "") +
+    (on ? "" : " is-off") +
+    '" data-select-planet="' + escText(id) + '">' +
+    '<span class="ab-nav-name">' + escText(planet.name) + "</span>" +
+    '<span class="ab-nav-coords">' + escText(planet.coords || "") + "</span>" +
+    '<span class="ab-nav-hint">' + hint + "</span>" +
+    (running
+      ? '<span class="ab-nav-time ab-countdown" data-end="' + running.end + '">' + fmtLeft(running.end) + "</span>"
+      : "") +
+    "</button>"
+  );
 }
 
 function renderAutobuildPlanet(planet) {
@@ -2035,6 +2092,16 @@ function renderAutobuildPlanet(planet) {
   const plan = planet.plan || [];
   const running = queue.find((row) => row.state === "buduje się");
   const waiting = queue.filter((row) => row.state !== "buduje się");
+
+  const incoming = (planet.incoming || []).map((row) => {
+    const bits = [];
+    if (row.metal) bits.push(fmtNum(row.metal) + " m");
+    if (row.crystal) bits.push(fmtNum(row.crystal) + " k");
+    if (row.deuterium) bits.push(fmtNum(row.deuterium) + " d");
+    return '<div class="ab-visit is-cargo">' + escText(row.label || "Dolot") + ' <strong>' + fmtClock(row.at) +
+      "</strong> · " + bits.join(" · ") +
+      ' · zostało <span class="ab-countdown" data-end="' + row.at + '">' + fmtLeft(row.at) + "</span></div>";
+  }).join("");
 
   const visit = planet.return_at
     ? '<div class="ab-visit">Bot wróci <strong>' + fmtClock(planet.return_at) +
@@ -2118,6 +2185,7 @@ function renderAutobuildPlanet(planet) {
     (on ? " checked" : "") + " /> buduj</label></header>" +
     (planet.status ? '<p class="ab-status">' + escText(planet.status) + "</p>" : "") +
     visit +
+    incoming +
     stats +
     queueSection +
     planSection +
@@ -2189,6 +2257,15 @@ document.getElementById("autobuild-close").addEventListener("click", () => {
 
 document.getElementById("autobuild-overlay").addEventListener("click", (ev) => {
   if (ev.target === document.getElementById("autobuild-overlay")) closeAutobuild();
+});
+
+document.getElementById("autobuild-body").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-select-planet]");
+  if (!btn) return;
+  const id = btn.getAttribute("data-select-planet") || "";
+  if (!id || id === String(autobuildSelectedId)) return;
+  autobuildSelectedId = id;
+  if (lastAutobuildData) renderAutobuild(lastAutobuildData);
 });
 
 document.getElementById("autobuild-body").addEventListener("change", async (ev) => {

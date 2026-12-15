@@ -11,11 +11,30 @@ from backend.bot.game.calc.production import energy_ratio, mine_hourly, planet_s
 _HORIZON_S = 48 * 3600
 
 
+def unlock_ready_at(record: dict | None, now: float) -> float | None:
+    """Koniec pierwszego odblokowania stoczni (14/21 w kolejce przy stoczni 0). Potem ROI."""
+    if not isinstance(record, dict):
+        return None
+    levels = record.get("levels") or {}
+    fac = record.get("facilities") or {}
+    if max(int(levels.get("21") or 0), int(fac.get("21") or 0)) >= 1:
+        return None
+    ends = [
+        float(item.get("end") or 0)
+        for item in record.get("queue") or []
+        if int(item.get("id") or 0) in (14, 21) and float(item.get("end") or 0) > now
+    ]
+    return max(ends) if ends else None
+
+
 def next_visit(raw: dict[str, Any], record, now: float, speed: float, cfg: dict[str, Any]) -> dict[str, Any]:
-    """at = kiedy wejść. None znaczy: przez najbliższe 2 dni i tak nic nie wejdzie."""
+    """at = kiedy wejść. `raw` = planeta z Imperium (jedyne źródło). None = nic w 2 dni."""
     if not isinstance(record, dict) or _needs_read(record):
         return {"at": now, "slot_at": now, "label": "", "kind": "read", "why": ""}
     record = prepare_record(record, raw, speed)
+    unlock_at = unlock_ready_at(record, now)
+    if unlock_at is not None:
+        return {"at": unlock_at, "slot_at": unlock_at, "label": "po stoczni", "kind": "ready", "why": ""}
     items = list(record.get("queue") or [])
     refill_at = int(cfg["refill_at"])
     slots = occupied_at(items, now)
@@ -32,6 +51,7 @@ def next_visit(raw: dict[str, Any], record, now: float, speed: float, cfg: dict[
             seed=seed_steps(_active(record, slot_at), slot_at),
             slot_limit=_free(record, slot_at, cfg),
             block_sats=_sats_blocked(record, slot_at),
+            moment=slot_at,
         ).get("skipped") or ""
         return {"at": None, "slot_at": slot_at, "label": "", "kind": "none", "why": why}
     lo = slot_at
@@ -64,6 +84,7 @@ def _steps_at(raw, record, moment, speed, cfg) -> list[dict[str, Any]]:
         seed=seed_steps(_active(record, moment), moment),
         slot_limit=free,
         block_sats=_sats_blocked(record, moment),
+        moment=moment,
     )
 
 
@@ -89,7 +110,7 @@ def _needs_read(record: dict) -> bool:
 
 
 def prepare_record(record: dict, raw: dict, speed: float) -> dict:
-    """Produkcja ze wzoru + meta do projekcji. Magazyn z Imperium, gdy większy."""
+    """Produkcja ze wzoru + meta. `raw` = planeta z Imperium (temperatura, coords, values)."""
     copy = dict(record)
     values = raw.get("values") or {}
     tmax = temperature_max(raw.get("temperature"))
@@ -120,6 +141,7 @@ def prepare_record(record: dict, raw: dict, speed: float) -> dict:
         if empire_cap > int(storage.get(name) or 0):
             storage[name] = empire_cap
     copy["storage"] = storage
+    copy["coords"] = str(raw.get("coordinates") or "")
     return copy
 
 

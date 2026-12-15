@@ -97,6 +97,17 @@ def wake_at(items: list[dict[str, Any]], now: float, refill_at: int) -> float:
     return ends[len(ends) - refill_at - 1]
 
 
+def _transports_between(coords, start: float, end: float) -> list[dict]:
+    """Transporty, które lądują w (start, end] — ładunek jeszcze nie jest w odczycie."""
+    if not coords or end <= start:
+        return []
+    try:
+        from backend.bot.game.fleet_watch.store import incoming_transports
+    except Exception:
+        return []
+    return [row for row in incoming_transports(str(coords), after=start) if float(row["at"]) <= end]
+
+
 def project_resources(record: dict[str, Any], now: float) -> dict[str, float]:
     return project_state(record, now)["resources"]
 
@@ -120,6 +131,8 @@ def project_state(record: dict[str, Any], now: float) -> dict[str, Any]:
         if not item.get("paid"):
             points.append((float(item["start"]), "pay", item))
         points.append((float(item["end"]), "done", item))
+    for drop in _transports_between(record.get("coords"), cursor, now):
+        points.append((float(drop["at"]), "drop", drop))
     points.sort()
     for moment, kind, item in points:
         if moment > now:
@@ -127,6 +140,10 @@ def project_state(record: dict[str, Any], now: float) -> dict[str, Any]:
         caps = [storage[name] for name in _RES]
         _accrue(resources, hourly, caps, cursor, moment)
         cursor = moment
+        if kind == "drop":
+            for name in _RES:
+                resources[name] += float(item.get(name) or 0)
+            continue
         if kind == "pay":
             for name in _RES:
                 resources[name] -= float((item.get("cost") or {}).get(name) or 0)

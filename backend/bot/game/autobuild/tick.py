@@ -24,11 +24,11 @@ from backend.bot.game.autobuild.queue import (
     wake_at,
 )
 from backend.bot.game.autobuild.read import read_facilities, read_supplies
-from backend.bot.game.autobuild.schedule import next_visit, prepare_record
+from backend.bot.game.autobuild.schedule import next_visit, prepare_record, unlock_ready_at
 from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.autobuild.ui import enqueue, enqueue_station, is_station_step, open_facilities, open_planet, open_supplies
 from backend.bot.game.empire.live import shipyard_item_from_order, upsert_planet_live
-from backend.bot.game.empire.store import get_empire_snapshot, request_empire_scan
+from backend.bot.game.empire.store import get_empire_snapshot, get_planet, request_empire_scan
 from backend.bot.log import logger
 
 _pause_until = 0.0
@@ -104,33 +104,25 @@ def _due_planets(planets, stan, now, speed, cfg) -> tuple[list, float | None]:
     from backend.bot.game.autobuild.status import _record_from_empire
 
     due = []
-    unlocking = []
     later = None
     soonest = None
     for raw in planets:
         pid = str(raw.get("id") or "")
         if not planet_on(cfg, pid):
             continue
+        planet = get_planet(pid) or raw
         meta = (stan.get("planets") or {}).get(pid)
-        record = _record_from_empire(raw, meta)
-        fac = (record or {}).get("facilities") or (meta or {}).get("facilities") or {}
-        items = list((record or {}).get("queue") or [])
-        if record and _unlock_queue_active(items, fac, now):
-            unlocking.append(raw)
-            continue
-        visit = next_visit(raw, record, now, speed, cfg)
+        record = _record_from_empire(planet, meta)
+        visit = next_visit(planet, record, now, speed, cfg)
         at = visit["at"]
         if at is None:
             continue
         if at <= now + 1:
-            due.append((at, raw))
+            due.append((at, planet))
             continue
         if later is None or at < later:
             later = at
-            soonest = (raw.get("name"), visit)
-    # Stocznia w toku: tylko ta planeta, bez skakania na inne zadania.
-    if unlocking:
-        return unlocking, None
+            soonest = (planet.get("name"), visit)
     if later is not None and soonest is not None and not due:
         name, visit = soonest
         if visit["kind"] == "resources":
@@ -181,14 +173,15 @@ def _visit(page, raw, speed, cfg, stan) -> None:
 
     facilities = _facilities(fac, speed)
     items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
-    record = _store_record(stan, pid, snap, items, fac, raw, speed)
+    record = _store_record(stan, pid, snap, items, fac, speed)
     alerts = stan.setdefault("hourly_alerts", {})
-    alerts[pid] = _check_formula(name, raw, record, speed, alerts.get(pid))
+    alerts[pid] = _check_formula(name, pid, record, speed, alerts.get(pid))
 
-    # Odblokowanie stoczni: nie skaczemy na inne planety — czekamy na miejscu.
-    if _unlock_queue_active(items, fac, time.time()):
-        items, record = _wait_shipyard_unlock(page, name, items, facilities, stan, pid, raw, speed, fac)
-        facilities = _facilities(fac, speed)
+    # Odblokowanie w kolejce: nie klikamy nic — wrócimy po końcu stoczni pod ROI.
+    end_at = unlock_ready_at(record, time.time())
+    if end_at is not None:
+        logger.info("Autobudowa: %s — stocznia w kolejce, wrócę o %s pod ROI", name, _clock(end_at))
+        return
 
     slots = occupied_at(items, time.time())
     refill_at = int(cfg["refill_at"])
@@ -200,7 +193,7 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             human_delay(wait + 3, 1)
             fresh = read_supplies(page)
             items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-            record = _store_record(stan, pid, fresh, items, fac, raw, speed)
+            record = _store_record(stan, pid, fresh, items, fac, speed)
             slots = occupied_at(items, time.time())
         if slots > refill_at:
             logger.info("Autobudowa: %s — w kolejce %s budowy, czekam aż spadnie do %s", name, slots, refill_at)
@@ -211,45 +204,53 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         return
     now = time.time()
     block = _sats_blocked(items, now) or bool(snap.get("shipyard_running"))
-    steps = plan_fill(
-        patch_planet(raw, prepare_record(record, raw, speed), now),
-        speed,
-        cfg,
-        seed=seed_steps(items, now),
-        slot_limit=free,
-        block_sats=block,
-    )
+    steps = _plan_from_empire(pid, record, now, speed, cfg, free, block, items)
     if not steps:
         logger.info("Autobudowa: %s — nic nie wchodzi na teraz", name)
         return
 
     station_batch = [step for step in steps if is_station_step(step)]
     if station_batch and len(station_batch) == len(steps):
-        for step in station_batch:
-            logger.info("Autobudowa: %s — %s", name, step.get("name") or "pozycja")
-        if not enqueue_station(page, station_batch):
+        if not open_facilities(page):
             return
-        fresh = read_supplies(page)
-        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        record = _store_record(stan, pid, fresh, items, fac, raw, speed)
-        items, record = _wait_shipyard_unlock(page, name, items, facilities, stan, pid, raw, speed, fac)
-        facilities = _facilities(fac, speed)
-        slots = occupied_at(items, time.time())
-        free = int(cfg["queue_slots"]) - slots
-        if free <= 0:
-            return
-        now = time.time()
-        block = _sats_blocked(items, now)
-        steps = plan_fill(
-            patch_planet(raw, prepare_record(record, raw, speed), now),
-            speed,
-            cfg,
-            seed=seed_steps(items, now),
-            slot_limit=free,
-            block_sats=block,
-        )
-        if not steps:
-            logger.info("Autobudowa: %s — po stoczni nic jeszcze nie wchodzi", name)
+        seen = read_facilities(page)
+        if int(seen.get("21") or 0) >= 1:
+            logger.info("Autobudowa: %s — stocznia już stoi (lvl %s), zapisuję i ROI", name, seen.get("21"))
+            _sync_station_levels(pid, fac, seen, speed)
+            open_supplies(page)
+            fresh = read_supplies(page)
+            items = chain_queue(
+                fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time()
+            )
+            record = _store_record(stan, pid, fresh, items, fac, speed)
+            facilities = _facilities(fac, speed)
+            slots = occupied_at(items, time.time())
+            free = int(cfg["queue_slots"]) - slots
+            if free <= 0:
+                return
+            now = time.time()
+            steps = _plan_from_empire(pid, record, now, speed, cfg, free, _sats_blocked(items, now), items)
+            if not steps:
+                logger.info("Autobudowa: %s — po stoczni nic jeszcze nie wchodzi", name)
+                return
+        else:
+            for step in station_batch:
+                logger.info("Autobudowa: %s — %s", name, step.get("name") or "pozycja")
+            if not enqueue_station(page, station_batch):
+                return
+            fresh = read_supplies(page)
+            items = chain_queue(
+                fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time()
+            )
+            record = _store_record(stan, pid, fresh, items, fac, speed)
+            _write_queue_energy_deltas(pid, station_batch, speed)
+            end_at = unlock_ready_at(record, time.time())
+            if end_at is not None:
+                logger.info(
+                    "Autobudowa: %s — stocznia w kolejce do %s, potem ROI",
+                    name,
+                    _clock(end_at),
+                )
             return
 
     i = 0
@@ -267,42 +268,92 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         if not enqueue(page, step):
             break
         if step.get("kind") == "satellites":
+            planet = get_planet(pid) or {}
+            values = planet.get("values") or {}
+            now_s = time.time()
             item = shipyard_item_from_order(
                 int(step.get("count") or 1),
-                int(fac.get("21") or 0),
-                int(fac.get("15") or 0),
+                max(int(fac.get("21") or 0), int(values.get("21") or 0)),
+                max(int(fac.get("15") or 0), int(values.get("15") or 0)),
                 speed,
-                time.time(),
+                now_s,
             )
-            upsert_planet_live(pid, {"queue_shipyard": [item]}, speed=speed)
+            # Dopisz do kolejki Imperium; nie kasuj innych paczek 212
+            queue = [dict(row) for row in (planet.get("queue_shipyard") or []) if int(row.get("remaining") or 0) > 0]
+            if queue and int(queue[-1].get("id") or 0) == 212:
+                last = queue[-1]
+                last["remaining"] = int(last.get("remaining") or 0) + int(item["remaining"])
+                if not last.get("unit_s"):
+                    last["unit_s"] = item["unit_s"]
+                if float(last.get("next_end") or 0) <= now_s:
+                    last["next_end"] = item["next_end"]
+            else:
+                queue.append(item)
+            patch = {"queue_shipyard": queue}
+            if step.get("sat_energy") is not None:
+                patch["sat_energy"] = int(step["sat_energy"])
+            upsert_planet_live(pid, patch, speed=speed)
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
         items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        _store_record(stan, pid, fresh, items, fac, raw, speed)
+        _store_record(stan, pid, fresh, items, fac, speed)
+        if step.get("kind") != "satellites":
+            _write_queue_energy_deltas(pid, [step], speed)
         if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
             break
 
 
-def _store_record(stan, pid, snap, items, fac, raw, speed) -> dict:
+def _plan_from_empire(pid, record, now, speed, cfg, free, block_sats, items) -> list:
+    """Planer tylko ze świeżej planety Imperium — nigdy ze starego raw z wizyty."""
+    planet = get_planet(pid)
+    if not isinstance(planet, dict):
+        return []
+    prepared = prepare_record(record, planet, speed)
+    return plan_fill(
+        patch_planet(planet, prepared, now),
+        speed,
+        cfg,
+        seed=seed_steps(items, now),
+        slot_limit=free,
+        block_sats=block_sats,
+        moment=now,
+    )
+
+
+def _store_record(stan, pid, snap, items, fac, speed) -> dict:
+    """Zapis zdarzenia do Imperium; record pod planer/harmonogram. `raw` nie jest źródłem prawdy."""
     now = time.time()
-    record = prepare_record(_record(snap, items, fac), raw, speed)
+    planet = get_planet(pid) or {}
+    record = prepare_record(_record(snap, items, fac), planet, speed)
+    levels = dict(record.get("levels") or {})
+    for key in ("14", "15", "21"):
+        levels[key] = max(int(levels.get(key) or 0), int(fac.get(key) or 0), int((planet.get("values") or {}).get(key) or 0))
+    record["levels"] = levels
     record["hourly_paused"] = hourly_paused(record)
-    sync_finished(record, raw, speed, now)
-    shipyard_q = _shipyard_queue(snap, fac, speed, now)
+    sync_finished(record, planet if planet else {"id": pid}, speed, now)
+    shipyard_q = _shipyard_queue(snap, fac, speed, now, previous=planet.get("queue_shipyard"))
     storage_caps = {}
     for name, key in (("metal", "metalStorage"), ("crystal", "crystalStorage"), ("deuterium", "deuteriumStorage")):
         storage_caps[key] = int((record.get("storage") or {}).get(name) or 10_000)
+    # Live satelity z paska Surowców, gdy DOM podał liczbę
+    sats = record.get("sats")
+    if sats is None and snap.get("sats") is not None:
+        sats = snap.get("sats")
+    queue_buildings = _merge_queue_energy_deltas(
+        list(record.get("queue") or items),
+        planet.get("queue_buildings") or [],
+    )
     upsert_planet_live(
         pid,
         {
             "resources": dict(record.get("resources") or {}),
-            "levels": dict(record.get("levels") or {}),
+            "levels": levels,
             "storage_caps": storage_caps,
-            "sats": record.get("sats"),
+            "sats": sats,
             "energy_produced": record.get("energy_produced"),
             "energy_used": record.get("energy_used"),
             "seen_at": float(record.get("seen_at") or now),
-            "queue_buildings": list(record.get("queue") or items),
+            "queue_buildings": queue_buildings,
             "queue_shipyard": shipyard_q,
             "sources": {"supplies_at": now},
         },
@@ -318,26 +369,30 @@ def _store_record(stan, pid, snap, items, fac, raw, speed) -> dict:
     return record
 
 
-def _shipyard_queue(snap, fac, speed, now: float) -> list[dict]:
-    """Live stocznia → remaining/unit_s/next_end (satelity po sztuce)."""
+def _shipyard_queue(snap, fac, speed, now: float, previous=None) -> list[dict]:
+    """Live stocznia → remaining/unit_s/next_end. Pusty DOM nie kasuje aktywnej kolejki Imperium."""
     out = []
     running = snap.get("shipyard_running")
     if isinstance(running, dict) and int(running.get("id") or 0) == 212:
         end = float(running.get("end") or now)
         start = float(running.get("start") or now)
-        # DOM często nie podaje ilości — zakładamy 1 w running; waiting osobno
         count = max(1, int(running.get("to") or running.get("count") or 1))
         unit_s = max(1, int((end - start) if end > start else 0)) or max(
             1, int(shipyard_item_from_order(1, int(fac.get("21") or 0), int(fac.get("15") or 0), speed, now)["unit_s"])
         )
-        # jeśli to paczka, remaining=count i next_end=end pierwszej
+        # DOM często pokazuje 1 — nie zaniżaj remaining względem Imperium
+        prev_rem = 0
+        for item in previous or []:
+            if int(item.get("id") or 0) == 212:
+                prev_rem = max(prev_rem, int(item.get("remaining") or 0))
+        remaining = max(count, prev_rem)
         out.append(
             {
                 "id": 212,
                 "name": "Satelita słoneczny",
-                "remaining": count,
+                "remaining": remaining,
                 "unit_s": unit_s,
-                "next_end": end if count == 1 else min(end, start + unit_s),
+                "next_end": end if remaining == 1 else min(end, start + unit_s),
                 "start": start,
             }
         )
@@ -346,7 +401,17 @@ def _shipyard_queue(snap, fac, speed, now: float) -> list[dict]:
             continue
         count = max(1, int(wait.get("to") or wait.get("count") or 1))
         out.append(shipyard_item_from_order(count, int(fac.get("21") or 0), int(fac.get("15") or 0), speed, now))
-    return out
+    if out:
+        return out
+    # DOM nic nie pokazał — zachowaj Imperium (mózg dociągnie sztuki / orphan)
+    kept = []
+    for item in previous or []:
+        if int(item.get("id") or 0) != 212:
+            continue
+        if int(item.get("remaining") or 0) <= 0:
+            continue
+        kept.append(dict(item))
+    return kept
 
 
 def _record(snap, items, fac) -> dict:
@@ -369,8 +434,9 @@ def _facilities(fac, speed) -> dict:
 
 
 def _known_facilities(page, old, raw, name) -> dict:
-    """Roboty/nanity/stocznia tej planety: najwyższe z Budynków (co 8–16 h), Imperium i własnych skończonych budów."""
+    """Roboty/nanity/stocznia: Budynki (co 8–16 h) + poziomy/kolejka z Imperium."""
     now = time.time()
+    pid = str(raw.get("id") or "")
     fac = dict(old.get("facilities") or {})
     if not fac or now >= float(fac.get("next_read") or 0):
         seen = read_facilities(page) if open_facilities(page) else {}
@@ -381,10 +447,11 @@ def _known_facilities(page, old, raw, name) -> dict:
         else:
             logger.info("Autobudowa: %s — nie odczytałem Budynków, spróbuję przy następnym wejściu", name)
             fac["next_read"] = now
-    values = raw.get("values") or {}
+    planet = get_planet(pid) or raw
+    values = planet.get("values") or {}
     for key in ("14", "15", "21"):
         fac[key] = max(int(fac.get(key) or 0), int(values.get(key) or 0))
-    for item in old.get("queue") or []:
+    for item in planet.get("queue_buildings") or []:
         key = str(item.get("id") or "")
         if key in ("14", "15", "21") and float(item.get("end") or 0) <= now:
             fac[key] = max(int(fac.get(key) or 0), int(item.get("to") or 0))
@@ -408,9 +475,10 @@ def _fill_gaps_from_empire(snap: dict, raw: dict) -> None:
             snap["storage"] = empire_storage
 
 
-def _check_formula(name, raw, record, speed, last: str | None) -> str:
+def _check_formula(name, pid, record, speed, last: str | None) -> str:
     """Odczyt z paska sprawdza wzór. Różnica → Discord (raz na ten sam rozjazd)."""
-    calc = prepare_record(record, raw, speed)["hourly"]
+    planet = get_planet(pid) or {}
+    calc = prepare_record(record, planet, speed)["hourly"]
     seen = record.get("hourly_seen") or [0, 0, 0]
     resources = record.get("resources") or {}
     storage = record.get("storage") or {}
@@ -438,6 +506,50 @@ def _check_formula(name, raw, record, speed, last: str | None) -> str:
     return signature
 
 
+def _merge_queue_energy_deltas(new_items: list, previous: list) -> list:
+    """DOM nie zna delt — przepisz energy_delta z poprzedniej kolejki Imperium."""
+    by_key = {}
+    for item in previous or []:
+        if not isinstance(item, dict) or item.get("energy_delta") is None:
+            continue
+        key = (int(item.get("id") or 0), int(item.get("to") or 0))
+        by_key[key] = int(item["energy_delta"])
+    out = []
+    for item in new_items or []:
+        row = dict(item)
+        key = (int(row.get("id") or 0), int(row.get("to") or 0))
+        if key in by_key and row.get("energy_delta") is None:
+            row["energy_delta"] = by_key[key]
+        out.append(row)
+    return out
+
+
+def _write_queue_energy_deltas(pid: str, steps: list, speed: float) -> None:
+    """Po enqueue: wpisz energy_delta z panelu na matching pozycje kolejki."""
+    deltas = {}
+    for step in steps or []:
+        if step.get("kind") == "satellites":
+            continue
+        if step.get("energy_delta") is None:
+            continue
+        key = (int(step.get("id") or 0), int(step.get("to") or 0))
+        deltas[key] = int(step["energy_delta"])
+    if not deltas:
+        return
+    planet = get_planet(pid) or {}
+    queue = []
+    changed = False
+    for item in planet.get("queue_buildings") or []:
+        row = dict(item)
+        key = (int(row.get("id") or 0), int(row.get("to") or 0))
+        if key in deltas:
+            row["energy_delta"] = deltas[key]
+            changed = True
+        queue.append(row)
+    if changed:
+        upsert_planet_live(pid, {"queue_buildings": queue}, speed=speed)
+
+
 def _fmt(value) -> str:
     return f"{int(value or 0):,}".replace(",", " ")
 
@@ -450,60 +562,12 @@ def _sats_blocked(items, now) -> bool:
     return any(int(item.get("id") or 0) == 21 and float(item.get("end") or 0) > now for item in items)
 
 
-def _unlock_queue_active(items, fac, now: float) -> bool:
-    """Roboty/stocznia w kolejce, a stocznia jeszcze nie gotowa — trzymamy planetę."""
-    if int(fac.get("21") or 0) >= 1:
-        return False
-    return any(
-        int(item.get("id") or 0) in (14, 21) and float(item.get("end") or 0) > now
-        for item in items
+def _sync_station_levels(pid: str, fac: dict, seen: dict, speed: float) -> None:
+    for key, level in (seen or {}).items():
+        fac[key] = max(int(fac.get(key) or 0), int(level))
+    upsert_planet_live(
+        pid,
+        {"levels": {key: int(fac.get(key) or 0) for key in ("14", "15", "21")}},
+        speed=speed,
     )
-
-
-def _wait_shipyard_unlock(page, name, items, facilities, stan, pid, raw, speed, fac) -> tuple[list, dict]:
-    """Czeka na miejscu aż zejdą roboty/stocznia z kolejki; potem Surowce i świeży odczyt."""
-    now = time.time()
-    ends = [
-        float(item["end"])
-        for item in items
-        if int(item.get("id") or 0) in (14, 21) and float(item.get("end") or 0) > now
-    ]
-    if not ends:
-        open_supplies(page)
-        fresh = read_supplies(page)
-        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        record = _store_record(stan, pid, fresh, items, fac, raw, speed)
-        return items, record
-
-    deadline = max(ends)
-    logger.info("Autobudowa: %s — czekam na stocznię (do %s), bez innych planet", name, _clock(deadline))
-    while True:
-        control.raise_if_hard_stop()
-        now = time.time()
-        active = [
-            item
-            for item in items
-            if int(item.get("id") or 0) in (14, 21) and float(item.get("end") or 0) > now
-        ]
-        if not active:
-            break
-        deadline = max(float(item["end"]) for item in active)
-        left = deadline - now
-        if left > 0:
-            human_delay(min(28, max(4, left * 0.35)), 2)
-        else:
-            human_delay(4, 1)
-        fresh = read_supplies(page)
-        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-        _store_record(stan, pid, fresh, items, fac, raw, speed)
-        if time.time() > deadline + 90:
-            logger.info("Autobudowa: %s — stocznia nadal w kolejce po terminie, kończę czekanie", name)
-            break
-
-    fac["21"] = max(int(fac.get("21") or 0), 1)
-    open_supplies(page)
-    fresh = read_supplies(page)
-    items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
-    record = _store_record(stan, pid, fresh, items, fac, raw, speed)
-    return items, record
 

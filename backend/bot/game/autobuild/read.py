@@ -123,6 +123,60 @@ _FACILITIES_JS = r"""
 """
 
 
+_TECH_ENERGY_JS = r"""
+() => {
+    const root = document.querySelector("#technologydetails");
+    if (!root) return null;
+    const tech = root.getAttribute("data-technology")
+        || (root.querySelector("[data-technology]") || {}).getAttribute?.("data-technology")
+        || "";
+    const id = Number(tech || 0);
+    let energyDelta = null;
+    const conso = root.querySelector(
+        "li.additional_energy_consumption span[data-value], li.additional_energy_consumption .value"
+    );
+    if (conso) {
+        const raw = conso.getAttribute("data-value");
+        if (raw != null && raw !== "") energyDelta = Number(raw);
+        else {
+            const digits = String(conso.textContent || "").replace(/[^\d]/g, "");
+            if (digits) energyDelta = Number(digits);
+        }
+    }
+    const prod = root.querySelector(
+        "li.energy_production span[data-value], li.energy_production .value"
+    );
+    if (energyDelta == null && prod) {
+        const raw = prod.getAttribute("data-value");
+        if (raw != null && raw !== "") energyDelta = Number(raw);
+        else {
+            const digits = String(prod.textContent || "").replace(/[^\d]/g, "");
+            if (digits) energyDelta = Number(digits);
+        }
+    }
+    let satEnergy = null;
+    if (id === 212) {
+        const bonus = root.querySelector("span.bonus[data-value]");
+        if (bonus) {
+            const raw = bonus.getAttribute("data-value");
+            if (raw != null && raw !== "") satEnergy = Number(raw);
+        }
+        if (satEnergy == null) {
+            const text = String(root.innerText || "");
+            const m = text.match(/produkuj[aą]\s+(\d+)\s+energi/i)
+                || text.match(/produce[s]?\s+(\d+)\s+energ/i);
+            if (m) satEnergy = Number(m[1]);
+        }
+    }
+    return {
+        id,
+        energy_delta: Number.isFinite(energyDelta) ? energyDelta : null,
+        sat_energy: Number.isFinite(satEnergy) ? satEnergy : null,
+    };
+}
+"""
+
+
 def read_facilities(page) -> dict[str, int]:
     """Zakładka Budynki: Fabryka robotów (14), nanitów (15), stocznia (21). Brak kafelka → brak klucza."""
     raw = page.evaluate(_FACILITIES_JS)
@@ -130,6 +184,19 @@ def read_facilities(page) -> dict[str, int]:
         return {}
     return {str(key): _int(value) for key, value in raw.items()}
 
+
+def read_technology_energy(page) -> dict[str, Any]:
+    """Panel #technologydetails: delta energii budynku albo stała satelity."""
+    raw = page.evaluate(_TECH_ENERGY_JS)
+    if not isinstance(raw, dict):
+        return {"id": 0, "energy_delta": None, "sat_energy": None}
+    delta = raw.get("energy_delta")
+    sat = raw.get("sat_energy")
+    return {
+        "id": _int(raw.get("id")),
+        "energy_delta": None if delta is None else _int(delta),
+        "sat_energy": None if sat is None else _int(sat),
+    }
 
 def read_supplies(page) -> dict[str, Any]:
     raw = page.evaluate(_READ_JS)

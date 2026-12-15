@@ -58,13 +58,22 @@ def save_empire(data: dict[str, Any], raw: dict[str, Any]) -> None:
         previous = load_file(EMPIRE_PATH)
         prev_planets = previous.get("planets") if isinstance(previous, dict) else []
         try:
-            from backend.bot.game.empire.live import merge_scan_planets, recompute_production
+            from backend.bot.game.empire.live import _close_orphan_texts, _sync_planet_derived, merge_scan_planets
 
             data["planets"] = merge_scan_planets(list(data.get("planets") or []), list(prev_planets or []))
             speed = float((data.get("universe") or {}).get("speed_economy") or 1) or 1
             for planet in data.get("planets") or []:
                 if isinstance(planet, dict) and int(planet.get("type") or 1) == 1:
-                    recompute_production(planet, speed)
+                    _close_orphan_texts(planet)
+                    # skan nadpisuje produced/used; kolejki z deltami już zachowane w merge
+                    _sync_planet_derived(
+                        planet,
+                        speed,
+                        keep_live_energy=(
+                            planet.get("energy_produced") is not None
+                            and planet.get("energy_used") is not None
+                        ),
+                    )
         except Exception:
             pass
         save_file_atomic(EMPIRE_PATH, data)
@@ -86,6 +95,18 @@ def get_empire_snapshot() -> dict[str, Any]:
         "moon_groups": list(data.get("moon_groups") or []),
         "moons": list(data.get("moons") or []),
     }
+
+
+def get_planet(planet_id: str) -> dict[str, Any] | None:
+    """Świeża planeta z pliku Imperium. Jedyny odczyt stanu planety dla reszty bota."""
+    pid = str(planet_id or "")
+    if not pid:
+        return None
+    data = load_empire_data()
+    for row in data.get("planets") or []:
+        if isinstance(row, dict) and str(row.get("id") or "") == pid:
+            return dict(row)
+    return None
 
 
 def apply_planet_progress(planet_id: str, patch: dict[str, Any]) -> bool:

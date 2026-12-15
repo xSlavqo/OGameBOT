@@ -6,7 +6,8 @@ Wzór kopalni (na godzinę, przed prędkością świata i premiami):
   kryształ floor(20 · L · 1,1^L)
   deuter floor(10 · L · 1,1^L · (1,28 − 0,002 · Tmax))
 Zużycie energii: ceil(10 · L · 1,1^L) dla metalu i kryształu, ceil(20 · …) dla deuteru.
-Elektrownia: floor(20 · L · 1,1^L). Satelita: floor((Tmax + 140) / 6).
+Elektrownia: floor(20 · L · 1,1^L). Fuzyjna: floor(30 · L · (1,05+0,01·E)^L).
+Satelita: floor((Tmax + 140) / 6). Boost energii: kolekcjoner +10%, inżynier +10%, sztab +2%.
 
 Godzinę kopalni liczy ten sam układ co kalkulator ProxyForGame:
   baza pozycji + floor(wzór · pozycja · prędkość) · (1 + plazma + geolog).
@@ -87,8 +88,66 @@ def solar_energy(level: int) -> int:
     return _floor(20 * level * (1.1 ** level))
 
 
+def fusion_energy(level: int, energy_tech: int = 0) -> int:
+    """Elektrownia fuzyjna: 30 · L · (1,05 + 0,01 · tech_energii)^L."""
+    if level <= 0:
+        return 0
+    factor = 1.05 + 0.01 * max(0, int(energy_tech))
+    return _floor(30 * level * (factor ** level))
+
+
 def satellite_energy(tmax: int) -> int:
     return _floor((tmax + 140) / 6)
+
+
+def energy_production_factor(
+    *,
+    collector: bool = False,
+    engineer: bool = True,
+    commanding_staff: bool = True,
+    alliance_merchant: bool = False,
+) -> float:
+    """Mnożnik produkcji energii: klasa + oficerzy (+ sojusz kupiecki)."""
+    bonus = 0.0
+    if collector:
+        bonus += 0.10
+    if engineer:
+        bonus += 0.10
+    if commanding_staff:
+        bonus += 0.02
+    if alliance_merchant:
+        bonus += 0.05
+    return 1.0 + bonus
+
+
+def crawler_energy_used(crawlers: int, metal: int, crystal: int, deut: int) -> int:
+    """Zużycie energii aktywnych pełzaczy (max (M+K+D)·8 szt., 50 energii / szt.)."""
+    cap = max(0, (int(metal) + int(crystal) + int(deut)) * 8)
+    active = min(max(0, int(crawlers)), cap)
+    return active * 50
+
+
+def total_energy_produced(
+    *,
+    solar: int,
+    fusion: int,
+    energy_tech: int,
+    sats: int,
+    tmax: int,
+    factor: float = 1.0,
+) -> int:
+    """Słońce + fuzyjna + satelity, potem mnożnik boostów (floor per źródło)."""
+    sat_one = satellite_energy(tmax)
+    parts = (
+        solar_energy(solar),
+        fusion_energy(fusion, energy_tech),
+        max(0, int(sats)) * sat_one,
+    )
+    if factor <= 0:
+        return 0
+    if abs(factor - 1.0) < 1e-12:
+        return int(sum(parts))
+    return int(sum(_floor(part * factor) for part in parts))
 
 
 def base_per_hour(mine_id: int, speed: float) -> float:

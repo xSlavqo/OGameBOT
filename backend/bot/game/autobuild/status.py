@@ -17,10 +17,12 @@ from backend.bot.game.autobuild.queue import (
 )
 from backend.bot.game.autobuild.schedule import next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
-from backend.bot.game.empire.store import get_empire_snapshot
+from backend.bot.game.empire.store import get_empire_snapshot, get_planet
 
 _RES = ("metal", "crystal", "deuterium")
 _STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
+# Podgląd: zawsze 5 budów do przodu, niezależnie od wolnych slotów w grze.
+_PLAN_AHEAD = 5
 
 
 def _record_from_empire(raw: dict, meta) -> dict | None:
@@ -136,19 +138,21 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
             raw, record, resources, levels, balance, produced, used, slots,
             queue_rows, [], None, "Wyłączona.", False, state["hourly"],
         )
-    visit = next_visit(raw, record, now, speed, cfg)
+    planet = get_planet(str(raw.get("id") or "")) or raw
+    visit = next_visit(planet, record, now, speed, cfg)
     moment = float(visit["at"]) if visit["at"] else now
     active = [item for item in items if float(item.get("end") or 0) > moment]
-    free = max(0, slots_max - occupied_at(record.get("queue") or [], moment))
     block = any(int(item.get("id") or 0) == 21 for item in active)
     report = plan_report(
-        patch_planet(raw, record, moment),
+        patch_planet(planet, record, moment),
         speed,
         cfg,
         seed=seed_steps(active, moment),
-        slot_limit=free,
+        slot_limit=_PLAN_AHEAD,
         block_sats=block,
-    ) if free else {"steps": [], "skipped": ""}
+        preview=True,
+        moment=moment,
+    )
     plan_rows = [_plan_row(step, moment) for step in report["steps"]]
     return_at = visit["at"] if visit["at"] and float(visit["at"]) > now + 1 else None
     status = _status_line(visit, slots, refill_at, now)
@@ -190,7 +194,27 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
         "plan": plan_rows,
         "return_at": return_at,
         "status": status,
+        "incoming": _incoming(raw),
     }
+
+
+def _incoming(raw) -> list[dict[str, Any]]:
+    try:
+        from backend.bot.game.fleet_watch.store import incoming_transports
+    except Exception:
+        return []
+    rows = []
+    for row in incoming_transports(raw.get("coordinates") or "", after=time.time()):
+        rows.append(
+            {
+                "at": row["at"],
+                "metal": int(row.get("metal") or 0),
+                "crystal": int(row.get("crystal") or 0),
+                "deuterium": int(row.get("deuterium") or 0),
+                "label": row.get("label") or "Dolot",
+            }
+        )
+    return rows
 
 
 def _status_line(visit: dict, slots: int, refill_at: int, now: float) -> str:
