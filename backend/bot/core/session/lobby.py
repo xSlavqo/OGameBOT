@@ -50,8 +50,24 @@ def bootstrap_game_session(context) -> tuple[object, bool]:
     if not open_accounts(page):
         return context, False
 
-    if not click_play_on_universe(page):
-        return context, False
+    # Konserwacja: nie klikaj martwego „Graj”. 10 min, F5, próba od listy kont.
+    while True:
+        clicked = click_play_on_universe(page)
+        if clicked == "maintenance":
+            logger.notify("Konserwacja serwera — czekam 10 min, potem odświeżam lobby")
+            control.set_notice("Konserwacja serwera — czekam 10 min")
+            _wait_with_stop(10 * 60)
+            try:
+                page.reload(wait_until="domcontentloaded")
+            except Exception as exc:
+                logger.warning("Sesja: F5 po konserwacji — %s", exc)
+            human_delay(2.0, 0.7)
+            if not open_accounts(page):
+                return context, False
+            continue
+        if not clicked:
+            return context, False
+        break
 
     human_delay(2.0, 0.8)
     game = wait_for_game_tab(context, timeout_s=60.0)
@@ -277,6 +293,9 @@ def click_play_on_universe(page) -> bool:
     # lepsza ranga = mniejszy numer; brak rank → na koniec
     matches.sort(key=lambda t: (t[0] if t[0] > 0 else 10**9, t[1]))
     _rank, _idx, best = matches[0]
+    if _row_in_maintenance(best):
+        logger.info("Sesja: %s — konserwacja serwera, Graj wyłączone", name)
+        return "maintenance"
     play_btn = best.locator(".action-cell button.btn-primary, .action-cell button")
     try:
         if play_btn.count() == 0:
@@ -345,6 +364,28 @@ def _listen_for_new_pages(page) -> None:
             browser.on("context", _on_context)
     except Exception as exc:
         logger.debug("Sesja: listen pages — %s", exc)
+
+
+def _row_in_maintenance(row) -> bool:
+    """Wiersz z banerem „Konserwacja serwera” (klasa maintenanceOn)."""
+    try:
+        box = row.locator(".maintenanceOn")
+        if box.count() <= 0:
+            return False
+        text = (box.first.inner_text(timeout=1500) or "").strip().casefold()
+        return "konserwacja" in text
+    except Exception:
+        return False
+
+
+def _wait_with_stop(seconds: float) -> None:
+    """Sen w kawałkach — hard/soft stop przerywa czekanie."""
+    deadline = time.time() + max(0.0, float(seconds))
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        if control.should_stop_soft():
+            raise StopRequested(hard=False, reason="stop podczas konserwacji serwera")
+        time.sleep(min(5.0, deadline - time.time()))
 
 
 def _parse_rank(row) -> int:
