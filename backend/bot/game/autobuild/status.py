@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from backend.bot.game.autobuild.planner import autobuild_settings, plan_report, planet_on
+from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, plan_report, planet_on
 from backend.bot.game.autobuild.queue import (
     hourly_paused,
     occupied_at,
@@ -15,7 +15,7 @@ from backend.bot.game.autobuild.queue import (
     seed_steps,
     sync_finished,
 )
-from backend.bot.game.autobuild.schedule import next_visit, prepare_record
+from backend.bot.game.autobuild.schedule import _label, _sats_blocked, next_visit, prepare_record
 from backend.bot.game.autobuild.store import load_stan, save_stan
 from backend.bot.game.empire.store import get_empire_snapshot, get_planet
 
@@ -24,6 +24,7 @@ _STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuteriu
 # Lista: 5 budów. Oś czasu: 10 budów do przodu.
 _PLAN_AHEAD = 5
 _TIMELINE_AHEAD = 10
+_MAX_REFILL_MARKS = 24
 
 
 def _record_from_empire(raw: dict, meta) -> dict | None:
@@ -154,7 +155,7 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
         preview=True,
         moment=moment,
     )
-    plan_rows = [_plan_row(step, moment) for step in report["steps"]]
+    plan_rows = [_plan_row(step, moment, resources) for step in report["steps"]]
     timeline = plan_report(
         patch_planet(planet, record, moment),
         speed,
@@ -165,7 +166,9 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
         preview=True,
         moment=moment,
     )
-    timeline_rows = [_plan_row(step, moment) for step in timeline["steps"]]
+    timeline_rows = [_plan_row(step, moment, resources) for step in timeline["steps"]]
+    horizon = max((float(row.get("end") or now) for row in timeline_rows), default=now + 48 * 3600)
+    refill_marks = build_refill_marks(raw, record, speed, cfg, now, horizon=horizon)
     return_at = visit["at"] if visit["at"] and float(visit["at"]) > now + 1 else None
     status = _status_line(visit, slots, refill_at, now)
     if visit["kind"] == "resources" and visit.get("step"):
@@ -173,10 +176,28 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
     return _planet_view(
         raw, record, resources, levels, balance, produced, used, slots,
         queue_rows, plan_rows, return_at, status, True, state["hourly"], timeline_rows,
+        refill_marks,
     )
 
 
-def _planet_view(raw, record, resources, levels, balance, produced, used, slots, queue_rows, plan_rows, return_at, status, enabled, hourly, timeline_rows=None):
+def _planet_view(
+    raw,
+    record,
+    resources,
+    levels,
+    balance,
+    produced,
+    used,
+    slots,
+    queue_rows,
+    plan_rows,
+    return_at,
+    status,
+    enabled,
+    hourly,
+    timeline_rows=None,
+    refill_marks=None,
+):
     paused = hourly_paused(record)
     return {
         "id": raw.get("id"),
@@ -204,12 +225,174 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
         "incoming_energy": int(raw.get("incoming_energy") or 0),
         "slots": slots,
         "queue": queue_rows,
+        "shipyard": _shipyard_rows(raw),
         "plan": plan_rows,
         "timeline": list(timeline_rows or plan_rows),
+        "refill_marks": list(refill_marks or []),
         "return_at": return_at,
         "status": status,
         "incoming": _incoming(raw),
     }
+
+
+def build_refill_marks(
+    raw: dict,
+    record: dict,
+    speed: float,
+    cfg: dict,
+    now: float,
+    *,
+    horizon: float,
+) -> list[dict[str, Any]]:
+    """
+    Kiedy kolejka zejdzie do progu uzupełnienia — co bot realnie dołoży (preview=False).
+    Kolejka gry w chwili wizyty jest w polu queue (najlepiej na hover w panelu).
+    """
+    refill_at = int(cfg["refill_at"])
+    slots_max = int(cfg["queue_slots"])
+    planet = get_planet(str(raw.get("id") or "")) or raw
+    items = [dict(row) for row in (record.get("queue") or []) if float(row.get("end") or 0) > now]
+    marks: list[dict[str, Any]] = []
+    cursor = now
+    armed = occupied_at(items, now) <= refill_at
+    end = max(float(horizon), now + 3600)
+
+    while len(marks) < _MAX_REFILL_MARKS and cursor < end:
+        if not armed:
+            jump = _first_moment(items, cursor, end, refill_at, above=True)
+            if jump is None:
+                break
+            armed = True
+            cursor = jump
+        moment = _first_moment(items, cursor, end, refill_at, above=False)
+        if moment is None:
+            break
+        active = [row for row in items if float(row.get("end") or 0) > moment]
+        sim = prepare_record({**record, "queue": active}, raw, speed)
+        block = _sats_blocked(sim, moment)
+        free = max(0, slots_max - occupied_at(active, moment))
+        patched = patch_planet(planet, sim, moment)
+        steps = (
+            plan_fill(
+                patched,
+                speed,
+                cfg,
+                seed=seed_steps(active, moment),
+                slot_limit=free,
+                block_sats=block,
+                moment=moment,
+            )
+            if free > 0
+            else []
+        )
+        why = ""
+        if not steps and free > 0:
+            why = (
+                plan_report(
+                    patched,
+                    speed,
+                    cfg,
+                    seed=seed_steps(active, moment),
+                    slot_limit=free,
+                    block_sats=block,
+                    preview=False,
+                    moment=moment,
+                ).get("skipped")
+                or ""
+            )
+        span = _running_span(items, moment)
+        same_build = bool(marks and span and span[0] <= float(marks[-1]["at"]) < span[1])
+        if not same_build:
+            marks.append(
+                {
+                    "at": moment,
+                    "add": [_label(step) for step in steps],
+                    "queue": [_queue_building_label(row) for row in active],
+                    "why": why,
+                }
+            )
+        if steps:
+            items = _append_simulated_steps(items, steps, moment)
+        # Następna pinezka dopiero, gdy kolejka znów urośnie powyżej progu i z niego spadnie.
+        cursor = moment + 0.01
+        if occupied_at(items, cursor) <= refill_at:
+            break
+        armed = False
+
+    return marks
+
+
+def _queue_building_label(item: dict[str, Any]) -> str:
+    name = str(item.get("name") or "Budynek")
+    to_level = item.get("to")
+    if to_level:
+        return f"{name} → {to_level}"
+    return name
+
+
+def _first_moment(
+    items: list[dict[str, Any]],
+    start: float,
+    horizon: float,
+    refill_at: int,
+    *,
+    above: bool,
+) -> float | None:
+    """Pierwszy moment >= start, gdy zajęte sloty są > refill_at (above) albo <= refill_at."""
+    points = {float(start)}
+    for row in items:
+        end = float(row.get("end") or 0)
+        if end > start:
+            points.add(end + 0.01)
+    for t in sorted(points):
+        if t > horizon:
+            return None
+        busy = occupied_at(items, t)
+        if above and busy > refill_at:
+            return t
+        if not above and busy <= refill_at:
+            return t
+    return None
+
+
+def _running_span(items: list[dict[str, Any]], moment: float) -> tuple[float, float] | None:
+    """Budynek, który w tej chwili faktycznie stoi (nie cała kolejka)."""
+    for row in items:
+        start = float(row.get("start") or 0)
+        end = float(row.get("end") or 0)
+        if start <= moment < end:
+            return start, end
+    return None
+
+
+def _append_simulated_steps(
+    items: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+    moment: float,
+) -> list[dict[str, Any]]:
+    """Dokleja nowe budynki za ostatnim końcem. Nie przelicza czasów, które już stoją w kolejce."""
+    alive = [dict(row) for row in items if float(row.get("end") or 0) > moment]
+    cursor = max([moment] + [float(row.get("end") or moment) for row in alive])
+    for step in steps:
+        if step.get("kind") != "building" or not step.get("slot"):
+            continue
+        seconds = max(1, float(step.get("seconds") or 60))
+        alive.append(
+            {
+                "id": int(step.get("id") or 0),
+                "to": int(step.get("to") or 0),
+                "name": step.get("name") or "Budynek",
+                "start": cursor,
+                "end": cursor + seconds,
+                "paid": False,
+                "cost": {
+                    name: int((step.get("cost") or {}).get(name) or 0)
+                    for name in ("metal", "crystal", "deuterium")
+                },
+            }
+        )
+        cursor += seconds
+    return alive
 
 
 def _incoming(raw) -> list[dict[str, Any]]:
@@ -301,17 +484,52 @@ def _queue_row(item: dict[str, Any], now: float) -> dict[str, Any]:
     }
 
 
-def _plan_row(step: dict[str, Any], now: float) -> dict[str, Any]:
+def _shipyard_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Paczka satelit już w stoczni: od startu do końca ostatniej sztuki."""
+    now = time.time()
+    rows = []
+    for item in raw.get("queue_shipyard") or []:
+        remaining = int(item.get("remaining") or 0)
+        if remaining <= 0:
+            continue
+        unit = max(1, int(item.get("unit_s") or 1))
+        start = float(item.get("start") or now)
+        end = float(item.get("next_end") or (now + unit)) + max(0, remaining - 1) * unit
+        if end <= now and start <= now:
+            continue
+        rows.append(
+            {
+                "name": f"{remaining}× {item.get('name') or 'Satelita słoneczny'}",
+                "start": start,
+                "end": max(end, start + 1),
+                "lane": "shipyard",
+            }
+        )
+    return rows
+
+
+def _funds(cost: dict[str, Any], resources: dict[str, Any]) -> str:
+    for name in _RES:
+        if int((cost or {}).get(name) or 0) > int((resources or {}).get(name) or 0):
+            return "short"
+    return "ready"
+
+
+def _plan_row(step: dict[str, Any], now: float, resources: dict[str, Any] | None = None) -> dict[str, Any]:
     start = now + float(step.get("start_s") or 0)
     seconds = float(step.get("seconds") or 0)
-    if step.get("kind") == "satellites":
+    shipyard = step.get("kind") == "satellites"
+    if shipyard:
         label = f"{step.get('count')}× {step.get('name')}"
     else:
         label = f"{step.get('name')} {step.get('from')}→{step.get('to')}"
+    cost = step.get("cost") or {}
     return {
         "label": label,
         "start": start,
         "end": start + seconds,
         "reason": step.get("reason") or "",
-        "cost": step.get("cost") or {},
+        "cost": cost,
+        "lane": "shipyard" if shipyard else "building",
+        "funds": _funds(cost, resources or {}),
     }

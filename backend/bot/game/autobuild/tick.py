@@ -295,7 +295,12 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             upsert_planet_live(pid, patch, speed=speed)
         human_delay(0.9, 0.35)
         fresh = read_supplies(page)
-        items = chain_queue(fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time())
+        waiting = _with_known_durations(
+            fresh.get("building_waiting") or [],
+            (get_planet(pid) or {}).get("queue_buildings") or [],
+            step,
+        )
+        items = chain_queue(fresh.get("building_running"), waiting, facilities, time.time())
         _store_record(stan, pid, fresh, items, fac, speed)
         if step.get("kind") != "satellites":
             _write_queue_energy_deltas(pid, [step], speed)
@@ -506,6 +511,27 @@ def _check_formula(name, pid, record, speed, last: str | None) -> str:
     return signature
 
 
+def _with_known_durations(waiting: list, previous: list, step: dict | None) -> list:
+    """Czas z panelu gry zostaje na pozycji. Wzór tylko gdy gra go nie pokazała."""
+    known = {}
+    for item in previous or []:
+        seconds = int(item.get("build_seconds") or 0)
+        if seconds <= 0:
+            continue
+        known[(int(item.get("id") or 0), int(item.get("to") or 0))] = seconds
+    if isinstance(step, dict) and step.get("kind") != "satellites" and int(step.get("build_seconds") or 0) > 0:
+        known[(int(step.get("id") or 0), int(step.get("to") or 0))] = int(step["build_seconds"])
+    out = []
+    for raw in waiting or []:
+        row = dict(raw)
+        key = (int(row.get("id") or 0), int(row.get("to") or 0))
+        if key in known:
+            row["build_seconds"] = known[key]
+            row["seconds"] = known[key]
+        out.append(row)
+    return out
+
+
 def _merge_queue_energy_deltas(new_items: list, previous: list) -> list:
     """DOM nie zna delt — przepisz energy_delta z poprzedniej kolejki Imperium."""
     by_key = {}
@@ -520,6 +546,12 @@ def _merge_queue_energy_deltas(new_items: list, previous: list) -> list:
         key = (int(row.get("id") or 0), int(row.get("to") or 0))
         if key in by_key and row.get("energy_delta") is None:
             row["energy_delta"] = by_key[key]
+        if row.get("build_seconds") is None:
+            for item in previous or []:
+                same = (int(item.get("id") or 0), int(item.get("to") or 0)) == key
+                if same and int(item.get("build_seconds") or 0) > 0:
+                    row["build_seconds"] = int(item["build_seconds"])
+                    break
         out.append(row)
     return out
 

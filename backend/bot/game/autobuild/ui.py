@@ -183,12 +183,16 @@ def _click_satellites(page, step: dict) -> bool:
 
 
 def _attach_panel_energy(page, step: dict) -> None:
-    """Z otwartego panelu: energy_delta (budynek) albo sat_energy (212)."""
+    """Z otwartego panelu: energia oraz długość produkcji (dokładniejsza niż wzór)."""
     info = read_technology_energy(page)
     if info.get("energy_delta") is not None:
         step["energy_delta"] = int(info["energy_delta"])
     if info.get("sat_energy") is not None:
         step["sat_energy"] = int(info["sat_energy"])
+    same = int(info.get("id") or 0) == int(step.get("id") or 0)
+    if same and info.get("build_seconds"):
+        step["build_seconds"] = int(info["build_seconds"])
+        step["seconds"] = int(info["build_seconds"])
 
 
 def _fill_amount(page, loc, count: int) -> None:

@@ -230,8 +230,7 @@ def _plan_planet(
 
     for step in seed or []:
         _apply(state, step, speed, tmax, energy_k, sat_one)
-    facilities["nanite"] = state["levels"][15]
-    facilities["robotics"] = state["levels"][14]
+    _sync_facilities(facilities, state)
     if block_sats:
         state["levels"][21] = 0
 
@@ -303,6 +302,7 @@ def _plan_planet(
                 step["roi_h"] = best["roi_h"]
                 step["reason"] = f"ROI {best['roi_h']} h"
             _apply(state, step, speed, tmax, energy_k, sat_one)
+            _sync_facilities(facilities, state)
             steps.append(step)
 
     ranking = [
@@ -377,8 +377,7 @@ def _queue_shipyard_unlock(state, steps, slots, facilities, speed, tmax, energy_
         return "nie starczy surowców na roboty i stocznię"
     for step in planned:
         _apply(state, step, speed, tmax, energy_k, sat_one)
-        if int(step["id"]) == 14:
-            facilities["robotics"] = state["levels"][14]
+        _sync_facilities(facilities, state)
         steps.append(step)
     return ""
 
@@ -392,6 +391,7 @@ def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax
         if step is None or not _package_affordable(state, [step]):
             return
         _apply(state, step, speed, tmax, energy_k, sat_one)
+        _sync_facilities(facilities, state)
         steps.append(step)
 
 
@@ -659,12 +659,19 @@ def _one_energy(state, gate, facilities, tmax, energy_k, sat_one, reason):
     return _building_step(_SOLAR, state["levels"][_SOLAR], facilities, reason)
 
 
+def _sync_facilities(facilities: dict, state: dict) -> None:
+    """Roboty i nanity z kolejki, która już stoi albo właśnie weszła do planu."""
+    levels = state.get("levels") or {}
+    facilities["robotics"] = int(levels.get(14) or 0)
+    facilities["nanite"] = int(levels.get(15) or 0)
+
+
 def _building_step(item_id, from_level, facilities, reason) -> dict[str, Any]:
     to_level = int(from_level) + 1
     cost = level_cost(item_id, to_level)
     seconds = building_time_s(
         item_id, from_level, to_level,
-        robotics=facilities["robotics"], nanite=facilities["nanite"], speed=facilities["speed"],
+        robotics=int(facilities["robotics"]), nanite=int(facilities["nanite"]), speed=facilities["speed"],
     )
     name = BUILDINGS[item_id][1]
     step = {

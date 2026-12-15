@@ -1994,7 +1994,11 @@ let autobuildTimer = null;
 let autobuildClock = null;
 let autobuildSelectedId = "";
 let lastAutobuildData = null;
-let autobuildView = "list";
+let autobuildView = "time";
+let abZoom = 1;
+let abFocusTime = null;
+let abFocusAnchor = null;
+let abDrag = null;
 
 function escText(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -2021,19 +2025,49 @@ function fmtClock(unix) {
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
   });
 }
 
-function fmtLeft(unix) {
+function fmtHms(unix) {
+  if (!unix) return "—";
+  return new Date(Number(unix) * 1000).toLocaleTimeString("pl-PL", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function fmtStamp(unix, mode) {
+  const clock = fmtHms(unix);
   const sec = Number(unix) - Date.now() / 1000;
-  if (sec <= 0) return "koniec";
-  return fmtDuration(sec);
+  if (sec <= 0) return clock + (mode === "start" ? " (trwa)" : " (koniec)");
+  return clock + " (" + fmtDuration(sec) + ")";
+}
+
+function abStamp(unix, mode) {
+  return '<span class="ab-stamp" data-end="' + unix + '" data-countdown="' + mode + '">' +
+    escText(fmtStamp(unix, mode)) + "</span>";
+}
+
+function fmtCountdown(unix, mode, prefix) {
+  const sec = Number(unix) - Date.now() / 1000;
+  const lead = prefix || "";
+  if (sec <= 0) {
+    if (mode === "start") return lead + "trwa";
+    if (mode === "stop") return "koniec";
+    return "koniec";
+  }
+  return lead + fmtDuration(sec);
+}
+
+function fmtLeft(unix) {
+  return fmtCountdown(unix, "stop", "");
 }
 
 function fmtLeftLabel(unix, prefix) {
-  const sec = Number(unix) - Date.now() / 1000;
-  if (sec <= 0) return "koniec";
-  return (prefix || "") + fmtDuration(sec);
+  const mode = String(prefix || "").toLowerCase().includes("start") ? "start" : "stop";
+  return fmtCountdown(unix, mode, prefix);
 }
 
 function renderAutobuild(data) {
@@ -2054,8 +2088,6 @@ function renderAutobuild(data) {
   const selected = planets.find((p) => String(p.id) === String(autobuildSelectedId)) || planets[0];
   const panel = document.querySelector(".autobuild-panel");
   if (panel) panel.classList.toggle("is-time", autobuildView === "time");
-  const scroll = document.querySelector(".ab-time-scroll");
-  const keepScroll = scroll ? scroll.scrollLeft : 0;
   body.innerHTML =
     '<div class="autobuild-layout">' +
     '<div class="autobuild-detail">' + renderAutobuildPlanet(selected, data) + "</div>" +
@@ -2063,7 +2095,12 @@ function renderAutobuild(data) {
     planets.map(renderAutobuildNavItem).join("") +
     "</aside></div>";
   const nextScroll = document.querySelector(".ab-time-scroll");
-  if (nextScroll) nextScroll.scrollLeft = keepScroll;
+  if (nextScroll) {
+    const focus = abFocusTime != null ? abFocusTime : Date.now() / 1000;
+    abCenterTimeline(nextScroll, focus, abFocusAnchor);
+    abFocusAnchor = null;
+    if (abFocusTime == null) abFocusTime = focus;
+  }
   tickAutobuildClocks();
 }
 
@@ -2142,9 +2179,9 @@ function renderAutobuildPlanet(planet, data) {
   const nowBlock = running
     ? '<div class="ab-now">' +
       '<div class="ab-now-head"><span class="ab-badge is-run">Buduje się</span>' +
-      '<span class="ab-countdown ab-countdown-lg" data-end="' + running.end + '">' + fmtLeft(running.end) + "</span></div>" +
+      '<span class="ab-countdown ab-countdown-lg">' + abStamp(running.end, "stop") + "</span></div>" +
       '<div class="ab-now-title">' + escText(running.name) + (running.to ? " → " + running.to : "") + "</div>" +
-      '<div class="ab-now-meta">koniec ' + fmtClock(running.end) +
+      '<div class="ab-now-meta">koniec ' + abStamp(running.end, "stop") +
       (running.paid ? " · surowce już pobrane" : " · koszt " + fmtCost(running.cost || {})) + "</div>" +
       abProgress(running.start, running.end) +
       "</div>"
@@ -2157,10 +2194,10 @@ function renderAutobuildPlanet(planet, data) {
       return '<div class="ab-item">' +
         '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 2) + "</span>" +
         '<div><div class="ab-item-title">' + escText(row.name) + (row.to ? " → " + row.to : "") + "</div>" +
-        '<div class="ab-item-sub">start ' + fmtClock(row.start) + " · koniec " + fmtClock(row.end) +
+        '<div class="ab-item-sub">start ' + abStamp(row.start, "start") + " · stop " + abStamp(row.end, "stop") +
         (row.paid ? " · opłacone" : " · " + fmtCost(row.cost || {})) + "</div></div></div>" +
-        '<div class="ab-item-time"><span class="ab-countdown" data-end="' + row.end + '">' + fmtLeft(row.end) +
-        '</span><span class="ab-item-hint">do końca</span></div></div>';
+        '<div class="ab-item-time">' + abStamp(row.end, "stop") +
+        '<span class="ab-item-hint">stop</span></div></div>';
     }).join("") + "</div>"
     : "";
 
@@ -2176,11 +2213,8 @@ function renderAutobuildPlanet(planet, data) {
           '<div><div class="ab-item-title">' + escText(row.label) + "</div>" +
           '<div class="ab-item-sub">' + escText(row.reason || "") +
           (row.cost ? " · " + fmtCost(row.cost) : "") + "</div>" +
-          '<div class="ab-item-sub">start ' + fmtClock(row.start) + " · koniec " + fmtClock(row.end) + "</div></div></div>" +
-          '<div class="ab-item-time">' +
-          '<span class="ab-countdown" data-end="' + row.start + '" data-prefix="start ">' + fmtLeftLabel(row.start, "start ") + "</span>" +
-          '<span class="ab-countdown ab-muted" data-end="' + row.end + '" data-prefix="koniec ">' + fmtLeftLabel(row.end, "koniec ") + "</span>" +
-          "</div></div>";
+          '<div class="ab-item-sub">start ' + abStamp(row.start, "start") + " · stop " + abStamp(row.end, "stop") + "</div></div></div>" +
+          "</div>";
       }).join("") + "</div></section>"
     : (planet.seen_at && on
       ? '<section class="ab-section ab-list-only"><h4>Plan bota</h4><p class="ab-empty">Na razie nic nie dokłada.</p></section>'
@@ -2223,76 +2257,162 @@ function renderAutobuildTimeline(planet, data) {
     name: (row.name || "Budynek") + (row.to ? " → " + row.to : ""),
     start: Number(row.start),
     end: Number(row.end),
-    planned: false,
+    lane: "building",
+    tone: "queue",
+  })).filter((row) => row.end > row.start);
+  const yard = (planet.shipyard || []).map((row) => ({
+    name: row.name || "Stocznia",
+    start: Number(row.start),
+    end: Number(row.end),
+    lane: "shipyard",
+    tone: "queue",
   })).filter((row) => row.end > row.start);
   const ahead = (planet.timeline || planet.plan || []).map((row) => ({
     name: row.label || "Budowa",
     start: Number(row.start),
     end: Number(row.end),
-    planned: true,
+    lane: row.lane === "shipyard" || /satelit/i.test(row.label || "") ? "shipyard" : "building",
+    tone: row.funds === "short" ? "short" : "ready",
   })).filter((row) => row.end > row.start);
-  const segs = queued.concat(ahead).sort((a, b) => a.start - b.start || a.end - b.end);
+  const segs = queued.concat(yard, ahead).sort((a, b) => a.start - b.start || a.end - b.end);
   if (!segs.length) {
     return '<p class="ab-empty">Brak budów na osi czasu.</p>';
   }
   const t0 = Math.min(now, ...segs.map((row) => row.start));
   const t1 = Math.max(...segs.map((row) => row.end));
   const span = Math.max(60, t1 - t0);
-  const viewW = Math.max(1100, window.innerWidth - 320);
-  let px = viewW / span;
+  const host = document.querySelector(".ab-time-scroll");
+  const viewW = Math.max(680, (host && host.clientWidth) || Math.min(window.innerWidth - 320, 1000));
+  const shortest = Math.max(30, Math.min(...segs.map((row) => row.end - row.start)));
+  const zoomMin = 0.28;
+  const zoomMax = Math.max(2, Math.min(24, (260 / shortest) / (viewW / span)));
+  abZoom = Math.min(zoomMax, Math.max(zoomMin, abZoom));
+  const width = Math.max(160, Math.round(viewW * abZoom));
+  const laneH = 86;
+  const yardTop = laneH + 18;
   segs.forEach((row) => {
-    px = Math.max(px, 200 / Math.max(90, row.end - row.start));
+    row.top = row.lane === "shipyard" ? yardTop : 0;
   });
-  const width = Math.max(viewW, Math.round(span * px));
-  const lanes = [];
-  segs.forEach((row) => {
-    let lane = lanes.findIndex((list) => list.every((old) => old.end <= row.start + 1 || old.start >= row.end - 1));
-    if (lane < 0) {
-      lanes.push([]);
-      lane = lanes.length - 1;
-    }
-    lanes[lane].push(row);
-    row.lane = lane;
-  });
-  const laneH = 112;
   const blocks = segs.map((row) => {
     const left = ((row.start - t0) / span) * width;
-    const w = Math.max(8, ((row.end - row.start) / span) * width);
-    return '<div class="ab-block' + (row.planned ? " is-plan" : " is-queue") + '" style="left:' + left.toFixed(1) +
-      "px;width:" + w.toFixed(1) + "px;top:" + (row.lane * laneH) + 'px">' +
-      '<i class="ab-sq is-start" title="start ' + escText(fmtClock(row.start)) + '"></i>' +
-      '<div class="ab-block-name">' + escText(row.name) + "</div>" +
-      '<div class="ab-block-when">start ' + escText(fmtClock(row.start)) + "<br>stop " + escText(fmtClock(row.end)) + "</div>" +
-      '<i class="ab-sq is-stop" title="stop ' + escText(fmtClock(row.end)) + '"></i>' +
-      "</div>";
+    const w = Math.max(10, ((row.end - row.start) / span) * width);
+    return abTimelineBlock(row, left, w);
   }).join("");
-  const refills = autobuildRefillMarks(queued, ahead, slots, refill);
+  const refills = ((planet.refill_marks && planet.refill_marks.length)
+    ? planet.refill_marks
+    : autobuildRefillMarks(queued, ahead, slots, refill)
+  ).map((mark) => abSnapRefill(mark, segs)).filter(Boolean);
   const marks = refills.map((mark) => {
     const left = ((mark.at - t0) / span) * width;
-    const list = mark.names.map((name) => "<li>" + escText(name) + "</li>").join("");
-    return '<div class="ab-refill" style="left:' + left.toFixed(1) + 'px">' +
-      '<span class="ab-refill-pin" title="' + escText(mark.names.join(", ")) + '"></span>' +
-      '<div class="ab-refill-card"><strong>Uzupełnienie ' + escText(fmtClock(mark.at)) +
-      "</strong><ul>" + list + "</ul></div></div>";
+    const add = mark.add || mark.names || [];
+    const addList = add.length
+      ? add.map((name) => "<li>" + escText(name) + "</li>").join("")
+      : '<li class="ab-refill-none">' + escText(mark.why || "nic nie dołoży") + "</li>";
+    const queue = mark.queue || [];
+    const queueBlock = queue.length
+      ? '<div class="ab-refill-queue"><span class="ab-refill-queue-label">W kolejce wtedy</span><ul>' +
+        queue.map((name) => "<li>" + escText(name) + "</li>").join("") + "</ul></div>"
+      : "";
+    const pinTitle = add.length ? add.join(", ") : (mark.why || "brak dokładek");
+    return '<div class="ab-refill" data-jump-at="' + mark.at + '" style="left:' + left.toFixed(1) + 'px">' +
+      '<span class="ab-refill-pin" title="' + escText(pinTitle) + '"></span>' +
+      '<div class="ab-refill-card"><strong>' + escText(planet.name || "Planeta") + " · uzupełnienie " +
+      abStamp(mark.at, "start") +
+      '</strong><span class="ab-refill-add-label">Bot dołoży</span><ul class="ab-refill-add">' + addList +
+      "</ul>" + queueBlock + "</div></div>";
   }).join("");
   const nowLeft = ((Math.min(Math.max(now, t0), t1) - t0) / span) * width;
-  const trackH = Math.max(1, lanes.length) * laneH;
+  const trackH = yardTop + laneH;
   const ticks = autobuildTicks(t0, t1, span, width);
-  return '<section class="ab-section ab-time-only"><h4>Oś czasu · 10 budów do przodu</h4>' +
-    '<div class="ab-time-scroll"><div class="ab-time-track" style="width:' + width + "px;height:" + (trackH + 8) + 'px">' +
-    '<div class="ab-time-now" style="left:' + nowLeft.toFixed(1) + 'px"></div>' +
+  return '<section class="ab-section ab-time-only"><h4>Oś czasu · kółko przybliża, przeciągnij w bok</h4>' +
+    '<div class="ab-time-scroll" data-ab-timeline data-zoom-min="' + zoomMin + '" data-zoom-max="' + zoomMax + '">' +
+    '<div class="ab-time-track" data-t0="' + t0 + '" data-t1="' + t1 + '" style="width:' + width +
+    "px;min-height:" + trackH + 'px">' +
+    '<div class="ab-time-now" data-jump-at="' + now + '" style="left:' + nowLeft.toFixed(1) + 'px"></div>' +
+    '<div class="ab-lane-label is-build" style="top:0">Budynki</div>' +
+    '<div class="ab-lane-label is-yard" style="top:' + yardTop + 'px">Stocznia</div>' +
     ticks + marks + blocks +
-    "</div></div></section>";
+    "</div></div>" +
+    '<div class="ab-time-jumps">' +
+    '<button type="button" data-ab-jump="prev">← poprzedni budynek / uzupełnienie</button>' +
+    '<button type="button" data-ab-jump="next">następny budynek / uzupełnienie →</button>' +
+    "</div></section>";
+}
+
+function abSnapRefill(mark, segs) {
+  const at = Number(mark.at);
+  if (!Number.isFinite(at)) return null;
+  let best = null;
+  let bestDist = 3;
+  segs.forEach((row) => {
+    if (row.lane === "shipyard") return;
+    [row.start, row.end].forEach((edge) => {
+      const dist = Math.abs(edge - at);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = edge;
+      }
+    });
+  });
+  if (best == null) return null;
+  return Object.assign({}, mark, { at: best });
+}
+
+function abTimelineBlock(row, left, w) {
+  const tip = escText(row.name) + " · start " + fmtStamp(row.start, "start") + " · stop " + fmtStamp(row.end, "stop");
+  const kind = " is-" + (row.tone || "ready");
+  let density = " is-thin";
+  if (w >= 168) density = " is-full";
+  else if (w >= 108) density = " is-mid";
+  else if (w >= 52) density = " is-name";
+  const body =
+    '<div class="ab-block-name">' + escText(row.name) + "</div>" +
+    '<div class="ab-block-when">' +
+    '<div class="ab-block-row ab-row-start"><span class="ab-block-tag">start</span>' + abStamp(row.start, "start") + "</div>" +
+    '<div class="ab-block-row ab-row-end"><span class="ab-block-tag">stop</span>' + abStamp(row.end, "stop") + "</div></div>";
+  return '<div class="ab-block' + kind + density + '" data-jump-at="' + row.start + '" style="left:' + left.toFixed(1) +
+    "px;width:" + w.toFixed(1) + "px;top:" + row.top + 'px" title="' + tip + '">' +
+    '<i class="ab-sq is-start"></i>' + body + '<i class="ab-sq is-stop"></i></div>';
+}
+
+function abTimelineTimeAt(scroll, clientOffset) {
+  const track = scroll.querySelector(".ab-time-track");
+  if (!track) return null;
+  const t0 = Number(track.dataset.t0);
+  const t1 = Number(track.dataset.t1);
+  const span = Math.max(1, t1 - t0);
+  const width = track.offsetWidth || 1;
+  return t0 + ((scroll.scrollLeft + clientOffset) / width) * span;
+}
+
+function abCenterTimeline(scroll, time, anchorPx) {
+  const track = scroll.querySelector(".ab-time-track");
+  if (!track) return;
+  const t0 = Number(track.dataset.t0);
+  const t1 = Number(track.dataset.t1);
+  const span = Math.max(1, t1 - t0);
+  const x = ((time - t0) / span) * track.offsetWidth;
+  const anchor = anchorPx == null ? scroll.clientWidth / 2 : anchorPx;
+  scroll.scrollLeft = Math.max(0, x - anchor);
 }
 
 function autobuildTicks(t0, t1, span, width) {
-  const step = span > 36 * 3600 ? 6 * 3600 : span > 8 * 3600 ? 3600 : 1800;
+  const minGap = 84;
+  let step = span > 48 * 3600 ? 12 * 3600 : span > 24 * 3600 ? 6 * 3600 : span > 8 * 3600 ? 3600 : 1800;
+  while (step < span && width / (span / step) < minGap) step *= 2;
   const first = Math.ceil(t0 / step) * step;
   let html = "";
+  let prevLeft = -minGap * 2;
+  const withDate = span > 20 * 3600;
   for (let t = first; t < t1; t += step) {
     const left = ((t - t0) / span) * width;
-    const label = new Date(t * 1000).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
-    html += '<div class="ab-tick" style="left:' + left.toFixed(1) + 'px"><i></i>' + label + "</div>";
+    if (left - prevLeft < minGap) continue;
+    prevLeft = left;
+    const d = new Date(t * 1000);
+    const label = withDate
+      ? d.toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+    html += '<div class="ab-tick" style="left:' + left.toFixed(1) + 'px"><i></i>' + escText(label) + "</div>";
   }
   return html;
 }
@@ -2328,6 +2448,11 @@ function tickAutobuildClocks() {
   document.querySelectorAll("#autobuild-body [data-end]").forEach((el) => {
     const end = el.getAttribute("data-end");
     const prefix = el.getAttribute("data-prefix") || "";
+    const mode = el.getAttribute("data-countdown");
+    if (mode === "start" || mode === "stop") {
+      el.textContent = el.classList.contains("ab-stamp") ? fmtStamp(end, mode) : fmtCountdown(end, mode, prefix);
+      return;
+    }
     el.textContent = prefix ? fmtLeftLabel(end, prefix) : fmtLeft(end);
   });
   document.querySelectorAll("#autobuild-body .ab-progress").forEach((el) => {
@@ -2382,7 +2507,76 @@ document.getElementById("autobuild-overlay").addEventListener("click", (ev) => {
   if (ev.target === document.getElementById("autobuild-overlay")) closeAutobuild();
 });
 
+document.getElementById("autobuild-body").addEventListener("wheel", (ev) => {
+  const scroll = ev.target.closest("[data-ab-timeline]");
+  if (!scroll || autobuildView !== "time") return;
+  ev.preventDefault();
+  const zoomIn = ev.deltaY < 0;
+  const rect = scroll.getBoundingClientRect();
+  const anchor = zoomIn ? ev.clientX - rect.left : scroll.clientWidth / 2;
+  const time = abTimelineTimeAt(scroll, anchor);
+  if (time == null) return;
+  const minZ = Number(scroll.dataset.zoomMin) || 0.28;
+  const maxZ = Number(scroll.dataset.zoomMax) || 12;
+  const next = abZoom * (zoomIn ? 1.14 : 1 / 1.14);
+  abZoom = Math.min(maxZ, Math.max(minZ, next));
+  abFocusTime = time;
+  abFocusAnchor = anchor;
+  if (lastAutobuildData) renderAutobuild(lastAutobuildData);
+}, { passive: false });
+
+document.getElementById("autobuild-body").addEventListener("pointerdown", (ev) => {
+  const scroll = ev.target.closest("[data-ab-timeline]");
+  if (!scroll || ev.button !== 0 || ev.target.closest("button")) return;
+  abDrag = { scroll, x: ev.clientX, left: scroll.scrollLeft, moved: false };
+  scroll.setPointerCapture(ev.pointerId);
+  scroll.classList.add("is-drag");
+});
+
+document.getElementById("autobuild-body").addEventListener("pointermove", (ev) => {
+  if (!abDrag) return;
+  const dx = ev.clientX - abDrag.x;
+  if (Math.abs(dx) > 3) abDrag.moved = true;
+  abDrag.scroll.scrollLeft = abDrag.left - dx;
+});
+
+function abEndDrag(ev) {
+  if (!abDrag) return;
+  const scroll = abDrag.scroll;
+  scroll.classList.remove("is-drag");
+  const time = abTimelineTimeAt(scroll, scroll.clientWidth / 2);
+  if (time != null) abFocusTime = time;
+  abFocusAnchor = null;
+  abDrag = null;
+  if (ev && scroll.hasPointerCapture && scroll.hasPointerCapture(ev.pointerId)) {
+    scroll.releasePointerCapture(ev.pointerId);
+  }
+}
+
+document.getElementById("autobuild-body").addEventListener("pointerup", abEndDrag);
+document.getElementById("autobuild-body").addEventListener("pointercancel", abEndDrag);
+
 document.getElementById("autobuild-body").addEventListener("click", (ev) => {
+  const jump = ev.target.closest("[data-ab-jump]");
+  if (jump) {
+    const scroll = document.querySelector("[data-ab-timeline]");
+    if (!scroll) return;
+    const center = abTimelineTimeAt(scroll, scroll.clientWidth / 2);
+    const times = [...scroll.querySelectorAll("[data-jump-at]")]
+      .map((el) => Number(el.dataset.jumpAt))
+      .filter((t) => Number.isFinite(t))
+      .sort((a, b) => a - b);
+    const unique = [...new Set(times.map((t) => Math.round(t)))];
+    const dir = jump.getAttribute("data-ab-jump");
+    const hit = dir === "next"
+      ? unique.find((t) => t > center + 2)
+      : [...unique].reverse().find((t) => t < center - 2);
+    if (hit == null) return;
+    abFocusTime = hit;
+    abFocusAnchor = null;
+    abCenterTimeline(scroll, hit, null);
+    return;
+  }
   const view = ev.target.closest("[data-ab-view]");
   if (view) {
     const next = view.getAttribute("data-ab-view") || "list";
@@ -2397,6 +2591,8 @@ document.getElementById("autobuild-body").addEventListener("click", (ev) => {
   const id = btn.getAttribute("data-select-planet") || "";
   if (!id || id === String(autobuildSelectedId)) return;
   autobuildSelectedId = id;
+  abFocusTime = Date.now() / 1000;
+  abFocusAnchor = null;
   if (lastAutobuildData) renderAutobuild(lastAutobuildData);
 });
 

@@ -30,6 +30,7 @@ def chain_queue(running: dict[str, Any] | None, waiting: list[dict[str, Any]], f
     """Pozycje z absolutnymi start/end. Pierwsza (już budowana) ma paid=True."""
     robotics = int(facilities.get("robotics") or 0)
     nanite = int(facilities.get("nanite") or 0)
+    nanite_now = nanite
     speed = float(facilities.get("speed") or 1) or 1
     items: list[dict[str, Any]] = []
     cursor = now
@@ -47,10 +48,16 @@ def chain_queue(running: dict[str, Any] | None, waiting: list[dict[str, Any]], f
         to_level = int(raw.get("to") or 0)
         if item_id <= 0 or to_level <= 0:
             continue
-        seconds = _seconds(item_id, to_level, robotics, nanite, speed)
+        known = int(raw.get("seconds") or raw.get("build_seconds") or 0)
+        if known > 0:
+            # Czas z panelu jest dla nanitów, które już stoją. Każdy poziom przed tym budynkiem tnie czas o połowę.
+            extra = max(0, nanite - nanite_now)
+            seconds = max(1, known // (2 ** extra)) if extra else known
+        else:
+            seconds = _seconds(item_id, to_level, robotics, nanite, speed)
         start = cursor
         end = cursor + seconds
-        items.append(_item(item_id, to_level, start, end, paid=False))
+        items.append(_item(item_id, to_level, start, end, paid=False, game_seconds=known if known > 0 else None))
         cursor = end
         robotics, nanite = _after_level(item_id, to_level, robotics, nanite)
     return items
@@ -65,7 +72,10 @@ def seed_steps(items: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
         remaining = item["end"] - max(now, item["start"])
         if item["start"] > now:
             remaining = item["end"] - item["start"]
-        cost = item["cost"] if not item["paid"] else {name: 0 for name in _RES}
+        paid = bool(item.get("paid"))
+        cost = item.get("cost") if not paid else {name: 0 for name in _RES}
+        if not isinstance(cost, dict):
+            cost = {name: 0 for name in _RES}
         steps.append(
             {
                 "kind": "building",
@@ -181,7 +191,7 @@ def _hourly_from(levels, speed, tmax, slot, plasma, produced, used) -> list[floa
     ]
 
 
-def _item(item_id: int, to_level: int, start: float, end: float, *, paid: bool) -> dict[str, Any]:
+def _item(item_id: int, to_level: int, start: float, end: float, *, paid: bool, game_seconds: int | None = None) -> dict[str, Any]:
     cost = {name: 0 for name in _RES}
     name = ""
     if item_id in BUILDINGS and to_level > 0:
@@ -198,6 +208,7 @@ def _item(item_id: int, to_level: int, start: float, end: float, *, paid: bool) 
         "paid": paid,
         "cost": cost,
         "hourly_delta": [0, 0, 0],
+        "build_seconds": int(game_seconds) if game_seconds else None,
     }
 
 

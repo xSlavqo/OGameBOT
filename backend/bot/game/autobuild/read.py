@@ -168,10 +168,19 @@ _TECH_ENERGY_JS = r"""
             if (m) satEnergy = Number(m[1]);
         }
     }
+    function isoSeconds(value) {
+        const match = String(value || "").match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+        if (!match || (!match[1] && !match[2] && !match[3])) return null;
+        return (Number(match[1] || 0) * 3600) + (Number(match[2] || 0) * 60) + Number(match[3] || 0);
+    }
+    let buildSeconds = null;
+    const duration = root.querySelector("li.build_duration time[datetime]");
+    if (duration) buildSeconds = isoSeconds(duration.getAttribute("datetime"));
     return {
         id,
         energy_delta: Number.isFinite(energyDelta) ? energyDelta : null,
         sat_energy: Number.isFinite(satEnergy) ? satEnergy : null,
+        build_seconds: Number.isFinite(buildSeconds) && buildSeconds > 0 ? buildSeconds : null,
     };
 }
 """
@@ -189,13 +198,15 @@ def read_technology_energy(page) -> dict[str, Any]:
     """Panel #technologydetails: delta energii budynku albo stała satelity."""
     raw = page.evaluate(_TECH_ENERGY_JS)
     if not isinstance(raw, dict):
-        return {"id": 0, "energy_delta": None, "sat_energy": None}
+        return {"id": 0, "energy_delta": None, "sat_energy": None, "build_seconds": None}
     delta = raw.get("energy_delta")
     sat = raw.get("sat_energy")
+    seconds = raw.get("build_seconds")
     return {
         "id": _int(raw.get("id")),
         "energy_delta": None if delta is None else _int(delta),
         "sat_energy": None if sat is None else _int(sat),
+        "build_seconds": None if seconds is None else _int(seconds),
     }
 
 def read_supplies(page) -> dict[str, Any]:
