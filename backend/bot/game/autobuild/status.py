@@ -21,8 +21,9 @@ from backend.bot.game.empire.store import get_empire_snapshot, get_planet
 
 _RES = ("metal", "crystal", "deuterium")
 _STORAGE_KEYS = {"metal": "metalStorage", "crystal": "crystalStorage", "deuterium": "deuteriumStorage"}
-# Podgląd: zawsze 5 budów do przodu, niezależnie od wolnych slotów w grze.
+# Lista: 5 budów. Oś czasu: 10 budów do przodu.
 _PLAN_AHEAD = 5
+_TIMELINE_AHEAD = 10
 
 
 def _record_from_empire(raw: dict, meta) -> dict | None:
@@ -154,17 +155,28 @@ def _planet(raw, record, now, speed, cfg, refill_at, slots_max) -> dict[str, Any
         moment=moment,
     )
     plan_rows = [_plan_row(step, moment) for step in report["steps"]]
+    timeline = plan_report(
+        patch_planet(planet, record, moment),
+        speed,
+        cfg,
+        seed=seed_steps(active, moment),
+        slot_limit=_TIMELINE_AHEAD,
+        block_sats=block,
+        preview=True,
+        moment=moment,
+    )
+    timeline_rows = [_plan_row(step, moment) for step in timeline["steps"]]
     return_at = visit["at"] if visit["at"] and float(visit["at"]) > now + 1 else None
     status = _status_line(visit, slots, refill_at, now)
     if visit["kind"] == "resources" and visit.get("step"):
         status = " ".join(part for part in (status, _shortage(record, visit)) if part)
     return _planet_view(
         raw, record, resources, levels, balance, produced, used, slots,
-        queue_rows, plan_rows, return_at, status, True, state["hourly"],
+        queue_rows, plan_rows, return_at, status, True, state["hourly"], timeline_rows,
     )
 
 
-def _planet_view(raw, record, resources, levels, balance, produced, used, slots, queue_rows, plan_rows, return_at, status, enabled, hourly):
+def _planet_view(raw, record, resources, levels, balance, produced, used, slots, queue_rows, plan_rows, return_at, status, enabled, hourly, timeline_rows=None):
     paused = hourly_paused(record)
     return {
         "id": raw.get("id"),
@@ -189,9 +201,11 @@ def _planet_view(raw, record, resources, levels, balance, produced, used, slots,
         "energy_produced": None if produced is None else int(produced),
         "energy_used": None if used is None else int(used),
         "energy_balance": balance,
+        "incoming_energy": int(raw.get("incoming_energy") or 0),
         "slots": slots,
         "queue": queue_rows,
         "plan": plan_rows,
+        "timeline": list(timeline_rows or plan_rows),
         "return_at": return_at,
         "status": status,
         "incoming": _incoming(raw),

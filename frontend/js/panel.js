@@ -735,6 +735,7 @@ function empireInfoRows(planets, colspan) {
       return `<span class="${neg ? "empire-neg" : ""}">${esc(p.energy || "0")}</span>`;
     }) +
     row("Energia produkcja", (p) => fmtNum(p.energy_produced), total((p) => p.energy_produced)) +
+    row("Energia nadchodząca", (p) => fmtNum(p.incoming_energy || 0), total((p) => p.incoming_energy || 0)) +
     row("Energia zużycie", (p) => fmtNum(p.energy_used), total((p) => p.energy_used)) +
     row("Księżyc", (p) => (p.moon_id ? "tak" : "—")) +
     row("Przenoszenie", (p) => (p.moving ? "w toku" : "—"))
@@ -1993,6 +1994,7 @@ let autobuildTimer = null;
 let autobuildClock = null;
 let autobuildSelectedId = "";
 let lastAutobuildData = null;
+let autobuildView = "list";
 
 function escText(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -2050,12 +2052,18 @@ function renderAutobuild(data) {
     autobuildSelectedId = String(planets[0].id || "");
   }
   const selected = planets.find((p) => String(p.id) === String(autobuildSelectedId)) || planets[0];
+  const panel = document.querySelector(".autobuild-panel");
+  if (panel) panel.classList.toggle("is-time", autobuildView === "time");
+  const scroll = document.querySelector(".ab-time-scroll");
+  const keepScroll = scroll ? scroll.scrollLeft : 0;
   body.innerHTML =
     '<div class="autobuild-layout">' +
-    '<div class="autobuild-detail">' + renderAutobuildPlanet(selected) + "</div>" +
+    '<div class="autobuild-detail">' + renderAutobuildPlanet(selected, data) + "</div>" +
     '<aside class="autobuild-nav" aria-label="Planety">' +
     planets.map(renderAutobuildNavItem).join("") +
     "</aside></div>";
+  const nextScroll = document.querySelector(".ab-time-scroll");
+  if (nextScroll) nextScroll.scrollLeft = keepScroll;
   tickAutobuildClocks();
 }
 
@@ -2083,7 +2091,7 @@ function renderAutobuildNavItem(planet) {
   );
 }
 
-function renderAutobuildPlanet(planet) {
+function renderAutobuildPlanet(planet, data) {
   const on = planet.enabled !== false;
   const lv = planet.levels || {};
   const res = planet.resources || {};
@@ -2116,7 +2124,8 @@ function renderAutobuildPlanet(planet) {
       '<div class="ab-stat"><span class="ab-stat-label">Elektrownia · sat</span><span class="ab-stat-value">' +
       (lv["4"] || 0) + " · " + fmtNum(planet.satellites || 0) + "</span></div>" +
       '<div class="ab-stat"><span class="ab-stat-label">Energia</span><span class="ab-stat-value">' +
-      (planet.energy_balance == null ? "—" : fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used)) +
+      (planet.energy_balance == null ? "—" : fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used) +
+        (planet.incoming_energy ? " (+" + fmtNum(planet.incoming_energy) + ")" : "")) +
       "</span></div>" +
       '<div class="ab-stat"><span class="ab-stat-label">Surowce</span><span class="ab-stat-value">' +
       fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) + "</span></div>" +
@@ -2156,11 +2165,11 @@ function renderAutobuildPlanet(planet) {
     : "";
 
   const queueSection = planet.seen_at
-    ? '<section class="ab-section"><h4>W kolejce gry</h4>' + nowBlock + waitList + "</section>"
+    ? '<section class="ab-section ab-list-only"><h4>W kolejce gry</h4>' + nowBlock + waitList + "</section>"
     : "";
 
   const planSection = plan.length
-    ? '<section class="ab-section"><h4>Plan bota (dołoży)</h4><div class="ab-list">' +
+    ? '<section class="ab-section ab-list-only"><h4>Plan bota (dołoży)</h4><div class="ab-list">' +
       plan.map((row, i) => {
         return '<div class="ab-item is-plan">' +
           '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 1) + "</span>" +
@@ -2174,23 +2183,137 @@ function renderAutobuildPlanet(planet) {
           "</div></div>";
       }).join("") + "</div></section>"
     : (planet.seen_at && on
-      ? '<section class="ab-section"><h4>Plan bota</h4><p class="ab-empty">Na razie nic nie dokłada.</p></section>'
+      ? '<section class="ab-section ab-list-only"><h4>Plan bota</h4><p class="ab-empty">Na razie nic nie dokłada.</p></section>'
       : "");
 
+  const viewToggle =
+    '<div class="ab-view-toggle" role="group" aria-label="Widok planu">' +
+    '<button type="button" data-ab-view="list"' + (autobuildView === "list" ? ' class="is-on"' : "") + ">Lista</button>" +
+    '<button type="button" data-ab-view="time"' + (autobuildView === "time" ? ' class="is-on"' : "") + ">Oś czasu</button>" +
+    "</div>";
+
+  const timeline = autobuildView === "time"
+    ? renderAutobuildTimeline(planet, data || {})
+    : "";
+
   return (
-    '<article class="autobuild-planet' + (on ? "" : " is-off") + '">' +
+    '<article class="autobuild-planet' + (on ? "" : " is-off") + (autobuildView === "time" ? " is-time" : "") + '">' +
     '<header class="ab-head"><div><h3>' + escText(planet.name) + "</h3>" +
     '<div class="ab-sub">' + escText(planet.coords || "") + " · " + seen + "</div></div>" +
+    viewToggle +
     '<label class="autobuild-switch"><input type="checkbox" data-planet="' + escText(planet.id) + '"' +
     (on ? " checked" : "") + " /> buduj</label></header>" +
     (planet.status ? '<p class="ab-status">' + escText(planet.status) + "</p>" : "") +
     visit +
     incoming +
     stats +
+    timeline +
     queueSection +
     planSection +
     "</article>"
   );
+}
+
+function renderAutobuildTimeline(planet, data) {
+  const now = Date.now() / 1000;
+  const slots = Number(data.queue_slots) || 5;
+  const refillAt = Number(data.refill_at);
+  const refill = Number.isFinite(refillAt) ? refillAt : 2;
+  const queued = (planet.queue || []).map((row) => ({
+    name: (row.name || "Budynek") + (row.to ? " → " + row.to : ""),
+    start: Number(row.start),
+    end: Number(row.end),
+    planned: false,
+  })).filter((row) => row.end > row.start);
+  const ahead = (planet.timeline || planet.plan || []).map((row) => ({
+    name: row.label || "Budowa",
+    start: Number(row.start),
+    end: Number(row.end),
+    planned: true,
+  })).filter((row) => row.end > row.start);
+  const segs = queued.concat(ahead).sort((a, b) => a.start - b.start || a.end - b.end);
+  if (!segs.length) {
+    return '<p class="ab-empty">Brak budów na osi czasu.</p>';
+  }
+  const t0 = Math.min(now, ...segs.map((row) => row.start));
+  const t1 = Math.max(...segs.map((row) => row.end));
+  const span = Math.max(60, t1 - t0);
+  const viewW = Math.max(1100, window.innerWidth - 320);
+  let px = viewW / span;
+  segs.forEach((row) => {
+    px = Math.max(px, 200 / Math.max(90, row.end - row.start));
+  });
+  const width = Math.max(viewW, Math.round(span * px));
+  const lanes = [];
+  segs.forEach((row) => {
+    let lane = lanes.findIndex((list) => list.every((old) => old.end <= row.start + 1 || old.start >= row.end - 1));
+    if (lane < 0) {
+      lanes.push([]);
+      lane = lanes.length - 1;
+    }
+    lanes[lane].push(row);
+    row.lane = lane;
+  });
+  const laneH = 112;
+  const blocks = segs.map((row) => {
+    const left = ((row.start - t0) / span) * width;
+    const w = Math.max(8, ((row.end - row.start) / span) * width);
+    return '<div class="ab-block' + (row.planned ? " is-plan" : " is-queue") + '" style="left:' + left.toFixed(1) +
+      "px;width:" + w.toFixed(1) + "px;top:" + (row.lane * laneH) + 'px">' +
+      '<i class="ab-sq is-start" title="start ' + escText(fmtClock(row.start)) + '"></i>' +
+      '<div class="ab-block-name">' + escText(row.name) + "</div>" +
+      '<div class="ab-block-when">start ' + escText(fmtClock(row.start)) + "<br>stop " + escText(fmtClock(row.end)) + "</div>" +
+      '<i class="ab-sq is-stop" title="stop ' + escText(fmtClock(row.end)) + '"></i>' +
+      "</div>";
+  }).join("");
+  const refills = autobuildRefillMarks(queued, ahead, slots, refill);
+  const marks = refills.map((mark) => {
+    const left = ((mark.at - t0) / span) * width;
+    const list = mark.names.map((name) => "<li>" + escText(name) + "</li>").join("");
+    return '<div class="ab-refill" style="left:' + left.toFixed(1) + 'px">' +
+      '<span class="ab-refill-pin" title="' + escText(mark.names.join(", ")) + '"></span>' +
+      '<div class="ab-refill-card"><strong>Uzupełnienie ' + escText(fmtClock(mark.at)) +
+      "</strong><ul>" + list + "</ul></div></div>";
+  }).join("");
+  const nowLeft = ((Math.min(Math.max(now, t0), t1) - t0) / span) * width;
+  const trackH = Math.max(1, lanes.length) * laneH;
+  const ticks = autobuildTicks(t0, t1, span, width);
+  return '<section class="ab-section ab-time-only"><h4>Oś czasu · 10 budów do przodu</h4>' +
+    '<div class="ab-time-scroll"><div class="ab-time-track" style="width:' + width + "px;height:" + (trackH + 8) + 'px">' +
+    '<div class="ab-time-now" style="left:' + nowLeft.toFixed(1) + 'px"></div>' +
+    ticks + marks + blocks +
+    "</div></div></section>";
+}
+
+function autobuildTicks(t0, t1, span, width) {
+  const step = span > 36 * 3600 ? 6 * 3600 : span > 8 * 3600 ? 3600 : 1800;
+  const first = Math.ceil(t0 / step) * step;
+  let html = "";
+  for (let t = first; t < t1; t += step) {
+    const left = ((t - t0) / span) * width;
+    const label = new Date(t * 1000).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+    html += '<div class="ab-tick" style="left:' + left.toFixed(1) + 'px"><i></i>' + label + "</div>";
+  }
+  return html;
+}
+
+function autobuildRefillMarks(queued, planned, slots, refillAt) {
+  const enqueued = queued.slice();
+  const marks = [];
+  let index = 0;
+  while (index < planned.length) {
+    const step = planned[index];
+    const busy = enqueued.filter((row) => row.end > step.start + 0.5).length;
+    const room = Math.max(1, slots - busy);
+    const names = [];
+    while (index < planned.length && names.length < room) {
+      names.push(planned[index].name);
+      enqueued.push(planned[index]);
+      index += 1;
+    }
+    if (busy <= refillAt) marks.push({ at: step.start, names });
+  }
+  return marks;
 }
 
 function abProgress(start, end) {
@@ -2260,6 +2383,15 @@ document.getElementById("autobuild-overlay").addEventListener("click", (ev) => {
 });
 
 document.getElementById("autobuild-body").addEventListener("click", (ev) => {
+  const view = ev.target.closest("[data-ab-view]");
+  if (view) {
+    const next = view.getAttribute("data-ab-view") || "list";
+    if (next !== autobuildView) {
+      autobuildView = next;
+      if (lastAutobuildData) renderAutobuild(lastAutobuildData);
+    }
+    return;
+  }
   const btn = ev.target.closest("[data-select-planet]");
   if (!btn) return;
   const id = btn.getAttribute("data-select-planet") || "";

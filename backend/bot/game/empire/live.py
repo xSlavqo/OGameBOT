@@ -150,6 +150,7 @@ def _sync_planet_derived(planet: dict[str, Any], speed: float, *, keep_live_ener
     planet["values"] = values
     recompute_production(planet, speed)
     _sync_texts(planet)
+    refresh_incoming_energy(planet)
 
 
 def _sync_texts(planet: dict[str, Any]) -> None:
@@ -235,8 +236,7 @@ def _close_orphan_texts(planet: dict[str, Any]) -> bool:
             # "6 ( 1 )" → +1 sztuka gdy values jeszcze = 6
             if have == shown and pending > 0:
                 values["212"] = have + pending
-                if planet.get("energy_produced") is not None and planet.get("energy_used") is not None:
-                    planet["energy_produced"] = int(planet["energy_produced"]) + _sat_energy_one(planet) * pending
+                convert_incoming_energy(planet, _sat_energy_one(planet) * pending)
                 changed = True
             continue
         if has_building_q:
@@ -412,6 +412,44 @@ def append_building(
 _ENERGY_PRODUCERS = {4, 12}  # słońce / fuzyjna → +produced; kopalnie 1/2/3 → +used
 
 
+def pending_satellite_energy(planet: dict[str, Any]) -> int:
+    """Energia satelitów, które jeszcze stoją w kolejce stoczni."""
+    one = _sat_energy_one(planet)
+    total = 0
+    for item in planet.get("queue_shipyard") or []:
+        if int(item.get("id") or 0) != 212:
+            continue
+        total += max(0, int(item.get("remaining") or 0)) * one
+    return total
+
+
+def refresh_incoming_energy(planet: dict[str, Any]) -> int:
+    """Przelicza incoming_energy z kolejek Imperium (elektrownia, fuzyjna, satelity)."""
+    total = 0
+    for item in planet.get("queue_buildings") or []:
+        if int(item.get("id") or 0) not in _ENERGY_PRODUCERS:
+            continue
+        if item.get("energy_delta") is None:
+            continue
+        delta = int(item["energy_delta"])
+        if delta > 0:
+            total += delta
+    total += pending_satellite_energy(planet)
+    planet["incoming_energy"] = total
+    return total
+
+
+def convert_incoming_energy(planet: dict[str, Any], amount: int) -> int:
+    """Jedyna ścieżka: incoming → energy_produced. Zwraca ile doliczono do produkcji."""
+    amount = int(amount or 0)
+    if amount <= 0 or planet.get("energy_produced") is None:
+        return 0
+    planet["energy_produced"] = int(planet["energy_produced"]) + amount
+    have = max(0, int(planet.get("incoming_energy") or 0))
+    planet["incoming_energy"] = max(0, have - amount)
+    return amount
+
+
 def _sat_energy_one(planet: dict[str, Any]) -> int:
     """Stała z panelu satelity, inaczej szacunek ze wzoru × boosty."""
     if planet.get("sat_energy") is not None:
@@ -432,7 +470,9 @@ def _apply_building_energy_delta(planet: dict[str, Any], item: dict[str, Any]) -
     if delta == 0:
         return
     item_id = int(item.get("id") or 0)
-    if item_id in _ENERGY_PRODUCERS:
+    if item_id in _ENERGY_PRODUCERS and delta > 0:
+        convert_incoming_energy(planet, delta)
+    elif item_id in _ENERGY_PRODUCERS:
         planet["energy_produced"] = int(planet["energy_produced"]) + delta
     else:
         planet["energy_used"] = int(planet["energy_used"]) + delta
@@ -494,8 +534,7 @@ def apply_finished(planet: dict[str, Any], speed: float, now: float) -> bool:
         values["212"] = int(values.get("212") or 0) + done
         remaining -= done
         changed = True
-        if planet.get("energy_produced") is not None and planet.get("energy_used") is not None:
-            planet["energy_produced"] = int(planet["energy_produced"]) + sat_one * done
+        if convert_incoming_energy(planet, sat_one * done):
             energy_touched = True
         if remaining > 0:
             item["remaining"] = remaining
@@ -550,9 +589,13 @@ def tick_empire_brain() -> bool:
     for planet in data.get("planets") or []:
         if not isinstance(planet, dict) or int(planet.get("type") or 1) != 1:
             continue
+        prev_incoming = planet.get("incoming_energy")
         if apply_finished(planet, speed, now):
             changed = True
             continue
+        refresh_incoming_energy(planet)
+        if planet.get("incoming_energy") != prev_incoming:
+            changed = True
         if _close_orphan_texts(planet):
             _sync_planet_derived(planet, speed, keep_live_energy=False)
             changed = True

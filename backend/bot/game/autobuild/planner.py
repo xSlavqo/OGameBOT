@@ -19,6 +19,7 @@ from backend.bot.game.calc.production import (
     storage_capacity,
     temperature_max,
 )
+from backend.bot.game.empire.live import pending_satellite_energy
 from backend.bot.game.empire.store import get_empire_snapshot
 
 _METAL, _CRYSTAL, _DEUT = 1, 2, 3
@@ -192,6 +193,9 @@ def _plan_planet(
         for mine, key in ((_METAL, "metalStorage"), (_CRYSTAL, "crystalStorage"), (_DEUT, "deuteriumStorage"))
     }
     produced = _int(raw.get("energy_produced"))
+    # Satelity w stoczni są już w Imperium. Elektrownia w kolejce budynków
+    # wchodzi przez seed — nie doliczamy jej drugi raz.
+    sat_incoming = pending_satellite_energy(raw)
     used = _int(raw.get("energy_used"))
     hourly = planned_hourly(
         levels, speed, tmax, slot, plasma,
@@ -213,7 +217,7 @@ def _plan_planet(
         "hourly0": list(hourly),
         "builds": [],
         "free_at": 0.0,
-        "produced": float(produced),
+        "produced": float(produced + sat_incoming),
         "used": float(used),
         "storage0": dict(storage),
         "storage": dict(storage),
