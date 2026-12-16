@@ -85,19 +85,72 @@ def open_fleet_page(page) -> None:
 
 
 def switch_home_planet(page, planet_id: str) -> None:
-    """Klik planety w #planetList jeśli nieaktywna."""
+    """Klik planety w #planetList jeśli nieaktywna. Pasek surowców koryguje obie planety."""
     pid = str(planet_id or "").strip()
     if not pid:
         return
     active = page.locator(f"#planetList #planet-{pid} a.planetlink.active")
     if active.count() > 0:
         return
+    leaving = _read_resource_bar(page)
     link = page.locator(f"#planetList #planet-{pid} a.planetlink").first
     if link.count() == 0:
         logger.debug("ekspo: brak planety #%s w planetList", pid)
         return
     human_click(link, dismiss=False, scroll=True)
     human_delay(1.6, 0.55)
+    arrived = _wait_resource_bar(page, pid)
+    _correct_bar(leaving)
+    _correct_bar(arrived)
+
+
+def _read_resource_bar(page) -> dict | None:
+    """data-raw z paska: kupka metalu, kryształu i deuteru oraz id aktywnej planety."""
+    try:
+        data = page.evaluate(
+            """() => {
+                const raw = (sel) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return null;
+                    const n = el.getAttribute('data-raw');
+                    return n == null || n === '' ? null : Number(n);
+                };
+                const link = document.querySelector('#planetList a.planetlink.active');
+                const box = link && link.closest('[id^="planet-"]');
+                return {
+                    id: box ? box.id.replace('planet-', '') : '',
+                    metal: raw('#resources_metal'),
+                    crystal: raw('#resources_crystal'),
+                    deuterium: raw('#resources_deuterium'),
+                };
+            }"""
+        )
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _wait_resource_bar(page, planet_id: str) -> dict | None:
+    """Czeka, aż pasek przełączy się na nową planetę."""
+    last = None
+    for _ in range(8):
+        last = _read_resource_bar(page)
+        if last and str(last.get("id") or "") == str(planet_id):
+            return last
+        human_delay(0.35, 0.1)
+    return last
+
+
+def _correct_bar(data: dict | None) -> None:
+    if not data:
+        return
+    pid = str(data.get("id") or "")
+    metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
+    if not pid or metal is None or crystal is None or deuterium is None:
+        return
+    from backend.bot.game.account.store import correct_planet_stocks
+
+    correct_planet_stocks(pid, int(metal), int(crystal), int(deuterium))
 
 
 def _fill_input(page, selector: str, value: str) -> None:

@@ -2658,6 +2658,321 @@ document.getElementById("btn-reset").addEventListener("click", async () => {
   });
 })();
 
+const SIM_RES = [
+  { key: "metal", label: "Metal", color: "#b9c4d4" },
+  { key: "crystal", label: "Kryształ", color: "#5dce7a" },
+  { key: "deuterium", label: "Deuter", color: "#6eb6ff" },
+];
+let simSelectedId = "";
+let simAccount = null;
+let simTick = null;
+let simPull = null;
+
+function simRate(planet, key) {
+  const calc = planet.hourly && planet.hourly[key];
+  if (calc != null) return Number(calc) || 0;
+  const game = planet.production && planet.production[key];
+  return Math.floor(Number(game) || 0);
+}
+
+function simSpanHours(planet) {
+  let longest = 0;
+  for (const row of SIM_RES) {
+    const have = Number(planet.resources[row.key]) || 0;
+    const cap = Number(planet.storage[row.key]) || 0;
+    const rate = simRate(planet, row.key);
+    if (rate > 0 && have < cap) longest = Math.max(longest, (cap - have) / rate);
+  }
+  if (longest <= 0) return 48;
+  return Math.max(6, Math.min(24 * 21, longest * 1.08));
+}
+
+function simPath(planet, row, hours, xOf, yOf) {
+  const have = Number(planet.resources[row.key]) || 0;
+  const cap = Number(planet.storage[row.key]) || 0;
+  const rate = simRate(planet, row.key);
+  const steps = 64;
+  let d = "";
+  for (let i = 0; i <= steps; i++) {
+    const h = (hours * i) / steps;
+    let amount = have + rate * h;
+    if (cap > 0 && have >= cap) amount = have;
+    else if (rate > 0 && cap > 0 && amount > cap) amount = cap;
+    d += (i === 0 ? "M" : "L") + xOf(h).toFixed(1) + " " + yOf(amount).toFixed(1) + " ";
+  }
+  return d;
+}
+
+function simBends(planet, row, index, hours, xOf, yOf, top, rowH) {
+  const rows = planet.build_queue || [];
+  const t0 = Number(planet.timeline && planet.timeline.from) || 0;
+  const which = { metal: 0, crystal: 1, deuterium: 2 }[row.key];
+  let marks = "";
+  rows.forEach((item) => {
+    const delta = (item.hourly_delta || [])[which] || 0;
+    if (!delta) return;
+    const h = (Number(item.end) - t0) / 3600;
+    if (h <= 0 || h > hours) return;
+    const x = xOf(h);
+    marks += '<line x1="' + x.toFixed(1) + '" y1="' + (top + 28) + '" x2="' + x.toFixed(1) + '" y2="' + (top + rowH - 16) + '" stroke="' + row.color + '" stroke-dasharray="2 3" opacity="0.9" />';
+    marks += '<text x="' + (x + 4).toFixed(1) + '" y="' + (top + 40 + index) + '" fill="' + row.color + '" font-size="11">+' + simFmt(delta) + "/h</text>";
+  });
+  return marks;
+}
+
+function simQueueText(planet) {
+  const rows = planet.build_queue || [];
+  if (!rows.length) return "<p class=\"hint\">Kolejka budynków pusta.</p>";
+  return "<ol class=\"sim-queue\">" + rows.map((row, index) => {
+    const role = index === 0 ? "w budowie" : "zaplanowane";
+    return "<li><b>" + escText(row.name || ("#" + row.id)) + "</b> → " + row.to +
+      " · " + role + " · " + simClock(row.start) + " – " + simClock(row.end) + "</li>";
+  }).join("") + "</ol>";
+}
+
+function simClock(unix) {
+  const ms = Number(unix) * 1000;
+  if (!ms) return "—";
+  const date = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(date.getDate()) + "." + p(date.getMonth() + 1) + " " + p(date.getHours()) + ":" + p(date.getMinutes());
+}
+
+function simChart(planet) {
+  const points = (planet.timeline && planet.timeline.points) || [];
+  const hours = points.length ? Math.max(6, points[points.length - 1].h) : simSpanHours(planet);
+  const w = 920;
+  const rowH = 132;
+  const h = rowH * SIM_RES.length + 28;
+  const pad = { l: 92, r: 16, t: 8, b: 8 };
+  const xOf = (hour) => pad.l + (hour / hours) * (w - pad.l - pad.r);
+  let body = "";
+  const bits = [];
+  SIM_RES.forEach((row, index) => {
+    const top = index * rowH;
+    const have = Number(planet.resources[row.key]) || 0;
+    const cap = Number(planet.storage[row.key]) || 0;
+    const rate = simRate(planet, row.key);
+    const series = (planet.timeline && planet.timeline.points) || [];
+    let ymax = Math.max(have, cap, 1);
+    series.forEach((point) => {
+      ymax = Math.max(ymax, Number(point[row.key]) || 0, Number(point["cap_" + row.key]) || 0);
+    });
+    const yOf = (amount) => top + pad.t + (1 - amount / ymax) * (rowH - pad.t - pad.b);
+    const fill = rate > 0 && have < cap ? "pełny za " + simHourLabel((cap - have) / rate) : "już na suficie";
+    body += '<text x="8" y="' + (top + 22) + '" fill="' + row.color + '" font-size="13">' + row.label + "</text>";
+    for (let i = 0; i <= 4; i++) {
+      const x = xOf((hours * i) / 4);
+      body += '<line x1="' + x + '" y1="' + (top + pad.t) + '" x2="' + x + '" y2="' + (top + rowH - pad.b) + '" stroke="#243044" />';
+      if (index === SIM_RES.length - 1) {
+        body += '<text x="' + x + '" y="' + (h - 8) + '" fill="#8b97ab" font-size="12" text-anchor="middle">' + simHourLabel((hours * i) / 4) + "</text>";
+      }
+    }
+    const points = (planet.timeline && planet.timeline.points) || [];
+    if (points.length > 1) {
+      const capKey = "cap_" + row.key;
+      let capPath = "";
+      let line = "";
+      points.forEach((point, at) => {
+        capPath += (at === 0 ? "M" : "L") + xOf(point.h).toFixed(1) + " " + yOf(Math.min(point[capKey], ymax)).toFixed(1) + " ";
+        line += (at === 0 ? "M" : "L") + xOf(point.h).toFixed(1) + " " + yOf(point[row.key]).toFixed(1) + " ";
+      });
+      body += '<path d="' + capPath + '" fill="none" stroke="' + row.color + '" stroke-dasharray="5 4" />';
+      body += '<path d="' + line + '" fill="none" stroke="' + row.color + '" stroke-width="2.4" />';
+      body += simBends(planet, row, index, hours, xOf, yOf, top, rowH);
+    } else {
+      const yCap = yOf(Math.min(cap, ymax));
+      body += '<line x1="' + pad.l + '" y1="' + yCap + '" x2="' + (w - pad.r) + '" y2="' + yCap + '" stroke="' + row.color + '" stroke-dasharray="5 4" />';
+      body += '<path d="' + simPath(planet, row, hours, xOf, yOf) + '" fill="none" stroke="' + row.color + '" stroke-width="2.4" />';
+    }
+    bits.push(
+      '<span><i class="sim-swatch" style="background:' + row.color + '"></i>' +
+      row.label + " " + simFmt(have) + " → sufit " + simFmt(cap) + " · " + simFmt(rate) + "/h · " + fill + "</span>"
+    );
+  });
+  return (
+    '<svg class="sim-chart" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="Wykres surowców">' +
+    body + "</svg><div class=\"sim-legend\">" + bits.join("") + "</div>" + simQueueText(planet)
+  );
+}
+
+function simHourLabel(hours) {
+  const total = Math.max(0, Math.round(hours * 60));
+  const d = Math.floor(total / (60 * 24));
+  const h = Math.floor((total % (60 * 24)) / 60);
+  const m = total % 60;
+  if (d > 0) return d + "d " + h + "g";
+  if (h > 0) return h + "g " + m + "m";
+  return m + "m";
+}
+
+function simFmt(n) {
+  const v = Math.round(Number(n) || 0);
+  return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+function renderSim(data) {
+  const planets = Object.values((data && data.planets) || {});
+  const body = document.getElementById("sim-body");
+  const meta = document.getElementById("sim-meta");
+  const note = document.getElementById("sim-note");
+  if (!planets.length) {
+    body.innerHTML = '<p class="fleets-empty">Brak planet. Wgraj eksport konta.</p>';
+    return;
+  }
+  if (!planets.some((p) => String(p.id) === String(simSelectedId))) simSelectedId = String(planets[0].id);
+  const selected = planets.find((p) => String(p.id) === String(simSelectedId));
+  meta.textContent = (data.player_name || "") + (data.exported_at ? " · eksport " + data.exported_at.replace("T", " ").slice(0, 16) : "");
+  note.textContent = "U góry stan magazynu rośnie co sekundę obecną produkcją. Wykres i „kiedy uzbieramy” liczą też przyszłe skoki po budowach.";
+  const nav = planets.map((p) => {
+    const on = String(p.id) === String(simSelectedId);
+    return (
+      '<button type="button" class="autobuild-nav-item' + (on ? " is-active" : "") + '" data-sim-planet="' + escText(p.id) + '">' +
+      '<span class="ab-nav-name">' + escText(p.name) + "</span>" +
+      '<span class="ab-nav-coords">' + p.galaxy + ":" + p.system + ":" + p.position + "</span></button>"
+    );
+  }).join("");
+  body.innerHTML =
+    '<div class="autobuild-layout"><div class="autobuild-detail">' +
+    '<div id="sim-live" class="sim-live"></div>' +
+    simWhenHtml() +
+    simChart(selected) +
+    '</div><aside class="autobuild-nav" aria-label="Planety">' + nav + "</aside></div>";
+  tickSimLive();
+}
+
+function simCurrentRate(planet, key) {
+  if (planet.hourly && planet.hourly[key] != null) return Number(planet.hourly[key]) || 0;
+  return Math.floor(Number(planet.production && planet.production[key]) || 0);
+}
+
+function simLiveAmount(planet, key) {
+  const have = Number(planet.resources && planet.resources[key]) || 0;
+  const cap = Number(planet.storage && planet.storage[key]) || 0;
+  const rate = simCurrentRate(planet, key);
+  const stamp = Number(planet.resources_at) || Number(simAccount && simAccount.resources_at) || 0;
+  const sec = stamp > 0 ? Math.max(0, Date.now() / 1000 - stamp) : 0;
+  let amount = have + rate * sec / 3600;
+  if (cap > 0 && have < cap) amount = Math.min(cap, amount);
+  return Math.floor(amount);
+}
+
+function tickSimLive() {
+  const box = document.getElementById("sim-live");
+  if (!box || !simAccount) return;
+  const planet = (simAccount.planets || {})[simSelectedId];
+  if (!planet) return;
+  box.innerHTML = SIM_RES.map((row) => {
+    const amount = simLiveAmount(planet, row.key);
+    const cap = Number(planet.storage && planet.storage[row.key]) || 0;
+    const rate = simCurrentRate(planet, row.key);
+    return (
+      '<div class="sim-live-cell"><span class="sim-live-name" style="color:' + row.color + '">' + row.label + "</span>" +
+      '<b class="sim-live-amount">' + simFmt(amount) + "</b>" +
+      '<span class="sim-live-rate">+' + simFmt(rate) + "/h · sufit " + simFmt(cap) + "</span></div>"
+    );
+  }).join("");
+}
+
+function simWhenHtml() {
+  return (
+    '<div class="sim-when">' +
+    "<span>Kiedy uzbieramy</span>" +
+    SIM_RES.map((row) =>
+      '<label>' + row.label +
+      '<input id="sim-when-' + row.key + '" class="sim-when-input" type="text" inputmode="numeric" value="' +
+      escText(simWhenValue[row.key] || "") + '"></label>'
+    ).join("") +
+    '<span id="sim-when-msg"></span></div>'
+  );
+}
+
+const simWhenValue = { metal: "", crystal: "", deuterium: "" };
+
+function simWhenAnswer(planet) {
+  const points = (planet.timeline && planet.timeline.points) || [];
+  const parts = [];
+  for (const row of SIM_RES) {
+    const raw = String(simWhenValue[row.key] || "").replace(/\s/g, "");
+    if (!raw) continue;
+    const target = Number(raw);
+    if (!target) continue;
+    const nowAmt = simLiveAmount(planet, row.key);
+    if (nowAmt >= target) {
+      parts.push(row.label + " już jest");
+      continue;
+    }
+    let hit = null;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const va = Number(a[row.key]);
+      const vb = Number(b[row.key]);
+      if (va >= target) { hit = a.h; break; }
+      if (vb >= target && vb > va) {
+        hit = a.h + (b.h - a.h) * (target - va) / (vb - va);
+        break;
+      }
+    }
+    parts.push(row.label + (hit == null ? " poza wykresem" : " za " + simHourLabel(hit)));
+  }
+  return parts.join(" · ");
+}
+
+async function openSim() {
+  document.getElementById("sim-overlay").hidden = false;
+  document.getElementById("sim-body").innerHTML = '<p class="fleets-empty">Ładuję planety…</p>';
+  simAccount = await (await fetch("/api/account")).json();
+  renderSim(simAccount);
+  if (simTick) clearInterval(simTick);
+  if (simPull) clearInterval(simPull);
+  simTick = setInterval(tickSimLive, 1000);
+  simPull = setInterval(pullSim, 5000);
+}
+
+function closeSim() {
+  document.getElementById("sim-overlay").hidden = true;
+  if (simTick) clearInterval(simTick);
+  if (simPull) clearInterval(simPull);
+  simTick = null;
+  simPull = null;
+}
+
+async function pullSim() {
+  if (document.getElementById("sim-overlay").hidden) return;
+  try {
+    simAccount = await (await fetch("/api/account")).json();
+  } catch (_) {
+    return;
+  }
+  tickSimLive();
+  const msg = document.getElementById("sim-when-msg");
+  const planet = simAccount.planets && simAccount.planets[simSelectedId];
+  if (msg && planet) msg.textContent = simWhenAnswer(planet);
+}
+
+document.getElementById("btn-sim").addEventListener("click", () => { openSim(); });
+document.getElementById("sim-close").addEventListener("click", closeSim);
+document.getElementById("sim-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("sim-overlay")) closeSim();
+});
+document.getElementById("sim-body").addEventListener("input", (ev) => {
+  const input = ev.target.closest(".sim-when-input");
+  if (!input || !simAccount) return;
+  const key = input.id.replace("sim-when-", "");
+  simWhenValue[key] = input.value;
+  const planet = simAccount.planets && simAccount.planets[simSelectedId];
+  const msg = document.getElementById("sim-when-msg");
+  if (msg && planet) msg.textContent = simWhenAnswer(planet);
+});
+
+document.getElementById("sim-body").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-sim-planet]");
+  if (!btn || !simAccount) return;
+  simSelectedId = btn.getAttribute("data-sim-planet");
+  renderSim(simAccount);
+});
+
 bindSettingsAutosave();
 loadSettings().then(() => {
   refreshPlanets();

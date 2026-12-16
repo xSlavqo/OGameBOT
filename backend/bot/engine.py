@@ -81,6 +81,18 @@ def _loop_until_stop(context) -> None:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
 
+        try:
+            from backend.bot.game.account.store import tick_account
+
+            tick_account()
+        except Exception as exc:
+            logger.debug("account sim — %s", exc)
+        try:
+            from backend.bot.game.account.temperature import tick_missing_temperature
+
+            tick_missing_temperature(context)
+        except Exception as exc:
+            logger.debug("temperatura — %s", exc)
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
         context = _safe_tick(context, "eventbox", tick_eventbox)
         context = _safe_tick(context, "planet_watch", tick_planet_watch)

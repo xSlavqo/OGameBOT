@@ -876,8 +876,88 @@ dd.alert {
   cursor: wait;
 }
 
+.btn-sim {
+  right: 43.4rem;
+}
+
 .btn-autobuild {
   right: 36.6rem;
+}
+
+.sim-live {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.7rem;
+}
+
+.sim-live-cell {
+  border: 1px solid #2a3548;
+  border-radius: 10px;
+  padding: 0.45rem 0.7rem;
+  background: rgba(8, 12, 20, 0.55);
+}
+
+.sim-live-name {
+  display: block;
+  font-size: 0.75rem;
+}
+
+.sim-live-amount {
+  display: block;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-live-rate {
+  display: block;
+  color: #8b97ab;
+  font-size: 0.75rem;
+}
+
+.sim-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  align-items: center;
+  margin-bottom: 0.7rem;
+  font-size: 0.8rem;
+}
+
+.sim-when-input {
+  width: 7rem;
+  margin-left: 0.3rem;
+}
+
+.sim-chart {
+  width: 100%;
+  height: min(68vh, 680px);
+  background: rgba(8, 12, 20, 0.55);
+  border: 1px solid #2a3548;
+  border-radius: 12px;
+}
+
+.sim-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.1rem;
+  margin-top: 0.7rem;
+  font-size: 0.82rem;
+}
+
+.sim-queue {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.82rem;
+}
+
+.sim-swatch {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.35rem;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  vertical-align: middle;
 }
 
 .btn-calc {
@@ -1229,6 +1309,10 @@ dd.alert {
 
   .settings-grid label.span-2 {
     grid-column: auto;
+  }
+
+  .btn-sim {
+    right: 40.6rem;
   }
 
   .btn-autobuild {

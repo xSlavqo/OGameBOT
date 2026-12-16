@@ -156,6 +156,37 @@ def create_app(runner: Any) -> FastAPI:
         body = body if isinstance(body, dict) else {}
         return set_planet_enabled(body.get("id"), bool(body.get("enabled")))
 
+    @app.get("/api/account")
+    def account_view() -> dict[str, Any]:
+        """Planety kalkulatora: poziomy, surowce, czy temperatura jest znana."""
+        import time
+
+        from backend.bot.game.account.store import tick_account
+
+        account = tick_account()
+        data = account.to_dict()
+        now = time.time()
+        for pid, planet in account.planets.items():
+            data["planets"][pid]["timeline"] = planet.resource_timeline(now)
+        return data
+
+    @app.post("/api/account/import")
+    async def account_import(request: Request) -> dict[str, Any]:
+        """Wgrywa JSON z Origin Exporter i odświeża obiekty planet."""
+        from backend.bot.game.account.store import import_origin_export
+
+        body = await request.json()
+        if not isinstance(body, dict) or not isinstance(body.get("planets"), dict):
+            return {"ok": False, "message": "To nie jest eksport konta (brak planets)."}
+        account = import_origin_export(body)
+        missing = [p.name for p in account.planets.values() if p.temperature_max is None]
+        return {
+            "ok": True,
+            "planets": len(account.planets),
+            "economy_speed": account.economy_speed,
+            "temperature_missing": missing,
+        }
+
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:
         """Dane do kalkulatora: planety (poziomy, statki), napędy, prędkości świata."""

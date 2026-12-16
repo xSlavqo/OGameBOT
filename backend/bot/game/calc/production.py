@@ -163,6 +163,17 @@ def storage_capacity(level: int) -> int:
 
 _PLASMA_PER_LEVEL = {1: 0.01, 2: 0.0066, 3: 0.0033}
 _GEOLOGIST = 0.10
+_STAFF = 0.02
+_COLLECTOR_MINES = 0.25
+_CRAWLER_EACH = 0.0002
+
+
+def crawler_rate(count: int, metal: int, crystal: int, deut: int, *, geologist: bool) -> float:
+    """Ułamek produkcji z pełzaczy. Limit: 8 × suma kopalń, z geologiem 8,8."""
+    cap_factor = 8.8 if geologist else 8.0
+    cap = _floor(cap_factor * (max(0, metal) + max(0, crystal) + max(0, deut)))
+    active = min(max(0, int(count)), cap)
+    return active * _CRAWLER_EACH
 
 
 def mine_hourly(
@@ -175,10 +186,17 @@ def mine_hourly(
     *,
     geologist: bool = True,
     energy: float = 1.0,
+    staff: bool = False,
+    collector: bool = False,
+    crawler: float = 0.0,
+    item_boost: float = 0.0,
+    lifeform: float = 0.0,
 ) -> int:
     """Produkcja tej kopalni na godzinę, razem z bazą pozycji. Poziom 0 → sama baza.
 
     energy: wytwarzana / zużywana (max 1). Przy niedoborze gra tnie kopalnię, bazy nie.
+    Premie (plazma, geolog, sztab, klasa, pełzacz, forma życia) idą od samej kopalni.
+    Dopalacz przedmiotu mnoży wzór kopalni, zanim dojdą pozostałe premie.
     """
     if mine_id not in _MINES:
         return 0
@@ -192,12 +210,16 @@ def mine_hourly(
     else:
         natural = 0
         base = 10.0 * level * (1.1 ** level) * deut_temp_factor(tmax)
-    scaled = _floor(base * speed * min(1.0, max(0.0, energy))) if level > 0 else 0
-    # TODO: skan boostów planet (przedmioty, np. kryształ na kielbaskowo +10%) i stałej premii ~+2%
-    # (gra liczy ok. +17%, wzór +15%) — dziś wzór jest od nich niższy, Discord zgłasza rozjazd.
     bonus = _PLASMA_PER_LEVEL[mine_id] * max(0, plasma)
     if geologist:
         bonus += _GEOLOGIST
+    if staff:
+        bonus += _STAFF
+    if collector:
+        bonus += _COLLECTOR_MINES
+    bonus += max(0.0, crawler) + max(0.0, lifeform)
+    boosted = base * (1.0 + max(0.0, item_boost))
+    scaled = _floor(boosted * speed * min(1.0, max(0.0, energy))) if level > 0 else 0
     return _floor(natural + scaled * (1 + bonus))
 
 
@@ -222,11 +244,32 @@ def planned_hourly(
     *,
     energy: float = 1.0,
     geologist: bool = True,
+    staff: bool = False,
+    collector: bool = False,
+    crawler: float = 0.0,
+    item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> list[int]:
     """Produkcja ze wzoru — to ona rozstrzyga. Odczyt z gry tylko ją sprawdza."""
     out = []
-    for mine_id in _MINES:
+    for index, mine_id in enumerate(_MINES):
         level = levels.get(mine_id, levels.get(str(mine_id), 0))
-        out.append(mine_hourly(mine_id, int(level or 0), speed, tmax, slot, plasma, geologist=geologist, energy=energy))
+        out.append(
+            mine_hourly(
+                mine_id,
+                int(level or 0),
+                speed,
+                tmax,
+                slot,
+                plasma,
+                geologist=geologist,
+                energy=energy,
+                staff=staff,
+                collector=collector,
+                crawler=crawler,
+                item_boost=item_boosts[index],
+                lifeform=lifeform[index],
+            )
+        )
     return out
 

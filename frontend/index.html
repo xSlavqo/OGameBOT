@@ -4,9 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=autobuild20" />
+  <link rel="stylesheet" href="/css/panel.css?v=sim7" />
 </head>
 <body>
+  <button type="button" id="btn-sim" class="btn-top btn-sim" title="Oś czasu surowców">Symulacja</button>
   <button type="button" id="btn-autobuild" class="btn-top btn-autobuild" title="Podgląd autobudowy">Autobudowa</button>
   <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
   <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
@@ -156,6 +157,18 @@
           <p class="fleets-empty">Brak raportów ekspo.</p>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="sim-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel autobuild-panel is-time" role="dialog" aria-modal="true" aria-labelledby="sim-title">
+      <header class="settings-head">
+        <h2 id="sim-title">Symulacja</h2>
+        <span id="sim-meta" class="muted">—</span>
+        <button type="button" id="sim-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <p id="sim-note" class="hint"></p>
+      <div id="sim-body" class="stats-body"></div>
     </div>
   </div>
 
@@ -414,6 +427,6 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=fleetlife1"></script>
+  <script src="/js/panel.js?v=sim7"></script>
 </body>
 </html>
