@@ -210,7 +210,8 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         return
 
     station_batch = [step for step in steps if is_station_step(step)]
-    if station_batch and len(station_batch) == len(steps):
+    unlock = any(int(step.get("id") or 0) == 21 for step in steps)
+    if unlock and station_batch and len(station_batch) == len(steps):
         if not open_facilities(page):
             return
         seen = read_facilities(page)
@@ -257,8 +258,27 @@ def _visit(page, raw, speed, cfg, stan) -> None:
     while i < len(steps):
         control.raise_if_hard_stop()
         if is_station_step(steps[i]):
-            logger.info("Autobudowa: %s — pomijam niepełną Stację w kolejce eko", name)
-            break
+            batch = []
+            while i < len(steps) and is_station_step(steps[i]):
+                batch.append(steps[i])
+                i += 1
+            for step in batch:
+                logger.info("Autobudowa: %s — %s", name, step.get("name") or "pozycja")
+            if not enqueue_station(page, batch):
+                break
+            fresh = read_supplies(page)
+            waiting = fresh.get("building_waiting") or []
+            previous = (get_planet(pid) or {}).get("queue_buildings") or []
+            for step in batch:
+                waiting = _with_known_durations(waiting, previous, step)
+                previous = waiting
+            items = chain_queue(fresh.get("building_running"), waiting, facilities, time.time())
+            _store_record(stan, pid, fresh, items, fac, speed)
+            _write_queue_energy_deltas(pid, batch, speed)
+            if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
+                break
+            human_delay(0.9, 0.35)
+            continue
         step = steps[i]
         i += 1
         label = step.get("name") or "pozycja"

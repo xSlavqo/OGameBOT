@@ -30,6 +30,7 @@ def chain_queue(running: dict[str, Any] | None, waiting: list[dict[str, Any]], f
     """Pozycje z absolutnymi start/end. Pierwsza (już budowana) ma paid=True."""
     robotics = int(facilities.get("robotics") or 0)
     nanite = int(facilities.get("nanite") or 0)
+    robotics_now = robotics
     nanite_now = nanite
     speed = float(facilities.get("speed") or 1) or 1
     items: list[dict[str, Any]] = []
@@ -50,9 +51,9 @@ def chain_queue(running: dict[str, Any] | None, waiting: list[dict[str, Any]], f
             continue
         known = int(raw.get("seconds") or raw.get("build_seconds") or 0)
         if known > 0:
-            # Czas z panelu jest dla nanitów, które już stoją. Każdy poziom przed tym budynkiem tnie czas o połowę.
-            extra = max(0, nanite - nanite_now)
-            seconds = max(1, known // (2 ** extra)) if extra else known
+            # Czas z panelu jest dla robotów i nanitów, które już stoją.
+            # Poziomy fabryki przed tym budynkiem skracają go: roboty liniowo, nanity o połowę.
+            seconds = scale_game_seconds(known, robotics_now, nanite_now, robotics, nanite)
         else:
             seconds = _seconds(item_id, to_level, robotics, nanite, speed)
         start = cursor
@@ -210,6 +211,43 @@ def _item(item_id: int, to_level: int, start: float, end: float, *, paid: bool, 
         "hourly_delta": [0, 0, 0],
         "build_seconds": int(game_seconds) if game_seconds else None,
     }
+
+
+def scale_game_seconds(known: int, robotics_now: int, nanite_now: int, robotics: int, nanite: int) -> int:
+    """Czas z gry przy obecnych fabrykach, skrócony o poziomy, które skończą się wcześniej."""
+    seconds = max(1, int(known))
+    extra_nanite = max(0, int(nanite) - int(nanite_now))
+    if extra_nanite:
+        seconds = max(1, seconds // (2 ** extra_nanite))
+    if int(robotics) > int(robotics_now):
+        seconds = max(1, seconds * (1 + int(robotics_now)) // (1 + int(robotics)))
+    return seconds
+
+
+def apply_facility_times(items: list[dict[str, Any]], facilities: dict[str, Any]) -> list[dict[str, Any]]:
+    """Przelicza start/koniec kolejki z Imperium. Czas z gry zostaje, fabryki przed budynkiem go skracają."""
+    robotics = int(facilities.get("robotics") or 0)
+    nanite = int(facilities.get("nanite") or 0)
+    robotics_now, nanite_now = robotics, nanite
+    out: list[dict[str, Any]] = []
+    cursor: float | None = None
+    for raw in items or []:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        known = int(item.get("build_seconds") or 0)
+        if item.get("paid") or known <= 0:
+            cursor = float(item.get("end") or cursor or 0)
+        else:
+            if cursor is None:
+                cursor = float(item.get("start") or 0)
+            seconds = scale_game_seconds(known, robotics_now, nanite_now, robotics, nanite)
+            item["start"] = cursor
+            item["end"] = cursor + seconds
+            cursor = item["end"]
+        robotics, nanite = _after_level(int(item.get("id") or 0), int(item.get("to") or 0), robotics, nanite)
+        out.append(item)
+    return out
 
 
 def _seconds(item_id: int, to_level: int, robotics: int, nanite: int, speed: float) -> int:

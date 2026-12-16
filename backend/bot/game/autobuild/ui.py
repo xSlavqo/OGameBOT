@@ -48,7 +48,7 @@ def open_planet(page, planet_id: str, name: str) -> bool:
     return False
 
 
-_STATION_IDS = {14, 21}
+_STATION_IDS = {14, 15, 21}
 
 
 def is_station_step(step: dict) -> bool:
@@ -56,7 +56,7 @@ def is_station_step(step: dict) -> bool:
 
 
 def enqueue_station(page, steps: list[dict]) -> bool:
-    """Jedna wizyta na Stacji: roboty/stocznia pod rząd, potem powrót na Surowce."""
+    """Jedna wizyta na Stacji: roboty, nanity albo stocznia, potem powrót na Surowce."""
     if not steps:
         return True
     if not open_facilities(page):
@@ -137,7 +137,7 @@ def _click_building(page, step: dict) -> bool:
 
 
 def _click_station(page, step: dict) -> bool:
-    """Stacja: roboty (14) i stocznia (21) w #technologies."""
+    """Stacja: roboty (14), nanity (15) i stocznia (21) w #technologies."""
     tech_id = int(step.get("id") or 0)
     if tech_id <= 0:
         return False

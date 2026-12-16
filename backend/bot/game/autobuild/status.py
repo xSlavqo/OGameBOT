@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, plan_report, planet_on
 from backend.bot.game.autobuild.queue import (
+    apply_facility_times,
     hourly_paused,
     occupied_at,
     patch_planet,
@@ -42,7 +43,10 @@ def _record_from_empire(raw: dict, meta) -> dict | None:
         "energy_used": raw.get("energy_used"),
         "levels": {str(k): int(values.get(str(k)) or 0) for k in ("1", "2", "3", "4", "12", "14", "15", "21", "22", "23", "24")},
         "sats": int(values.get("212") or 0),
-        "queue": list(raw.get("queue_buildings") or (meta or {}).get("queue") or []),
+        "queue": apply_facility_times(
+            list(raw.get("queue_buildings") or (meta or {}).get("queue") or []),
+            {"robotics": int(values.get("14") or 0), "nanite": int(values.get("15") or 0)},
+        ),
         "facilities": dict((meta or {}).get("facilities") or {}),
     }
     if not record["seen_at"] and not record["queue"]:

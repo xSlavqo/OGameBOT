@@ -24,7 +24,10 @@ from backend.bot.game.empire.store import get_empire_snapshot
 
 _METAL, _CRYSTAL, _DEUT = 1, 2, 3
 _SOLAR = 4
+_ROBOT, _NANITE = 14, 15
 _MINES = (_METAL, _CRYSTAL, _DEUT)
+# Ile najbliższych poziomów tej kopalni liczymy, gdy surowiec leży w trakcie budowy.
+_SPEEDUP_MINES = 5
 _STORAGE = {_METAL: 22, _CRYSTAL: 23, _DEUT: 24}
 _RES_NAME = ("metal", "crystal", "deuterium")
 
@@ -270,14 +273,10 @@ def _plan_planet(
 
     deferred: list[str] = []
     while len(_slot_steps(steps)) < slots:
-        ranking = [
-            _score_mine(
-                state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
-                slots - len(_slot_steps(steps)),
-            )
-            for mine in _allowed_mines(gate)
-        ]
-        ranking.sort(key=lambda row: (row["roi_h"] is None, row["roi_h"] or 0))
+        ranking = _rank_builds(
+            state, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
+            slots - len(_slot_steps(steps)),
+        )
         left = slots - len(_slot_steps(steps))
         ready = [
             row for row in ranking
@@ -300,19 +299,18 @@ def _plan_planet(
         for step in best["package"]:
             if step["id"] == best["mine"] and step["kind"] == "building":
                 step["roi_h"] = best["roi_h"]
-                step["reason"] = f"ROI {best['roi_h']} h"
+                if best["mine"] in (_ROBOT, _NANITE):
+                    step["reason"] = best.get("reason") or step["reason"]
+                else:
+                    step["reason"] = f"ROI {best['roi_h']} h"
             _apply(state, step, speed, tmax, energy_k, sat_one)
             _sync_facilities(facilities, state)
             steps.append(step)
 
-    ranking = [
-        _score_mine(
-            state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
-            max(0, slots - len(_slot_steps(steps))),
-        )
-        for mine in _allowed_mines(gate)
-    ]
-    ranking.sort(key=lambda row: (row["roi_h"] is None, row["roi_h"] or 0))
+    ranking = _rank_builds(
+        state, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed,
+        max(0, slots - len(_slot_steps(steps))),
+    )
     steps = _coalesce_satellites(steps, facilities, state["levels"][21])
 
     return {
@@ -393,6 +391,122 @@ def _cover_energy(state, steps, slots, gate, sat_one, energy_k, facilities, tmax
         _apply(state, step, speed, tmax, energy_k, sat_one)
         _sync_facilities(facilities, state)
         steps.append(step)
+
+
+def _rank_builds(state, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed, slots_left):
+    """Kopalnie plus roboty albo nanity, gdy surowiec leży dłużej niż trwa budowa."""
+    rows = [
+        _score_mine(
+            state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed, slots_left,
+        )
+        for mine in _allowed_mines(gate)
+    ]
+    rows.extend(_speedup_rows(state, rows, ratio, storage_pct, facilities, slots_left))
+    rows.sort(key=lambda row: (row["roi_h"] is None, row["roi_h"] or 0))
+    return rows
+
+
+def _speedup_rows(state, mines, ratio, storage_pct, facilities, slots_left):
+    ready = [row for row in mines if row["package"] and row["roi_h"] is not None]
+    if not ready:
+        return []
+    ref = min(ready, key=lambda row: row["roi_h"])
+    out = []
+    for item in (_ROBOT, _NANITE):
+        row = _score_speedup(state, item, ref, ratio, storage_pct, facilities, slots_left)
+        if row is not None:
+            out.append(row)
+    return out
+
+
+def _score_speedup(state, item, ref, ratio, storage_pct, facilities, slots_left):
+    """Jeden poziom robotów albo nanitów, gdy skrócenie zwraca się szybciej niż kopalnia."""
+    level = int(state["levels"].get(item) or 0)
+    if item == _NANITE and int(state["levels"].get(_ROBOT) or 0) < 10:
+        return None
+    limit = _AHEAD_HORIZON_S - float(state["free_at"])
+    if ref["affordable"]:
+        wait = 0.0
+    elif limit <= 60:
+        return None
+    else:
+        wait = _seconds_until_affordable(state, ref["package"], limit)
+        if wait is None:
+            return None
+    mine_step = next(step for step in reversed(ref["package"]) if step["id"] == ref["mine"])
+    build_s = int(mine_step["seconds"])
+    idle_s = build_s - wait
+    if build_s <= 0 or idle_s <= 1:
+        return None
+    fraction = 0.5 if item == _NANITE else 1 / (int(facilities["robotics"]) + 2)
+    step = _building_step(item, level, facilities, "surowce leżą, skracam czas budowy")
+    ahead = _ahead_seconds(ref["mine"], ref["from"], facilities, _SPEEDUP_MINES)
+    idle_part = idle_s / build_s
+    saved_s = ahead * idle_part * fraction - step["seconds"]
+    if saved_s <= 0:
+        return None
+    ready_at = float(state["free_at"]) + wait
+    stock = _stock_at(state, ready_at)
+    spent = {name: 0.0 for name in _RES_NAME}
+    for part in ref["package"]:
+        for name in _RES_NAME:
+            spent[name] += part["cost"][name]
+    surplus = {name: max(0.0, float(stock[name]) - spent[name]) for name in _RES_NAME}
+    hourly = {name: float(state["hourly0"][i]) for i, name in enumerate(_RES_NAME)}
+    sitting = _value(surplus, ratio) + _value(hourly, ratio) * (ahead * idle_part / 3600)
+    threshold = sitting * fraction
+    cost_v = _value(step["cost"], ratio)
+    if threshold <= 0 or cost_v >= threshold:
+        return None
+    package = _with_storage(state, step, storage_pct, facilities, slots_left)
+    if not package:
+        return None
+    affordable = _package_affordable(state, package)
+    return {
+        "mine": item,
+        "name": BUILDINGS[item][1],
+        "from": level,
+        "to": level + 1,
+        "gain": {name: 0.0 for name in _RES_NAME},
+        "roi_h": round(ref["roi_h"] * (cost_v / threshold), 2),
+        "package": package,
+        "affordable": affordable,
+        "why_not": "" if affordable else "nie starczy surowców na start",
+        "reason": "surowce leżą, skracam czas budowy",
+    }
+
+
+def _ahead_seconds(mine: int, level: int, facilities: dict, count: int) -> int:
+    """Suma czasów kilku kolejnych poziomów tej samej kopalni, przy dzisiejszych robotach i nanitach."""
+    total = 0
+    for offset in range(count):
+        total += building_time_s(
+            mine, level + offset, level + offset + 1,
+            robotics=int(facilities["robotics"]),
+            nanite=int(facilities["nanite"]),
+            speed=float(facilities["speed"]),
+        )
+    return total
+
+
+def _with_storage(state, step, storage_pct, facilities, slots_left):
+    pieces: list[dict[str, Any]] = []
+    slots = 0
+    for res_i, res_mine in enumerate(_MINES):
+        need = step["cost"][_RES_NAME[res_i]]
+        cap = state["storage"][res_mine]
+        if need > cap * storage_pct / 100:
+            if slots + 1 >= slots_left:
+                return []
+            store_id = _STORAGE[res_mine]
+            pieces.append(
+                _building_step(store_id, state["levels"][store_id], facilities, f"koszt przekracza {storage_pct:.0f}% magazynu")
+            )
+            slots += 1
+    if slots + 1 > slots_left:
+        return []
+    pieces.append(step)
+    return pieces
 
 
 def _score_mine(state, mine, gate, ratio, storage_pct, sat_one, energy_k, facilities, tmax, speed, slots_left):
