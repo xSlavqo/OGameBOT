@@ -10,42 +10,79 @@ from backend.bot.game.expeditions.ui import switch_home_planet
 from backend.bot.log import logger
 
 
-def open_supplies(page) -> None:
-    url = page.url or ""
-    if "component=supplies" in url:
-        return
-    link = page.locator("a[href*='component=supplies']").first
+def open_supplies(page) -> bool:
+    """Lewe menu: a.menubutton.selected z component=supplies. Już selected → bez kliku."""
+    if _menu_selected(page, "supplies"):
+        return True
+    link = page.locator("#menuTable a.menubutton[href*='component=supplies']").first
+    if link.count() == 0:
+        link = page.locator("a.menubutton[href*='component=supplies']").first
+    if link.count() == 0:
+        logger.info("Autobudowa: nie widzę Surowców w lewym menu")
+        return False
     human_click(link, dismiss=False, scroll=True)
     human_delay(1.2, 0.4)
+    for _ in range(8):
+        if _menu_selected(page, "supplies"):
+            return True
+        human_delay(0.35, 0.12)
+    logger.info("Autobudowa: Surowce nie dostały selected w menu")
+    return False
 
 
 def open_facilities(page) -> bool:
-    if "component=facilities" in (page.url or ""):
+    if _menu_selected(page, "facilities"):
         return True
-    link = page.locator("a[href*='component=facilities']").first
+    link = page.locator("#menuTable a.menubutton[href*='component=facilities']").first
+    if link.count() == 0:
+        link = page.locator("a.menubutton[href*='component=facilities']").first
     if link.count() == 0:
         logger.info("Autobudowa: nie widzę linku do Budynków")
         return False
     human_click(link, dismiss=False, scroll=True)
     human_delay(1.2, 0.4)
-    return "component=facilities" in (page.url or "")
-
-
-def open_planet(page, planet_id: str, name: str) -> bool:
-    switch_home_planet(page, str(planet_id))
-    human_delay(0.6, 0.2)
-    if not name:
-        return True
     for _ in range(8):
-        headers = page.locator("h2")
-        count = headers.count()
-        for i in range(count):
-            text = headers.nth(i).inner_text() or ""
-            if name in text:
-                return True
-        human_delay(0.45, 0.15)
-    logger.info("Autobudowa: nie widzę nagłówka %s", name)
+        if _menu_selected(page, "facilities"):
+            return True
+        human_delay(0.35, 0.12)
+    logger.info("Autobudowa: Stacja nie dostała selected w menu")
     return False
+
+
+def open_planet(page, planet_id: str, name: str = "") -> bool:
+    """Prawa lista: #planet-{id} a.planetlink.active. Już active → bez kliku."""
+    del name  # nazwa nie jest źródłem prawdy — tylko id na liście
+    pid = str(planet_id or "").strip()
+    if not pid:
+        return False
+    listed = page.locator(f"#planetList #planet-{pid}")
+    if listed.count() == 0:
+        logger.info("Autobudowa: brak planety #%s na liście", pid)
+        return False
+    if _planet_active(page, pid):
+        return True
+    switch_home_planet(page, pid)
+    human_delay(0.6, 0.2)
+    for _ in range(8):
+        if _planet_active(page, pid):
+            return True
+        human_delay(0.45, 0.15)
+    logger.info("Autobudowa: planeta #%s nie dostała active na liście", pid)
+    return False
+
+
+def _planet_active(page, planet_id: str) -> bool:
+    return page.locator(f"#planetList #planet-{planet_id} a.planetlink.active").count() > 0
+
+
+def _menu_selected(page, component: str) -> bool:
+    selected = page.locator("#menuTable a.menubutton.selected").first
+    if selected.count() == 0:
+        selected = page.locator("a.menubutton.selected").first
+    if selected.count() == 0:
+        return False
+    href = selected.get_attribute("href") or ""
+    return f"component={component}" in href
 
 
 _STATION_IDS = {14, 15, 21}

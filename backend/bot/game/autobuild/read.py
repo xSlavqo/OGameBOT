@@ -106,6 +106,7 @@ _READ_JS = r"""
         shipyard: parseBox(document.querySelector("#productionboxshipyardcomponent")),
         shipyard_text: (document.querySelector("#productionboxshipyardcomponent") || {}).innerText || "",
         has_building_box: !!document.querySelector("#productionboxbuildingcomponent"),
+        has_shipyard_box: !!document.querySelector("#productionboxshipyardcomponent"),
     };
 }
 """
@@ -259,6 +260,7 @@ def read_supplies(page) -> dict[str, Any]:
         "shipyard_waiting": list(shipyard.get("waiting") or []),
         "shipyard_text": str(raw.get("shipyard_text") or ""),
         "has_building_box": bool(raw.get("has_building_box")),
+        "has_shipyard_box": bool(raw.get("has_shipyard_box")),
     }
 
 
@@ -334,4 +336,5 @@ def _empty() -> dict[str, Any]:
         "shipyard_waiting": [],
         "shipyard_text": "",
         "has_building_box": False,
+        "has_shipyard_box": False,
     }

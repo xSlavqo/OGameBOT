@@ -12,6 +12,7 @@ import time
 
 from backend.bot.browser.chrome import find_game_page
 from backend.bot.browser.human.delays import human_delay
+from backend.bot.browser.input.keyboard import press_key
 from backend.bot.core.control import control
 from backend.bot.game.autobuild.planner import autobuild_settings, plan_fill, planet_on
 from backend.bot.game.autobuild.queue import (
@@ -65,21 +66,30 @@ def tick_autobuild(context) -> None:
         return
 
     try:
-        open_supplies(page)
+        if not open_supplies(page):
+            logger.info("Autobudowa: nie otworzyłem Surowców")
+            _pause_until = now + 60
+            return
     except Exception as exc:
         logger.info("Autobudowa: nie otworzyłem Surowców — %s", exc)
         _pause_until = now + 60
         return
 
+    failed_due = False
     for raw in due:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
-        _visit(page, raw, speed, cfg, stan)
+        if not _visit(page, raw, speed, cfg, stan):
+            failed_due = True
         human_delay(2.2, 0.8)
 
     save_stan(stan)
     now = time.time()
     _, later = _due_planets(planets, stan, now, speed, cfg)
+    # Nieudana wizyta planety „na teraz” — sprawdzamy za chwilę, nie śpimy do later innej
+    if failed_due:
+        _pause_until = now + 60
+        return
     _pause_until = now + 8
     if later is not None and later > _pause_until:
         _pause_until = later
@@ -148,14 +158,21 @@ def _sleep_until(later: float | None, now: float) -> None:
     _pause_until = later
 
 
-def _visit(page, raw, speed, cfg, stan) -> None:
+def _visit(page, raw, speed, cfg, stan) -> bool:
+    """True gdy wizyta przeszła (nawet gdy nic nie weszło do kolejki). False = błąd wejścia/odczytu."""
     pid = str(raw.get("id") or "")
     name = str(raw.get("name") or "")
     if not open_planet(page, pid, name):
-        return
+        return False
+    if not open_supplies(page):
+        return False
     old = (stan.get("planets") or {}).get(pid) or {}
     fac = _known_facilities(page, old, raw, name)
-    snap = read_supplies(page)
+    if not open_supplies(page):
+        return False
+    snap = _read_supplies_or_refresh(page, name)
+    if snap is None:
+        return False
     _fill_gaps_from_empire(snap, raw)
     logger.info(
         "Autobudowa: %s — surowce %s / %s / %s",
@@ -164,12 +181,6 @@ def _visit(page, raw, speed, cfg, stan) -> None:
         _fmt(snap["resources"].get("crystal")),
         _fmt(snap["resources"].get("deuterium")),
     )
-    if not any(name and name in head for head in snap.get("headers") or []):
-        logger.info("Autobudowa: %s — zły nagłówek, nic nie klikam", name)
-        return
-    if not snap.get("has_building_box"):
-        logger.info("Autobudowa: %s — nie widzę skrzynki budowy, nic nie klikam", name)
-        return
 
     facilities = _facilities(fac, speed)
     items = chain_queue(snap.get("building_running"), snap.get("building_waiting") or [], facilities, time.time())
@@ -181,7 +192,7 @@ def _visit(page, raw, speed, cfg, stan) -> None:
     end_at = unlock_ready_at(record, time.time())
     if end_at is not None:
         logger.info("Autobudowa: %s — stocznia w kolejce, wrócę o %s pod ROI", name, _clock(end_at))
-        return
+        return True
 
     slots = occupied_at(items, time.time())
     refill_at = int(cfg["refill_at"])
@@ -197,28 +208,29 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             slots = occupied_at(items, time.time())
         if slots > refill_at:
             logger.info("Autobudowa: %s — w kolejce %s budowy, czekam aż spadnie do %s", name, slots, refill_at)
-            return
+            return True
 
     free = int(cfg["queue_slots"]) - slots
     if free <= 0:
-        return
+        return True
     now = time.time()
     block = _sats_blocked(items, now) or bool(snap.get("shipyard_running"))
     steps = _plan_from_empire(pid, record, now, speed, cfg, free, block, items)
     if not steps:
         logger.info("Autobudowa: %s — nic nie wchodzi na teraz", name)
-        return
+        return True
 
     station_batch = [step for step in steps if is_station_step(step)]
     unlock = any(int(step.get("id") or 0) == 21 for step in steps)
     if unlock and station_batch and len(station_batch) == len(steps):
         if not open_facilities(page):
-            return
+            return False
         seen = read_facilities(page)
         if int(seen.get("21") or 0) >= 1:
             logger.info("Autobudowa: %s — stocznia już stoi (lvl %s), zapisuję i ROI", name, seen.get("21"))
             _sync_station_levels(pid, fac, seen, speed)
-            open_supplies(page)
+            if not open_supplies(page):
+                return False
             fresh = read_supplies(page)
             items = chain_queue(
                 fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time()
@@ -228,17 +240,17 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             slots = occupied_at(items, time.time())
             free = int(cfg["queue_slots"]) - slots
             if free <= 0:
-                return
+                return True
             now = time.time()
             steps = _plan_from_empire(pid, record, now, speed, cfg, free, _sats_blocked(items, now), items)
             if not steps:
                 logger.info("Autobudowa: %s — po stoczni nic jeszcze nie wchodzi", name)
-                return
+                return True
         else:
             for step in station_batch:
                 logger.info("Autobudowa: %s — %s", name, step.get("name") or "pozycja")
             if not enqueue_station(page, station_batch):
-                return
+                return False
             fresh = read_supplies(page)
             items = chain_queue(
                 fresh.get("building_running"), fresh.get("building_waiting") or [], facilities, time.time()
@@ -252,7 +264,7 @@ def _visit(page, raw, speed, cfg, stan) -> None:
                     name,
                     _clock(end_at),
                 )
-            return
+            return True
 
     i = 0
     while i < len(steps):
@@ -326,6 +338,24 @@ def _visit(page, raw, speed, cfg, stan) -> None:
             _write_queue_energy_deltas(pid, [step], speed)
         if occupied_at(items, time.time()) >= int(cfg["queue_slots"]):
             break
+    return True
+
+
+def _read_supplies_or_refresh(page, name: str) -> dict | None:
+    """Pudełka Budynki+Stocznia. Brak w DOM → jedno F5 i odczyt jeszcze raz."""
+    snap = read_supplies(page)
+    if snap.get("has_building_box") and snap.get("has_shipyard_box"):
+        return snap
+    logger.info("Autobudowa: %s — brak pudełek kolejki, F5", name)
+    press_key(page, "F5")
+    human_delay(2.0, 0.6)
+    if not open_supplies(page):
+        return None
+    snap = read_supplies(page)
+    if snap.get("has_building_box") and snap.get("has_shipyard_box"):
+        return snap
+    logger.info("Autobudowa: %s — po F5 nadal brak pudełek kolejki", name)
+    return None
 
 
 def _plan_from_empire(pid, record, now, speed, cfg, free, block_sats, items) -> list:
@@ -465,7 +495,8 @@ def _known_facilities(page, old, raw, name) -> dict:
     fac = dict(old.get("facilities") or {})
     if not fac or now >= float(fac.get("next_read") or 0):
         seen = read_facilities(page) if open_facilities(page) else {}
-        open_supplies(page)
+        if not open_supplies(page):
+            logger.info("Autobudowa: %s — po Budynkach nie wróciłem na Surowce", name)
         if "14" in seen and "15" in seen:
             logger.info("Autobudowa: %s — Budynki: roboty %s, nanity %s", name, seen["14"], seen["15"])
             fac = {**seen, "next_read": now + random.uniform(8, 16) * 3600}
