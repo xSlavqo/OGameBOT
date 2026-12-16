@@ -26,6 +26,14 @@ _cache: dict[str, dict[str, Any]] = {}
 _loaded = False
 
 
+def is_life_search(fleet: dict[str, Any]) -> bool:
+    """Wyszukaj formy życia (misja 18) — tam i z powrotem, także przyjazna."""
+    if int(fleet.get("mission_type") or 0) == 18:
+        return True
+    text = f"{fleet.get('mission_title') or ''} {fleet.get('mission_label') or ''}".lower()
+    return "formy życia" in text or "formy zycia" in text
+
+
 def own_trip_key(fleet: dict[str, Any]) -> str:
     """misja|start|cel|kotwica — kotwica (id powrotu) rozdziela floty na ten sam cel."""
     mission = str(int(fleet.get("mission_type") or 0))
@@ -59,7 +67,8 @@ def group_own_fleets(
     foreign: list[dict[str, Any]] = []
     own: list[dict[str, Any]] = []
     for f in fleets:
-        if f.get("is_own", True):
+        # własne oraz przyjazne „formy życia” — para dolot + (R)
+        if f.get("is_own", True) or is_life_search(f):
             own.append(f)
         else:
             foreign.append(f)
@@ -195,7 +204,7 @@ def _blank_own(key: str, group: dict[str, Any]) -> dict[str, Any]:
     return {
         "key": key,
         "mission_type": int(sample.get("mission_type") or 0),
-        "relation": "own",
+        "relation": str(sample.get("relation") or "own"),
         "origin_coords": str(sample.get("origin_coords") or ""),
         "dest_coords": str(sample.get("dest_coords") or ""),
         "event_ids": [],
@@ -242,7 +251,8 @@ def _apply_own(
     elif ret is not None:
         mission = int(ret.get("mission_type") or mission)
     rec["mission_type"] = mission
-    rec["relation"] = "own"
+    sample = outs_sorted[0] if outs_sorted else ret or {}
+    rec["relation"] = str(sample.get("relation") or rec.get("relation") or "own")
 
     ids = {str(x) for x in (rec.get("event_ids") or []) if x}
     for f in outs_sorted:

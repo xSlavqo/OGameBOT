@@ -860,7 +860,7 @@ function shortPlace(name, coords) {
 
 /** Punkty trasy + odcinki między nimi (dolot → B, powrót → A, …). */
 function tripRouteModel(t, aName, aCoords, bName, bCoords) {
-  const oneWay = t.layout === "one_way" || t.is_own === false;
+  const oneWay = t.layout === "one_way";
   const expo = t.layout === "expedition";
   const out = t.outbound || null;
   const hold = t.hold || null;
@@ -1456,7 +1456,7 @@ function renderFleets(data) {
       const bName =
         t.dest_name ||
         (String(bCoords).endsWith(":16") ? "Bezgraniczna dal" : bCoords);
-      const oneWay = t.layout === "one_way" || t.is_own === false;
+      const oneWay = t.layout === "one_way";
       const relation = t.relation || (oneWay ? "friendly" : "own");
       const tripHtml = tripTimelineHtml(t, aName, aCoords, bName, bCoords);
       const shipsBlock = t.flight_id ? flightShipsHtml(t) : ships

@@ -976,6 +976,7 @@ def _make_trip(
         label = label.replace(" (R)", "")
 
     rec = _trip_memory_record(out, ret)
+    relation = str(base.get("relation") or rec.get("relation") or "own")
     out_at = int(rec.get("out_at") or (out.get("arrival_time") if out else 0) or 0)
     ret_at = int(rec.get("ret_at") or (ret.get("arrival_time") if ret else 0) or 0)
     flight_dur = int(rec.get("out_dur_s") or rec.get("ret_dur_s") or 0)
@@ -1067,9 +1068,9 @@ def _make_trip(
         "mission_label": label,
         "phase": phase,
         "layout": "round_trip",
-        "relation": "own",
-        "is_own": True,
-        "player_name": "",
+        "relation": relation,
+        "is_own": relation == "own",
+        "player_name": str(base.get("player_name") or ""),
         "origin_name": origin_name,
         "origin_coords": origin_coords,
         "dest_name": dest_name,
