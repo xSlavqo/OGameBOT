@@ -11,6 +11,7 @@ from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.control import control
 from backend.bot.game.expeditions.compose import SHIP_META
+from backend.bot.game.nav.left import go_to_fleet
 from backend.bot.log import logger
 
 
@@ -46,41 +47,11 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
     return raw
 
 
-def _already_on_fleet_page(page) -> bool:
-    """True gdy zakładka Flota jest już otwarta (fleet1 / fleet2 / URL)."""
-    try:
-        url = str(page.url or "")
-    except Exception:
-        url = ""
-    if "fleetdispatch" in url or "component=fleetdispatch" in url:
-        return True
-    # menu aktywne
-    active = page.locator(
-        "#menuTable a[href*='fleetdispatch'].selected, "
-        "#menuTable li.active a[href*='fleetdispatch'], "
-        "#menuTable a[href*='fleetdispatch'].active"
-    )
-    if active.count() > 0:
-        return True
-    # widoczny ekran floty (fleet1 albo fleet2 po continue)
-    for sel in ("#fleet1", "#fleet2", "#fleetdispatchcomponent", "#sendFleet"):
-        loc = page.locator(sel).first
-        try:
-            if loc.count() > 0 and loc.is_visible():
-                return True
-        except Exception:
-            continue
-    return False
-
-
 def open_fleet_page(page) -> None:
     """Menu Flota — klik tylko gdy nie jesteśmy już na tej zakładce."""
-    if _already_on_fleet_page(page):
-        logger.debug("ekspo: Flota już otwarta — bez kliku")
+    if go_to_fleet(page):
         return
-    link = page.locator("#menuTable a[href*='fleetdispatch']").first
-    human_click(link, dismiss=False, scroll=True)
-    human_delay(1.4, 0.5)
+    logger.debug("ekspo: nie otwarto zakładki Flota")
     page.wait_for_selector("#fleet1, #fleetdispatchcomponent", timeout=15000)
 
 

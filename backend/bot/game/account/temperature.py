@@ -7,9 +7,9 @@ import time
 
 from backend.bot.browser.chrome import find_game_page
 from backend.bot.browser.human.delays import human_delay
-from backend.bot.browser.input.click import human_click
 from backend.bot.game.account.store import load_account, save_account
 from backend.bot.game.expeditions.ui import switch_home_planet
+from backend.bot.game.nav.left import go_to_overview
 from backend.bot.log import logger
 
 _TEMP_RE = re.compile(r"do\s+(-?\d+)\s*°\s*C", re.IGNORECASE)
@@ -29,7 +29,7 @@ def tick_missing_temperature(context) -> None:
     page = find_game_page(context)
     if page is None:
         return
-    if not _open_overview(page):
+    if not go_to_overview(page):
         _retry_at = now + 30
         return
     switch_home_planet(page, planet.id)
@@ -47,22 +47,6 @@ def tick_missing_temperature(context) -> None:
     target.temperature_max = int(match.group(1))
     save_account(fresh)
     logger.info("Temperatura: %s max %s°C", target.name, target.temperature_max)
-
-
-def _open_overview(page) -> bool:
-    url = ""
-    try:
-        url = page.url or ""
-    except Exception:
-        url = ""
-    if "component=overview" in url:
-        return True
-    link = page.locator("#menuTable a[href*='component=overview']").first
-    if link.count() == 0:
-        return False
-    human_click(link, dismiss=False, scroll=True)
-    human_delay(1.2, 0.4)
-    return True
 
 
 def _temperature_text(page) -> str:
