@@ -1,5 +1,5 @@
 """
-Silnik bota — Discord → Chrome → lobby → uniwersum → podgląd flot.
+Silnik bota — Discord → Chrome → lobby → uniwersum → floty + ekspo.
 """
 
 from __future__ import annotations
@@ -10,19 +10,16 @@ import traceback
 
 from playwright.sync_api import sync_playwright
 
-from backend.bot.browser import start_chrome
+from backend.bot.browser import bind_playwright, start_chrome
 from backend.bot.core.control import StopRequested, control
 from backend.bot.core.control.flags import STATE_ERROR, STATE_IDLE, STATE_RUNNING, STATE_STOPPED
 from backend.bot.core.session import bootstrap_game_session
 from backend.bot.core.session.errors import SessionLost
 from backend.bot.core.session.recover import recover_lost_session
-from backend.bot.game.autobuild.tick import tick_autobuild
-from backend.bot.game.empire import tick_empire, tick_empire_brain
 from backend.bot.game.expeditions import tick_expeditions
 from backend.bot.game.fleet_watch import tick_eventbox, tick_fleet_watch
 from backend.bot.game.planet_watch import tick_planet_watch
 from backend.bot.log import logger
-from backend.bot.safety.antibot import bind_playwright
 
 try:
     if hasattr(sys.stdout, "reconfigure"):
@@ -76,7 +73,7 @@ def run_bot() -> None:
 
 
 def _loop_until_stop(context) -> None:
-    """Odczyt eventlisty + planet + fala ekspo; panel liczy ETA z pamięci."""
+    """Eventlista + pasek planet + ekspo."""
     while True:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
@@ -86,7 +83,7 @@ def _loop_until_stop(context) -> None:
 
             tick_account()
         except Exception as exc:
-            logger.debug("account sim — %s", exc)
+            logger.debug("account — %s", exc)
         try:
             from backend.bot.game.account.temperature import tick_missing_temperature
 
@@ -96,12 +93,12 @@ def _loop_until_stop(context) -> None:
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
         context = _safe_tick(context, "eventbox", tick_eventbox)
         context = _safe_tick(context, "planet_watch", tick_planet_watch)
-        context = _safe_tick(context, "empire", tick_empire)
         try:
-            tick_empire_brain()
+            from backend.bot.game.account.store import sync_planets_from_watch
+
+            sync_planets_from_watch()
         except Exception as exc:
-            logger.debug("empire brain: %s", exc)
-        context = _safe_tick(context, "autobuild", tick_autobuild)
+            logger.debug("sync planet — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
 
         try:

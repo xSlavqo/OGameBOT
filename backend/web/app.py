@@ -138,6 +138,26 @@ def create_app(runner: Any) -> FastAPI:
 
         return project_account(load_account())
 
+    @app.get("/api/account/schedule")
+    def account_schedule(limit: int = 20) -> dict[str, Any]:
+        """Planeta → ROI schemat → oś z kolejką ≤5 (markery budów). Bez klikania."""
+        from backend.bot.game.account.schedule import request_and_schedule
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+        planets: dict[str, Any] = {}
+        for planet in account.planets.values():
+            if planet.temperature_max is None:
+                planets[planet.id] = {
+                    "planet_id": planet.id,
+                    "name": planet.name,
+                    "ok": False,
+                    "message": "brak temperature_max",
+                }
+                continue
+            planets[planet.id] = request_and_schedule(planet, limit=max(1, min(50, int(limit))))
+        return {"planets": planets, "queue_max": 5}
+
     @app.post("/api/account/import")
     async def account_import(request: Request) -> dict[str, Any]:
         """Wgrywa JSON Origin → obiekty planet (surowce z importu)."""

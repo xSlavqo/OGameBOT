@@ -1,7 +1,7 @@
 """
 Dane bazowe OGame: koszty poziomu 1, mnożniki, statki (prędkość, napęd, paliwo, ładownia).
 
-Klucze = ID technologii z gry (te same co w Imperium).
+Klucze = ID technologii z gry (te same co w eksporcie / obiektach planet).
 `key` = nazwa jak w kalkulatorze ProxyForGame (do testów porównawczych).
 """
 

@@ -1735,6 +1735,7 @@ document.getElementById("logs-body").addEventListener("scroll", () => {
 let planetsAccount = null;
 let planetsTimeline = null;
 let planetsSelectedId = "__all__";
+let planetsRenderedFor = "";
 let planetsPull = null;
 let planetsChart = null;
 let planetsChartZoom = null;
@@ -1812,15 +1813,272 @@ function disposePlanetsChart() {
   }
 }
 
-function renderPlanetTimelineChart(series) {
-  const el = document.getElementById("planet-timeline-chart");
-  if (!el || typeof echarts === "undefined") return;
-  disposePlanetsChart();
-  if (!series || !Array.isArray(series.points) || !series.points.length) {
-    el.innerHTML = '<p class="fleets-empty" style="padding:1rem">Brak punktów osi</p>';
+function densifyTimelinePoints(raw) {
+  /** Backend daje załamania; tu co ~2–5 min, żeby tooltip był pod kursorem wszędzie. */
+  if (!Array.isArray(raw) || raw.length < 2) return raw || [];
+  const span = Math.max(1, Number(raw[raw.length - 1].t) - Number(raw[0].t));
+  const step = Math.max(60, Math.min(300, Math.floor(span / 800)));
+  const out = [];
+  for (let i = 0; i < raw.length - 1; i++) {
+    const a = raw[i];
+    const b = raw[i + 1];
+    out.push(a);
+    const dt = Number(b.t) - Number(a.t);
+    if (dt <= step + 0.5) continue;
+    const n = Math.floor(dt / step);
+    for (let k = 1; k < n; k++) {
+      const t = Number(a.t) + k * step;
+      if (t >= Number(b.t) - 0.5) break;
+      const frac = (t - Number(a.t)) / dt;
+      out.push({
+        t,
+        h: a.h != null ? Number(a.h) + ((Number(b.h) - Number(a.h)) * frac) : undefined,
+        metal: Math.round(Number(a.metal) + (Number(b.metal) - Number(a.metal)) * frac),
+        crystal: Math.round(Number(a.crystal) + (Number(b.crystal) - Number(a.crystal)) * frac),
+        deuterium: Math.round(Number(a.deuterium) + (Number(b.deuterium) - Number(a.deuterium)) * frac),
+        rate_metal: a.rate_metal,
+        rate_crystal: a.rate_crystal,
+        rate_deuterium: a.rate_deuterium,
+        cap_metal: a.cap_metal,
+        cap_crystal: a.cap_crystal,
+        cap_deuterium: a.cap_deuterium,
+      });
+    }
+  }
+  out.push(raw[raw.length - 1]);
+  return out;
+}
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${r}s`;
+  return `${r}s`;
+}
+
+function buildOrdersForChart(series) {
+  const fromOrders = Array.isArray(series.orders) ? series.orders : [];
+  if (fromOrders.length) return fromOrders;
+  return (series.events || [])
+    .filter((ev) => ev.kind === "build_start")
+    .map((ev) => ({
+      item_id: ev.item_id,
+      name: ev.name,
+      label: ev.label,
+      to_level: ev.to_level,
+      quantity: ev.quantity || 1,
+      kind: ev.item_id === 212 ? "ship" : "building",
+      start_at: ev.t,
+      complete_at: ev.complete_at || ev.t + (ev.seconds || 0),
+      seconds: ev.seconds || 0,
+      metal: ev.cost_metal != null ? ev.cost_metal : Math.abs(ev.metal || 0),
+      crystal: ev.cost_crystal != null ? ev.cost_crystal : Math.abs(ev.crystal || 0),
+      deuterium: ev.cost_deuterium != null ? ev.cost_deuterium : Math.abs(ev.deuterium || 0),
+    }));
+}
+
+function shortBuildTag(order) {
+  const id = Number(order.item_id);
+  const lvl = Number(order.to_level) || 0;
+  const qty = Number(order.quantity) || 1;
+  if (id === 212) return `sat×${qty}`;
+  const map = {
+    1: "M",
+    2: "K",
+    3: "D",
+    4: "E",
+    14: "rob",
+    21: "stocz",
+    22: "magM",
+    23: "magK",
+    24: "magD",
+  };
+  const prefix = map[id] || `b${id}`;
+  return lvl ? `${prefix}${lvl}` : prefix;
+}
+
+/** Budynek vs stocznia — kolory markerów / podświetlenia na osi. */
+function orderKind(order) {
+  if (!order) return "building";
+  if (order.kind === "ship" || Number(order.item_id) === 212) return "ship";
+  return "building";
+}
+
+const BUILD_KIND_STYLE = {
+  building: {
+    marker: "#8ec3ea",
+    markerHi: "#b8daf5",
+    line: "rgba(142, 195, 234, 0.55)",
+    area: "rgba(142, 195, 234, 0.22)",
+    areaBorder: "rgba(142, 195, 234, 0.65)",
+    yFrac: 0.88,
+  },
+  ship: {
+    marker: "#e8b86d",
+    markerHi: "#f0d09a",
+    line: "rgba(232, 184, 109, 0.55)",
+    area: "rgba(232, 184, 109, 0.22)",
+    areaBorder: "rgba(232, 184, 109, 0.65)",
+    yFrac: 0.78,
+  },
+};
+
+function isBuildMarkerSeries(name) {
+  return name === "Budynki" || name === "Stocznia";
+}
+
+function buildTooltipHtml(orderOrGroup) {
+  const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
+  const parts = list.map((order, i) => {
+    const title = order.label || order.name || "Budowa";
+    const start = new Date(Number(order.start_at) * 1000).toLocaleString("pl-PL");
+    const end = new Date(Number(order.complete_at) * 1000).toLocaleString("pl-PL");
+    const kind = orderKind(order);
+    const kindLabel = kind === "ship" ? "stocznia" : "budynek";
+    const lvl =
+      kind === "ship"
+        ? `sztuk: <b>${fmtNum(order.quantity || 1)}</b>`
+        : `poziom: <b>${fmtNum(order.to_level || 0)}</b>`;
+    return (
+      (i ? `<hr style="border:0;border-top:1px solid #2a3548;margin:6px 0">` : "") +
+      `<div><b>${escText(title)}</b> <span class="muted">(${escText(kindLabel)})</span></div>` +
+      `<div class="muted">${lvl}</div>` +
+      `<div style="margin-top:4px">start: <b>${escText(start)}</b></div>` +
+      `<div>koniec: <b>${escText(end)}</b></div>` +
+      `<div>czas: <b>${escText(fmtDuration(order.seconds || order.complete_at - order.start_at))}</b></div>` +
+      (order.why
+        ? `<div style="margin-top:6px;color:#9ec4e8">dlaczego: <b>${escText(order.why)}</b></div>`
+        : "") +
+      `<div style="margin-top:4px">koszt M/K/D:</div>` +
+      `<div><b>${fmtNum(order.metal)}</b> / <b>${fmtNum(order.crystal)}</b> / <b>${fmtNum(order.deuterium)}</b></div>`
+    );
+  });
+  return parts.join("");
+}
+
+function markAreaForOrders(orders, style) {
+  if (!orders || !orders.length) return { silent: true, data: [] };
+  const startMs = Math.min(...orders.map((o) => Number(o.start_at) * 1000));
+  const endMs = Math.max(...orders.map((o) => Number(o.complete_at) * 1000));
+  return {
+    silent: true,
+    itemStyle: {
+      color: style.area,
+      borderColor: style.areaBorder,
+      borderWidth: 1,
+    },
+    data: [[{ xAxis: startMs }, { xAxis: endMs }]],
+  };
+}
+
+function setBuildHighlight(orderOrGroup) {
+  if (!planetsChart || !orderOrGroup) return;
+  const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
+  if (!list.length) return;
+  const buildings = list.filter((o) => orderKind(o) === "building");
+  const ships = list.filter((o) => orderKind(o) === "ship");
+  // Metal = budynki (niebieski), Kryształ = stocznia (bursztyn).
+  planetsChart.setOption(
+    {
+      series: [
+        { markArea: markAreaForOrders(buildings, BUILD_KIND_STYLE.building) },
+        { markArea: markAreaForOrders(ships, BUILD_KIND_STYLE.ship) },
+      ],
+    },
+    { lazyUpdate: true }
+  );
+}
+
+function showBuildChartTip(orderOrGroup) {
+  if (!planetsChart || !orderOrGroup) return;
+  const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
+  if (!list.length) return;
+  setBuildHighlight(list);
+  // Tooltip echarts w punkcie startu — ten sam formatter co przy najeździe na oś.
+  try {
+    const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
+    const x = planetsChart.convertToPixel({ xAxisIndex: 0 }, startMs);
+    if (typeof x !== "number" || Number.isNaN(x)) return;
+    planetsChart.dispatchAction({ type: "showTip", x: x, y: 72 });
+  } catch (_) {}
+}
+
+function clearBuildHighlight() {
+  if (!planetsChart) return;
+  planetsChart.setOption(
+    {
+      series: [
+        { markArea: { silent: true, data: [] } },
+        { markArea: { silent: true, data: [] } },
+      ],
+    },
+    { lazyUpdate: true }
+  );
+  try {
+    planetsChart.dispatchAction({ type: "hideTip" });
+  } catch (_) {}
+}
+
+function renderBuildPlanList(orders) {
+  const box = document.getElementById("planet-build-plan");
+  if (!box) return;
+  if (!orders || !orders.length) {
+    box.innerHTML = '<p class="hint">Brak zaplanowanych budów</p>';
     return;
   }
-  const points = series.points;
+  const rows = orders
+    .map((order, i) => {
+      const title = order.label || order.name || shortBuildTag(order);
+      const kind = orderKind(order);
+      const when = new Date(Number(order.start_at) * 1000).toLocaleString("pl-PL", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const dur = fmtDuration(order.seconds || Number(order.complete_at) - Number(order.start_at));
+      return (
+        `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
+        `<span class="build-plan-when">${escText(when)}</span>` +
+        `<span class="build-plan-name">${escText(title)}</span>` +
+        `<span class="build-plan-meta">${escText(dur)} · ${fmtNum(order.metal)}/${fmtNum(order.crystal)}/${fmtNum(order.deuterium)}</span>` +
+        `</button>`
+      );
+    })
+    .join("");
+  box.innerHTML =
+    `<h4>Plan budów</h4>` +
+    `<div class="build-plan-list">${rows}</div>` +
+    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Najedź — podświetlenie + tooltip na osi.</p>`;
+  box.querySelectorAll(".build-plan-row").forEach((btn) => {
+    const idx = Number(btn.getAttribute("data-build-idx"));
+    const order = orders[idx];
+    if (!order) return;
+    btn.addEventListener("mouseenter", () => showBuildChartTip(order));
+    btn.addEventListener("mouseleave", () => clearBuildHighlight());
+    btn.addEventListener("focus", () => showBuildChartTip(order));
+    btn.addEventListener("blur", () => clearBuildHighlight());
+    btn.addEventListener("click", () => showBuildChartTip(order));
+  });
+}
+
+function renderPlanetTimelineChart(series, opts = {}) {
+  const soft = !!opts.soft && planetsChart;
+  const el = document.getElementById("planet-timeline-chart");
+  if (!el || typeof echarts === "undefined") return;
+  if (!soft) disposePlanetsChart();
+  else rememberPlanetsChartZoom();
+  if (!series || !Array.isArray(series.points) || !series.points.length) {
+    if (!soft) {
+      disposePlanetsChart();
+      el.innerHTML = '<p class="fleets-empty" style="padding:1rem">Brak punktów osi</p>';
+    }
+    return;
+  }
+  const points = densifyTimelinePoints(series.points);
   const metal = points.map((p) => [p.t * 1000, p.metal]);
   const crystal = points.map((p) => [p.t * 1000, p.crystal]);
   const deuterium = points.map((p) => [p.t * 1000, p.deuterium]);
@@ -1842,22 +2100,65 @@ function renderPlanetTimelineChart(series) {
       label: { formatter: "flota", color: "#e0b35a", fontSize: 10 },
     }));
 
+  const orders = buildOrdersForChart(series);
+  // Grupuj po sekundzie + rodzaju (budynek / stocznia) — osobne markery i kolory.
+  const groups = [];
+  const bySecKind = new Map();
+  for (const order of orders) {
+    const kind = orderKind(order);
+    const key = `${Math.round(Number(order.start_at))}|${kind}`;
+    if (!bySecKind.has(key)) {
+      const group = { start_at: Number(order.start_at), kind, orders: [] };
+      bySecKind.set(key, group);
+      groups.push(group);
+    }
+    bySecKind.get(key).orders.push(order);
+  }
+  const yMax = Math.max(
+    1,
+    ...points.map((p) =>
+      Math.max(Number(p.metal) || 0, Number(p.crystal) || 0, Number(p.deuterium) || 0)
+    )
+  );
+  function scatterForKind(kind) {
+    const style = BUILD_KIND_STYLE[kind];
+    return groups
+      .filter((g) => g.kind === kind)
+      .map((group) => ({
+        value: [Number(group.start_at) * 1000, yMax * style.yFrac],
+        order: group.orders[0],
+        orders: group.orders,
+        kind,
+      }));
+  }
+  const buildingScatter = scatterForKind("building");
+  const shipScatter = scatterForKind("ship");
+  const buildStartLines = groups.map((group) => ({
+    xAxis: Number(group.start_at) * 1000,
+    lineStyle: {
+      color: BUILD_KIND_STYLE[group.kind].line,
+      type: group.kind === "ship" ? "dotted" : "dashed",
+      width: 1,
+    },
+    label: { show: false },
+  }));
+
   const keepZoom =
     planetsChartZoom &&
     String(planetsChartZoomFor) === String(planetsSelectedId)
       ? planetsChartZoom
       : { start: 0, end: 100 };
 
-  planetsChart = echarts.init(el, null, { renderer: "canvas" });
-  planetsChart.setOption({
+  const chartOption = {
     animation: false,
     backgroundColor: "transparent",
     legend: {
-      data: ["Metal", "Kryształ", "Deuter"],
+      data: ["Metal", "Kryształ", "Deuter", "Budynki", "Stocznia"],
       textStyle: { color: "#a8b0c0", fontSize: 11 },
       top: 4,
       left: 8,
     },
+
     toolbox: {
       right: 10,
       top: 2,
@@ -1871,12 +2172,43 @@ function renderPlanetTimelineChart(series) {
         restore: { title: "Cały zakres" },
       },
     },
-    grid: { left: 64, right: 28, top: 48, bottom: 72 },
+    grid: { left: 64, right: 28, top: 56, bottom: 72 },
     tooltip: {
       trigger: "axis",
-      axisPointer: { type: "cross" },
+      axisPointer: { type: "cross", snap: true },
       formatter(params) {
         if (!params || !params.length) return "";
+        // Najazd na marker — pełne dane (grupa w tej samej chwili + rodzaju).
+        const buildHit = params.find(
+          (p) => isBuildMarkerSeries(p.seriesName) && p.data && p.data.orders
+        );
+        if (buildHit) {
+          setBuildHighlight(buildHit.data.orders);
+          return buildTooltipHtml(buildHit.data.orders);
+        }
+        const tMs = Number(params[0].axisValue);
+        let nearestDt = 90;
+        let nearestT = null;
+        for (const group of groups) {
+          const dt = Math.abs(Number(group.start_at) * 1000 - tMs) / 1000;
+          if (dt < nearestDt) {
+            nearestDt = dt;
+            nearestT = Number(group.start_at);
+          }
+        }
+        if (nearestT != null && nearestDt <= 90) {
+          // Ta sama sekunda = budynek + stocznia startują razem.
+          const nearOrders = [];
+          for (const group of groups) {
+            if (Math.abs(Number(group.start_at) - nearestT) <= 1) {
+              nearOrders.push(...group.orders);
+            }
+          }
+          setBuildHighlight(nearOrders);
+          return buildTooltipHtml(nearOrders);
+        }
+        clearBuildHighlight();
+
         const t = params[0].axisValue;
         const dt = new Date(t);
         const clock = dt.toLocaleString("pl-PL", {
@@ -1884,16 +2216,38 @@ function renderPlanetTimelineChart(series) {
           month: "2-digit",
           hour: "2-digit",
           minute: "2-digit",
+          second: "2-digit",
         });
-        const idx = params[0].dataIndex;
-        const row = points[idx] || {};
-        let html = `<div><b>${clock}</b></div>`;
+        const byName = new Map();
         for (const item of params) {
-          html += `<div>${item.marker}${item.seriesName}: <b>${fmtNum(item.data[1])}</b></div>`;
+          if (isBuildMarkerSeries(item.seriesName)) continue;
+          const list = byName.get(item.seriesName) || [];
+          list.push(item);
+          byName.set(item.seriesName, list);
+        }
+        const idx = params[params.length - 1].dataIndex;
+        const row = points[idx] || points[params[0].dataIndex] || {};
+        let html = `<div><b>${clock}</b></div>`;
+        for (const [name, list] of byName) {
+          const first = list[0];
+          const last = list[list.length - 1];
+          const a = first.data[1];
+          const b = last.data[1];
+          const marker = last.marker || first.marker;
+          if (list.length > 1 && a !== b) {
+            html += `<div>${marker}${name}: <b>${fmtNum(a)}</b> → <b>${fmtNum(b)}</b></div>`;
+          } else {
+            html += `<div>${marker}${name}: <b>${fmtNum(b)}</b></div>`;
+          }
         }
         html +=
           `<div class="muted" style="margin-top:4px">prod./h: ` +
           `${fmtNum(row.rate_metal)} / ${fmtNum(row.rate_crystal)} / ${fmtNum(row.rate_deuterium)}</div>`;
+        if (row.cap_metal != null) {
+          html +=
+            `<div class="muted">magazyn: ` +
+            `${fmtNum(row.cap_metal)} / ${fmtNum(row.cap_crystal)} / ${fmtNum(row.cap_deuterium)}</div>`;
+        }
         return html;
       },
     },
@@ -1979,40 +2333,94 @@ function renderPlanetTimelineChart(series) {
       {
         name: "Metal",
         type: "line",
-        showSymbol: points.length <= 24,
-        symbolSize: 6,
+        showSymbol: false,
         data: metal,
         lineStyle: { color: "#c9a35a", width: 2 },
         itemStyle: { color: "#c9a35a" },
         markLine: {
           symbol: "none",
           silent: true,
-          data: capMetal.concat(fleetLines),
+          data: capMetal.concat(fleetLines, buildStartLines),
         },
+        markArea: { silent: true, data: [] },
       },
       {
         name: "Kryształ",
         type: "line",
-        showSymbol: points.length <= 24,
-        symbolSize: 6,
+        showSymbol: false,
         data: crystal,
         lineStyle: { color: "#5aa6d6", width: 2 },
         itemStyle: { color: "#5aa6d6" },
         markLine: { symbol: "none", silent: true, data: capCrystal },
+        markArea: { silent: true, data: [] },
       },
       {
         name: "Deuter",
         type: "line",
-        showSymbol: points.length <= 24,
-        symbolSize: 6,
+        showSymbol: false,
         data: deuterium,
         lineStyle: { color: "#5dca8f", width: 2 },
         itemStyle: { color: "#5dca8f" },
         markLine: { symbol: "none", silent: true, data: capDeut },
       },
+      {
+        name: "Budynki",
+        type: "scatter",
+        data: buildingScatter,
+        symbolSize: 12,
+        itemStyle: {
+          color: BUILD_KIND_STYLE.building.marker,
+          borderColor: "#0a0e16",
+          borderWidth: 1,
+        },
+        label: { show: false },
+        emphasis: {
+          scale: 1.35,
+          itemStyle: { color: BUILD_KIND_STYLE.building.markerHi },
+        },
+        z: 10,
+      },
+      {
+        name: "Stocznia",
+        type: "scatter",
+        data: shipScatter,
+        symbolSize: 11,
+        symbol: "diamond",
+        itemStyle: {
+          color: BUILD_KIND_STYLE.ship.marker,
+          borderColor: "#0a0e16",
+          borderWidth: 1,
+        },
+        label: { show: false },
+        emphasis: {
+          scale: 1.35,
+          itemStyle: { color: BUILD_KIND_STYLE.ship.markerHi },
+        },
+        z: 10,
+      },
     ],
-  });
+  };
+
+  if (soft && planetsChart) {
+    // Ten sam canvas — tylko dane; zoom zostaje z keepZoom / bieżącego widoku.
+    planetsChart.setOption(chartOption, { replaceMerge: ["series"] });
+    renderBuildPlanList(orders);
+    return;
+  }
+
+  planetsChart = echarts.init(el, null, { renderer: "canvas" });
+  planetsChart.setOption(chartOption);
   planetsChart.on("datazoom", rememberPlanetsChartZoom);
+  planetsChart.on("mouseover", (params) => {
+    if (params && isBuildMarkerSeries(params.seriesName) && params.data && params.data.orders) {
+      setBuildHighlight(params.data.orders);
+    }
+  });
+  planetsChart.on("mouseout", (params) => {
+    if (params && isBuildMarkerSeries(params.seriesName)) clearBuildHighlight();
+  });
+  planetsChart.on("globalout", () => clearBuildHighlight());
+  renderBuildPlanList(orders);
   requestAnimationFrame(() => {
     if (planetsChart) planetsChart.resize();
   });
@@ -2035,6 +2443,7 @@ function planetDetailHtml(planet, isGlobal) {
       `<div class="planet-timeline-wrap">` +
       `<h4>Oś surowców</h4>` +
       `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
+      `<div id="planet-build-plan" class="planet-build-plan"></div>` +
       `<p class="hint planet-timeline-note">${escText(note)}</p>` +
       `</div>` +
       `</article>`
@@ -2047,7 +2456,7 @@ function planetDetailHtml(planet, isGlobal) {
     planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
   const hourly = planet.hourly || planet.production || {};
   const effective = planet.effective || {};
-  let note = "Zoom: kółko / pasek dołu / ikona zaznaczania u góry. Produkcja do magazynu; transport może iść ponad.";
+  let note = "Zoom: kółko / pasek dołu. Kropka na osi = start budowy; lista poniżej = nazwy i podświetlenie.";
   if (planet.temperature_max == null) {
     note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
   }
@@ -2065,6 +2474,7 @@ function planetDetailHtml(planet, isGlobal) {
     `<div class="planet-timeline-wrap">` +
     `<h4>Oś surowców</h4>` +
     `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
+    `<div id="planet-build-plan" class="planet-build-plan"></div>` +
     `<p class="hint planet-timeline-note">${escText(note)}</p>` +
     `</div>` +
     `<h4>Kolejka (sloty 1–5)</h4>` +
@@ -2073,27 +2483,7 @@ function planetDetailHtml(planet, isGlobal) {
   );
 }
 
-function renderPlanetsMenu(data) {
-  planetsAccount = data || {};
-  const body = document.getElementById("planets-body");
-  const dateEl = document.getElementById("planets-import-date");
-  if (dateEl) {
-    dateEl.textContent = "dane: " + formatImportDate(data.imported_at || data.exported_at);
-  }
-  const planets = Object.values(data.planets || {});
-  if (!planets.length) {
-    disposePlanetsChart();
-    body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota (pasek) albo wgraj Origin.</p>';
-    return;
-  }
-  const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
-  if (planetsSelectedId !== "__all__" && !known) {
-    planetsSelectedId = "__all__";
-  }
-  const isGlobal = String(planetsSelectedId) === "__all__";
-  const selected = isGlobal
-    ? null
-    : planets.find((p) => String(p.id) === String(planetsSelectedId));
+function planetsNavHtml(planets, isGlobal) {
   const navAll =
     '<button type="button" class="planets-nav-item' +
     (isGlobal ? " is-active" : "") +
@@ -2116,24 +2506,105 @@ function renderPlanetsMenu(data) {
       );
     })
     .join("");
+  return navAll + nav;
+}
+
+/** Odświeżenie bez skoku scrolla i bez niszczenia wykresu (ten sam DOM osi). */
+function softPatchPlanetsMenu(planets, selected, isGlobal) {
+  const body = document.getElementById("planets-body");
+  const layout = body && body.querySelector(".planets-layout");
+  const detail = layout && layout.querySelector(".planets-detail");
+  const aside = layout && layout.querySelector(".planets-nav");
+  const article = detail && detail.querySelector(".planet-detail");
+  const liveWrap = article && article.querySelector(".planet-timeline-wrap");
+  if (!layout || !detail || !aside || !article || !liveWrap || !planetsChart) return false;
+  if (!document.getElementById("planet-timeline-chart")) return false;
+
+  const detailScroll = detail.scrollTop;
+  const navScroll = aside.scrollTop;
+
+  aside.innerHTML = planetsNavHtml(planets, isGlobal);
+  aside.scrollTop = navScroll;
+
+  const tmp = document.createElement("div");
+  tmp.innerHTML = planetDetailHtml(selected, isGlobal);
+  const next = tmp.firstElementChild;
+  const nextWrap = next && next.querySelector(".planet-timeline-wrap");
+  if (!next || !nextWrap) return false;
+  nextWrap.replaceWith(liveWrap);
+  article.replaceWith(next);
+  detail.scrollTop = detailScroll;
+
+  const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
+  renderPlanetTimelineChart(series, { soft: true });
+  detail.scrollTop = detailScroll;
+  return true;
+}
+
+function renderPlanetsMenu(data, opts = {}) {
+  const soft = !!opts.soft;
+  planetsAccount = data || {};
+  const body = document.getElementById("planets-body");
+  const dateEl = document.getElementById("planets-import-date");
+  if (dateEl) {
+    dateEl.textContent = "dane: " + formatImportDate(data.imported_at || data.exported_at);
+  }
+  const planets = Object.values(data.planets || {});
+  if (!planets.length) {
+    disposePlanetsChart();
+    planetsRenderedFor = "";
+    body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota (pasek) albo wgraj Origin.</p>';
+    return;
+  }
+  const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
+  if (planetsSelectedId !== "__all__" && !known) {
+    planetsSelectedId = "__all__";
+  }
+  const isGlobal = String(planetsSelectedId) === "__all__";
+  const selected = isGlobal
+    ? null
+    : planets.find((p) => String(p.id) === String(planetsSelectedId));
+
+  if (
+    soft &&
+    String(planetsRenderedFor) === String(planetsSelectedId) &&
+    softPatchPlanetsMenu(planets, selected, isGlobal)
+  ) {
+    return;
+  }
+
+  planetsRenderedFor = String(planetsSelectedId);
   disposePlanetsChart();
   body.innerHTML =
     '<div class="planets-layout"><div class="planets-detail">' +
     planetDetailHtml(selected, isGlobal) +
     '</div><aside class="planets-nav" aria-label="Planety">' +
-    navAll +
-    nav +
+    planetsNavHtml(planets, isGlobal) +
     "</aside></div>";
   const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
   requestAnimationFrame(() => renderPlanetTimelineChart(series));
 }
 
 async function refreshPlanetsData() {
-  const [account, timeline] = await Promise.all([
+  const [account, timeline, schedule] = await Promise.all([
     (await fetch("/api/account")).json(),
     (await fetch("/api/account/timeline")).json(),
+    fetch("/api/account/schedule?limit=20")
+      .then((r) => r.json())
+      .catch(() => null),
   ]);
   planetsAccount = account;
+  // Oś z ROI: drop przy starcie budowy + markery — zamiast czystej projekcji.
+  if (schedule && schedule.planets && timeline && timeline.planets) {
+    for (const [id, row] of Object.entries(schedule.planets)) {
+      if (!row || !Array.isArray(row.points) || !row.points.length) continue;
+      const base = timeline.planets[id] || {};
+      timeline.planets[id] = Object.assign({}, base, row, {
+        name: row.name || base.name,
+        coords: row.coords || base.coords,
+      });
+    }
+  }
   planetsTimeline = timeline;
 }
 
@@ -2152,9 +2623,9 @@ async function openPlanetsMenu() {
     if (document.getElementById("planets-overlay").hidden) return;
     try {
       await refreshPlanetsData();
-      renderPlanetsMenu(planetsAccount);
+      renderPlanetsMenu(planetsAccount, { soft: true });
     } catch (_) {}
-  }, 5000);
+  }, 1000);
 }
 
 function closePlanetsMenu() {
@@ -2162,6 +2633,7 @@ function closePlanetsMenu() {
   if (planetsPull) clearInterval(planetsPull);
   planetsPull = null;
   disposePlanetsChart();
+  planetsRenderedFor = "";
   planetsChartZoom = null;
   planetsChartZoomFor = "";
 }

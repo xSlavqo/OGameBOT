@@ -1,5 +1,5 @@
 """
-Produkcja kopalń i energia: wzory OGame, potem współczynnik z Imperium.
+Produkcja kopalń i energia: wzory OGame (współczynniki jak w grze).
 
 Wzór kopalni (na godzinę, przed prędkością świata i premiami):
   metal  floor(30 · L · 1,1^L)

@@ -1,4 +1,4 @@
-"""Kalkulator OGame — koszty, czasy budowy/badań, loty floty (wzory lokalnie, bez zapytań)."""
+"""Kalkulator OGame — koszty, czasy budowy/badań, loty floty, ROI eko (wzory lokalnie)."""
 
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import (
@@ -10,17 +10,41 @@ from backend.bot.game.calc.costs import (
     upgrade,
 )
 from backend.bot.game.calc.flight import Universe, distance, flight, ship_speed
+from backend.bot.game.calc.roi import (
+    best_scheme,
+    eco_stage,
+    energy_unit_cost_sat,
+    energy_unit_cost_solar,
+    enrich_scheme_storage,
+    metal_eq,
+    metal_eq_cost,
+    sats_beat_solar,
+    scheme_from_planet,
+    storage_needed,
+    upgrade_roi,
+)
 
 __all__ = [
     "Universe",
+    "best_scheme",
     "building_time_s",
     "distance",
+    "eco_stage",
+    "energy_unit_cost_sat",
+    "energy_unit_cost_solar",
+    "enrich_scheme_storage",
     "flight",
     "flight_params",
     "level_cost",
+    "metal_eq",
+    "metal_eq_cost",
     "research_time_s",
+    "sats_beat_solar",
+    "scheme_from_planet",
     "ship_speed",
+    "storage_needed",
     "unit_cost",
     "unit_time_s",
     "upgrade",
+    "upgrade_roi",
 ]

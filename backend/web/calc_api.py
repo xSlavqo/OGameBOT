@@ -1,18 +1,17 @@
 """
 API kalkulatora dla panelu www — liczenie wzorami z `bot.game.calc`.
 
-Wartości startowe (uniwersum, badania, budynki planet) idą ze skanu Imperium w `calc_meta`.
-Panel odsyła je w `params` / `facilities` — można je tam zmienić ręcznie; brak pola = wartość ze skanu.
+Wartości startowe (badania, budynki planet) idą z obiektów konta (Origin / pasek).
+Panel odsyła je w `params` / `facilities` — można je tam zmienić ręcznie.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from backend.bot.core.state.json_io import load_file
+from backend.bot.game.account.store import load_account
 from backend.bot.game.calc import Universe, flight, flight_params, ship_speed, unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, SHIP_DRIVES, UNITS
-from backend.bot.game.empire.store import EMPIRE_PATH
 
 _IRN = 123
 _CLASSES = ("none", "collector", "general", "discoverer")
@@ -39,22 +38,31 @@ def _coords(text: Any) -> tuple[int, int, int] | None:
     return int(parts[0]), int(parts[1]), int(parts[2])
 
 
-def _bodies(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Planety i księżyce: id, nazwa, współrzędne, poziomy, statki i budynki do czasów budowy."""
+def _account_bodies() -> list[dict[str, Any]]:
+    """Planety z account.json: id, nazwa, współrzędne, poziomy, statki."""
+    account = load_account()
     out = []
-    for kind, items in (("planet", data.get("planets") or []), ("moon", data.get("moons") or [])):
-        for body in items:
-            values = body.get("values") or {}
-            levels = {str(i): _int(values.get(str(i))) for i in (*BUILDINGS, *RESEARCH)}
-            out.append({
-                "id": str(body.get("id") or ""),
-                "name": body.get("name") or "?",
-                "coords": body.get("coordinates") or "",
-                "moon": kind == "moon",
-                "levels": levels,
-                "ships": {str(i): _int(values.get(str(i))) for i in SHIP_DRIVES},
-                "facilities": {"robotics": levels["14"], "nanite": levels["15"], "shipyard": levels["21"]},
-            })
+    for planet in account.planets.values():
+        levels = {str(i): planet.level(i) for i in (*BUILDINGS, *RESEARCH)}
+        for rid, val in account.researches.items():
+            levels[str(rid)] = _int(val)
+        ships = {}
+        for sid in SHIP_DRIVES:
+            ships[str(sid)] = _int(planet.ships.get(str(sid)))
+        coords = f"{planet.galaxy}:{planet.system}:{planet.position}"
+        out.append({
+            "id": planet.id,
+            "name": planet.name or "?",
+            "coords": coords,
+            "moon": False,
+            "levels": levels,
+            "ships": ships,
+            "facilities": {
+                "robotics": levels.get("14", 0),
+                "nanite": levels.get("15", 0),
+                "shipyard": levels.get("21", 0),
+            },
+        })
     for body in out:
         body["facilities"]["lab"] = _lab_level(out, body)
     return out
@@ -70,13 +78,13 @@ def _lab_level(bodies: list[dict[str, Any]], body: dict[str, Any]) -> int:
 
 
 def _defaults() -> dict[str, Any]:
-    """Parametry ze skanu — płasko, tak jak pola formularza w panelu."""
-    data = load_file(EMPIRE_PATH) or {}
+    """Parametry z konta — płasko, tak jak pola formularza w panelu."""
+    account = load_account()
     params = flight_params()
     uni = params["uni"]
     return {
         "player_class": params["player_class"],
-        "speed_economy": _int((data.get("universe") or {}).get("speed_economy"), 1) or 1,
+        "speed_economy": float(account.economy_speed or 1) or 1,
         "fleet_speed_peaceful": uni.fleet_speed_peaceful,
         "fleet_speed_war": uni.fleet_speed_war,
         "fleet_speed_holding": uni.fleet_speed_holding,
@@ -91,7 +99,7 @@ def _defaults() -> dict[str, Any]:
 
 
 def _params(body: dict[str, Any]) -> dict[str, Any]:
-    """Wartości z panelu na wierzchu wartości ze skanu."""
+    """Wartości z panelu na wierzchu wartości z konta."""
     base = _defaults()
     given = body.get("params") or {}
     out = {}
@@ -125,10 +133,10 @@ def _flight_kwargs(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_meta() -> dict[str, Any]:
-    data = load_file(EMPIRE_PATH) or {}
+    account = load_account()
     return {
-        "updated_at": data.get("updated_at"),
-        "bodies": _bodies(data),
+        "updated_at": account.imported_at or account.exported_at or None,
+        "bodies": _account_bodies(),
         "params": _defaults(),
         "items": {
             "buildings": [{"id": i, "name": v[1]} for i, v in BUILDINGS.items()],
@@ -162,7 +170,7 @@ def calc_build(body: dict[str, Any]) -> dict[str, Any]:
     item_id = _int(body.get("item_id"))
     p = _params(body)
     speed = p["speed_economy"] or 1
-    place = next((b for b in _bodies(load_file(EMPIRE_PATH) or {}) if b["id"] == str(body.get("body_id") or "")), None)
+    place = next((b for b in _account_bodies() if b["id"] == str(body.get("body_id") or "")), None)
     base_fac = place["facilities"] if place else {"robotics": 0, "nanite": 0, "shipyard": 0, "lab": 0}
     given = body.get("facilities") or {}
     fac = {key: int(_num(given.get(key), value)) for key, value in base_fac.items()}
@@ -184,8 +192,15 @@ def calc_build(body: dict[str, Any]) -> dict[str, Any]:
     if item_id in RESEARCH:
         discoverer = p["player_class"] == "discoverer"
         technocrat = bool(body.get("technocrat"))
-        result = upgrade(item_id, from_level, to_level, lab=fac["lab"], research_speed=speed,
-                         discoverer=discoverer, technocrat=technocrat)
+        result = upgrade(
+            item_id,
+            from_level,
+            to_level,
+            lab=fac["lab"],
+            research_speed=speed,
+            discoverer=discoverer,
+            technocrat=technocrat,
+        )
         extra = (" · Odkrywca −25%" if discoverer else "") + (" · Technokrata −25%" if technocrat else "")
         facilities = f"lab (z siecią) {fac['lab']} · ekonomia x{speed:g}{extra}"
     else:

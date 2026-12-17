@@ -17,6 +17,20 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.state.settings import resolve_path, settings
 from backend.bot.log import logger
 
+# Instancja Playwright z run_bot — do attach_cdp / bounce_cdp.
+_playwright = None
+
+
+def bind_playwright(playwright) -> None:
+    """Zapamiętaj Playwright (reconnect CDP)."""
+    global _playwright
+    _playwright = playwright
+
+
+def get_bound_playwright():
+    """Instancja z bind_playwright() albo None."""
+    return _playwright
+
 
 class BrowserClosed(Exception):
     """Chrome lub karta gry została zamknięta podczas operacji CDP."""
@@ -155,8 +169,6 @@ def detach_cdp(*, page=None, context=None, browser=None) -> None:
 
 def attach_cdp():
     """Podłącz Playwright z powrotem przez CDP."""
-    from backend.bot.safety.antibot import get_bound_playwright
-
     pw = get_bound_playwright()
     if pw is None:
         raise RuntimeError("attach_cdp: brak bind_playwright() — nie podłączę CDP")
@@ -192,13 +204,13 @@ def _safe_page_url(page) -> str:
 
 
 def is_game_url(url: str) -> bool:
-    """True = karta uniwersum (nie lobby, nie standalone Imperium/Symulator)."""
+    """True = karta uniwersum (nie lobby, nie page=standalone gry)."""
     u = (url or "").lower()
     if "ogame.gameforge.com" not in u:
         return False
     if "lobby.ogame" in u:
         return False
-    # Imperium / Symulator — osobna karta, bez eventlisty
+    # OGame standalone (np. widok Imperium w grze) — bez eventlisty
     if "page=standalone" in u:
         return False
     # s278-pl…/game/… albo page=ingame

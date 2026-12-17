@@ -134,7 +134,7 @@ def _full_chrome_restart(*, old_context=None) -> tuple[object, bool]:
     kill_chrome_cdp()
     time.sleep(2.5)
 
-    from backend.bot.safety.antibot import get_bound_playwright
+    from backend.bot.browser.chrome import get_bound_playwright
 
     pw = get_bound_playwright()
     if pw is None:

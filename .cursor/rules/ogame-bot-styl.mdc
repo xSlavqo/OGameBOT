@@ -26,13 +26,13 @@ alwaysApply: true
 - Nie optymalizuj pod szybkość kosztem wykrywalności.
 - Ekspedycje: powrót ≠ zawsze instant resend; pauzy w minutach; czasem wylogowanie.
 
-## Imperium = świętość (jedyne źródło stanu gry)
-- Zdarzenie w grze (live lub w pamięci/kalkulatorze) → **natychmiast zapis** do Imperium (`runtime/empire.json`).
-- Potrzebny stan → **odczyt** z Imperium (`get_empire_snapshot` / `get_planet`). Zero bocznych „prawd” między funkcjami.
-- Po zapisie kolejny krok bierze **świeżą** planetę z Imperium — nie stary obiekt z RAM z początku wizyty.
-- Koniec budowy / satelity = w jednym zapisie: `values` + energia + produkcja + `texts` (WWW). Satelity po sztuce w `queue_shipyard` (`remaining`); każda skończona sztuka → +1 i przeliczenie, reszta zostaje w kolejce.
-- `stan.json` / lokalne meta: tylko rzeczy bota (alerty, kiedy czytać Budynki), nie poziomy ani kolejki jako źródło prawdy.
-- WWW Imperium = podzbiór dla użytkownika; pełny model bota jest w pliku Imperium (bogatszy niż Imperium w grze).
+## Planety = obiekty konta (źródło prawdy pod calc / menu)
+- Tożsamość planet: pasek w grze (`planet_watch`) → `sync_planets_from_watch` → `runtime/account.json`.
+- Zniknięcie z paska → `archived_planets` (pełne dane); powrót → przywrócenie z archiwum.
+- Bogate dane (poziomy, surowce): import Origin raz; `imported_at` w menu Planety.
+- Surowce: start z Origin; przy swapie planety pasek gry nadpisuje kupkę starej i nowej (`correct_planet_stocks`).
+- Prawa lista WWW = podgląd (pasek + incoming z flot); menu Planety = aktywne obiekty + kolejka 1–5.
+- Nie przywracaj Imperium / autobudowy / antibota bez osobnej decyzji.
 
 ## JSON / config
 - Odczyt zawsze ze świeżego pliku (`load_file` / `get_data` / `settings.*`).
@@ -51,7 +51,7 @@ alwaysApply: true
 | wioski + pasek | planety / księżyce + zasoby |
 | event / ataki | `#eventlist` / `tr.eventFleet` |
 | AF / zbieractwo | ekspedycje (`mission=15`, cel `:16`) |
-| ochrona botowa (quest/wiersz) | własne haczyki w `safety/` (inne UI) |
+| ochrona botowa (quest/wiersz) | tylko human mouse/keyboard |
 | świat `pl235.plemiona.pl` | uniwersum `sNNN-pl.ogame.gameforge.com` |
 | soft stop = koniec rundy wiosek | soft stop = dokończ bieżący cykl ekspo/task |
 

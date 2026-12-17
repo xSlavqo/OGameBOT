@@ -275,6 +275,87 @@ dd.alert {
   font-size: 0.75rem;
 }
 
+.planet-build-plan {
+  margin-top: 0.65rem;
+}
+
+.planet-build-plan h4 {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+}
+
+.build-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 220px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.build-plan-row {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr auto;
+  gap: 0.55rem;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #2a3548;
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: rgba(10, 14, 22, 0.55);
+  color: #c5d4e8;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.build-plan-row.kind-building {
+  border-left-color: #8ec3ea;
+}
+
+.build-plan-row.kind-ship {
+  border-left-color: #e8b86d;
+}
+
+.build-plan-row.kind-building:hover,
+.build-plan-row.kind-building:focus {
+  outline: none;
+  border-color: #5aa6d6;
+  border-left-color: #8ec3ea;
+  background: rgba(142, 195, 234, 0.12);
+}
+
+.build-plan-row.kind-ship:hover,
+.build-plan-row.kind-ship:focus {
+  outline: none;
+  border-color: #e8b86d;
+  border-left-color: #e8b86d;
+  background: rgba(232, 184, 109, 0.14);
+}
+
+.build-plan-row.kind-building .build-plan-when {
+  color: #8ec3ea;
+  font-variant-numeric: tabular-nums;
+}
+
+.build-plan-row.kind-ship .build-plan-when {
+  color: #e8b86d;
+  font-variant-numeric: tabular-nums;
+}
+
+.build-plan-name {
+  color: #e8eaf0;
+  font-weight: 600;
+}
+
+.build-plan-meta {
+  color: #7a8498;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
 .planet-queue {
   list-style: none;
   margin: 0;

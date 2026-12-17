@@ -1,0 +1,944 @@
+"""
+ROI eko — sam schemat z poziomów (bez kupki / osi / kolejki).
+
+metal_eq: handel 3:2:1 → M + 1,5·K + 3·D
+Planeta woła best_scheme(...); fuzja pomijana.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from backend.bot.game.calc.costs import level_cost, unit_cost, unit_time_s, upgrade
+from backend.bot.game.calc.production import (
+    crawler_energy_used,
+    crawler_rate,
+    energy_production_factor,
+    energy_ratio,
+    mine_energy,
+    planned_hourly,
+    satellite_energy,
+    solar_energy,
+    storage_capacity,
+    total_energy_produced,
+)
+
+_MINES = (1, 2, 3)
+_SOLAR = 4
+_ROBOTS = 14
+_SHIPYARD = 21
+_STORAGE = {22: "metal", 23: "crystal", 24: "deuterium"}
+_SAT = 212
+_FUSION = 12  # świadomie pomijane
+_SCHEME_LIMIT = 20
+_RES = ("metal", "crystal", "deuterium")
+# Poniżej tego % pojemności kupka jest „bezpieczna” przy czekaniu / budowie eko.
+_SAFE_FILL = 0.95
+_STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
+_STORAGE_BY_RES = {"metal": 22, "crystal": 23, "deuterium": 24}
+
+
+def metal_eq(metal: float = 0, crystal: float = 0, deuterium: float = 0) -> float:
+    """Przelicznik handlu 3:2:1 na metal."""
+    return float(metal) + 1.5 * float(crystal) + 3.0 * float(deuterium)
+
+
+def metal_eq_cost(cost: dict[str, Any] | None) -> float:
+    cost = cost or {}
+    return metal_eq(cost.get("metal") or 0, cost.get("crystal") or 0, cost.get("deuterium") or 0)
+
+
+def _level(levels: dict[Any, Any], item_id: int) -> int:
+    return int(levels.get(item_id, levels.get(str(item_id), 0)) or 0)
+
+
+def _energy_factor(
+    *,
+    collector: bool = False,
+    engineer: bool = True,
+    staff: bool = True,
+    alliance_merchant: bool = False,
+) -> float:
+    return energy_production_factor(
+        collector=collector,
+        engineer=engineer,
+        commanding_staff=staff,
+        alliance_merchant=alliance_merchant,
+    )
+
+
+def _produced(
+    levels: dict[Any, Any],
+    sats: int,
+    tmax: int,
+    *,
+    energy_tech: int = 0,
+    factor: float = 1.0,
+) -> int:
+    return total_energy_produced(
+        solar=_level(levels, _SOLAR),
+        fusion=0,  # fuzja wyłączona z ROI
+        energy_tech=energy_tech,
+        sats=sats,
+        tmax=tmax,
+        factor=factor,
+    )
+
+
+def _used(levels: dict[Any, Any], crawlers: int = 0) -> int:
+    used = sum(mine_energy(mine, _level(levels, mine)) for mine in _MINES)
+    used += crawler_energy_used(crawlers, _level(levels, 1), _level(levels, 2), _level(levels, 3))
+    return used
+
+
+def _hourly(
+    levels: dict[Any, Any],
+    sats: int,
+    *,
+    speed: float,
+    tmax: int,
+    slot: int,
+    plasma: int = 0,
+    energy_tech: int = 0,
+    crawlers: int = 0,
+    geologist: bool = True,
+    staff: bool = False,
+    collector: bool = False,
+    engineer: bool = True,
+    alliance_merchant: bool = False,
+    item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> list[int]:
+    factor = _energy_factor(
+        collector=collector, engineer=engineer, staff=staff, alliance_merchant=alliance_merchant
+    )
+    ratio = energy_ratio(_produced(levels, sats, tmax, energy_tech=energy_tech, factor=factor), _used(levels, crawlers))
+    crawler = crawler_rate(crawlers, _level(levels, 1), _level(levels, 2), _level(levels, 3), geologist=geologist)
+    return planned_hourly(
+        levels,
+        speed,
+        tmax,
+        slot,
+        plasma,
+        energy=ratio,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        crawler=crawler,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+
+
+def _hourly_eq(parts: list[int]) -> float:
+    return metal_eq(parts[0], parts[1], parts[2])
+
+
+def energy_unit_cost_solar(levels: dict[Any, Any], *, factor: float = 1.0) -> float | None:
+    """metal_eq następnego słońca / Δ energii. Brak przyrostu → None."""
+    solar = _level(levels, _SOLAR)
+    before = solar_energy(solar)
+    after = solar_energy(solar + 1)
+    raw = after - before
+    if factor > 0 and abs(factor - 1.0) >= 1e-12:
+        delta = math.floor(after * factor + 1e-9) - math.floor(before * factor + 1e-9)
+    else:
+        delta = raw
+    if delta <= 0:
+        return None
+    cost = level_cost(_SOLAR, solar + 1)
+    return metal_eq_cost(cost) / delta
+
+
+def energy_unit_cost_sat(tmax: int, *, factor: float = 1.0) -> float | None:
+    """metal_eq jednego satelity / energia satelity."""
+    raw = satellite_energy(tmax)
+    if factor > 0 and abs(factor - 1.0) >= 1e-12:
+        per = math.floor(raw * factor + 1e-9)
+    else:
+        per = raw
+    if per <= 0:
+        return None
+    return metal_eq_cost(unit_cost(_SAT, 1)) / per
+
+
+def sats_beat_solar(
+    levels: dict[Any, Any],
+    tmax: int,
+    *,
+    collector: bool = False,
+    engineer: bool = True,
+    staff: bool = True,
+    alliance_merchant: bool = False,
+) -> bool:
+    """True gdy 1 energia z satelity jest tańsza niż z następnego lvl słońca."""
+    factor = _energy_factor(
+        collector=collector, engineer=engineer, staff=staff, alliance_merchant=alliance_merchant
+    )
+    solar = energy_unit_cost_solar(levels, factor=factor)
+    sat = energy_unit_cost_sat(tmax, factor=factor)
+    if sat is None:
+        return False
+    if solar is None:
+        return True
+    return sat < solar
+
+
+def eco_stage(
+    levels: dict[Any, Any],
+    sats: int,
+    tmax: int,
+    **energy_opts: Any,
+) -> int:
+    """1 słońce / 2 odblokowanie stoczni / 3 deuter wchodzi / 4 pętla eko+sat."""
+    if not sats_beat_solar(levels, tmax, **energy_opts):
+        return 1
+    if _level(levels, _ROBOTS) < 1 or _level(levels, _SHIPYARD) < 1:
+        return 2
+    if _level(levels, 3) < 1:
+        return 3
+    return 4
+
+
+def _copy_levels(levels: dict[Any, Any]) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for key, value in levels.items():
+        try:
+            out[int(key)] = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _building_step(
+    item_id: int,
+    from_level: int,
+    to_level: int,
+    *,
+    robotics: int,
+    nanite: int,
+    speed: float,
+) -> dict[str, Any]:
+    info = upgrade(item_id, from_level, to_level, robotics=robotics, nanite=nanite, speed=speed)
+    return {
+        "item_id": item_id,
+        "kind": "building",
+        "from_level": from_level,
+        "to_level": to_level,
+        "quantity": 1,
+        "metal": int(info["metal"]),
+        "crystal": int(info["crystal"]),
+        "deuterium": int(info["deuterium"]),
+        "seconds": int(info["seconds"]),
+        "cost_eq": metal_eq_cost(info),
+    }
+
+
+def _sat_step(quantity: int, *, shipyard: int, nanite: int, speed: float) -> dict[str, Any]:
+    qty = max(1, int(quantity))
+    cost = unit_cost(_SAT, qty)
+    return {
+        "item_id": _SAT,
+        "kind": "ship",
+        "from_level": 0,
+        "to_level": 0,
+        "quantity": qty,
+        "metal": int(cost["metal"]),
+        "crystal": int(cost["crystal"]),
+        "deuterium": int(cost["deuterium"]),
+        "seconds": unit_time_s(_SAT, qty, shipyard=shipyard, nanite=nanite, speed=speed),
+        "cost_eq": metal_eq_cost(cost),
+    }
+
+
+def _energy_cover_steps(
+    levels: dict[int, int],
+    sats: int,
+    need_used: int,
+    tmax: int,
+    *,
+    prefer_sats: bool,
+    energy_tech: int,
+    factor: float,
+    robotics: int,
+    nanite: int,
+    shipyard: int,
+    speed: float,
+) -> tuple[list[dict[str, Any]], dict[int, int], int]:
+    """Dokłada słońce albo satelity, aż produced >= need_used. Zwraca steps, levels, sats."""
+    steps: list[dict[str, Any]] = []
+    levels = dict(levels)
+    sats = int(sats)
+    produced = _produced(levels, sats, tmax, energy_tech=energy_tech, factor=factor)
+    while produced < need_used:
+        if prefer_sats and shipyard >= 1:
+            raw = satellite_energy(tmax)
+            per = math.floor(raw * factor + 1e-9) if abs(factor - 1.0) >= 1e-12 else raw
+            per = max(1, int(per))
+            deficit = need_used - produced
+            qty = max(1, math.ceil(deficit / per))
+            step = _sat_step(qty, shipyard=shipyard, nanite=nanite, speed=speed)
+            step["why"] = "energia pod kopalnię — satelity tańsze od słońca"
+            steps.append(step)
+            sats += qty
+        else:
+            solar = levels.get(_SOLAR, 0)
+            step = _building_step(_SOLAR, solar, solar + 1, robotics=robotics, nanite=nanite, speed=speed)
+            step["why"] = "energia pod kopalnię — elektrownia słoneczna"
+            steps.append(step)
+            levels[_SOLAR] = solar + 1
+        produced = _produced(levels, sats, tmax, energy_tech=energy_tech, factor=factor)
+        if len(steps) > 40:
+            break
+    return steps, levels, sats
+
+
+def upgrade_roi(
+    levels: dict[Any, Any],
+    item_id: int,
+    *,
+    sats: int = 0,
+    speed: float = 1.0,
+    tmax: int = 0,
+    slot: int = 8,
+    plasma: int = 0,
+    energy_tech: int = 0,
+    crawlers: int = 0,
+    geologist: bool = True,
+    staff: bool = False,
+    collector: bool = False,
+    engineer: bool = True,
+    alliance_merchant: bool = False,
+    item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> dict[str, Any] | None:
+    """
+    ROI jednego upgrade'u (z domknięciem energii przed kopalnią).
+
+    steps: najpierw źródła energii, potem właściwy budynek.
+    hours = cost_eq / gain_eq_per_h (niższy = lepszy). Brak przyrostu → None.
+    """
+    if item_id == _FUSION:
+        return None
+    levels0 = _copy_levels(levels)
+    sats0 = int(sats)
+    factor = _energy_factor(
+        collector=collector, engineer=engineer, staff=staff, alliance_merchant=alliance_merchant
+    )
+    robotics = levels0.get(_ROBOTS, 0)
+    nanite = levels0.get(15, 0)
+    shipyard = levels0.get(_SHIPYARD, 0)
+    prefer_sats = sats_beat_solar(
+        levels0,
+        tmax,
+        collector=collector,
+        engineer=engineer,
+        staff=staff,
+        alliance_merchant=alliance_merchant,
+    ) and shipyard >= 1
+
+    before = _hourly(
+        levels0,
+        sats0,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+    before_eq = _hourly_eq(before)
+
+    levels1 = dict(levels0)
+    sats1 = sats0
+    steps: list[dict[str, Any]] = []
+
+    if item_id in _MINES:
+        # Najpierw energia na zużycie po +1 kopalni, potem kopalnia.
+        trial = dict(levels0)
+        trial[item_id] = trial.get(item_id, 0) + 1
+        need_used = _used(trial, crawlers)
+        energy_steps, levels1, sats1 = _energy_cover_steps(
+            levels1,
+            sats1,
+            need_used,
+            tmax,
+            prefer_sats=prefer_sats,
+            energy_tech=energy_tech,
+            factor=factor,
+            robotics=robotics,
+            nanite=nanite,
+            shipyard=shipyard,
+            speed=speed,
+        )
+        steps.extend(energy_steps)
+        from_level = levels1.get(item_id, 0)
+        # poziomy mogły nie ruszyć item_id w energy_steps
+        from_level = levels0.get(item_id, 0)
+        mine_step = _building_step(
+            item_id, from_level, from_level + 1, robotics=robotics, nanite=nanite, speed=speed
+        )
+        mine_step["why"] = "najlepsze ROI produkcji (kopalnia)"
+        steps.append(mine_step)
+        levels1[item_id] = from_level + 1
+    elif item_id == _SAT:
+        step = _sat_step(1, shipyard=max(1, shipyard), nanite=nanite, speed=speed)
+        step["why"] = "najlepsze ROI energii (satelita)"
+        steps.append(step)
+        sats1 += 1
+    else:
+        from_level = levels0.get(item_id, 0)
+        step = _building_step(
+            item_id, from_level, from_level + 1, robotics=robotics, nanite=nanite, speed=speed
+        )
+        if item_id == _SOLAR:
+            step["why"] = "najlepsze ROI energii (słońce)"
+        else:
+            step["why"] = "najlepsze ROI eko"
+        steps.append(step)
+        levels1[item_id] = from_level + 1
+
+    after = _hourly(
+        levels1,
+        sats1,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+    after_eq = _hourly_eq(after)
+    gain = after_eq - before_eq
+    cost_eq = sum(float(step["cost_eq"]) for step in steps)
+    if gain <= 1e-9:
+        # odblokowania (roboty/stocznia) albo magazyn — bez przyrostu eko; hours = inf, ale stage 2 i tak bierze je osobno
+        hours = float("inf")
+    else:
+        hours = cost_eq / gain
+
+    return {
+        "item_id": item_id,
+        "cost_eq": cost_eq,
+        "gain_eq_per_h": gain,
+        "hours": hours,
+        "steps": steps,
+        "levels_after": levels1,
+        "sats_after": sats1,
+    }
+
+
+def _caps_from_levels(levels: dict[int, int]) -> dict[str, int]:
+    return {
+        "metal": storage_capacity(levels.get(22, 0)),
+        "crystal": storage_capacity(levels.get(23, 0)),
+        "deuterium": storage_capacity(levels.get(24, 0)),
+    }
+
+
+def storage_needed(
+    levels: dict[Any, Any],
+    next_cost: dict[str, Any] | None = None,
+    *,
+    potential: dict[str, int] | None = None,
+    stock: dict[str, int] | None = None,
+    horizon_h: float = 24.0,
+) -> list[int]:
+    """
+    Magazyn do +1, gdy next_cost > 50% pojemności (da się zebrać / zmieścić koszt).
+
+    stock/potential/horizon_h — overflow liczy osobno enrich_scheme_storage.
+    """
+    del potential, stock, horizon_h
+    levels = _copy_levels(levels)
+    caps = _caps_from_levels(levels)
+    need: list[int] = []
+    if not next_cost:
+        return need
+    for item_id, key in _STORAGE.items():
+        cap = caps[key]
+        if cap <= 0:
+            continue
+        if int(next_cost.get(key) or 0) > 0.5 * cap:
+            need.append(item_id)
+    return need
+
+
+def _wait_to_afford_s(
+    stock: dict[str, int],
+    potential: dict[str, int],
+    cost: dict[str, int],
+) -> float:
+    """Sekundy do zebrania kosztu przy stałej produkcji /h (bez dolotów)."""
+    wait = 0.0
+    for key in _RES:
+        need = int(cost.get(key) or 0)
+        have = int(stock.get(key) or 0)
+        if have >= need:
+            continue
+        rate = float(potential.get(key) or 0)
+        if rate <= 1e-9:
+            return float("inf")
+        wait = max(wait, (need - have) / rate * 3600.0)
+    return wait
+
+
+def _overflow_res_in_window(
+    stock: dict[str, int],
+    potential: dict[str, int],
+    caps: dict[str, int],
+    cost: dict[str, int],
+    wait_s: float,
+    build_s: float,
+    *,
+    fill: float = _SAFE_FILL,
+) -> str | None:
+    """
+    Który surowiec przekroczy fill*cap w oknie: czekanie na koszt + budowa.
+    None = eko zużywa bezpiecznie / nie ma overflow.
+    """
+    if wait_s == float("inf"):
+        return None
+    sim = {key: float(stock.get(key) or 0) for key in _RES}
+    wait_s = max(0.0, float(wait_s))
+    build_s = max(0.0, float(build_s))
+
+    def _hit(during_s: float) -> str | None:
+        for key in _RES:
+            cap = float(caps.get(key) or 0)
+            if cap <= 0:
+                continue
+            safe = fill * cap
+            rate_s = float(potential.get(key) or 0) / 3600.0
+            if sim[key] >= safe - 1e-6:
+                return key
+            if rate_s > 0 and sim[key] + rate_s * during_s > safe + 1e-6:
+                return key
+        return None
+
+    hit = _hit(wait_s)
+    if hit:
+        return hit
+    for key in _RES:
+        cap = float(caps.get(key) or 0)
+        rate_s = float(potential.get(key) or 0) / 3600.0
+        sim[key] = sim[key] + rate_s * wait_s
+        if cap > 0:
+            sim[key] = min(sim[key], cap)
+    for key in _RES:
+        sim[key] = max(0.0, sim[key] - int(cost.get(key) or 0))
+    return _hit(build_s)
+
+
+def _storage_step(
+    item_id: int,
+    state: dict[int, int],
+    *,
+    robotics: int,
+    nanite: int,
+    speed: float,
+    why: str,
+) -> dict[str, Any]:
+    from_level = int(state.get(item_id, 0))
+    info = upgrade(item_id, from_level, from_level + 1, robotics=robotics, nanite=nanite, speed=speed)
+    return {
+        "item_id": item_id,
+        "kind": "building",
+        "from_level": from_level,
+        "to_level": from_level + 1,
+        "quantity": 1,
+        "metal": int(info["metal"]),
+        "crystal": int(info["crystal"]),
+        "deuterium": int(info["deuterium"]),
+        "seconds": int(info["seconds"]),
+        "cost_eq": metal_eq_cost(info),
+        "_storage_inject": True,
+        "why": why,
+    }
+
+
+def _apply_step_to_stock(
+    stock: dict[str, int],
+    potential: dict[str, int],
+    caps: dict[str, int],
+    cost: dict[str, int],
+    duration_s: float,
+) -> None:
+    """Po decyzji: czekanie → drop kosztu → wzrost w trakcie budowy (cap)."""
+    wait = _wait_to_afford_s(stock, potential, cost)
+    if wait == float("inf"):
+        wait = 0.0
+    for key in _RES:
+        rate_s = float(potential.get(key) or 0) / 3600.0
+        cap = int(caps.get(key) or 0)
+        grown = int(stock.get(key) or 0) + rate_s * wait
+        stock[key] = int(min(cap, grown)) if cap > 0 else int(grown)
+    for key in _RES:
+        stock[key] = max(0, int(stock[key]) - int(cost.get(key) or 0))
+    for key in _RES:
+        rate_s = float(potential.get(key) or 0) / 3600.0
+        cap = int(caps.get(key) or 0)
+        grown = int(stock.get(key) or 0) + rate_s * max(0.0, duration_s)
+        stock[key] = int(min(cap, grown)) if cap > 0 else int(grown)
+
+
+def enrich_scheme_storage(
+    steps: list[dict[str, Any]],
+    levels: dict[Any, Any],
+    *,
+    robotics: int = 0,
+    nanite: int = 0,
+    speed: float = 1.0,
+    stock: dict[str, int] | None = None,
+    potential: dict[str, int] | None = None,
+    safe_fill: float = _SAFE_FILL,
+) -> list[dict[str, Any]]:
+    """
+    ROI panuje nad magazynami przed eko/energią:
+
+    1) koszt kroku > 50% cap → +magazyn (da się zebrać),
+    2) przy żywej kupce: jeśli w oknie czekanie+budowa eko coś > safe_fill
+       → +magazyn tego surowca zamiast / przed eko; pętla aż eko jest bezpieczna.
+    Bez kupki → tylko reguła (1).
+    """
+    state = _copy_levels(levels)
+    sim_stock = (
+        {key: int(stock.get(key) or 0) for key in _RES} if stock is not None else None
+    )
+    pot = {
+        "metal": int((potential or {}).get("metal") or 0),
+        "crystal": int((potential or {}).get("crystal") or 0),
+        "deuterium": int((potential or {}).get("deuterium") or 0),
+    }
+    out: list[dict[str, Any]] = []
+
+    for step in steps:
+        if step.get("_storage_inject"):
+            # już wstawiony — przepisz i zaktualizuj stan
+            row = dict(step)
+            out.append(row)
+            state[int(row["item_id"])] = int(row.get("to_level") or state.get(int(row["item_id"]), 0) + 1)
+            if sim_stock is not None:
+                cost_s = {
+                    "metal": int(row.get("metal") or 0),
+                    "crystal": int(row.get("crystal") or 0),
+                    "deuterium": int(row.get("deuterium") or 0),
+                }
+                _apply_step_to_stock(
+                    sim_stock, pot, _caps_from_levels(state), cost_s, float(row.get("seconds") or 1)
+                )
+            continue
+
+        cost = {
+            "metal": int(step.get("metal") or 0),
+            "crystal": int(step.get("crystal") or 0),
+            "deuterium": int(step.get("deuterium") or 0),
+        }
+        duration = max(1.0, float(step.get("seconds") or 1))
+
+        # Pętla bez limitu produktowego — tylko bezpiecznik anty-hang.
+        guard = 0
+        while guard < 200:
+            guard += 1
+            caps = _caps_from_levels(state)
+
+            # (1) koszt vs 50% cap
+            urgent = storage_needed(state, cost)
+            if urgent:
+                item_id = urgent[0]
+                why = (
+                    f"magazyn {_STORAGE_NAME[item_id]} — "
+                    f"koszt następnej budowy > 50% pojemności"
+                )
+                inj = _storage_step(
+                    item_id, state, robotics=robotics, nanite=nanite, speed=speed, why=why
+                )
+                out.append(inj)
+                state[item_id] = int(inj["to_level"])
+                if sim_stock is not None:
+                    inj_cost = {
+                        "metal": int(inj["metal"]),
+                        "crystal": int(inj["crystal"]),
+                        "deuterium": int(inj["deuterium"]),
+                    }
+                    _apply_step_to_stock(
+                        sim_stock, pot, _caps_from_levels(state), inj_cost, float(inj["seconds"])
+                    )
+                continue
+
+            # (2) overflow w oknie eko / energii
+            if sim_stock is not None:
+                wait = _wait_to_afford_s(sim_stock, pot, cost)
+                hit = _overflow_res_in_window(
+                    sim_stock, pot, caps, cost, wait, duration, fill=safe_fill
+                )
+                if hit is not None:
+                    item_id = _STORAGE_BY_RES[hit]
+                    pct = int(round(safe_fill * 100))
+                    why = (
+                        f"magazyn {_STORAGE_NAME[item_id]} — "
+                        f"bez niego przepełnienie (>{pct}%) przy eko/energii"
+                    )
+                    inj = _storage_step(
+                        item_id, state, robotics=robotics, nanite=nanite, speed=speed, why=why
+                    )
+                    out.append(inj)
+                    state[item_id] = int(inj["to_level"])
+                    inj_cost = {
+                        "metal": int(inj["metal"]),
+                        "crystal": int(inj["crystal"]),
+                        "deuterium": int(inj["deuterium"]),
+                    }
+                    _apply_step_to_stock(
+                        sim_stock, pot, _caps_from_levels(state), inj_cost, float(inj["seconds"])
+                    )
+                    continue
+
+            break
+
+        out.append(dict(step))
+        if sim_stock is not None:
+            _apply_step_to_stock(sim_stock, pot, _caps_from_levels(state), cost, duration)
+        if step.get("kind") == "ship":
+            continue
+        state[int(step["item_id"])] = int(step.get("to_level") or state.get(int(step["item_id"]), 0) + 1)
+    return out
+
+
+def _stage_candidates(stage: int, levels: dict[int, int]) -> list[int]:
+    if stage == 1:
+        return [1, 2, _SOLAR]
+    if stage == 2:
+        out = []
+        if levels.get(_ROBOTS, 0) < 1:
+            out.append(_ROBOTS)
+        if levels.get(_SHIPYARD, 0) < 1:
+            out.append(_SHIPYARD)
+        return out or [_ROBOTS, _SHIPYARD]
+    # 3 i 4: trzy kopalnie; energia domykana w upgrade_roi satelitami
+    return [1, 2, 3]
+
+
+def best_scheme(
+    levels: dict[Any, Any],
+    *,
+    sats: int = 0,
+    speed: float = 1.0,
+    tmax: int = 0,
+    slot: int = 8,
+    plasma: int = 0,
+    energy_tech: int = 0,
+    crawlers: int = 0,
+    geologist: bool = True,
+    staff: bool = False,
+    collector: bool = False,
+    engineer: bool = True,
+    alliance_merchant: bool = False,
+    item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    limit: int = _SCHEME_LIMIT,
+) -> dict[str, Any]:
+    """
+    Najlepszy schemat zaleceń z samych poziomów eko.
+
+    Zwraca flat listę `steps` (energia przed kopalnią) oraz `upgrades` (paczki ROI).
+    """
+    state = _copy_levels(levels)
+    sats_n = int(sats)
+    energy_opts = dict(
+        collector=collector, engineer=engineer, staff=staff, alliance_merchant=alliance_merchant
+    )
+    upgrades: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    limit = max(1, int(limit))
+
+    while len(steps) < limit:
+        stage = eco_stage(state, sats_n, tmax, **energy_opts)
+        candidates = _stage_candidates(stage, state)
+        if not candidates:
+            break
+
+        if stage == 2:
+            # Odblokowanie bez rankingu ROI produkcji — kolejno brakujące.
+            item_id = candidates[0]
+            from_level = state.get(item_id, 0)
+            step = _building_step(
+                item_id,
+                from_level,
+                from_level + 1,
+                robotics=state.get(_ROBOTS, 0),
+                nanite=state.get(15, 0),
+                speed=speed,
+            )
+            if item_id == _ROBOTS:
+                step["why"] = "etap 2 — fabryka robotów (kolejka budów)"
+            elif item_id == _SHIPYARD:
+                step["why"] = "etap 2 — stocznia (satelity)"
+            else:
+                step["why"] = "etap 2 — odblokowanie"
+            pack = {
+                "item_id": item_id,
+                "stage": stage,
+                "cost_eq": step["cost_eq"],
+                "gain_eq_per_h": 0.0,
+                "hours": float("inf"),
+                "steps": [step],
+            }
+            upgrades.append(pack)
+            steps.append(step)
+            state[item_id] = from_level + 1
+            continue
+
+        best: dict[str, Any] | None = None
+        for item_id in candidates:
+            if item_id == _SOLAR and stage >= 3:
+                continue
+            row = upgrade_roi(
+                state,
+                item_id,
+                sats=sats_n,
+                speed=speed,
+                tmax=tmax,
+                slot=slot,
+                plasma=plasma,
+                energy_tech=energy_tech,
+                crawlers=crawlers,
+                geologist=geologist,
+                staff=staff,
+                collector=collector,
+                engineer=engineer,
+                alliance_merchant=alliance_merchant,
+                item_boosts=item_boosts,
+                lifeform=lifeform,
+            )
+            if row is None or row["hours"] == float("inf"):
+                continue
+            # remis → niższe item_id (stabilna kolejność przy odświeżeniu)
+            if best is None or row["hours"] < best["hours"] - 1e-9 or (
+                abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
+            ):
+                best = row
+        if best is None:
+            break
+
+        room = limit - len(steps)
+        pack_steps = best["steps"][:room]
+        if not pack_steps:
+            break
+        upgrades.append({
+            "item_id": best["item_id"],
+            "stage": stage,
+            "cost_eq": best["cost_eq"],
+            "gain_eq_per_h": best["gain_eq_per_h"],
+            "hours": best["hours"],
+            "steps": pack_steps,
+        })
+        hours = float(best["hours"])
+        hours_txt = f"{hours:.0f}" if hours < 1e9 else "?"
+        for step in pack_steps:
+            # dopisek ROI tylko na docelowym upgrade (energia ma własne why)
+            if int(step["item_id"]) == int(best["item_id"]) and not step.get("why", "").startswith(
+                "energia"
+            ):
+                step["why"] = f"najlepsze ROI eko (~{hours_txt} h zwrotu metal_eq)"
+            elif not step.get("why"):
+                step["why"] = f"pakiet ROI (~{hours_txt} h)"
+            steps.append(step)
+            if step["kind"] == "ship":
+                sats_n += int(step["quantity"])
+            else:
+                state[int(step["item_id"])] = int(step["to_level"])
+        if len(pack_steps) < len(best["steps"]):
+            break
+
+    # Magazyny (50% + overflow 95%) dokłada scheme_from_planet / schedule z kupką.
+    steps = steps[:limit]
+
+    return {
+        "stage": eco_stage(state, sats_n, tmax, **energy_opts),
+        "steps": steps,
+        "upgrades": upgrades,
+        "levels_after": state,
+        "sats_after": sats_n,
+        "sats_beat_solar": sats_beat_solar(state, tmax, **energy_opts),
+    }
+
+
+def scheme_from_planet(
+    planet: Any,
+    *,
+    limit: int = _SCHEME_LIMIT,
+    enrich_storage: bool = True,
+) -> dict[str, Any]:
+    """Planeta → best_scheme; ROI dokłada magazyny (kupka + 95% / koszt > 50% cap)."""
+    account = planet.account
+    tmax = int(planet.temperature_max or 0)
+    scheme = best_scheme(
+        planet.buildings,
+        sats=int(planet.ships.get("212") or planet.ships.get(212) or 0),
+        speed=float(account.economy_speed),
+        tmax=tmax,
+        slot=int(planet.position),
+        plasma=account.research(122),
+        energy_tech=account.research(113),
+        crawlers=int(planet.ships.get("217") or planet.ships.get(217) or 0),
+        geologist=account.officer("geologist"),
+        staff=account.commanding_staff,
+        collector=account.player_class == "collector",
+        engineer=account.officer("engineer"),
+        alliance_merchant=account.alliance_trader,
+        item_boosts=(
+            float(planet.item_boost.get("metal") or 0),
+            float(planet.item_boost.get("crystal") or 0),
+            float(planet.item_boost.get("deuterium") or 0),
+        ),
+        lifeform=(
+            float(planet.lifeform.get("metal") or 0),
+            float(planet.lifeform.get("crystal") or 0),
+            float(planet.lifeform.get("deuterium") or 0),
+        ),
+        limit=limit,
+    )
+    if not enrich_storage:
+        return scheme
+
+    hourly = getattr(planet, "hourly", None) or {}
+    stock = {
+        "metal": int(getattr(planet, "metal", 0) or 0),
+        "crystal": int(getattr(planet, "crystal", 0) or 0),
+        "deuterium": int(getattr(planet, "deuterium", 0) or 0),
+    }
+    potential = {
+        "metal": int(hourly.get("metal") or 0),
+        "crystal": int(hourly.get("crystal") or 0),
+        "deuterium": int(hourly.get("deuterium") or 0),
+    }
+    levels = _copy_levels(planet.buildings)
+    steps = enrich_scheme_storage(
+        list(scheme.get("steps") or []),
+        levels,
+        robotics=_level(levels, _ROBOTS),
+        nanite=_level(levels, 15),
+        speed=float(account.economy_speed),
+        stock=stock,
+        potential=potential,
+    )
+    # wstawki magazynu ponad limit eko — nie ucinamy (magazyn przed eko).
+    out = dict(scheme)
+    out["steps"] = steps
+    return out

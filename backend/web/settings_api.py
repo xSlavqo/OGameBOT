@@ -39,7 +39,6 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "attack_ping_repeat_m",
     "bot_autostart_on_gui_launch",
     "bot_autostart_delay_s",
-    "autobuild_enabled",
 )
 
 
@@ -84,7 +83,6 @@ def get_settings_payload() -> dict[str, Any]:
         "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
         "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 5),
-        "autobuild_enabled": _autobuild_enabled(),
     }
     return {
         "ok": True,
@@ -117,28 +115,12 @@ def apply_settings_patch(body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "message": "zapisano", "changed": changed}
 
 
-def _autobuild_enabled() -> bool:
-    raw = settings.autobuild
-    return bool(raw.get("enabled")) if isinstance(raw, dict) else False
-
-
-def _set_autobuild_enabled(on: bool) -> None:
-    raw = settings.autobuild
-    cfg = dict(raw) if isinstance(raw, dict) else {}
-    cfg["enabled"] = bool(on)
-    cfg["live"] = bool(on)
-    settings.autobuild = cfg
-
-
 def _apply_one(key: str, raw: Any) -> None:
     if key == "cdp_port":
         settings.cdp_port = max(1, min(65535, int(raw or 9223)))
         return
     if key == "expedition_enabled":
         settings.expedition_enabled = as_bool(raw, True)
-        return
-    if key == "autobuild_enabled":
-        _set_autobuild_enabled(as_bool(raw, False))
         return
     if key == "expedition_scan_messages_now":
         settings.expedition_scan_messages_now = as_bool(raw, False)
