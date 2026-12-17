@@ -582,257 +582,6 @@ function setStatsTab(name) {
   });
 }
 
-let empirePollTimer = null;
-let empireTab = "planets";
-let empireProdPeriod = "hourly";
-let lastEmpireData = null;
-
-const EMPIRE_PROD_SUFFIX = { hourly: "/ h", daily: "/ dzień", weekly: "/ tydz." };
-
-const EMPIRE_STATUS = {
-  idle: "gotowe",
-  queued: "w kolejce",
-  scanning: "skanuję…",
-  error: "błąd",
-};
-
-function openEmpire() {
-  const overlay = document.getElementById("empire-overlay");
-  if (!overlay) return;
-  overlay.hidden = false;
-  refreshEmpire();
-  if (empirePollTimer) clearInterval(empirePollTimer);
-  empirePollTimer = setInterval(refreshEmpire, 2000);
-}
-
-function closeEmpire() {
-  const overlay = document.getElementById("empire-overlay");
-  if (overlay) overlay.hidden = true;
-  if (empirePollTimer) {
-    clearInterval(empirePollTimer);
-    empirePollTimer = null;
-  }
-}
-
-function setEmpireTab(name) {
-  empireTab = name === "moons" ? "moons" : "planets";
-  document.querySelectorAll(".empire-tab").forEach((btn) => {
-    const on = btn.getAttribute("data-empire-tab") === empireTab;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  if (lastEmpireData) renderEmpire(lastEmpireData);
-}
-
-async function refreshEmpire() {
-  try {
-    lastEmpireData = await (await fetch("/api/empire")).json();
-    renderEmpire(lastEmpireData);
-  } catch (err) {
-    const statusEl = document.getElementById("empire-status");
-    if (statusEl) statusEl.textContent = "brak połączenia";
-  }
-}
-
-async function requestEmpireScan() {
-  const btn = document.getElementById("empire-refresh");
-  if (btn) btn.disabled = true;
-  try {
-    const data = await post("/api/empire/refresh");
-    const statusEl = document.getElementById("empire-status");
-    if (statusEl && data && data.message) statusEl.textContent = data.message;
-  } finally {
-    setTimeout(refreshEmpire, 300);
-  }
-}
-
-function empireAgeText(ageS) {
-  if (ageS == null) return "nigdy nie skanowano";
-  const min = Math.floor(Number(ageS) / 60);
-  if (min < 1) return "aktualne przed chwilą";
-  if (min < 60) return `aktualne ${min} min temu`;
-  const h = Math.floor(min / 60);
-  return `aktualne ${h} h ${min % 60} min temu`;
-}
-
-function empireCell(planet, key) {
-  const value = (planet.values || {})[key];
-  const have = Number.isFinite(Number(value)) ? Number(value) : null;
-  const now = Date.now() / 1000;
-  if (key === "212") {
-    let remaining = 0;
-    (planet.queue_shipyard || []).forEach((item) => {
-      if (Number(item.id) !== 212) return;
-      const rem = Number(item.remaining) || 0;
-      if (rem > 0) remaining += rem;
-    });
-    if (have != null && remaining > 0) return esc(`${have} ( ${remaining} )`);
-    if (have != null) return fmtNum(have);
-  } else {
-    let to = null;
-    (planet.queue_buildings || []).forEach((item) => {
-      if (String(item.id) !== String(key)) return;
-      if (Number(item.end) <= now) return;
-      to = Number(item.to) || to;
-    });
-    if (have != null && to != null && to > have) return esc(`${have} ( ${to} )`);
-    if (have != null) return Number.isFinite(have) ? fmtNum(have) : esc(value);
-  }
-  const text = (planet.texts || {})[key];
-  if (text) return esc(text);
-  if (value == null || value === "") return "—";
-  return Number.isFinite(Number(value)) ? fmtNum(value) : esc(value);
-}
-
-function empireSum(planets, group, key) {
-  if (group === "research") return empireCell(planets[0], key);
-  let sum = 0;
-  let any = false;
-  planets.forEach((p) => {
-    const n = Number((p.values || {})[key]);
-    if (Number.isFinite(n)) {
-      sum += n;
-      any = true;
-    }
-  });
-  return any ? fmtNum(sum) : "—";
-}
-
-function renderEmpireUniverse(u) {
-  const el = document.getElementById("empire-universe");
-  if (!el) return;
-  if (!u || !u.name) {
-    el.innerHTML = "";
-    return;
-  }
-  const donut = [u.donut_galaxy ? "galaktyki" : "", u.donut_system ? "układy" : ""].filter(Boolean).join(" + ");
-  const items = [
-    ["Świat", `${u.name} (${u.host || "—"})`],
-    ["Ekonomia", `x${u.speed_economy}`],
-    ["Floty", `pokojowe x${u.speed_fleet_peaceful} · wojenne x${u.speed_fleet_war} · holding x${u.speed_fleet_holding}`],
-    ["Zawijanie mapy", donut || "brak"],
-    ["Gracz", `${u.player_name} · ${u.player_class || "—"}`],
-    ["Sojusz", u.alliance_tag ? `[${u.alliance_tag}] ${u.alliance_name}` : "brak"],
-    ["Sondy na skan", u.probe_quantity],
-    ["Wersja gry", u.version],
-  ];
-  el.innerHTML = items
-    .map(([k, v]) => `<span class="empire-uitem"><span class="muted">${esc(k)}</span> ${esc(v)}</span>`)
-    .join("");
-}
-
-function empireInfoRows(planets, colspan) {
-  const row = (label, cellFn, sum = "") =>
-    `<tr><th>${label}</th>${planets.map((p) => `<td>${cellFn(p)}</td>`).join("")}<td class="empire-sum">${sum}</td></tr>`;
-  const total = (fn) => fmtNum(planets.reduce((acc, p) => acc + (Number(fn(p)) || 0), 0));
-  return (
-    `<tr class="empire-group"><th colspan="${colspan}">Planeta</th></tr>` +
-    row("Temperatura", (p) => esc(p.temperature || "—")) +
-    row("Średnica", (p) => esc(p.diameter || "—")) +
-    row("Pola", (p) => `${fmtNum(p.fieldUsed)} / ${fmtNum(p.fieldMax)}`, `${total((p) => p.fieldUsed)} / ${total((p) => p.fieldMax)}`) +
-    row("Energia (saldo)", (p) => {
-      const neg = String(p.energy || "").startsWith("-");
-      return `<span class="${neg ? "empire-neg" : ""}">${esc(p.energy || "0")}</span>`;
-    }) +
-    row("Energia produkcja", (p) => fmtNum(p.energy_produced), total((p) => p.energy_produced)) +
-    row("Energia nadchodząca", (p) => fmtNum(p.incoming_energy || 0), total((p) => p.incoming_energy || 0)) +
-    row("Energia zużycie", (p) => fmtNum(p.energy_used), total((p) => p.energy_used)) +
-    row("Księżyc", (p) => (p.moon_id ? "tak" : "—")) +
-    row("Przenoszenie", (p) => (p.moving ? "w toku" : "—"))
-  );
-}
-
-function empireProtectedRows(planets, colspan) {
-  const labels = { metal: "Metal", crystal: "Kryształ", deuterium: "Deuter" };
-  let rows = `<tr class="empire-group"><th colspan="${colspan}" title="Pola metalHide / crystalHide / deuteriumHide z gry">Chronione przed rabunkiem</th></tr>`;
-  Object.entries(labels).forEach(([key, label]) => {
-    let sum = 0;
-    const cells = planets
-      .map((p) => {
-        const n = Number((p.protected || {})[key]) || 0;
-        sum += n;
-        return `<td>${fmtNum(n)}</td>`;
-      })
-      .join("");
-    rows += `<tr><th>${label}</th>${cells}<td class="empire-sum">${fmtNum(sum)}</td></tr>`;
-  });
-  return rows;
-}
-
-function renderEmpire(data) {
-  const body = document.getElementById("empire-body");
-  if (!body || !data) return;
-  renderEmpireUniverse(data.universe);
-
-  const status = data.status || {};
-  const state = String(status.state || "idle");
-  const statusEl = document.getElementById("empire-status");
-  if (statusEl) {
-    statusEl.textContent = EMPIRE_STATUS[state] || state;
-    statusEl.title = status.message || "";
-    statusEl.classList.toggle("live", state === "idle" && Boolean(data.updated_at));
-    statusEl.classList.toggle("memory", state === "queued" || state === "scanning");
-  }
-  const ageEl = document.getElementById("empire-age");
-  if (ageEl) ageEl.textContent = empireAgeText(data.age_s);
-  const btn = document.getElementById("empire-refresh");
-  if (btn) btn.disabled = state === "queued" || state === "scanning";
-
-  const moons = empireTab === "moons";
-  const planets = (moons ? data.moons : data.planets) || [];
-  const groups = (moons ? data.moon_groups : data.groups) || [];
-  if (!planets.length) {
-    body.innerHTML = `<p class="fleets-empty">${
-      moons ? "Brak księżyców w ostatnim skanie." : "Brak danych — kliknij „Odśwież”."
-    }</p>`;
-    return;
-  }
-
-  const head = planets
-    .map(
-      (p) => `<th>
-        <div class="empire-pname">${esc(p.name)}</div>
-        <div class="empire-pmeta">[${esc(p.coordinates)}]</div>
-      </th>`
-    )
-    .join("");
-
-  const colspan = planets.length + 2;
-  const suffix = EMPIRE_PROD_SUFFIX[empireProdPeriod] || "";
-  const prodLabels = ["Metal", "Kryształ", "Deuter"].map((name) => `${name} ${suffix}`);
-  let rows = empireInfoRows(planets, colspan);
-  rows += `<tr class="empire-group"><th colspan="${colspan}">Produkcja</th></tr>`;
-  prodLabels.forEach((label, i) => {
-    let sum = 0;
-    const cells = planets
-      .map((p) => {
-        const n = Number(((p.production || {})[empireProdPeriod] || [])[i]) || 0;
-        sum += n;
-        return `<td>${fmtNum(n)}</td>`;
-      })
-      .join("");
-    rows += `<tr><th>${label}</th>${cells}<td class="empire-sum">${fmtNum(sum)}</td></tr>`;
-  });
-  rows += empireProtectedRows(planets, colspan);
-
-  groups.forEach((group) => {
-    rows += `<tr class="empire-group"><th colspan="${colspan}">${esc(group.label)}</th></tr>`;
-    (group.items || []).forEach((item) => {
-      const cells = planets.map((p) => `<td>${empireCell(p, item.key)}</td>`).join("");
-      rows += `<tr><th>${esc(item.label)}</th>${cells}<td class="empire-sum">${empireSum(
-        planets,
-        group.key,
-        item.key
-      )}</td></tr>`;
-    });
-  });
-
-  body.innerHTML = `<table class="empire-table">
-    <thead><tr><th></th>${head}<th class="empire-sum">Suma</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>`;
-}
-
 function formatClock(ts) {
   const n = Number(ts);
   if (!n) return "";
@@ -1163,8 +912,8 @@ function setCalcTab(name) {
 
 function renderCalcForms() {
   document.getElementById("calc-account").textContent = calcMeta.updated_at
-    ? `dane z Imperium: ${formatReportDate(calcMeta.updated_at)}`
-    : "brak skanu Imperium — kliknij Odśwież w Imperium (albo wpisz parametry ręcznie)";
+    ? `dane z konta: ${formatReportDate(calcMeta.updated_at)}`
+    : "brak danych konta — wgraj Origin w menu Planety (albo wpisz parametry ręcznie)";
 
   const options = (calcMeta.bodies || [])
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} [${esc(b.coords)}]${b.moon ? " (k)" : ""}</option>`)
@@ -1825,6 +1574,28 @@ document.getElementById("btn-stop").addEventListener("click", async () => {
   refreshStatus();
 });
 
+document.getElementById("btn-reset").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-reset");
+  btn.disabled = true;
+  btn.textContent = "Reset…";
+  try {
+    const data = await post("/api/control/reset");
+    document.getElementById("message").textContent =
+      (data && data.message) || "Reset… odśwież F5 za chwilę";
+  } catch (err) {
+    document.getElementById("message").textContent = "Reset — czekam na restart";
+  }
+  setTimeout(() => {
+    const tick = setInterval(async () => {
+      try {
+        await fetch("/api/status");
+        clearInterval(tick);
+        location.reload();
+      } catch (_) {}
+    }, 800);
+  }, 1500);
+});
+
 document.getElementById("btn-settings").addEventListener("click", () => {
   openSettings();
 });
@@ -1866,35 +1637,6 @@ if (statsPeriod) {
     renderStatsPanel(_statsReports);
   });
 }
-
-document.getElementById("btn-empire").addEventListener("click", () => {
-  openEmpire();
-});
-
-document.getElementById("empire-close").addEventListener("click", () => {
-  closeEmpire();
-});
-
-document.getElementById("empire-refresh").addEventListener("click", () => {
-  requestEmpireScan();
-});
-
-document.getElementById("empire-overlay").addEventListener("click", (ev) => {
-  if (ev.target === document.getElementById("empire-overlay")) {
-    closeEmpire();
-  }
-});
-
-document.querySelectorAll(".empire-tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    setEmpireTab(btn.getAttribute("data-empire-tab"));
-  });
-});
-
-document.getElementById("empire-prod-period").addEventListener("change", (ev) => {
-  empireProdPeriod = String(ev.target.value || "hourly");
-  if (lastEmpireData) renderEmpire(lastEmpireData);
-});
 
 document.getElementById("btn-calc").addEventListener("click", () => {
   openCalc();
@@ -1990,987 +1732,486 @@ document.getElementById("logs-body").addEventListener("scroll", () => {
     body.scrollHeight - body.scrollTop - body.clientHeight < 40;
 });
 
-let autobuildTimer = null;
-let autobuildClock = null;
-let autobuildSelectedId = "";
-let lastAutobuildData = null;
-let autobuildView = "time";
-let abZoom = 1;
-let abFocusTime = null;
-let abFocusAnchor = null;
-let abDrag = null;
+let planetsAccount = null;
+let planetsTimeline = null;
+let planetsSelectedId = "__all__";
+let planetsPull = null;
+let planetsChart = null;
+let planetsChartZoom = null;
+let planetsChartZoomFor = "";
 
 function escText(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[ch]));
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-function fmtCost(cost) {
-  const parts = [];
-  if (cost.metal) parts.push(fmtNum(cost.metal) + " m");
-  if (cost.crystal) parts.push(fmtNum(cost.crystal) + " k");
-  if (cost.deuterium) parts.push(fmtNum(cost.deuterium) + " d");
-  return parts.join(" · ") || "0";
+function formatImportDate(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "brak importu";
+  return s.replace("T", " ").replace("Z", "").slice(0, 16);
 }
 
-function fmtClock(unix) {
-  if (!unix) return "—";
-  return new Date(Number(unix) * 1000).toLocaleString("pl-PL", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function fmtHms(unix) {
-  if (!unix) return "—";
-  return new Date(Number(unix) * 1000).toLocaleTimeString("pl-PL", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function fmtStamp(unix, mode) {
-  const clock = fmtHms(unix);
-  const sec = Number(unix) - Date.now() / 1000;
-  if (sec <= 0) return clock + (mode === "start" ? " (trwa)" : " (koniec)");
-  return clock + " (" + fmtDuration(sec) + ")";
-}
-
-function abStamp(unix, mode) {
-  return '<span class="ab-stamp" data-end="' + unix + '" data-countdown="' + mode + '">' +
-    escText(fmtStamp(unix, mode)) + "</span>";
-}
-
-function fmtCountdown(unix, mode, prefix) {
-  const sec = Number(unix) - Date.now() / 1000;
-  const lead = prefix || "";
-  if (sec <= 0) {
-    if (mode === "start") return lead + "trwa";
-    if (mode === "stop") return "koniec";
-    return "koniec";
-  }
-  return lead + fmtDuration(sec);
-}
-
-function fmtLeft(unix) {
-  return fmtCountdown(unix, "stop", "");
-}
-
-function fmtLeftLabel(unix, prefix) {
-  const mode = String(prefix || "").toLowerCase().includes("start") ? "start" : "stop";
-  return fmtCountdown(unix, mode, prefix);
-}
-
-function renderAutobuild(data) {
-  lastAutobuildData = data;
-  const body = document.getElementById("autobuild-body");
-  const meta = document.getElementById("autobuild-meta");
-  const note = document.getElementById("autobuild-note");
-  note.textContent = data.note || "";
-  meta.textContent = data.live ? "włączone" : "wyłączone";
-  const planets = data.planets || [];
-  if (!planets.length) {
-    body.innerHTML = '<p class="fleets-empty">Brak planet w Imperium.</p>';
-    return;
-  }
-  if (!planets.some((p) => String(p.id) === String(autobuildSelectedId))) {
-    autobuildSelectedId = String(planets[0].id || "");
-  }
-  const selected = planets.find((p) => String(p.id) === String(autobuildSelectedId)) || planets[0];
-  const panel = document.querySelector(".autobuild-panel");
-  if (panel) panel.classList.toggle("is-time", autobuildView === "time");
-  body.innerHTML =
-    '<div class="autobuild-layout">' +
-    '<div class="autobuild-detail">' + renderAutobuildPlanet(selected, data) + "</div>" +
-    '<aside class="autobuild-nav" aria-label="Planety">' +
-    planets.map(renderAutobuildNavItem).join("") +
-    "</aside></div>";
-  const nextScroll = document.querySelector(".ab-time-scroll");
-  if (nextScroll) {
-    const focus = abFocusTime != null ? abFocusTime : Date.now() / 1000;
-    abCenterTimeline(nextScroll, focus, abFocusAnchor);
-    abFocusAnchor = null;
-    if (abFocusTime == null) abFocusTime = focus;
-  }
-  tickAutobuildClocks();
-}
-
-function renderAutobuildNavItem(planet) {
-  const on = planet.enabled !== false;
-  const id = String(planet.id || "");
-  const active = id === String(autobuildSelectedId);
-  const queue = planet.queue || [];
-  const running = queue.find((row) => row.state === "buduje się");
-  const hint = running
-    ? escText(running.name) + (running.to ? " → " + running.to : "")
-    : (planet.return_at ? "powrót " + fmtClock(planet.return_at) : (on ? "czeka" : "wyłączona"));
-  return (
-    '<button type="button" class="autobuild-nav-item' +
-    (active ? " is-active" : "") +
-    (on ? "" : " is-off") +
-    '" data-select-planet="' + escText(id) + '">' +
-    '<span class="ab-nav-name">' + escText(planet.name) + "</span>" +
-    '<span class="ab-nav-coords">' + escText(planet.coords || "") + "</span>" +
-    '<span class="ab-nav-hint">' + hint + "</span>" +
-    (running
-      ? '<span class="ab-nav-time ab-countdown" data-end="' + running.end + '">' + fmtLeft(running.end) + "</span>"
-      : "") +
-    "</button>"
-  );
-}
-
-function renderAutobuildPlanet(planet, data) {
-  const on = planet.enabled !== false;
-  const lv = planet.levels || {};
-  const res = planet.resources || {};
-  const seen = planet.seen_at ? "odczyt " + fmtClock(planet.seen_at) : "brak odczytu";
-  const queue = planet.queue || [];
-  const plan = planet.plan || [];
-  const running = queue.find((row) => row.state === "buduje się");
-  const waiting = queue.filter((row) => row.state !== "buduje się");
-
-  const incoming = (planet.incoming || []).map((row) => {
-    const bits = [];
-    if (row.metal) bits.push(fmtNum(row.metal) + " m");
-    if (row.crystal) bits.push(fmtNum(row.crystal) + " k");
-    if (row.deuterium) bits.push(fmtNum(row.deuterium) + " d");
-    return '<div class="ab-visit is-cargo">' + escText(row.label || "Dolot") + ' <strong>' + fmtClock(row.at) +
-      "</strong> · " + bits.join(" · ") +
-      ' · zostało <span class="ab-countdown" data-end="' + row.at + '">' + fmtLeft(row.at) + "</span></div>";
-  }).join("");
-
-  const visit = planet.return_at
-    ? '<div class="ab-visit">Bot wróci <strong>' + fmtClock(planet.return_at) +
-      '</strong> · zostało <span class="ab-countdown" data-end="' + planet.return_at + '">' +
-      fmtLeft(planet.return_at) + "</span></div>"
-    : (on && planet.seen_at ? '<div class="ab-visit is-idle">Czeka na kolejny próg kolejki / surowce</div>' : "");
-
-  const stats = planet.seen_at
-    ? '<div class="ab-stats">' +
-      '<div class="ab-stat"><span class="ab-stat-label">Kopalnie M/K/D</span><span class="ab-stat-value">' +
-      (lv["1"] || 0) + " / " + (lv["2"] || 0) + " / " + (lv["3"] || 0) + "</span></div>" +
-      '<div class="ab-stat"><span class="ab-stat-label">Elektrownia · sat</span><span class="ab-stat-value">' +
-      (lv["4"] || 0) + " · " + fmtNum(planet.satellites || 0) + "</span></div>" +
-      '<div class="ab-stat"><span class="ab-stat-label">Energia</span><span class="ab-stat-value">' +
-      (planet.energy_balance == null ? "—" : fmtNum(planet.energy_produced) + " / " + fmtNum(planet.energy_used) +
-        (planet.incoming_energy ? " (+" + fmtNum(planet.incoming_energy) + ")" : "")) +
-      "</span></div>" +
-      '<div class="ab-stat"><span class="ab-stat-label">Surowce</span><span class="ab-stat-value">' +
-      fmtNum(res.metal) + " / " + fmtNum(res.crystal) + " / " + fmtNum(res.deuterium) + "</span></div>" +
-      '<div class="ab-stat"><span class="ab-stat-label">Produkcja teraz/h</span><span class="ab-stat-value">' +
-      (planet.hourly_current || planet.hourly || []).map(fmtNum).join(" / ") + "</span></div>" +
-      '<div class="ab-stat"><span class="ab-stat-label">Potencjał/h</span><span class="ab-stat-value">' +
-      (planet.hourly_potential || planet.hourly || []).map(fmtNum).join(" / ") +
-      (planet.hourly_paused && planet.hourly_paused.length
-        ? ' <span class="ab-pause">pauza: ' + planet.hourly_paused.join(", ") + "</span>"
-        : "") +
-      "</span></div></div>"
-    : "";
-
-  const nowBlock = running
-    ? '<div class="ab-now">' +
-      '<div class="ab-now-head"><span class="ab-badge is-run">Buduje się</span>' +
-      '<span class="ab-countdown ab-countdown-lg">' + abStamp(running.end, "stop") + "</span></div>" +
-      '<div class="ab-now-title">' + escText(running.name) + (running.to ? " → " + running.to : "") + "</div>" +
-      '<div class="ab-now-meta">koniec ' + abStamp(running.end, "stop") +
-      (running.paid ? " · surowce już pobrane" : " · koszt " + fmtCost(running.cost || {})) + "</div>" +
-      abProgress(running.start, running.end) +
-      "</div>"
-    : (planet.seen_at
-      ? '<div class="ab-now is-empty"><span class="ab-badge">Kolejka pusta</span><span>Nic się teraz nie buduje</span></div>'
-      : "");
-
-  const waitList = waiting.length
-    ? '<div class="ab-list">' + waiting.map((row, i) => {
-      return '<div class="ab-item">' +
-        '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 2) + "</span>" +
-        '<div><div class="ab-item-title">' + escText(row.name) + (row.to ? " → " + row.to : "") + "</div>" +
-        '<div class="ab-item-sub">start ' + abStamp(row.start, "start") + " · stop " + abStamp(row.end, "stop") +
-        (row.paid ? " · opłacone" : " · " + fmtCost(row.cost || {})) + "</div></div></div>" +
-        '<div class="ab-item-time">' + abStamp(row.end, "stop") +
-        '<span class="ab-item-hint">stop</span></div></div>';
-    }).join("") + "</div>"
-    : "";
-
-  const queueSection = planet.seen_at
-    ? '<section class="ab-section ab-list-only"><h4>W kolejce gry</h4>' + nowBlock + waitList + "</section>"
-    : "";
-
-  const planSection = plan.length
-    ? '<section class="ab-section ab-list-only"><h4>Plan bota (dołoży)</h4><div class="ab-list">' +
-      plan.map((row, i) => {
-        return '<div class="ab-item is-plan">' +
-          '<div class="ab-item-main"><span class="ab-item-idx">' + (i + 1) + "</span>" +
-          '<div><div class="ab-item-title">' + escText(row.label) + "</div>" +
-          '<div class="ab-item-sub">' + escText(row.reason || "") +
-          (row.cost ? " · " + fmtCost(row.cost) : "") + "</div>" +
-          '<div class="ab-item-sub">start ' + abStamp(row.start, "start") + " · stop " + abStamp(row.end, "stop") + "</div></div></div>" +
-          "</div>";
-      }).join("") + "</div></section>"
-    : (planet.seen_at && on
-      ? '<section class="ab-section ab-list-only"><h4>Plan bota</h4><p class="ab-empty">Na razie nic nie dokłada.</p></section>'
-      : "");
-
-  const viewToggle =
-    '<div class="ab-view-toggle" role="group" aria-label="Widok planu">' +
-    '<button type="button" data-ab-view="list"' + (autobuildView === "list" ? ' class="is-on"' : "") + ">Lista</button>" +
-    '<button type="button" data-ab-view="time"' + (autobuildView === "time" ? ' class="is-on"' : "") + ">Oś czasu</button>" +
-    "</div>";
-
-  const timeline = autobuildView === "time"
-    ? renderAutobuildTimeline(planet, data || {})
-    : "";
-
-  return (
-    '<article class="autobuild-planet' + (on ? "" : " is-off") + (autobuildView === "time" ? " is-time" : "") + '">' +
-    '<header class="ab-head"><div><h3>' + escText(planet.name) + "</h3>" +
-    '<div class="ab-sub">' + escText(planet.coords || "") + " · " + seen + "</div></div>" +
-    viewToggle +
-    '<label class="autobuild-switch"><input type="checkbox" data-planet="' + escText(planet.id) + '"' +
-    (on ? " checked" : "") + " /> buduj</label></header>" +
-    (planet.status ? '<p class="ab-status">' + escText(planet.status) + "</p>" : "") +
-    visit +
-    incoming +
-    stats +
-    timeline +
-    queueSection +
-    planSection +
-    "</article>"
-  );
-}
-
-function renderAutobuildTimeline(planet, data) {
-  const now = Date.now() / 1000;
-  const slots = Number(data.queue_slots) || 5;
-  const refillAt = Number(data.refill_at);
-  const refill = Number.isFinite(refillAt) ? refillAt : 2;
-  const queued = (planet.queue || []).map((row) => ({
-    name: (row.name || "Budynek") + (row.to ? " → " + row.to : ""),
-    start: Number(row.start),
-    end: Number(row.end),
-    lane: "building",
-    tone: "queue",
-  })).filter((row) => row.end > row.start);
-  const yard = (planet.shipyard || []).map((row) => ({
-    name: row.name || "Stocznia",
-    start: Number(row.start),
-    end: Number(row.end),
-    lane: "shipyard",
-    tone: "queue",
-  })).filter((row) => row.end > row.start);
-  const ahead = (planet.timeline || planet.plan || []).map((row) => ({
-    name: row.label || "Budowa",
-    start: Number(row.start),
-    end: Number(row.end),
-    lane: row.lane === "shipyard" || /satelit/i.test(row.label || "") ? "shipyard" : "building",
-    tone: row.funds === "short" ? "short" : "ready",
-  })).filter((row) => row.end > row.start);
-  const segs = queued.concat(yard, ahead).sort((a, b) => a.start - b.start || a.end - b.end);
-  if (!segs.length) {
-    return '<p class="ab-empty">Brak budów na osi czasu.</p>';
-  }
-  const t0 = Math.min(now, ...segs.map((row) => row.start));
-  const t1 = Math.max(...segs.map((row) => row.end));
-  const span = Math.max(60, t1 - t0);
-  const host = document.querySelector(".ab-time-scroll");
-  const viewW = Math.max(680, (host && host.clientWidth) || Math.min(window.innerWidth - 320, 1000));
-  const shortest = Math.max(30, Math.min(...segs.map((row) => row.end - row.start)));
-  const zoomMin = 0.28;
-  const zoomMax = Math.max(2, Math.min(24, (260 / shortest) / (viewW / span)));
-  abZoom = Math.min(zoomMax, Math.max(zoomMin, abZoom));
-  const width = Math.max(160, Math.round(viewW * abZoom));
-  const laneH = 86;
-  const yardTop = laneH + 18;
-  segs.forEach((row) => {
-    row.top = row.lane === "shipyard" ? yardTop : 0;
-  });
-  const blocks = segs.map((row) => {
-    const left = ((row.start - t0) / span) * width;
-    const w = Math.max(10, ((row.end - row.start) / span) * width);
-    return abTimelineBlock(row, left, w);
-  }).join("");
-  const refills = ((planet.refill_marks && planet.refill_marks.length)
-    ? planet.refill_marks
-    : autobuildRefillMarks(queued, ahead, slots, refill)
-  ).map((mark) => abSnapRefill(mark, segs)).filter(Boolean);
-  const marks = refills.map((mark) => {
-    const left = ((mark.at - t0) / span) * width;
-    const add = mark.add || mark.names || [];
-    const addList = add.length
-      ? add.map((name) => "<li>" + escText(name) + "</li>").join("")
-      : '<li class="ab-refill-none">' + escText(mark.why || "nic nie dołoży") + "</li>";
-    const queue = mark.queue || [];
-    const queueBlock = queue.length
-      ? '<div class="ab-refill-queue"><span class="ab-refill-queue-label">W kolejce wtedy</span><ul>' +
-        queue.map((name) => "<li>" + escText(name) + "</li>").join("") + "</ul></div>"
-      : "";
-    const pinTitle = add.length ? add.join(", ") : (mark.why || "brak dokładek");
-    return '<div class="ab-refill" data-jump-at="' + mark.at + '" style="left:' + left.toFixed(1) + 'px">' +
-      '<span class="ab-refill-pin" title="' + escText(pinTitle) + '"></span>' +
-      '<div class="ab-refill-card"><strong>' + escText(planet.name || "Planeta") + " · uzupełnienie " +
-      abStamp(mark.at, "start") +
-      '</strong><span class="ab-refill-add-label">Bot dołoży</span><ul class="ab-refill-add">' + addList +
-      "</ul>" + queueBlock + "</div></div>";
-  }).join("");
-  const nowLeft = ((Math.min(Math.max(now, t0), t1) - t0) / span) * width;
-  const trackH = yardTop + laneH;
-  const ticks = autobuildTicks(t0, t1, span, width);
-  return '<section class="ab-section ab-time-only"><h4>Oś czasu · kółko przybliża, przeciągnij w bok</h4>' +
-    '<div class="ab-time-scroll" data-ab-timeline data-zoom-min="' + zoomMin + '" data-zoom-max="' + zoomMax + '">' +
-    '<div class="ab-time-track" data-t0="' + t0 + '" data-t1="' + t1 + '" style="width:' + width +
-    "px;min-height:" + trackH + 'px">' +
-    '<div class="ab-time-now" data-jump-at="' + now + '" style="left:' + nowLeft.toFixed(1) + 'px"></div>' +
-    '<div class="ab-lane-label is-build" style="top:0">Budynki</div>' +
-    '<div class="ab-lane-label is-yard" style="top:' + yardTop + 'px">Stocznia</div>' +
-    ticks + marks + blocks +
-    "</div></div>" +
-    '<div class="ab-time-jumps">' +
-    '<button type="button" data-ab-jump="prev">← poprzedni budynek / uzupełnienie</button>' +
-    '<button type="button" data-ab-jump="next">następny budynek / uzupełnienie →</button>' +
-    "</div></section>";
-}
-
-function abSnapRefill(mark, segs) {
-  const at = Number(mark.at);
-  if (!Number.isFinite(at)) return null;
-  let best = null;
-  let bestDist = 3;
-  segs.forEach((row) => {
-    if (row.lane === "shipyard") return;
-    [row.start, row.end].forEach((edge) => {
-      const dist = Math.abs(edge - at);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = edge;
-      }
-    });
-  });
-  if (best == null) return null;
-  return Object.assign({}, mark, { at: best });
-}
-
-function abTimelineBlock(row, left, w) {
-  const tip = escText(row.name) + " · start " + fmtStamp(row.start, "start") + " · stop " + fmtStamp(row.end, "stop");
-  const kind = " is-" + (row.tone || "ready");
-  let density = " is-thin";
-  if (w >= 168) density = " is-full";
-  else if (w >= 108) density = " is-mid";
-  else if (w >= 52) density = " is-name";
-  const body =
-    '<div class="ab-block-name">' + escText(row.name) + "</div>" +
-    '<div class="ab-block-when">' +
-    '<div class="ab-block-row ab-row-start"><span class="ab-block-tag">start</span>' + abStamp(row.start, "start") + "</div>" +
-    '<div class="ab-block-row ab-row-end"><span class="ab-block-tag">stop</span>' + abStamp(row.end, "stop") + "</div></div>";
-  return '<div class="ab-block' + kind + density + '" data-jump-at="' + row.start + '" style="left:' + left.toFixed(1) +
-    "px;width:" + w.toFixed(1) + "px;top:" + row.top + 'px" title="' + tip + '">' +
-    '<i class="ab-sq is-start"></i>' + body + '<i class="ab-sq is-stop"></i></div>';
-}
-
-function abTimelineTimeAt(scroll, clientOffset) {
-  const track = scroll.querySelector(".ab-time-track");
-  if (!track) return null;
-  const t0 = Number(track.dataset.t0);
-  const t1 = Number(track.dataset.t1);
-  const span = Math.max(1, t1 - t0);
-  const width = track.offsetWidth || 1;
-  return t0 + ((scroll.scrollLeft + clientOffset) / width) * span;
-}
-
-function abCenterTimeline(scroll, time, anchorPx) {
-  const track = scroll.querySelector(".ab-time-track");
-  if (!track) return;
-  const t0 = Number(track.dataset.t0);
-  const t1 = Number(track.dataset.t1);
-  const span = Math.max(1, t1 - t0);
-  const x = ((time - t0) / span) * track.offsetWidth;
-  const anchor = anchorPx == null ? scroll.clientWidth / 2 : anchorPx;
-  scroll.scrollLeft = Math.max(0, x - anchor);
-}
-
-function autobuildTicks(t0, t1, span, width) {
-  const minGap = 84;
-  let step = span > 48 * 3600 ? 12 * 3600 : span > 24 * 3600 ? 6 * 3600 : span > 8 * 3600 ? 3600 : 1800;
-  while (step < span && width / (span / step) < minGap) step *= 2;
-  const first = Math.ceil(t0 / step) * step;
-  let html = "";
-  let prevLeft = -minGap * 2;
-  const withDate = span > 20 * 3600;
-  for (let t = first; t < t1; t += step) {
-    const left = ((t - t0) / span) * width;
-    if (left - prevLeft < minGap) continue;
-    prevLeft = left;
-    const d = new Date(t * 1000);
-    const label = withDate
-      ? d.toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
-      : d.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
-    html += '<div class="ab-tick" style="left:' + left.toFixed(1) + 'px"><i></i>' + escText(label) + "</div>";
-  }
-  return html;
-}
-
-function autobuildRefillMarks(queued, planned, slots, refillAt) {
-  const enqueued = queued.slice();
-  const marks = [];
-  let index = 0;
-  while (index < planned.length) {
-    const step = planned[index];
-    const busy = enqueued.filter((row) => row.end > step.start + 0.5).length;
-    const room = Math.max(1, slots - busy);
-    const names = [];
-    while (index < planned.length && names.length < room) {
-      names.push(planned[index].name);
-      enqueued.push(planned[index]);
-      index += 1;
-    }
-    if (busy <= refillAt) marks.push({ at: step.start, names });
-  }
-  return marks;
-}
-
-function abProgress(start, end) {
-  const s = Number(start);
-  const e = Number(end);
-  if (!s || !e || e <= s) return "";
-  return '<div class="ab-progress" data-start="' + s + '" data-end="' + e + '"><i style="width:0%"></i></div>';
-}
-
-function tickAutobuildClocks() {
-  const now = Date.now() / 1000;
-  document.querySelectorAll("#autobuild-body [data-end]").forEach((el) => {
-    const end = el.getAttribute("data-end");
-    const prefix = el.getAttribute("data-prefix") || "";
-    const mode = el.getAttribute("data-countdown");
-    if (mode === "start" || mode === "stop") {
-      el.textContent = el.classList.contains("ab-stamp") ? fmtStamp(end, mode) : fmtCountdown(end, mode, prefix);
-      return;
-    }
-    el.textContent = prefix ? fmtLeftLabel(end, prefix) : fmtLeft(end);
-  });
-  document.querySelectorAll("#autobuild-body .ab-progress").forEach((el) => {
-    const start = Number(el.getAttribute("data-start"));
-    const end = Number(el.getAttribute("data-end"));
-    const bar = el.querySelector("i");
-    if (!bar || !start || !end || end <= start) return;
-    const pct = Math.max(0, Math.min(100, ((now - start) / (end - start)) * 100));
-    bar.style.width = pct.toFixed(1) + "%";
-  });
-}
-
-async function refreshAutobuild() {
-  const body = document.getElementById("autobuild-body");
-  try {
-    const data = await (await fetch("/api/autobuild/plan")).json();
-    renderAutobuild(data);
-  } catch (err) {
-    if (body && !body.querySelector(".autobuild-planet")) {
-      body.innerHTML = '<p class="fleets-empty">Nie udało się policzyć planu.</p>';
-    }
-  }
-}
-
-async function openAutobuild() {
-  document.getElementById("autobuild-overlay").hidden = false;
-  document.getElementById("autobuild-body").innerHTML = '<p class="fleets-empty">Liczę plan…</p>';
-  await refreshAutobuild();
-  if (autobuildTimer) clearInterval(autobuildTimer);
-  if (autobuildClock) clearInterval(autobuildClock);
-  autobuildTimer = setInterval(refreshAutobuild, 10000);
-  autobuildClock = setInterval(tickAutobuildClocks, 1000);
-}
-
-function closeAutobuild() {
-  document.getElementById("autobuild-overlay").hidden = true;
-  if (autobuildTimer) clearInterval(autobuildTimer);
-  if (autobuildClock) clearInterval(autobuildClock);
-  autobuildTimer = null;
-  autobuildClock = null;
-}
-
-document.getElementById("btn-autobuild").addEventListener("click", () => {
-  openAutobuild();
-});
-
-document.getElementById("autobuild-close").addEventListener("click", () => {
-  closeAutobuild();
-});
-
-document.getElementById("autobuild-overlay").addEventListener("click", (ev) => {
-  if (ev.target === document.getElementById("autobuild-overlay")) closeAutobuild();
-});
-
-document.getElementById("autobuild-body").addEventListener("wheel", (ev) => {
-  const scroll = ev.target.closest("[data-ab-timeline]");
-  if (!scroll || autobuildView !== "time") return;
-  ev.preventDefault();
-  const zoomIn = ev.deltaY < 0;
-  const rect = scroll.getBoundingClientRect();
-  const anchor = zoomIn ? ev.clientX - rect.left : scroll.clientWidth / 2;
-  const time = abTimelineTimeAt(scroll, anchor);
-  if (time == null) return;
-  const minZ = Number(scroll.dataset.zoomMin) || 0.28;
-  const maxZ = Number(scroll.dataset.zoomMax) || 12;
-  const next = abZoom * (zoomIn ? 1.14 : 1 / 1.14);
-  abZoom = Math.min(maxZ, Math.max(minZ, next));
-  abFocusTime = time;
-  abFocusAnchor = anchor;
-  if (lastAutobuildData) renderAutobuild(lastAutobuildData);
-}, { passive: false });
-
-document.getElementById("autobuild-body").addEventListener("pointerdown", (ev) => {
-  const scroll = ev.target.closest("[data-ab-timeline]");
-  if (!scroll || ev.button !== 0 || ev.target.closest("button")) return;
-  abDrag = { scroll, x: ev.clientX, left: scroll.scrollLeft, moved: false };
-  scroll.setPointerCapture(ev.pointerId);
-  scroll.classList.add("is-drag");
-});
-
-document.getElementById("autobuild-body").addEventListener("pointermove", (ev) => {
-  if (!abDrag) return;
-  const dx = ev.clientX - abDrag.x;
-  if (Math.abs(dx) > 3) abDrag.moved = true;
-  abDrag.scroll.scrollLeft = abDrag.left - dx;
-});
-
-function abEndDrag(ev) {
-  if (!abDrag) return;
-  const scroll = abDrag.scroll;
-  scroll.classList.remove("is-drag");
-  const time = abTimelineTimeAt(scroll, scroll.clientWidth / 2);
-  if (time != null) abFocusTime = time;
-  abFocusAnchor = null;
-  abDrag = null;
-  if (ev && scroll.hasPointerCapture && scroll.hasPointerCapture(ev.pointerId)) {
-    scroll.releasePointerCapture(ev.pointerId);
-  }
-}
-
-document.getElementById("autobuild-body").addEventListener("pointerup", abEndDrag);
-document.getElementById("autobuild-body").addEventListener("pointercancel", abEndDrag);
-
-document.getElementById("autobuild-body").addEventListener("click", (ev) => {
-  const jump = ev.target.closest("[data-ab-jump]");
-  if (jump) {
-    const scroll = document.querySelector("[data-ab-timeline]");
-    if (!scroll) return;
-    const center = abTimelineTimeAt(scroll, scroll.clientWidth / 2);
-    const times = [...scroll.querySelectorAll("[data-jump-at]")]
-      .map((el) => Number(el.dataset.jumpAt))
-      .filter((t) => Number.isFinite(t))
-      .sort((a, b) => a - b);
-    const unique = [...new Set(times.map((t) => Math.round(t)))];
-    const dir = jump.getAttribute("data-ab-jump");
-    const hit = dir === "next"
-      ? unique.find((t) => t > center + 2)
-      : [...unique].reverse().find((t) => t < center - 2);
-    if (hit == null) return;
-    abFocusTime = hit;
-    abFocusAnchor = null;
-    abCenterTimeline(scroll, hit, null);
-    return;
-  }
-  const view = ev.target.closest("[data-ab-view]");
-  if (view) {
-    const next = view.getAttribute("data-ab-view") || "list";
-    if (next !== autobuildView) {
-      autobuildView = next;
-      if (lastAutobuildData) renderAutobuild(lastAutobuildData);
-    }
-    return;
-  }
-  const btn = ev.target.closest("[data-select-planet]");
-  if (!btn) return;
-  const id = btn.getAttribute("data-select-planet") || "";
-  if (!id || id === String(autobuildSelectedId)) return;
-  autobuildSelectedId = id;
-  abFocusTime = Date.now() / 1000;
-  abFocusAnchor = null;
-  if (lastAutobuildData) renderAutobuild(lastAutobuildData);
-});
-
-document.getElementById("autobuild-body").addEventListener("change", async (ev) => {
-  const box = ev.target.closest("[data-planet]");
-  if (!box) return;
-  box.disabled = true;
-  try {
-    await fetch("/api/autobuild/planet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: box.getAttribute("data-planet"), enabled: box.checked }),
-    });
-    await refreshAutobuild();
-  } finally {
-    box.disabled = false;
-  }
-});
-
-document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") {
-    closeLogs();
-    closeSettings();
-    closeStats();
-    closeEmpire();
-    closeCalc();
-    closeAutobuild();
-  }
-});
-
-document.getElementById("btn-reset").addEventListener("click", async () => {
-  const btn = document.getElementById("btn-reset");
-  btn.disabled = true;
-  btn.textContent = "Reset…";
-  try {
-    const data = await post("/api/control/reset");
-    document.getElementById("message").textContent =
-      (data && data.message) || "Reset… odśwież F5 za chwilę";
-  } catch (err) {
-    document.getElementById("message").textContent = "Reset — czekam na restart";
-  }
-  setTimeout(() => {
-    const tick = setInterval(async () => {
-      try {
-        await fetch("/api/status");
-        clearInterval(tick);
-        location.reload();
-      } catch (_) {}
-    }, 800);
-  }, 1500);
-});
-
-(function initFleetsSort() {
-  const sel = document.getElementById("fleets-sort");
-  if (!sel) return;
-  sel.value = loadSavedFleetsSort();
-  sel.addEventListener("change", () => {
-    const mode = readFleetsSort();
-    try {
-      localStorage.setItem(FLEETS_SORT_KEY, mode);
-    } catch (_) {}
-    if (lastFleetsData) renderFleets(lastFleetsData);
-  });
-})();
-
-const SIM_RES = [
-  { key: "metal", label: "Metal", color: "#b9c4d4" },
-  { key: "crystal", label: "Kryształ", color: "#5dce7a" },
-  { key: "deuterium", label: "Deuter", color: "#6eb6ff" },
-];
-let simSelectedId = "";
-let simAccount = null;
-let simTick = null;
-let simPull = null;
-
-function simRate(planet, key) {
-  const calc = planet.hourly && planet.hourly[key];
-  if (calc != null) return Number(calc) || 0;
-  const game = planet.production && planet.production[key];
-  return Math.floor(Number(game) || 0);
-}
-
-function simSpanHours(planet) {
-  let longest = 0;
-  for (const row of SIM_RES) {
-    const have = Number(planet.resources[row.key]) || 0;
-    const cap = Number(planet.storage[row.key]) || 0;
-    const rate = simRate(planet, row.key);
-    if (rate > 0 && have < cap) longest = Math.max(longest, (cap - have) / rate);
-  }
-  if (longest <= 0) return 48;
-  return Math.max(6, Math.min(24 * 21, longest * 1.08));
-}
-
-function simPath(planet, row, hours, xOf, yOf) {
-  const have = Number(planet.resources[row.key]) || 0;
-  const cap = Number(planet.storage[row.key]) || 0;
-  const rate = simRate(planet, row.key);
-  const steps = 64;
-  let d = "";
-  for (let i = 0; i <= steps; i++) {
-    const h = (hours * i) / steps;
-    let amount = have + rate * h;
-    if (cap > 0 && have >= cap) amount = have;
-    else if (rate > 0 && cap > 0 && amount > cap) amount = cap;
-    d += (i === 0 ? "M" : "L") + xOf(h).toFixed(1) + " " + yOf(amount).toFixed(1) + " ";
-  }
-  return d;
-}
-
-function simBends(planet, row, index, hours, xOf, yOf, top, rowH) {
-  const rows = planet.build_queue || [];
-  const t0 = Number(planet.timeline && planet.timeline.from) || 0;
-  const which = { metal: 0, crystal: 1, deuterium: 2 }[row.key];
-  let marks = "";
-  rows.forEach((item) => {
-    const delta = (item.hourly_delta || [])[which] || 0;
-    if (!delta) return;
-    const h = (Number(item.end) - t0) / 3600;
-    if (h <= 0 || h > hours) return;
-    const x = xOf(h);
-    marks += '<line x1="' + x.toFixed(1) + '" y1="' + (top + 28) + '" x2="' + x.toFixed(1) + '" y2="' + (top + rowH - 16) + '" stroke="' + row.color + '" stroke-dasharray="2 3" opacity="0.9" />';
-    marks += '<text x="' + (x + 4).toFixed(1) + '" y="' + (top + 40 + index) + '" fill="' + row.color + '" font-size="11">+' + simFmt(delta) + "/h</text>";
-  });
-  return marks;
-}
-
-function simQueueText(planet) {
-  const rows = planet.build_queue || [];
-  if (!rows.length) return "<p class=\"hint\">Kolejka budynków pusta.</p>";
-  return "<ol class=\"sim-queue\">" + rows.map((row, index) => {
-    const role = index === 0 ? "w budowie" : "zaplanowane";
-    return "<li><b>" + escText(row.name || ("#" + row.id)) + "</b> → " + row.to +
-      " · " + role + " · " + simClock(row.start) + " – " + simClock(row.end) + "</li>";
-  }).join("") + "</ol>";
-}
-
-function simClock(unix) {
-  const ms = Number(unix) * 1000;
-  if (!ms) return "—";
-  const date = new Date(ms);
-  const p = (n) => String(n).padStart(2, "0");
-  return p(date.getDate()) + "." + p(date.getMonth() + 1) + " " + p(date.getHours()) + ":" + p(date.getMinutes());
-}
-
-function simChart(planet) {
-  const points = (planet.timeline && planet.timeline.points) || [];
-  const hours = points.length ? Math.max(6, points[points.length - 1].h) : simSpanHours(planet);
-  const w = 920;
-  const rowH = 132;
-  const h = rowH * SIM_RES.length + 28;
-  const pad = { l: 92, r: 16, t: 8, b: 8 };
-  const xOf = (hour) => pad.l + (hour / hours) * (w - pad.l - pad.r);
-  let body = "";
-  const bits = [];
-  SIM_RES.forEach((row, index) => {
-    const top = index * rowH;
-    const have = Number(planet.resources[row.key]) || 0;
-    const cap = Number(planet.storage[row.key]) || 0;
-    const rate = simRate(planet, row.key);
-    const series = (planet.timeline && planet.timeline.points) || [];
-    let ymax = Math.max(have, cap, 1);
-    series.forEach((point) => {
-      ymax = Math.max(ymax, Number(point[row.key]) || 0, Number(point["cap_" + row.key]) || 0);
-    });
-    const yOf = (amount) => top + pad.t + (1 - amount / ymax) * (rowH - pad.t - pad.b);
-    const fill = rate > 0 && have < cap ? "pełny za " + simHourLabel((cap - have) / rate) : "już na suficie";
-    body += '<text x="8" y="' + (top + 22) + '" fill="' + row.color + '" font-size="13">' + row.label + "</text>";
-    for (let i = 0; i <= 4; i++) {
-      const x = xOf((hours * i) / 4);
-      body += '<line x1="' + x + '" y1="' + (top + pad.t) + '" x2="' + x + '" y2="' + (top + rowH - pad.b) + '" stroke="#243044" />';
-      if (index === SIM_RES.length - 1) {
-        body += '<text x="' + x + '" y="' + (h - 8) + '" fill="#8b97ab" font-size="12" text-anchor="middle">' + simHourLabel((hours * i) / 4) + "</text>";
-      }
-    }
-    const points = (planet.timeline && planet.timeline.points) || [];
-    if (points.length > 1) {
-      const capKey = "cap_" + row.key;
-      let capPath = "";
-      let line = "";
-      points.forEach((point, at) => {
-        capPath += (at === 0 ? "M" : "L") + xOf(point.h).toFixed(1) + " " + yOf(Math.min(point[capKey], ymax)).toFixed(1) + " ";
-        line += (at === 0 ? "M" : "L") + xOf(point.h).toFixed(1) + " " + yOf(point[row.key]).toFixed(1) + " ";
-      });
-      body += '<path d="' + capPath + '" fill="none" stroke="' + row.color + '" stroke-dasharray="5 4" />';
-      body += '<path d="' + line + '" fill="none" stroke="' + row.color + '" stroke-width="2.4" />';
-      body += simBends(planet, row, index, hours, xOf, yOf, top, rowH);
-    } else {
-      const yCap = yOf(Math.min(cap, ymax));
-      body += '<line x1="' + pad.l + '" y1="' + yCap + '" x2="' + (w - pad.r) + '" y2="' + yCap + '" stroke="' + row.color + '" stroke-dasharray="5 4" />';
-      body += '<path d="' + simPath(planet, row, hours, xOf, yOf) + '" fill="none" stroke="' + row.color + '" stroke-width="2.4" />';
-    }
-    bits.push(
-      '<span><i class="sim-swatch" style="background:' + row.color + '"></i>' +
-      row.label + " " + simFmt(have) + " → sufit " + simFmt(cap) + " · " + simFmt(rate) + "/h · " + fill + "</span>"
-    );
-  });
-  return (
-    '<svg class="sim-chart" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="Wykres surowców">' +
-    body + "</svg><div class=\"sim-legend\">" + bits.join("") + "</div>" + simQueueText(planet)
-  );
-}
-
-function simHourLabel(hours) {
-  const total = Math.max(0, Math.round(hours * 60));
-  const d = Math.floor(total / (60 * 24));
-  const h = Math.floor((total % (60 * 24)) / 60);
-  const m = total % 60;
-  if (d > 0) return d + "d " + h + "g";
-  if (h > 0) return h + "g " + m + "m";
-  return m + "m";
-}
-
-function simFmt(n) {
-  const v = Math.round(Number(n) || 0);
-  return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-}
-
-function renderSim(data) {
-  const planets = Object.values((data && data.planets) || {});
-  const body = document.getElementById("sim-body");
-  const meta = document.getElementById("sim-meta");
-  const note = document.getElementById("sim-note");
-  if (!planets.length) {
-    body.innerHTML = '<p class="fleets-empty">Brak planet. Wgraj eksport konta.</p>';
-    return;
-  }
-  if (!planets.some((p) => String(p.id) === String(simSelectedId))) simSelectedId = String(planets[0].id);
-  const selected = planets.find((p) => String(p.id) === String(simSelectedId));
-  meta.textContent = (data.player_name || "") + (data.exported_at ? " · eksport " + data.exported_at.replace("T", " ").slice(0, 16) : "");
-  note.textContent = "U góry stan magazynu rośnie co sekundę obecną produkcją. Wykres i „kiedy uzbieramy” liczą też przyszłe skoki po budowach.";
-  const nav = planets.map((p) => {
-    const on = String(p.id) === String(simSelectedId);
-    return (
-      '<button type="button" class="autobuild-nav-item' + (on ? " is-active" : "") + '" data-sim-planet="' + escText(p.id) + '">' +
-      '<span class="ab-nav-name">' + escText(p.name) + "</span>" +
-      '<span class="ab-nav-coords">' + p.galaxy + ":" + p.system + ":" + p.position + "</span></button>"
-    );
-  }).join("");
-  body.innerHTML =
-    '<div class="autobuild-layout"><div class="autobuild-detail">' +
-    '<div id="sim-live" class="sim-live"></div>' +
-    simWhenHtml() +
-    simChart(selected) +
-    '</div><aside class="autobuild-nav" aria-label="Planety">' + nav + "</aside></div>";
-  tickSimLive();
-}
-
-function simCurrentRate(planet, key) {
-  if (planet.hourly && planet.hourly[key] != null) return Number(planet.hourly[key]) || 0;
-  return Math.floor(Number(planet.production && planet.production[key]) || 0);
-}
-
-function simLiveAmount(planet, key) {
-  const have = Number(planet.resources && planet.resources[key]) || 0;
-  const cap = Number(planet.storage && planet.storage[key]) || 0;
-  const rate = simCurrentRate(planet, key);
-  const stamp = Number(planet.resources_at) || Number(simAccount && simAccount.resources_at) || 0;
-  const sec = stamp > 0 ? Math.max(0, Date.now() / 1000 - stamp) : 0;
-  let amount = have + rate * sec / 3600;
-  if (cap > 0 && have < cap) amount = Math.min(cap, amount);
-  return Math.floor(amount);
-}
-
-function tickSimLive() {
-  const box = document.getElementById("sim-live");
-  if (!box || !simAccount) return;
-  const planet = (simAccount.planets || {})[simSelectedId];
-  if (!planet) return;
-  box.innerHTML = SIM_RES.map((row) => {
-    const amount = simLiveAmount(planet, row.key);
-    const cap = Number(planet.storage && planet.storage[row.key]) || 0;
-    const rate = simCurrentRate(planet, row.key);
-    return (
-      '<div class="sim-live-cell"><span class="sim-live-name" style="color:' + row.color + '">' + row.label + "</span>" +
-      '<b class="sim-live-amount">' + simFmt(amount) + "</b>" +
-      '<span class="sim-live-rate">+' + simFmt(rate) + "/h · sufit " + simFmt(cap) + "</span></div>"
-    );
-  }).join("");
-}
-
-function simWhenHtml() {
-  return (
-    '<div class="sim-when">' +
-    "<span>Kiedy uzbieramy</span>" +
-    SIM_RES.map((row) =>
-      '<label>' + row.label +
-      '<input id="sim-when-' + row.key + '" class="sim-when-input" type="text" inputmode="numeric" value="' +
-      escText(simWhenValue[row.key] || "") + '"></label>'
-    ).join("") +
-    '<span id="sim-when-msg"></span></div>'
-  );
-}
-
-const simWhenValue = { metal: "", crystal: "", deuterium: "" };
-
-function simWhenAnswer(planet) {
-  const points = (planet.timeline && planet.timeline.points) || [];
-  const parts = [];
-  for (const row of SIM_RES) {
-    const raw = String(simWhenValue[row.key] || "").replace(/\s/g, "");
-    if (!raw) continue;
-    const target = Number(raw);
-    if (!target) continue;
-    const nowAmt = simLiveAmount(planet, row.key);
-    if (nowAmt >= target) {
-      parts.push(row.label + " już jest");
+function queueSlotsHtml(planet) {
+  const rows = Array.isArray(planet.build_queue) ? planet.build_queue.slice(0, 5) : [];
+  const slots = [];
+  for (let i = 0; i < 5; i++) {
+    const row = rows[i];
+    if (!row) {
+      slots.push(`<li class="planet-queue-slot is-empty"><span class="slot-n">${i + 1}</span><span class="slot-body">wolny</span></li>`);
       continue;
     }
-    let hit = null;
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1];
-      const b = points[i];
-      const va = Number(a[row.key]);
-      const vb = Number(b[row.key]);
-      if (va >= target) { hit = a.h; break; }
-      if (vb >= target && vb > va) {
-        hit = a.h + (b.h - a.h) * (target - va) / (vb - va);
-        break;
-      }
-    }
-    parts.push(row.label + (hit == null ? " poza wykresem" : " za " + simHourLabel(hit)));
+    const name = row.name || ("#" + (row.id || "?"));
+    const to = row.to != null ? " → " + row.to : "";
+    slots.push(
+      `<li class="planet-queue-slot"><span class="slot-n">${i + 1}</span>` +
+        `<span class="slot-body"><b>${escText(name)}</b>${escText(to)}</span></li>`
+    );
   }
-  return parts.join(" · ");
+  return `<ol class="planet-queue">${slots.join("")}</ol>`;
 }
 
-async function openSim() {
-  document.getElementById("sim-overlay").hidden = false;
-  document.getElementById("sim-body").innerHTML = '<p class="fleets-empty">Ładuję planety…</p>';
-  simAccount = await (await fetch("/api/account")).json();
-  renderSim(simAccount);
-  if (simTick) clearInterval(simTick);
-  if (simPull) clearInterval(simPull);
-  simTick = setInterval(tickSimLive, 1000);
-  simPull = setInterval(pullSim, 5000);
+function prodLine(effective, hourly) {
+  const eff = effective || {};
+  const pot = hourly || {};
+  const parts = ["metal", "crystal", "deuterium"].map((key) => {
+    const a = Number(eff[key] || 0);
+    const p = Number(pot[key] || 0);
+    if (a === 0 && p > 0) return `0 (${fmtNum(p)})`;
+    return fmtNum(a);
+  });
+  return parts.join(" / ");
 }
 
-function closeSim() {
-  document.getElementById("sim-overlay").hidden = true;
-  if (simTick) clearInterval(simTick);
-  if (simPull) clearInterval(simPull);
-  simTick = null;
-  simPull = null;
+function timelineSeriesPayload(id) {
+  if (!planetsTimeline) return null;
+  if (String(id) === "__all__") return planetsTimeline.global || null;
+  const map = planetsTimeline.planets || {};
+  return map[String(id)] || null;
 }
 
-async function pullSim() {
-  if (document.getElementById("sim-overlay").hidden) return;
+function rememberPlanetsChartZoom() {
+  if (!planetsChart) return;
   try {
-    simAccount = await (await fetch("/api/account")).json();
-  } catch (_) {
+    const zoom = planetsChart.getOption().dataZoom || [];
+    const xZoom = zoom.find((z) => z && (z.xAxisIndex === 0 || z.xAxisIndex == null || (Array.isArray(z.xAxisIndex) && z.xAxisIndex.includes(0))));
+    if (xZoom && typeof xZoom.start === "number" && typeof xZoom.end === "number") {
+      planetsChartZoom = { start: xZoom.start, end: xZoom.end };
+      planetsChartZoomFor = String(planetsSelectedId);
+    }
+  } catch (_) {}
+}
+
+function disposePlanetsChart() {
+  rememberPlanetsChartZoom();
+  if (planetsChart) {
+    planetsChart.dispose();
+    planetsChart = null;
+  }
+}
+
+function renderPlanetTimelineChart(series) {
+  const el = document.getElementById("planet-timeline-chart");
+  if (!el || typeof echarts === "undefined") return;
+  disposePlanetsChart();
+  if (!series || !Array.isArray(series.points) || !series.points.length) {
+    el.innerHTML = '<p class="fleets-empty" style="padding:1rem">Brak punktów osi</p>';
     return;
   }
-  tickSimLive();
-  const msg = document.getElementById("sim-when-msg");
-  const planet = simAccount.planets && simAccount.planets[simSelectedId];
-  if (msg && planet) msg.textContent = simWhenAnswer(planet);
+  const points = series.points;
+  const metal = points.map((p) => [p.t * 1000, p.metal]);
+  const crystal = points.map((p) => [p.t * 1000, p.crystal]);
+  const deuterium = points.map((p) => [p.t * 1000, p.deuterium]);
+  const caps = series.storage || {};
+  const capMetal = caps.metal
+    ? [{ yAxis: caps.metal, lineStyle: { color: "#c9a35a", type: "dashed", width: 1 }, label: { formatter: "mag. M", color: "#c9a35a", fontSize: 10 } }]
+    : [];
+  const capCrystal = caps.crystal
+    ? [{ yAxis: caps.crystal, lineStyle: { color: "#5aa6d6", type: "dashed", width: 1 }, label: { formatter: "mag. K", color: "#5aa6d6", fontSize: 10 } }]
+    : [];
+  const capDeut = caps.deuterium
+    ? [{ yAxis: caps.deuterium, lineStyle: { color: "#5dca8f", type: "dashed", width: 1 }, label: { formatter: "mag. D", color: "#5dca8f", fontSize: 10 } }]
+    : [];
+  const fleetLines = (series.events || [])
+    .filter((ev) => ev.kind === "fleet")
+    .map((ev) => ({
+      xAxis: ev.t * 1000,
+      lineStyle: { color: "#e0b35a", type: "dotted", width: 1 },
+      label: { formatter: "flota", color: "#e0b35a", fontSize: 10 },
+    }));
+
+  const keepZoom =
+    planetsChartZoom &&
+    String(planetsChartZoomFor) === String(planetsSelectedId)
+      ? planetsChartZoom
+      : { start: 0, end: 100 };
+
+  planetsChart = echarts.init(el, null, { renderer: "canvas" });
+  planetsChart.setOption({
+    animation: false,
+    backgroundColor: "transparent",
+    legend: {
+      data: ["Metal", "Kryształ", "Deuter"],
+      textStyle: { color: "#a8b0c0", fontSize: 11 },
+      top: 4,
+      left: 8,
+    },
+    toolbox: {
+      right: 10,
+      top: 2,
+      iconStyle: { borderColor: "#a8b0c0" },
+      emphasis: { iconStyle: { borderColor: "#e8eaf0" } },
+      feature: {
+        dataZoom: {
+          yAxisIndex: "none",
+          title: { zoom: "Zaznacz zakres", back: "Cofnij zoom" },
+        },
+        restore: { title: "Cały zakres" },
+      },
+    },
+    grid: { left: 64, right: 28, top: 48, bottom: 72 },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "cross" },
+      formatter(params) {
+        if (!params || !params.length) return "";
+        const t = params[0].axisValue;
+        const dt = new Date(t);
+        const clock = dt.toLocaleString("pl-PL", {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        const idx = params[0].dataIndex;
+        const row = points[idx] || {};
+        let html = `<div><b>${clock}</b></div>`;
+        for (const item of params) {
+          html += `<div>${item.marker}${item.seriesName}: <b>${fmtNum(item.data[1])}</b></div>`;
+        }
+        html +=
+          `<div class="muted" style="margin-top:4px">prod./h: ` +
+          `${fmtNum(row.rate_metal)} / ${fmtNum(row.rate_crystal)} / ${fmtNum(row.rate_deuterium)}</div>`;
+        return html;
+      },
+    },
+    dataZoom: [
+      {
+        type: "inside",
+        xAxisIndex: 0,
+        filterMode: "none",
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+        start: keepZoom.start,
+        end: keepZoom.end,
+      },
+      {
+        type: "slider",
+        xAxisIndex: 0,
+        filterMode: "none",
+        height: 26,
+        bottom: 8,
+        start: keepZoom.start,
+        end: keepZoom.end,
+        borderColor: "#3d5478",
+        backgroundColor: "rgba(10, 14, 22, 0.75)",
+        fillerColor: "rgba(88, 150, 230, 0.28)",
+        handleSize: "110%",
+        handleStyle: { color: "#5aa6d6", borderColor: "#8ec3ea" },
+        moveHandleSize: 8,
+        moveHandleStyle: { color: "#5aa6d6" },
+        dataBackground: {
+          lineStyle: { color: "#5aa6d6", width: 1 },
+          areaStyle: { color: "rgba(90, 166, 214, 0.18)" },
+        },
+        selectedDataBackground: {
+          lineStyle: { color: "#c9a35a", width: 1 },
+          areaStyle: { color: "rgba(201, 163, 90, 0.22)" },
+        },
+        textStyle: { color: "#a8b0c0", fontSize: 10 },
+        labelFormatter(value) {
+          const d = new Date(value);
+          return d.toLocaleString("pl-PL", {
+            day: "2-digit",
+            month: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+        },
+      },
+    ],
+    xAxis: {
+      type: "time",
+      axisLabel: {
+        color: "#7a8498",
+        fontSize: 10,
+        formatter(value) {
+          const d = new Date(value);
+          return (
+            d.toLocaleString("pl-PL", { day: "2-digit", month: "2-digit" }) +
+            "\n" +
+            d.toLocaleString("pl-PL", { hour: "2-digit", minute: "2-digit" })
+          );
+        },
+      },
+      splitLine: { show: false },
+      axisLine: { lineStyle: { color: "#2a3548" } },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLabel: {
+        color: "#7a8498",
+        fontSize: 10,
+        formatter(v) {
+          if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
+          if (v >= 1e3) return (v / 1e3).toFixed(0) + "k";
+          return String(v);
+        },
+      },
+      splitLine: { lineStyle: { color: "rgba(42,53,72,0.7)" } },
+      axisLine: { show: false },
+    },
+    series: [
+      {
+        name: "Metal",
+        type: "line",
+        showSymbol: points.length <= 24,
+        symbolSize: 6,
+        data: metal,
+        lineStyle: { color: "#c9a35a", width: 2 },
+        itemStyle: { color: "#c9a35a" },
+        markLine: {
+          symbol: "none",
+          silent: true,
+          data: capMetal.concat(fleetLines),
+        },
+      },
+      {
+        name: "Kryształ",
+        type: "line",
+        showSymbol: points.length <= 24,
+        symbolSize: 6,
+        data: crystal,
+        lineStyle: { color: "#5aa6d6", width: 2 },
+        itemStyle: { color: "#5aa6d6" },
+        markLine: { symbol: "none", silent: true, data: capCrystal },
+      },
+      {
+        name: "Deuter",
+        type: "line",
+        showSymbol: points.length <= 24,
+        symbolSize: 6,
+        data: deuterium,
+        lineStyle: { color: "#5dca8f", width: 2 },
+        itemStyle: { color: "#5dca8f" },
+        markLine: { symbol: "none", silent: true, data: capDeut },
+      },
+    ],
+  });
+  planetsChart.on("datazoom", rememberPlanetsChartZoom);
+  requestAnimationFrame(() => {
+    if (planetsChart) planetsChart.resize();
+  });
 }
 
-document.getElementById("btn-sim").addEventListener("click", () => { openSim(); });
-document.getElementById("sim-close").addEventListener("click", closeSim);
-document.getElementById("sim-overlay").addEventListener("click", (ev) => {
-  if (ev.target === document.getElementById("sim-overlay")) closeSim();
-});
-document.getElementById("sim-body").addEventListener("input", (ev) => {
-  const input = ev.target.closest(".sim-when-input");
-  if (!input || !simAccount) return;
-  const key = input.id.replace("sim-when-", "");
-  simWhenValue[key] = input.value;
-  const planet = simAccount.planets && simAccount.planets[simSelectedId];
-  const msg = document.getElementById("sim-when-msg");
-  if (msg && planet) msg.textContent = simWhenAnswer(planet);
-});
+function planetDetailHtml(planet, isGlobal) {
+  if (isGlobal) {
+    const series = timelineSeriesPayload("__all__");
+    const hourly = (series && series.hourly) || {};
+    const effective = (series && series.effective) || {};
+    const note =
+      "Zoom: kółko / pasek dołu / ikona u góry. Suma planet — pełna dokłada 0/h; piki = floty.";
+    return (
+      `<article class="planet-detail">` +
+      `<h3>Razem <span class="muted">wszystkie planety</span></h3>` +
+      `<dl class="planet-facts">` +
+      `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
+      `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
+      `</dl>` +
+      `<div class="planet-timeline-wrap">` +
+      `<h4>Oś surowców</h4>` +
+      `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
+      `<p class="hint planet-timeline-note">${escText(note)}</p>` +
+      `</div>` +
+      `</article>`
+    );
+  }
+  if (!planet) return '<p class="fleets-empty">Wybierz planetę</p>';
+  const res = planet.resources || {};
+  const coords = [planet.galaxy, planet.system, planet.position].join(":");
+  const temp =
+    planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
+  const hourly = planet.hourly || planet.production || {};
+  const effective = planet.effective || {};
+  let note = "Zoom: kółko / pasek dołu / ikona zaznaczania u góry. Produkcja do magazynu; transport może iść ponad.";
+  if (planet.temperature_max == null) {
+    note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
+  }
+  return (
+    `<article class="planet-detail">` +
+    `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
+    `<dl class="planet-facts">` +
+    `<div><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
+    `<div><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
+    `<div><dt>Kryształ</dt><dd>${fmtNum(res.crystal)}</dd></div>` +
+    `<div><dt>Deuter</dt><dd>${fmtNum(res.deuterium)}</dd></div>` +
+    `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
+    `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
+    `</dl>` +
+    `<div class="planet-timeline-wrap">` +
+    `<h4>Oś surowców</h4>` +
+    `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
+    `<p class="hint planet-timeline-note">${escText(note)}</p>` +
+    `</div>` +
+    `<h4>Kolejka (sloty 1–5)</h4>` +
+    queueSlotsHtml(planet) +
+    `</article>`
+  );
+}
 
-document.getElementById("sim-body").addEventListener("click", (ev) => {
-  const btn = ev.target.closest("[data-sim-planet]");
-  if (!btn || !simAccount) return;
-  simSelectedId = btn.getAttribute("data-sim-planet");
-  renderSim(simAccount);
+function renderPlanetsMenu(data) {
+  planetsAccount = data || {};
+  const body = document.getElementById("planets-body");
+  const dateEl = document.getElementById("planets-import-date");
+  if (dateEl) {
+    dateEl.textContent = "dane: " + formatImportDate(data.imported_at || data.exported_at);
+  }
+  const planets = Object.values(data.planets || {});
+  if (!planets.length) {
+    disposePlanetsChart();
+    body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota (pasek) albo wgraj Origin.</p>';
+    return;
+  }
+  const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
+  if (planetsSelectedId !== "__all__" && !known) {
+    planetsSelectedId = "__all__";
+  }
+  const isGlobal = String(planetsSelectedId) === "__all__";
+  const selected = isGlobal
+    ? null
+    : planets.find((p) => String(p.id) === String(planetsSelectedId));
+  const navAll =
+    '<button type="button" class="planets-nav-item' +
+    (isGlobal ? " is-active" : "") +
+    '" data-planets-id="__all__"><span class="planets-nav-name">Razem</span>' +
+    '<span class="planets-nav-coords">suma planet</span></button>';
+  const nav = planets
+    .map((p) => {
+      const on = String(p.id) === String(planetsSelectedId);
+      const coords = p.galaxy + ":" + p.system + ":" + p.position;
+      return (
+        '<button type="button" class="planets-nav-item' +
+        (on ? " is-active" : "") +
+        '" data-planets-id="' +
+        escText(p.id) +
+        '"><span class="planets-nav-name">' +
+        escText(p.name) +
+        '</span><span class="planets-nav-coords">' +
+        escText(coords) +
+        "</span></button>"
+      );
+    })
+    .join("");
+  disposePlanetsChart();
+  body.innerHTML =
+    '<div class="planets-layout"><div class="planets-detail">' +
+    planetDetailHtml(selected, isGlobal) +
+    '</div><aside class="planets-nav" aria-label="Planety">' +
+    navAll +
+    nav +
+    "</aside></div>";
+  const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
+  requestAnimationFrame(() => renderPlanetTimelineChart(series));
+}
+
+async function refreshPlanetsData() {
+  const [account, timeline] = await Promise.all([
+    (await fetch("/api/account")).json(),
+    (await fetch("/api/account/timeline")).json(),
+  ]);
+  planetsAccount = account;
+  planetsTimeline = timeline;
+}
+
+async function openPlanetsMenu() {
+  document.getElementById("planets-overlay").hidden = false;
+  document.getElementById("planets-body").innerHTML = '<p class="fleets-empty">Ładuję…</p>';
+  try {
+    await refreshPlanetsData();
+  } catch (_) {
+    document.getElementById("planets-body").innerHTML = '<p class="fleets-empty">Brak połączenia</p>';
+    return;
+  }
+  renderPlanetsMenu(planetsAccount);
+  if (planetsPull) clearInterval(planetsPull);
+  planetsPull = setInterval(async () => {
+    if (document.getElementById("planets-overlay").hidden) return;
+    try {
+      await refreshPlanetsData();
+      renderPlanetsMenu(planetsAccount);
+    } catch (_) {}
+  }, 5000);
+}
+
+function closePlanetsMenu() {
+  document.getElementById("planets-overlay").hidden = true;
+  if (planetsPull) clearInterval(planetsPull);
+  planetsPull = null;
+  disposePlanetsChart();
+  planetsChartZoom = null;
+  planetsChartZoomFor = "";
+}
+
+document.getElementById("btn-planets").addEventListener("click", () => {
+  openPlanetsMenu();
+});
+document.getElementById("planets-close").addEventListener("click", closePlanetsMenu);
+document.getElementById("planets-overlay").addEventListener("click", (ev) => {
+  if (ev.target === document.getElementById("planets-overlay")) closePlanetsMenu();
+});
+document.getElementById("planets-body").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-planets-id]");
+  if (!btn || !planetsAccount) return;
+  const nextId = btn.getAttribute("data-planets-id");
+  if (String(nextId) !== String(planetsSelectedId)) {
+    planetsChartZoom = null;
+    planetsChartZoomFor = "";
+  }
+  planetsSelectedId = nextId;
+  renderPlanetsMenu(planetsAccount);
+});
+document.getElementById("planets-import-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  let body;
+  try {
+    body = JSON.parse(await file.text());
+  } catch (_) {
+    alert("To nie jest poprawny JSON Origin.");
+    return;
+  }
+  try {
+    const res = await (
+      await fetch("/api/account/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    ).json();
+    if (!res.ok) {
+      alert(res.message || "Import nieudany");
+      return;
+    }
+    await refreshPlanetsData();
+    renderPlanetsMenu(planetsAccount);
+  } catch (_) {
+    alert("Błąd importu");
+  }
 });
 
 bindSettingsAutosave();

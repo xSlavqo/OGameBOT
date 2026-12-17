@@ -123,56 +123,24 @@ def create_app(runner: Any) -> FastAPI:
 
         return get_planets_snapshot()
 
-    @app.get("/api/empire")
-    def empire() -> dict[str, Any]:
-        """Ostatni skan Imperium + status zlecenia."""
-        from backend.bot.game.empire import get_empire_snapshot
-
-        return get_empire_snapshot()
-
-    @app.post("/api/empire/refresh")
-    def empire_refresh(request: Request) -> dict[str, Any]:
-        """Zleć botowi otwarcie Imperium (klik w grze przy najbliższym obrocie pętli)."""
-        from backend.bot.game.empire import request_empire_scan
-
-        if not request.app.state.runner.is_alive:
-            return {"ok": False, "message": "bot nie działa"}
-        ok, message = request_empire_scan()
-        return {"ok": ok, "message": message}
-
-    @app.get("/api/autobuild/plan")
-    def autobuild_plan() -> dict[str, Any]:
-        """Podgląd kolejki autobudowy (bez klikania w grze)."""
-        from backend.web.autobuild_api import autobuild_plan as build_plan
-
-        return build_plan()
-
-    @app.post("/api/autobuild/planet")
-    async def autobuild_planet(request: Request) -> dict[str, Any]:
-        """Włącz albo wyłącz autobudowę na jednej planecie."""
-        from backend.web.autobuild_api import set_planet_enabled
-
-        body = await request.json()
-        body = body if isinstance(body, dict) else {}
-        return set_planet_enabled(body.get("id"), bool(body.get("enabled")))
-
     @app.get("/api/account")
     def account_view() -> dict[str, Any]:
-        """Planety kalkulatora: poziomy, surowce, czy temperatura jest znana."""
-        import time
+        """Obiekty planet: poziomy, surowce, kolejka, data importu."""
+        from backend.bot.game.account.store import load_account
 
-        from backend.bot.game.account.store import tick_account
+        return load_account().to_dict()
 
-        account = tick_account()
-        data = account.to_dict()
-        now = time.time()
-        for pid, planet in account.planets.items():
-            data["planets"][pid]["timeline"] = planet.resource_timeline(now)
-        return data
+    @app.get("/api/account/timeline")
+    def account_timeline() -> dict[str, Any]:
+        """Oś surowców: per planeta + razem (produkcja, magazyn, piki flot)."""
+        from backend.bot.game.account.store import load_account
+        from backend.bot.game.account.timeline import project_account
+
+        return project_account(load_account())
 
     @app.post("/api/account/import")
     async def account_import(request: Request) -> dict[str, Any]:
-        """Wgrywa JSON z Origin Exporter i odświeża obiekty planet."""
+        """Wgrywa JSON Origin → obiekty planet (surowce z importu)."""
         from backend.bot.game.account.store import import_origin_export
 
         body = await request.json()
@@ -184,6 +152,8 @@ def create_app(runner: Any) -> FastAPI:
             "ok": True,
             "planets": len(account.planets),
             "economy_speed": account.economy_speed,
+            "imported_at": account.imported_at,
+            "exported_at": account.exported_at,
             "temperature_missing": missing,
         }
 
@@ -263,7 +233,10 @@ def create_app(runner: Any) -> FastAPI:
 
     @app.get("/")
     def index() -> FileResponse:
-        return FileResponse(FRONTEND_DIR / "index.html")
+        return FileResponse(
+            FRONTEND_DIR / "index.html",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 

@@ -1,7 +1,7 @@
-"""Planeta i konto trzymają dane do kalkulatora. Zapis pola przelicza produkcję.
+"""Planeta i konto trzymają dane do kalkulatora.
 
-Temperatura nie przychodzi z eksportu. Dopóki jej nie ma, godziny bierzemy z gry
-(`production` w JSON), a wzór deuteru i satelit czeka.
+Zmiana poziomu w `buildings` (albo `set_building` / `temperature_max`) → `recalc()` → nowe `hourly`.
+Temperatura nie przychodzi z eksportu. Dopóki jej nie ma, godziny czekają na skan.
 """
 
 from __future__ import annotations
@@ -39,6 +39,36 @@ def _float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+class BuildingLevels(dict):
+    """Dict poziomów budynków: zmiana klucza → Planet.recalc() (produkcja/h)."""
+
+    def __init__(self, data: dict[str, Any] | None = None) -> None:
+        super().__init__()
+        self._planet: Planet | None = None
+        self._mute = True
+        for key, value in (data or {}).items():
+            super().__setitem__(str(key), _int(value))
+        self._mute = False
+
+    def bind(self, planet: Planet) -> None:
+        self._planet = planet
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(str(key), _int(value))
+        if not self._mute and self._planet is not None:
+            self._planet.recalc()
+
+    def __delitem__(self, key: Any) -> None:
+        super().__delitem__(str(key))
+        if not self._mute and self._planet is not None:
+            self._planet.recalc()
+
+    def clear(self) -> None:
+        super().clear()
+        if not self._mute and self._planet is not None:
+            self._planet.recalc()
+
+
 class Planet:
     def __init__(self, raw: dict[str, Any], account: Account) -> None:
         self.account = account
@@ -51,7 +81,8 @@ class Planet:
         fields = raw.get("fields") or {}
         self.fields_used = _int(fields.get("used"))
         self.fields_total = _int(fields.get("total"))
-        self.buildings = {str(key): _int(value) for key, value in (raw.get("buildings") or {}).items()}
+        self.buildings = BuildingLevels(raw.get("buildings") or {})
+        self.buildings.bind(self)
         self.ships = {str(key): _int(value) for key, value in (raw.get("ships") or {}).items()}
         species = raw.get("speciesBuildings") or {}
         if not isinstance(species, dict):
@@ -107,8 +138,8 @@ class Planet:
         self.recalc()
 
     def set_building(self, item_id: int | str, level: int) -> None:
+        """Zmiana poziomu → automatyczny recalc (przez BuildingLevels)."""
         self.buildings[str(item_id)] = int(level)
-        self.recalc()
 
     def set_resources(self, metal: int, crystal: int, deuterium: int) -> None:
         self.metal = int(metal)
@@ -168,108 +199,28 @@ class Planet:
         self.hourly = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
         self.production_game = {"metal": float(metal), "crystal": float(crystal), "deuterium": float(deuterium)}
 
-    def rates_for(self, levels: dict[str, int]) -> tuple[dict[str, int], dict[str, int]]:
-        """Wydobycie i magazyny przy podanych poziomach, bez ruszania planety."""
-        storage = {
-            "metal": storage_capacity(_int(levels.get("22"))),
-            "crystal": storage_capacity(_int(levels.get("23"))),
-            "deuterium": storage_capacity(_int(levels.get("24"))),
-        }
-        if self._temperature_max is None:
-            base = self.hourly or {
-                "metal": int(self.production_game["metal"]),
-                "crystal": int(self.production_game["crystal"]),
-                "deuterium": int(self.production_game["deuterium"]),
+    def potential_hourly(self) -> dict[str, int]:
+        """Produkcja z eko (niezależnie od pełnego magazynu)."""
+        if self.hourly:
+            return {
+                "metal": int(self.hourly.get("metal") or 0),
+                "crystal": int(self.hourly.get("crystal") or 0),
+                "deuterium": int(self.hourly.get("deuterium") or 0),
             }
-            return dict(base), storage
-        saved = self.buildings
-        self.buildings = {str(key): _int(value) for key, value in levels.items()}
-        self.recalc()
-        hourly, storage = dict(self.hourly or {}), dict(self.storage)
-        self.buildings = saved
-        self.recalc()
-        return hourly, storage
+        return {
+            "metal": int(self.production_game.get("metal") or 0),
+            "crystal": int(self.production_game.get("crystal") or 0),
+            "deuterium": int(self.production_game.get("deuterium") or 0),
+        }
 
-    def resource_timeline(self, now: float) -> dict[str, Any]:
-        """Kupka rośnie prostą, a po końcu budowy wchodzi nowy poziom i nowe wydobycie."""
-        levels = dict(self.buildings)
+    def effective_hourly(self) -> dict[str, int]:
+        """Ile naprawdę wpada: 0 gdy stock >= magazyn (także nadmiar z transportu)."""
+        pot = self.potential_hourly()
         stock = {"metal": self.metal, "crystal": self.crystal, "deuterium": self.deuterium}
-        rate, storage = self.rates_for(levels)
-        coming = [row for row in self.build_queue if float(row["end"]) > now]
-        coming.sort(key=lambda row: float(row["end"]))
-        marks = [now]
-        for row in coming:
-            marks.append(float(row["end"]))
-        # Osobny punkt, gdy kupka dobija do sufitu. Inaczej kreska uśrednia
-        # wspinaczkę i postój i wygląda, jakby produkcja spadła.
-        horizon = marks[-1] + 6 * 3600
-        for key in stock:
-            if rate[key] > 0 and stock[key] < storage[key]:
-                horizon = max(horizon, now + (storage[key] - stock[key]) / rate[key] * 3600)
-        horizon = min(horizon, now + 21 * 24 * 3600)
-        if horizon <= now:
-            horizon = now + 48 * 3600
-        marks.append(horizon)
-
-        points = []
-        cursor = now
-        queue_left = list(coming)
-        while marks:
-            mark = marks[0]
-            for key in stock:
-                if rate[key] <= 0 or stock[key] >= storage[key]:
-                    continue
-                hit = cursor + (storage[key] - stock[key]) / rate[key] * 3600
-                if cursor + 1 < hit < mark - 1:
-                    marks.insert(0, hit)
-                    mark = hit
-                    break
-            marks.pop(0)
-            if mark <= cursor:
-                continue
-            step = max(0.0, mark - cursor)
-            for key in stock:
-                if not step or rate[key] <= 0:
-                    continue
-                grown = stock[key] + rate[key] * step / 3600
-                # Pod sufitem linia kładzie się na magazynie. Nad sufitem leci dalej,
-                # żeby po budowie było widać, że nachylenie rośnie.
-                if stock[key] < storage[key]:
-                    stock[key] = min(storage[key], int(grown))
-                else:
-                    stock[key] = int(grown)
-            done = [row for row in queue_left if float(row["end"]) <= mark + 0.5]
-            for row in done:
-                levels[str(row["id"])] = int(row["to"])
-                queue_left.remove(row)
-            if done:
-                if self._temperature_max is not None:
-                    rate, storage = self.rates_for(levels)
-                else:
-                    for row in done:
-                        delta = row.get("hourly_delta") or [0, 0, 0]
-                        rate["metal"] += _int(delta[0] if len(delta) > 0 else 0)
-                        rate["crystal"] += _int(delta[1] if len(delta) > 1 else 0)
-                        rate["deuterium"] += _int(delta[2] if len(delta) > 2 else 0)
-                    storage = {
-                        "metal": storage_capacity(_int(levels.get("22"))),
-                        "crystal": storage_capacity(_int(levels.get("23"))),
-                        "deuterium": storage_capacity(_int(levels.get("24"))),
-                    }
-            points.append({
-                "h": round((mark - now) / 3600, 4),
-                "metal": stock["metal"],
-                "crystal": stock["crystal"],
-                "deuterium": stock["deuterium"],
-                "rate_metal": rate["metal"],
-                "rate_crystal": rate["crystal"],
-                "rate_deuterium": rate["deuterium"],
-                "cap_metal": storage["metal"],
-                "cap_crystal": storage["crystal"],
-                "cap_deuterium": storage["deuterium"],
-            })
-            cursor = mark
-        return {"from": now, "points": points}
+        return {
+            key: 0 if stock[key] >= int(self.storage.get(key) or 0) else pot[key]
+            for key in ("metal", "crystal", "deuterium")
+        }
 
     def catch_up(self, t0: float, t1: float) -> None:
         """Dociąga kupkę od ostatniego zapisu do t1. Skończona budowa zmienia tylko poziom."""
@@ -347,6 +298,7 @@ class Planet:
             "lifeform": dict(self.lifeform),
             "item_boost": dict(self.item_boost),
             "hourly": self.hourly,
+            "effective": self.effective_hourly(),
             "energy_calc": self.energy,
             "storage": dict(self.storage),
             "build_queue": [dict(row) for row in self.build_queue],
@@ -364,7 +316,10 @@ class Account:
         self.researches: dict[str, int] = {}
         self.economy_speed = 1.0
         self.planets: dict[str, Planet] = {}
+        # Planety zniknięte z paska w grze — pełny zapis, przywracane gdy wrócą.
+        self.archived_planets: dict[str, dict[str, Any]] = {}
         self.exported_at = ""
+        self.imported_at = ""
         self.resources_at = 0.0
 
     def officer(self, name: str) -> bool:
@@ -390,8 +345,12 @@ class Account:
             "researches": dict(self.researches),
             "economy_speed": self.economy_speed,
             "exported_at": self.exported_at,
+            "imported_at": self.imported_at,
             "resources_at": self.resources_at,
             "planets": {pid: planet.to_dict() for pid, planet in self.planets.items()},
+            "archived_planets": {
+                pid: dict(row) for pid, row in self.archived_planets.items()
+            },
         }
 
     @classmethod
@@ -406,11 +365,15 @@ class Account:
         account.researches = {str(key): _int(value) for key, value in (raw.get("researches") or {}).items()}
         account.economy_speed = _float(raw.get("economy_speed"), 1.0) or 1.0
         account.exported_at = str(raw.get("exported_at") or "")
+        account.imported_at = str(raw.get("imported_at") or "")
         account.resources_at = _float(raw.get("resources_at"))
         for pid, planet_raw in (raw.get("planets") or {}).items():
             body = dict(planet_raw)
             body.setdefault("id", pid)
             account.planets[str(pid)] = Planet(body, account)
+        for pid, planet_raw in (raw.get("archived_planets") or {}).items():
+            if isinstance(planet_raw, dict):
+                account.archived_planets[str(pid)] = dict(planet_raw)
         return account
 
     def advance(self, now: float) -> None:
@@ -442,7 +405,6 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
             "to": _int(item.get("to")),
             "start": _float(item.get("start")),
             "end": _float(item.get("end")),
-            "hourly_delta": list(item.get("hourly_delta") or []),
         })
     return rows
 

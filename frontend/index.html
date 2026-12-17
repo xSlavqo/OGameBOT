@@ -4,13 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=sim7" />
+  <link rel="stylesheet" href="/css/panel.css?v=timeline3" />
 </head>
 <body>
-  <button type="button" id="btn-sim" class="btn-top btn-sim" title="Oś czasu surowców">Symulacja</button>
-  <button type="button" id="btn-autobuild" class="btn-top btn-autobuild" title="Podgląd autobudowy">Autobudowa</button>
+  <button type="button" id="btn-planets" class="btn-top btn-planets" title="Obiekty planet">Planety</button>
   <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
-  <button type="button" id="btn-empire" class="btn-top btn-empire" title="Podgląd imperium">Imperium</button>
   <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
   <button type="button" id="btn-stats" class="btn-top btn-stats" title="Statystyki ekspo">Statystyki</button>
   <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
@@ -34,17 +32,6 @@
         <div><dt>Ekspo</dt><dd id="expo-timer">—</dd></div>
         <div><dt>Eventbox</dt><dd id="eventbox-timer">—</dd></div>
       </dl>
-
-      <section class="expo-settings" aria-label="Autobudowa">
-        <div class="expo-head">
-          <h2>Autobudowa</h2>
-          <label class="expo-enabled-wrap">
-            <input type="checkbox" data-setting="autobuild_enabled" />
-            włączone
-          </label>
-        </div>
-        <p class="hint">Gdy w kolejce zostaną 2 budowy, bot uzupełnia ją do 5.</p>
-      </section>
 
       <section class="expo-settings" aria-label="Ekspedycje">
         <div class="expo-head">
@@ -160,58 +147,20 @@
     </div>
   </div>
 
-  <div id="sim-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel autobuild-panel is-time" role="dialog" aria-modal="true" aria-labelledby="sim-title">
+  <div id="planets-overlay" class="settings-overlay" hidden>
+    <div class="settings-panel planets-panel" role="dialog" aria-modal="true" aria-labelledby="planets-title">
       <header class="settings-head">
-        <h2 id="sim-title">Symulacja</h2>
-        <span id="sim-meta" class="muted">—</span>
-        <button type="button" id="sim-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <p id="sim-note" class="hint"></p>
-      <div id="sim-body" class="stats-body"></div>
-    </div>
-  </div>
-
-  <div id="autobuild-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel autobuild-panel" role="dialog" aria-modal="true" aria-labelledby="autobuild-title">
-      <header class="settings-head">
-        <h2 id="autobuild-title">Autobudowa</h2>
-        <span id="autobuild-meta" class="muted">—</span>
-        <button type="button" id="autobuild-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <p id="autobuild-note" class="hint"></p>
-      <div id="autobuild-body" class="stats-body">
-        <p class="fleets-empty">Otwórz, żeby zobaczyć plan.</p>
-      </div>
-    </div>
-  </div>
-
-  <div id="empire-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel stats-panel empire-panel" role="dialog" aria-modal="true" aria-labelledby="empire-title">
-      <header class="settings-head">
-        <h2 id="empire-title">Imperium</h2>
-        <span id="empire-age" class="muted">—</span>
-        <span id="empire-status" class="pill">—</span>
-        <button type="button" id="empire-refresh" class="btn primary" title="Bot otworzy Imperium w grze i odczyta dane">Odśwież</button>
-        <button type="button" id="empire-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <div id="empire-universe" class="empire-universe"></div>
-      <div class="empire-toolbar">
-        <div class="stats-tabs" role="tablist">
-          <button type="button" class="empire-tab active" data-empire-tab="planets" role="tab" aria-selected="true">Planety</button>
-          <button type="button" class="empire-tab" data-empire-tab="moons" role="tab" aria-selected="false">Księżyce</button>
-        </div>
-        <label class="stats-period-wrap">
-          Produkcja
-          <select id="empire-prod-period" aria-label="Okres produkcji">
-            <option value="hourly" selected>na godzinę</option>
-            <option value="daily">na dzień</option>
-            <option value="weekly">na tydzień</option>
-          </select>
+        <h2 id="planets-title">Planety</h2>
+        <span id="planets-import-date" class="muted planets-import-date" title="Data wgrania Origin">—</span>
+        <label class="btn calc-btn planets-import-btn">
+          Wgraj Origin
+          <input type="file" id="planets-import-file" accept="application/json,.json" hidden />
         </label>
-      </div>
-      <div id="empire-body" class="stats-body empire-body">
-        <p class="fleets-empty">Brak danych — kliknij „Odśwież”.</p>
+        <button type="button" id="planets-close" class="settings-close" title="Zamknij">×</button>
+      </header>
+      <p id="planets-note" class="hint">Obiekty z paska + dane Origin. Surowce z importu — gra ich nie nadpisuje.</p>
+      <div id="planets-body" class="stats-body">
+        <p class="fleets-empty">Brak planet — uruchom bota albo wgraj Origin.</p>
       </div>
     </div>
   </div>
@@ -224,7 +173,7 @@
         <button type="button" id="calc-close" class="settings-close" title="Zamknij">×</button>
       </header>
       <details class="calc-params">
-        <summary>Parametry konta i uniwersum <span class="muted">(z Imperium — można zmienić ręcznie)</span></summary>
+        <summary>Parametry konta i uniwersum <span class="muted">(z obiektów planet — można zmienić ręcznie)</span></summary>
         <div class="calc-form">
           <label>Klasa
             <select data-param="player_class">
@@ -258,7 +207,7 @@
           </label>
           <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
           <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
-          <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z gry">Z Imperium</button>
+          <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
         </div>
       </details>
       <div class="stats-tabs" role="tablist">
@@ -427,6 +376,7 @@
     </div>
   </div>
 
-  <script src="/js/panel.js?v=sim7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script src="/js/panel.js?v=timeline4"></script>
 </body>
 </html>
