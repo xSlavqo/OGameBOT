@@ -109,6 +109,14 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_process_shutdown(request.app, reason="tray")
         return {"ok": ok, "message": message}
 
+    @app.post("/api/stats/clear")
+    def stats_clear() -> dict[str, Any]:
+        """Wyzeruj raporty ekspo (statystyki) — np. po zmianie świata."""
+        from backend.bot.game.expeditions.reports import clear_reports
+
+        n = clear_reports()
+        return {"ok": True, "cleared": n}
+
     @app.get("/api/fleets")
     def fleets() -> dict[str, Any]:
         """Podgląd flot (live lub z pamięci — ETA z arrival_time)."""

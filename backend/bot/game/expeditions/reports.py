@@ -108,6 +108,17 @@ def get_all_reports() -> list[dict[str, Any]]:
         return [dict(r) for r in _reports]
 
 
+def clear_reports() -> int:
+    """Wyzeruj statystyki ekspo (nowy świat). Zwraca ile było raportów."""
+    with _lock:
+        _ensure_loaded()
+        n = len(_reports)
+        _reports.clear()
+        _by_id.clear()
+        _persist()
+        return n
+
+
 def aggregate_stats(
     reports: list[dict[str, Any]] | None = None,
     *,
