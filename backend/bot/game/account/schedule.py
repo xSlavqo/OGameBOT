@@ -58,26 +58,34 @@ def when_afford(
 ) -> tuple[float | None, str | None]:
     """Najwcześniejszy czas ≥ cursor na koszt + surowiec, który najbardziej blokował."""
     need = {key: int(cost.get(key) or 0) for key in _RES}
-    sim = {key: int(stock[key]) for key in _RES}
+    # Ułamki: int() na krótkim kroku (dolot / dobicie magazynu) gubił ostatnią sztukę
+    # i plan skakał co sekundę, gdy kupka urosła o 1–2.
+    sim = {key: float(stock[key]) for key in _RES}
     t = float(cursor)
     pending = [row for row in drops if float(row["at"]) >= cursor - 1e-6]
-    # surowiec z najdłuższym brakiem przy starcie czekania (albo ostatni „hit”)
     short0 = [key for key in _RES if sim[key] < need[key]]
     blocker: str | None = None
     if short0:
-        # brak produkcji → i tak wskaż najdroższy brak
         blocker = max(short0, key=lambda key: need[key] - sim[key])
 
+    def _short_blocker(eff_now: dict[str, int]) -> str | None:
+        short = [key for key in _RES if sim[key] + 1e-6 < need[key]]
+        if not short:
+            return blocker
+        zero = [key for key in short if int(eff_now.get(key) or 0) <= 0 and int(potential.get(key) or 0) <= 0]
+        pool = zero or short
+        return max(pool, key=lambda key: need[key] - sim[key])
+
     for _ in range(50_000):
-        if all(sim[key] >= need[key] for key in _RES):
+        if all(sim[key] + 1e-6 >= need[key] for key in _RES):
             return t, blocker if t > cursor + 1e-6 else None
 
-        eff = _effective(sim, storage, potential)
+        eff = _effective({key: int(sim[key]) for key in _RES}, storage, potential)
         future = [row for row in pending if row["at"] > t + 1e-6]
         hit: float | None = None
         hit_key: str | None = None
         for key in _RES:
-            if sim[key] >= need[key] or eff[key] <= 0:
+            if sim[key] + 1e-6 >= need[key] or eff[key] <= 0:
                 continue
             lack = need[key] - sim[key]
             cand = t + lack / eff[key] * 3600.0
@@ -87,13 +95,7 @@ def when_afford(
 
         drop_at = future[0]["at"] if future else None
         if hit is None and drop_at is None:
-            short = [key for key in _RES if sim[key] < need[key]]
-            zero = [key for key in short if int(potential.get(key) or 0) <= 0]
-            if zero:
-                blocker = max(zero, key=lambda key: need[key] - sim[key])
-            elif short:
-                blocker = max(short, key=lambda key: need[key] - sim[key])
-            return None, blocker
+            return None, _short_blocker(eff)
         if hit is None:
             next_t = drop_at
         elif drop_at is None:
@@ -105,13 +107,15 @@ def when_afford(
             if hit is not None and next_t == hit and hit_key:
                 blocker = hit_key
         if next_t is None or next_t <= t + 1e-9:
-            short = [key for key in _RES if sim[key] < need[key]]
-            zero = [key for key in short if int(potential.get(key) or 0) <= 0]
-            if zero:
-                blocker = max(zero, key=lambda key: need[key] - sim[key])
-            return None, blocker
+            return None, _short_blocker(eff)
 
-        _grow(sim, storage, eff, next_t - t)
+        step = next_t - t
+        for key in _RES:
+            if eff[key] <= 0 or step <= 0:
+                continue
+            cap = float(storage.get(key) or 0)
+            grown = sim[key] + eff[key] * step / 3600.0
+            sim[key] = min(cap, grown) if cap > 0 else grown
         t = next_t
         landed = [row for row in pending if abs(row["at"] - t) <= 0.51]
         for row in landed:
@@ -973,7 +977,15 @@ def _schedule_fresh(
                 active, levels, sats, planet, points, events,
             )
             if any(stock[key] < cost[key] for key in _RES):
-                continue
+                # _grow ucina ułamek i zostaje brak 1 sztuki na czasie wyliczonym pod koszt.
+                for key in _RES:
+                    if stock[key] >= cost[key]:
+                        continue
+                    cap = int(storage.get(key) or 0)
+                    if stock[key] >= cost[key] - 1 and (cap <= 0 or cost[key] <= cap):
+                        stock[key] = cost[key]
+                if any(stock[key] < cost[key] for key in _RES):
+                    continue
 
         # Czas z fabryk gotowych przed tym startem (po _advance).
         duration = _step_duration(step, levels, speed=speed)
