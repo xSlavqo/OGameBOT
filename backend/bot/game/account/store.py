@@ -50,16 +50,22 @@ def correct_planet_stocks(
     *,
     energy: int | None = None,
     next_gap_s: float | None = None,
+    storage_metal: int | None = None,
+    storage_crystal: int | None = None,
+    storage_deuterium: int | None = None,
 ) -> bool:
     """
     Sync paska → jedyny hard overwrite kupki na obiekcie.
-    Przed snapem: dociąg lokalny do `now` i log rozbieżności obiekt vs gra.
+    Pojemność z paska wchodzi przed dociągiem, żeby lokalny przyrost nie ucinał na 10 000.
     """
     account = load_account()
     planet = account.planet(str(planet_id or ""))
     if planet is None:
         return False
     moment = time.time() if now is None else float(now)
+    if storage_metal or storage_crystal or storage_deuterium:
+        planet.set_storage_seen(storage_metal, storage_crystal, storage_deuterium)
+        planet.recalc()
     # Najpierw dociąg lokalny — porównanie fair z paskiem w tej samej chwili.
     if planet.resources_at > 0 and moment > planet.resources_at:
         planet.catch_up(planet.resources_at, moment)
@@ -96,6 +102,14 @@ def correct_planet_stocks(
         )
 
     planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
+    if storage_metal or storage_crystal or storage_deuterium:
+        logger.info(
+            "Pasek sync %s: mag. M=%s K=%s D=%s",
+            name,
+            storage_metal if storage_metal else "—",
+            storage_crystal if storage_crystal else "—",
+            storage_deuterium if storage_deuterium else "—",
+        )
     if energy is not None:
         try:
             planet.energy_left = int(energy)

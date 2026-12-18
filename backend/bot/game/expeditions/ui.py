@@ -115,6 +115,9 @@ def read_resource_bar(page) -> dict | None:
                 let crystal = null;
                 let deuterium = null;
                 let energy = null;
+                let storage_metal = null;
+                let storage_crystal = null;
+                let storage_deuterium = null;
                 try {
                     const bar = (typeof resourcesBar !== 'undefined' && resourcesBar)
                         ? resourcesBar
@@ -125,18 +128,31 @@ def read_resource_bar(page) -> dict | None:
                         const v = Number(row.amount);
                         return Number.isFinite(v) ? Math.floor(v) : null;
                     };
+                    const takeStorage = (row) => {
+                        if (!row) return null;
+                        const raw = row.storage != null ? row.storage : (row.max != null ? row.max : row.capacity);
+                        if (raw == null) return null;
+                        const v = Number(raw);
+                        return Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+                    };
                     if (res) {
                         metal = take(res.metal);
                         crystal = take(res.crystal);
                         deuterium = take(res.deuterium);
                         energy = take(res.energy);
+                        storage_metal = takeStorage(res.metal);
+                        storage_crystal = takeStorage(res.crystal);
+                        storage_deuterium = takeStorage(res.deuterium);
                     }
                 } catch (e) {}
                 if (metal == null) metal = fromDom('#resources_metal');
                 if (crystal == null) crystal = fromDom('#resources_crystal');
                 if (deuterium == null) deuterium = fromDom('#resources_deuterium');
                 if (energy == null) energy = fromDom('#resources_energy');
-                return { id, metal, crystal, deuterium, energy };
+                return {
+                    id, metal, crystal, deuterium, energy,
+                    storage_metal, storage_crystal, storage_deuterium,
+                };
             }"""
         )
     except Exception as exc:
@@ -168,6 +184,17 @@ def apply_resource_bar_correction(
         energy_i = int(energy) if energy is not None else None
     except (TypeError, ValueError):
         energy_i = None
+
+    def _cap(key: str) -> int | None:
+        raw = data.get(key)
+        if raw is None:
+            return None
+        try:
+            amount = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return amount if amount > 0 else None
+
     ok = bool(
         correct_planet_stocks(
             pid,
@@ -176,6 +203,9 @@ def apply_resource_bar_correction(
             int(deuterium),
             energy=energy_i,
             next_gap_s=next_gap_s,
+            storage_metal=_cap("storage_metal"),
+            storage_crystal=_cap("storage_crystal"),
+            storage_deuterium=_cap("storage_deuterium"),
         )
     )
     if ok and page is not None:

@@ -464,6 +464,7 @@ def storage_needed(
     potential: dict[str, int] | None = None,
     stock: dict[str, int] | None = None,
     horizon_h: float = 24.0,
+    caps: dict[str, int] | None = None,
 ) -> list[int]:
     """
     Magazyn do +1, gdy next_cost > 50% pojemności (da się zebrać / zmieścić koszt).
@@ -472,7 +473,7 @@ def storage_needed(
     """
     del potential, stock, horizon_h
     levels = _copy_levels(levels)
-    caps = _caps_from_levels(levels)
+    caps = dict(caps) if caps is not None else _caps_from_levels(levels)
     need: list[int] = []
     if not next_cost:
         return need
@@ -613,6 +614,7 @@ def enrich_scheme_storage(
     stock: dict[str, int] | None = None,
     potential: dict[str, int] | None = None,
     safe_fill: float = _SAFE_FILL,
+    caps_of=None,
 ) -> list[dict[str, Any]]:
     """
     ROI panuje nad magazynami przed eko/energią:
@@ -633,6 +635,11 @@ def enrich_scheme_storage(
     }
     out: list[dict[str, Any]] = []
 
+    def caps(state_levels: dict[Any, Any]) -> dict[str, int]:
+        if caps_of is not None:
+            return caps_of(state_levels)
+        return _caps_from_levels(state_levels)
+
     for step in steps:
         if step.get("_storage_inject"):
             # już wstawiony — przepisz i zaktualizuj stan
@@ -646,7 +653,7 @@ def enrich_scheme_storage(
                     "deuterium": int(row.get("deuterium") or 0),
                 }
                 _apply_step_to_stock(
-                    sim_stock, pot, _caps_from_levels(state), cost_s, float(row.get("seconds") or 1)
+                    sim_stock, pot, caps(state), cost_s, float(row.get("seconds") or 1)
                 )
             continue
 
@@ -661,10 +668,10 @@ def enrich_scheme_storage(
         guard = 0
         while guard < 200:
             guard += 1
-            caps = _caps_from_levels(state)
+            cap_now = caps(state)
 
             # (1) koszt vs 50% cap
-            urgent = storage_needed(state, cost)
+            urgent = storage_needed(state, cost, caps=cap_now)
             if urgent:
                 item_id = urgent[0]
                 why = (
@@ -688,7 +695,7 @@ def enrich_scheme_storage(
                         "deuterium": int(inj["deuterium"]),
                     }
                     _apply_step_to_stock(
-                        sim_stock, pot, _caps_from_levels(state), inj_cost, float(inj["seconds"])
+                        sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
                     )
                 continue
 
@@ -696,7 +703,7 @@ def enrich_scheme_storage(
             if sim_stock is not None:
                 wait = _wait_to_afford_s(sim_stock, pot, cost)
                 hit = _overflow_res_in_window(
-                    sim_stock, pot, caps, cost, wait, duration, fill=safe_fill
+                    sim_stock, pot, cap_now, cost, wait, duration, fill=safe_fill
                 )
                 if hit is not None:
                     item_id = _STORAGE_BY_RES[hit]
@@ -721,7 +728,7 @@ def enrich_scheme_storage(
                         "deuterium": int(inj["deuterium"]),
                     }
                     _apply_step_to_stock(
-                        sim_stock, pot, _caps_from_levels(state), inj_cost, float(inj["seconds"])
+                        sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
                     )
                     continue
 
@@ -745,7 +752,7 @@ def enrich_scheme_storage(
             duration = max(1.0, float(row["seconds"]))
         out.append(row)
         if sim_stock is not None:
-            _apply_step_to_stock(sim_stock, pot, _caps_from_levels(state), cost, duration)
+            _apply_step_to_stock(sim_stock, pot, caps(state), cost, duration)
         if step.get("kind") == "ship":
             continue
         state[int(step["item_id"])] = int(step.get("to_level") or state.get(int(step["item_id"]), 0) + 1)
@@ -1239,6 +1246,7 @@ def scheme_from_planet(
         speed=float(account.economy_speed),
         stock=stock,
         potential=potential,
+        caps_of=lambda state: planet.storage_caps(state),
     )
     # wstawki magazynu ponad limit eko — nie ucinamy (magazyn przed eko).
     out = dict(scheme)

@@ -19,8 +19,8 @@ from typing import Any
 
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import (
+    _OPEN_HORIZON_S,
     _RES,
-    _any_capped,
     _apply_drop,
     _effective,
     _grow,
@@ -28,10 +28,10 @@ from backend.bot.game.account.timeline import (
     _planet_drops,
     _point,
     _potential,
+    _still_growing,
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
-from backend.bot.game.calc.production import storage_capacity
 from backend.bot.game.calc.roi import enrich_scheme_storage, scheme_from_planet
 
 _QUEUE_MAX = 5
@@ -39,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v7_merge_sats"
+_SCHED_LOGIC = "build_seq_v8_bar_storage"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -149,11 +149,7 @@ def _rates(planet: Planet, levels: dict[int, int], sats: int) -> tuple[dict[str,
             "crystal": int((planet.hourly or {}).get("crystal") or 0),
             "deuterium": int((planet.hourly or {}).get("deuterium") or 0),
         }
-        storage = {
-            "metal": int(planet.storage.get("metal") or storage_capacity(levels.get(22, 0))),
-            "crystal": int(planet.storage.get("crystal") or storage_capacity(levels.get(23, 0))),
-            "deuterium": int(planet.storage.get("deuterium") or storage_capacity(levels.get(24, 0))),
-        }
+        storage = planet.storage_caps(levels, real_levels=saved_buildings)
     finally:
         planet.buildings._mute = True
         planet.buildings.clear()
@@ -333,6 +329,7 @@ def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
             "crystal": int(hourly.get("crystal") or 0),
             "deuterium": int(hourly.get("deuterium") or 0),
         },
+        caps_of=lambda state: planet.storage_caps(state),
     )
     out = dict(bare)
     out["steps"] = steps
@@ -660,40 +657,35 @@ def _simulate_orders(
                 active, levels, sats, planet, points, events,
             )
 
-    # Po kolejce: produkcja do pierwszego pełnego magazynu — tu oś staje.
-    if not _any_capped(stock, storage):
+    # Po kolejce: każdy surowiec do swojego capu. Bez znanego sufitu — do 48 h.
+    eff = _effective(stock, storage, potential)
+    horizon = moment + _OPEN_HORIZON_S
+    guard = 0
+    while _still_growing(stock, storage, eff) and cursor < horizon - 1e-6 and guard < 5000:
+        guard += 1
         eff = _effective(stock, storage, potential)
         fill_at = _next_fill_at(cursor, stock, storage, eff)
         future_drop = min(
             (row["at"] for row in drops if not row.get("_used") and row["at"] > cursor + 1e-6),
             default=None,
         )
-        # doloty przed capem — dojść co najwyżej do capu (albo pierwszego dolotu, potem dalej)
-        guard = 0
-        while not _any_capped(stock, storage) and guard < 5000:
-            guard += 1
-            eff = _effective(stock, storage, potential)
-            fill_at = _next_fill_at(cursor, stock, storage, eff)
-            future_drop = min(
-                (row["at"] for row in drops if not row.get("_used") and row["at"] > cursor + 1e-6),
-                default=None,
-            )
-            if fill_at is None and future_drop is None:
-                break
-            if fill_at is None:
-                next_t = future_drop
-            elif future_drop is None:
-                next_t = fill_at
-            else:
-                next_t = min(fill_at, future_drop)
-            if next_t is None or next_t <= cursor + 1e-9:
-                break
-            cursor, potential, storage, sats, active = _advance(
-                moment, cursor, next_t, stock, storage, potential, drops,
-                active, levels, sats, planet, points, events,
-            )
-            if _any_capped(stock, storage):
-                break
+        if fill_at is None and future_drop is None:
+            next_t = horizon
+        elif fill_at is None:
+            next_t = future_drop
+        elif future_drop is None:
+            next_t = fill_at
+        else:
+            next_t = min(fill_at, future_drop)
+        if next_t is None or next_t <= cursor + 1e-9:
+            break
+        if next_t > horizon:
+            next_t = horizon
+        cursor, potential, storage, sats, active = _advance(
+            moment, cursor, next_t, stock, storage, potential, drops,
+            active, levels, sats, planet, points, events,
+        )
+        eff = _effective(stock, storage, potential)
 
     # ujednolić h + nazwy na orders
     out_orders = []

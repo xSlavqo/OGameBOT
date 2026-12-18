@@ -24,6 +24,7 @@ from backend.bot.game.calc.production import (
 )
 
 _MINES = (1, 2, 3)
+_STORAGE_BUILDINGS = (("metal", 22), ("crystal", 23), ("deuterium", 24))
 _CLASS = {1: "collector", 2: "general", 3: "discoverer"}
 _OFFICERS = ("commander", "admiral", "engineer", "geologist", "technocrat")
 
@@ -40,6 +41,17 @@ def _float(value: Any, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _pick_level(src: dict | None, item_id: int, default: int) -> int:
+    if src is None:
+        return default
+    if item_id in src:
+        return _int(src[item_id])
+    key = str(item_id)
+    if key in src:
+        return _int(src[key])
+    return default
 
 
 class BuildingLevels(dict):
@@ -146,6 +158,15 @@ class Planet:
         # Osobne flagi onboardingu: surowce i stacja zeskanowane choć raz.
         self.supplies_scanned = bool(raw.get("supplies_scanned"))
         self.facilities_scanned = bool(raw.get("facilities_scanned"))
+        # Pojemność z paska gry. Wzór z poziomów wchodzi dopiero po imporcie albo skanie surowców.
+        seen_store = raw.get("storage_seen") or raw.get("storageSeen")
+        self.storage_seen: dict[str, int] | None = None
+        if isinstance(seen_store, dict) and seen_store:
+            self.storage_seen = {
+                "metal": _int(seen_store.get("metal")),
+                "crystal": _int(seen_store.get("crystal")),
+                "deuterium": _int(seen_store.get("deuterium")),
+            }
         # Ułamek surowca między sekundami — catch_up nie gubi produkcji przy krótkich krokach.
         frac = raw.get("resource_frac") or {}
         self._resource_frac = {
@@ -198,6 +219,53 @@ class Planet:
     def level(self, item_id: int) -> int:
         return _int(self.buildings.get(str(item_id)))
 
+    def set_storage_seen(self, metal: int | None, crystal: int | None, deuterium: int | None) -> None:
+        """Pojemność z resourcesBar. Zostaje, dopóki nie znamy poziomów magazynów."""
+        seen = dict(self.storage_seen or {})
+        for key, value in (("metal", metal), ("crystal", crystal), ("deuterium", deuterium)):
+            if value is None:
+                continue
+            amount = _int(value)
+            if amount > 0:
+                seen[key] = amount
+        self.storage_seen = seen or None
+
+    def storage_levels_trusted(self) -> bool:
+        """Import Origin albo skan zakładki Surowce — poziom 22/23/24 jest prawdziwy."""
+        if self.supplies_scanned:
+            return True
+        return bool(str(getattr(self.account, "imported_at", "") or "").strip())
+
+    def storage_caps(self, levels: dict | None = None, *, real_levels: dict | None = None) -> dict[str, int]:
+        """
+        Cap na oś.
+        Znane poziomy → wzór. Inaczej pasek. Bez paska i z kupką nad poziomem 0 → brak sufitu (0).
+        """
+        trusted = self.storage_levels_trusted()
+        seen = self.storage_seen or {}
+        stock = {
+            "metal": int(self.metal),
+            "crystal": int(self.crystal),
+            "deuterium": int(self.deuterium),
+        }
+        out: dict[str, int] = {}
+        for key, item_id in _STORAGE_BUILDINGS:
+            real = _pick_level(real_levels, item_id, self.level(item_id))
+            level = real if levels is None else _pick_level(levels, item_id, real)
+            formula = storage_capacity(level)
+            bar = _int(seen.get(key))
+            if trusted:
+                out[key] = formula
+            elif bar > 0 and level <= real:
+                out[key] = bar
+            elif bar > 0:
+                out[key] = max(bar, formula)
+            elif stock[key] > formula and level <= real:
+                out[key] = 0
+            else:
+                out[key] = formula
+        return out
+
     def set_production_seen(self, metal: int, crystal: int, deuterium: int) -> None:
         """Produkcja/h z paska gry — zostaje po recalc (wzór jej nie kasuje)."""
         self.production_seen = {
@@ -213,13 +281,17 @@ class Planet:
         }
 
     def recalc(self) -> None:
-        """Magazyny zawsze. Godziny ze wzoru dopiero, gdy znamy temperaturę."""
-        self.storage = {
-            "metal": storage_capacity(self.level(22)),
-            "crystal": storage_capacity(self.level(23)),
-            "deuterium": storage_capacity(self.level(24)),
-        }
+        """Magazyn z paska, dopóki nie ma importu albo skanu. Godziny ze wzoru, gdy znamy temperaturę."""
+        self.storage = self.storage_caps()
         if self._temperature_max is None:
+            # Bez skanu temperatury wzór milczy, ale tempo z paska ma zostać.
+            if self.production_seen:
+                self.hourly = dict(self.production_seen)
+                self.production_game = {
+                    "metal": float(self.production_seen["metal"]),
+                    "crystal": float(self.production_seen["crystal"]),
+                    "deuterium": float(self.production_seen["deuterium"]),
+                }
             return
         plasma = self.account.research(122)
         energy_tech = self.account.research(113)
@@ -306,7 +378,9 @@ class Planet:
         pot = self.potential_hourly()
         stock = {"metal": self.metal, "crystal": self.crystal, "deuterium": self.deuterium}
         return {
-            key: 0 if stock[key] >= int(self.storage.get(key) or 0) else pot[key]
+            key: 0
+            if int(self.storage.get(key) or 0) > 0 and stock[key] >= int(self.storage.get(key) or 0)
+            else pot[key]
             for key in ("metal", "crystal", "deuterium")
         }
 
@@ -343,9 +417,13 @@ class Planet:
         for mark in marks:
             step = max(0.0, mark - cursor)
             for key in stock:
-                if not step or rate[key] <= 0 or stock[key] >= storage[key]:
+                cap = storage[key]
+                if not step or rate[key] <= 0:
                     continue
-                stock[key] = min(storage[key], stock[key] + rate[key] * step / 3600.0)
+                if cap > 0 and stock[key] >= cap:
+                    continue
+                grown = stock[key] + rate[key] * step / 3600.0
+                stock[key] = min(cap, grown) if cap > 0 else grown
             done = [row for row in pending if float(row["end"]) <= mark + 0.001]
             for row in done:
                 pending.remove(row)
@@ -422,6 +500,7 @@ class Planet:
             "effective": self.effective_hourly(),
             "energy_calc": self.energy,
             "storage": dict(self.storage),
+            "storage_seen": dict(self.storage_seen) if self.storage_seen else None,
             "build_queue": [dict(row) for row in self.build_queue],
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,

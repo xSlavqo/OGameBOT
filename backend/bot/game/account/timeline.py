@@ -8,6 +8,8 @@ from typing import Any
 from backend.bot.game.account.model import Account, Planet
 
 _RES = ("metal", "crystal", "deuterium")
+# Bez znanego sufitu oś idzie tyle, ile wykres (max 2 dni) — nie w nieskończoność.
+_OPEN_HORIZON_S = 48 * 3600
 
 
 def _potential(planet: Planet) -> dict[str, int]:
@@ -18,23 +20,26 @@ def _potential(planet: Planet) -> dict[str, int]:
 
 
 def _effective(stock: dict[str, int], storage: dict[str, int], potential: dict[str, int]) -> dict[str, int]:
-    """Pełny magazyn (albo nadmiar z transportu) → 0/h; potencjał zostaje osobno."""
-    return {
-        key: 0 if stock[key] >= storage[key] else int(potential[key] or 0)
-        for key in _RES
-    }
+    """Pełny znany magazyn → 0/h. Cap 0 = sufit nieznany, tempo zostaje."""
+    out: dict[str, int] = {}
+    for key in _RES:
+        cap = int(storage.get(key) or 0)
+        if cap > 0 and int(stock.get(key) or 0) >= cap:
+            out[key] = 0
+        else:
+            out[key] = int(potential.get(key) or 0)
+    return out
 
 
-def _filled(stock: dict[str, int], storage: dict[str, int]) -> bool:
-    return all(stock[key] >= storage[key] for key in _RES)
-
-
-def _any_capped(stock: dict[str, int], storage: dict[str, int]) -> bool:
-    """Pierwszy pełny magazyn — tu kończymy oś surowców planety."""
-    return any(
-        int(storage.get(key) or 0) > 0 and stock[key] >= storage[key]
-        for key in _RES
-    )
+def _still_growing(stock: dict[str, int], storage: dict[str, int], eff: dict[str, int]) -> bool:
+    """Którykolwiek surowiec jeszcze ma tempo i miejsce (albo nieznany sufit)."""
+    for key in _RES:
+        if int(eff.get(key) or 0) <= 0:
+            continue
+        cap = int(storage.get(key) or 0)
+        if cap <= 0 or int(stock.get(key) or 0) < cap:
+            return True
+    return False
 
 
 def _coords(planet: Planet) -> str:
@@ -77,13 +82,19 @@ def _grow(
     if step <= 0:
         return
     for key in _RES:
-        if eff[key] <= 0 or stock[key] >= storage[key]:
+        if eff[key] <= 0:
             continue
-        room = storage[key] - stock[key]
+        cap = int(storage.get(key) or 0)
+        if cap > 0 and stock[key] >= cap:
+            continue
         add = eff[key] * step / 3600.0
+        if cap <= 0:
+            stock[key] = stock[key] + int(add)
+            continue
+        room = cap - stock[key]
         # Epsilon: float przy dokładnym „time-to-cap” zostawia 19999.999 → pętla w miejscu.
         if add >= room - 1e-6:
-            stock[key] = storage[key]
+            stock[key] = cap
         else:
             stock[key] = stock[key] + int(add)
 
@@ -102,9 +113,10 @@ def _next_fill_at(
 ) -> float | None:
     soon: float | None = None
     for key in _RES:
-        if stock[key] >= storage[key] or eff[key] <= 0:
+        cap = int(storage.get(key) or 0)
+        if cap <= 0 or stock[key] >= cap or eff[key] <= 0:
             continue
-        need = storage[key] - stock[key]
+        need = cap - stock[key]
         hit = cursor + need / eff[key] * 3600.0
         if soon is None or hit < soon:
             soon = hit
@@ -130,7 +142,7 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
 
 
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
-    """Oś jednej planety od `now` do pierwszego pełnego magazynu (+ piki flot po drodze)."""
+    """Oś jednej planety: każdy surowiec do swojego capu (albo 48 h, gdy sufit nieznany)."""
     moment = time.time() if now is None else float(now)
     potential = _potential(planet)
     storage = {
@@ -150,24 +162,25 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
     cursor = moment
     eff = _effective(stock, storage, potential)
     points.append(_point(moment, cursor, stock, storage, potential, eff))
+    horizon = moment + _OPEN_HORIZON_S
 
-    if _any_capped(stock, storage) and not drops:
-        # już coś pełne — krótka płaska kreska, żeby wykres miał oś
+    if not _still_growing(stock, storage, eff) and not drops:
+        # nic już nie rośnie — krótka płaska kreska, żeby wykres miał oś
         cursor = moment + 6 * 3600
         points.append(_point(moment, cursor, stock, storage, potential, eff))
         return _planet_payload(planet, moment, points, events, potential, storage)
 
     for _ in range(20_000):
         future = [row for row in drops if row["at"] > cursor + 1e-6]
-        if _any_capped(stock, storage):
+        if not _still_growing(stock, storage, eff) or cursor >= horizon - 1e-6:
             break
 
         fill_at = _next_fill_at(cursor, stock, storage, eff)
         drop_at = future[0]["at"] if future else None
 
         if fill_at is None and drop_at is None:
-            break
-        if fill_at is None:
+            next_t = horizon
+        elif fill_at is None:
             next_t = drop_at
         elif drop_at is None:
             next_t = fill_at
@@ -175,6 +188,8 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
             next_t = min(fill_at, drop_at)
         if next_t is None or next_t <= cursor + 1e-9:
             break
+        if next_t > horizon:
+            next_t = horizon
 
         _grow(stock, storage, eff, next_t - cursor)
         cursor = next_t
@@ -201,7 +216,7 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
             points.append(_point(moment, cursor + 0.001, stock, storage, potential, eff))
 
         for key in _RES:
-            if prev_eff[key] > 0 and eff[key] == 0 and stock[key] >= storage[key]:
+            if prev_eff[key] > 0 and eff[key] == 0 and int(storage.get(key) or 0) > 0 and stock[key] >= storage[key]:
                 events.append({
                     "t": cursor,
                     "h": round((cursor - moment) / 3600.0, 6),
@@ -209,7 +224,7 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
                     "resource": key,
                 })
 
-        if _any_capped(stock, storage):
+        if not _still_growing(stock, storage, eff) or cursor >= horizon - 1e-6:
             break
 
     return _planet_payload(planet, moment, points, events, potential, storage)
@@ -319,8 +334,8 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
                 out[key] += state["potential"][key]
         return out
 
-    def any_capped() -> bool:
-        return any(_any_capped(state["stock"], state["storage"]) for state in states)
+    def any_growing() -> bool:
+        return any(_still_growing(state["stock"], state["storage"], state["eff"]) for state in states)
 
     cursor = now
     stock_sum = sum_stock()
@@ -328,8 +343,9 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
     cap_sum = sum_cap()
     pot_sum = sum_potential()
     points.append(_point(now, cursor, stock_sum, cap_sum, pot_sum, eff_sum))
+    horizon = now + _OPEN_HORIZON_S
 
-    if any_capped() and not all_drops:
+    if not any_growing() and not all_drops:
         cursor = now + 6 * 3600
         points.append(_point(now, cursor, stock_sum, cap_sum, pot_sum, eff_sum))
         return {
@@ -352,13 +368,11 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
             drop_i += 1
             future_drop = all_drops[drop_i] if drop_i < len(all_drops) else None
 
-        if any_capped():
+        if not any_growing() or cursor >= horizon - 1e-6:
             break
 
         fill_at: float | None = None
         for state in states:
-            if _any_capped(state["stock"], state["storage"]):
-                continue
             hit = _next_fill_at(cursor, state["stock"], state["storage"], state["eff"])
             if hit is None:
                 continue
@@ -367,8 +381,8 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
 
         drop_at = future_drop[0] if future_drop is not None else None
         if fill_at is None and drop_at is None:
-            break
-        if fill_at is None:
+            next_t = horizon
+        elif fill_at is None:
             next_t = drop_at
         elif drop_at is None:
             next_t = fill_at
@@ -376,6 +390,8 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
             next_t = min(fill_at, drop_at)
         if next_t is None or next_t <= cursor + 1e-9:
             break
+        if next_t > horizon:
+            next_t = horizon
 
         step = next_t - cursor
         for state in states:
@@ -412,7 +428,7 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
             # Drugi punkt = pionowy pik cargo (ta sama chwila + 1 ms).
             points.append(_point(now, cursor + 0.001, sum_stock(), cap_sum, pot_sum, sum_eff()))
 
-        if any_capped():
+        if not any_growing() or cursor >= horizon - 1e-6:
             break
 
     return {
