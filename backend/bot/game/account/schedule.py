@@ -39,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v5_robot_time_sats"
+_SCHED_LOGIC = "build_seq_v6_sat_after_mine"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -743,7 +743,11 @@ def _step_duration(
 
 
 def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
-    """Start paczki satelit = start powiązanej kopalni (ta sama wizyta / moment)."""
+    """
+    Start paczki satelit = start powiązanej kopalni.
+    Na liście satelity idą zaraz po kopalni — żeby przerwa (czekanie na surowce)
+    była przed kopalnią, a nie między satelitami a budynkiem.
+    """
     i = 0
     while i < len(orders):
         row = orders[i]
@@ -754,28 +758,38 @@ def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
         while j < len(orders) and str(orders[j].get("kind") or "") == "ship":
             j += 1
         k = j
-        mine_start = None
+        mine_idx = None
         while k < len(orders):
             nxt = orders[k]
             if str(nxt.get("kind") or "") == "ship":
                 break
             tid = int(nxt.get("item_id") or 0)
             if tid in (1, 2, 3):
-                mine_start = float(nxt["start_at"])
+                mine_idx = k
                 break
             # Magazyn / słońce między satami a kopalnią — nie wiąż.
-            if tid not in (1, 2, 3):
-                break
-            k += 1
-        if mine_start is not None:
-            for t in range(i, j):
-                dur = max(1, int(orders[t].get("seconds") or 1))
-                orders[t]["start_at"] = mine_start
-                orders[t]["complete_at"] = mine_start + dur
-                orders[t]["idle_from"] = mine_start
-                orders[t]["idle_to"] = mine_start
-                orders[t]["wait_for"] = None
-        i = j
+            break
+        if mine_idx is None:
+            i = j
+            continue
+
+        mine = orders[mine_idx]
+        mine_start = float(mine["start_at"])
+        sat_block = orders[i:j]
+        for sat in sat_block:
+            dur = max(1, int(sat.get("seconds") or 1))
+            sat["start_at"] = mine_start
+            sat["complete_at"] = mine_start + dur
+            # Bez własnej przerwy — lukę pokazuje wiersz kopalni.
+            sat["idle_from"] = mine_start
+            sat["idle_to"] = mine_start
+            sat["wait_for"] = None
+
+        del orders[i:j]
+        mine_idx -= len(sat_block)
+        for offset, sat in enumerate(sat_block):
+            orders.insert(mine_idx + 1 + offset, sat)
+        i = mine_idx + 1 + len(sat_block)
 
 
 def _schedule_fresh(
