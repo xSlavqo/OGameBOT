@@ -1736,7 +1736,12 @@ let planetsAccount = null;
 let planetsTimeline = null;
 let planetsSelectedId = "__all__";
 let planetsRenderedFor = "";
-let planetsPull = null;
+let planetsPullSoft = null;
+let planetsPullHeavy = null;
+/** Ostatni wall-clock (s) do lokalnego dryfu osi bez API. */
+let planetsDriftAt = 0;
+const PLANETS_SOFT_MS = 1000;
+const PLANETS_HEAVY_MS = 10000;
 let planetsChart = null;
 let planetsLaneBuildings = null;
 let planetsLaneShips = null;
@@ -2850,28 +2855,29 @@ function renderPlanetTimelineChart(series, opts = {}) {
         );
       }
       const patch = { series: seriesPatch };
-      if (softExpandX) patch.xAxis = { min: xMin, max: xMax };
+      // Dryf 1 s / expand: trzymaj xAxis w sync z przesuniętymi punktami.
+      if (softExpandX || opts.drift) patch.xAxis = { min: xMin, max: xMax };
       const yOpt = planetsChart.getOption().yAxis;
       const prevY = Array.isArray(yOpt) ? Number((yOpt[0] || {}).max) : Number((yOpt || {}).max);
       if (!(prevY > 0) || Math.abs(prevY - yAxisMax) / prevY > 0.2) {
         patch.yAxis = { min: 0, max: yAxisMax, scale: false };
       }
       planetsChart.setOption(patch, { lazyUpdate: true, silent: true });
-      const lanePatch = softExpandX
+      const needX = softExpandX || !!opts.drift;
+      const lanePatch = needX
         ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneBuildOpt.series[0].data }] }
         : { series: [{ data: laneBuildOpt.series[0].data }] };
       planetsLaneBuildings.setOption(lanePatch, { lazyUpdate: true, silent: true });
       planetsLaneShips.setOption(
-        softExpandX
+        needX
           ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneShipOpt.series[0].data }] }
           : { series: [{ data: laneShipOpt.series[0].data }] },
         { lazyUpdate: true, silent: true }
       );
-      // Po rozszerzeniu osi X odśwież wspólne okno zoomu na wszystkich torach.
-      if (softExpandX && planetsChartZoom) {
+      if (needX && planetsChartZoom) {
         applyTimelineZoomWindow(planetsChartZoom.startValue, planetsChartZoom.endValue);
       }
-      renderBuildPlanList(orders);
+      if (!opts.skipPlanList) renderBuildPlanList(orders);
     } finally {
       planetsSoftUpdating = false;
     }
@@ -3115,6 +3121,87 @@ async function refreshPlanetsData({ withSchedule = true } = {}) {
   if (schedule) {
     planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
   }
+  planetsDriftAt = Date.now() / 1000;
+}
+
+/** Przesuń absolutne czasy serii o dt (s) — lokalny dryf bez API. */
+function shiftTimelineSeries(series, dt) {
+  if (!series || !(dt > 0)) return;
+  if (series.from != null) series.from = Number(series.from) + dt;
+  for (const p of series.points || []) {
+    if (p && p.t != null) p.t = Number(p.t) + dt;
+  }
+  for (const e of series.events || []) {
+    if (e && e.t != null) e.t = Number(e.t) + dt;
+  }
+  for (const o of series.orders || []) {
+    if (!o) continue;
+    if (o.start_at != null) o.start_at = Number(o.start_at) + dt;
+    if (o.complete_at != null) o.complete_at = Number(o.complete_at) + dt;
+    if (o.idle_from != null) o.idle_from = Number(o.idle_from) + dt;
+    if (o.idle_to != null) o.idle_to = Number(o.idle_to) + dt;
+  }
+}
+
+function driftPlanetsTimeline(dt) {
+  if (!planetsTimeline || !(dt > 0)) return;
+  if (planetsTimeline.from != null) {
+    planetsTimeline.from = Number(planetsTimeline.from) + dt;
+  }
+  for (const row of Object.values(planetsTimeline.planets || {})) {
+    shiftTimelineSeries(row, dt);
+  }
+  if (planetsTimeline.global) shiftTimelineSeries(planetsTimeline.global, dt);
+  const dMs = dt * 1000;
+  if (planetsSoftXRange) {
+    planetsSoftXRange.xMin += dMs;
+    planetsSoftXRange.xMax += dMs;
+  }
+  if (planetsChartZoom) {
+    planetsChartZoom.startValue += dMs;
+    planetsChartZoom.endValue += dMs;
+  }
+}
+
+function clearPlanetsPulls() {
+  if (planetsPullSoft) clearInterval(planetsPullSoft);
+  if (planetsPullHeavy) clearInterval(planetsPullHeavy);
+  planetsPullSoft = null;
+  planetsPullHeavy = null;
+}
+
+/** 1 s: tylko dryf czasów + soft wykres (bez API). */
+function softDriftPlanetsTick() {
+  if (document.getElementById("planets-overlay").hidden) return;
+  if (!planetsTimeline || !planetsChart) return;
+  const now = Date.now() / 1000;
+  if (!planetsDriftAt) {
+    planetsDriftAt = now;
+    return;
+  }
+  const dt = now - planetsDriftAt;
+  if (dt < 0.25) return;
+  planetsDriftAt = now;
+  driftPlanetsTimeline(dt);
+  const isGlobal = String(planetsSelectedId) === "__all__";
+  const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
+  renderPlanetTimelineChart(series, { soft: true, drift: true, skipPlanList: true });
+}
+
+/** 10 s: pełne account + timeline + schedule. */
+async function heavyRefreshPlanetsTick() {
+  if (document.getElementById("planets-overlay").hidden) return;
+  try {
+    await refreshPlanetsData({ withSchedule: true });
+    renderPlanetsMenu(planetsAccount, { soft: true });
+  } catch (_) {}
+}
+
+function startPlanetsPulls() {
+  clearPlanetsPulls();
+  planetsDriftAt = Date.now() / 1000;
+  planetsPullSoft = setInterval(softDriftPlanetsTick, PLANETS_SOFT_MS);
+  planetsPullHeavy = setInterval(heavyRefreshPlanetsTick, PLANETS_HEAVY_MS);
 }
 
 async function openPlanetsMenu() {
@@ -3131,31 +3218,25 @@ async function openPlanetsMenu() {
   fetchPlanetsSchedule().then((schedule) => {
     if (!schedule || document.getElementById("planets-overlay").hidden) return;
     planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
-    // Jednorazowo pełny redraw z ROI — potem soft już bez migania osi.
+    planetsDriftAt = Date.now() / 1000;
+    // Jednorazowo pełny redraw z ROI — potem soft dryf + ciężki co 10 s.
     planetsSoftXRange = null;
     planetsSoftYMax = 0;
     planetsPlanSig = "";
     planetsRenderedFor = "";
     renderPlanetsMenu(planetsAccount);
   });
-  if (planetsPull) clearInterval(planetsPull);
-  planetsPull = setInterval(async () => {
-    if (document.getElementById("planets-overlay").hidden) return;
-    try {
-      await refreshPlanetsData({ withSchedule: true });
-      renderPlanetsMenu(planetsAccount, { soft: true });
-    } catch (_) {}
-  }, 1000);
+  startPlanetsPulls();
 }
 
 function closePlanetsMenu() {
   document.getElementById("planets-overlay").hidden = true;
-  if (planetsPull) clearInterval(planetsPull);
-  planetsPull = null;
+  clearPlanetsPulls();
   disposePlanetsChart();
   planetsRenderedFor = "";
   planetsChartZoom = null;
   planetsChartZoomFor = "";
+  planetsDriftAt = 0;
 }
 
 document.getElementById("btn-planets").addEventListener("click", () => {

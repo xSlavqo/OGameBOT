@@ -138,14 +138,14 @@ def reexec_current_process() -> None:
     python = _python_for_reexec()
     main = _main_script()
     cwd = str(main.parent)
-    extra = " --no-bot" if "--no-bot" in sys.argv else ""
-    logger.info("reset: exec %s %s%s", python, main, extra)
+    # Bez --no-bot: Reset ma wrócić do normalnego startu (autostart z settings).
+    logger.info("reset: exec %s %s", python, main)
 
     if os.name == "nt":
         import subprocess
 
         # ping -n 3 ≈ ~2 s przerwy; DETACHED przeżyje śmierć rodzica.
-        cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}" "{main}"{extra}'
+        cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}" "{main}"'
         flags = 0
         flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
         flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
@@ -162,4 +162,4 @@ def reexec_current_process() -> None:
         )
         os._exit(0)
 
-    os.execv(python, [python, str(main), *([a for a in sys.argv[1:] if a == "--no-bot"])])
+    os.execv(python, [python, str(main)])
