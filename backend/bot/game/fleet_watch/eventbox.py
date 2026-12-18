@@ -187,9 +187,6 @@ def _roll_next(*, alert: bool) -> None:
     if hi < lo:
         lo, hi = hi, lo
     gap_m = random.uniform(lo, hi)
-    # czasem dłuższa przerwa (nie w trybie ataku)
-    if not alert and random.random() < 0.1:
-        gap_m += random.uniform(5.0, 15.0)
     _next_poll_at = time.time() + gap_m * 60.0
     logger.debug(
         "eventbox: następny za ~%.0f min (alert=%s)",
