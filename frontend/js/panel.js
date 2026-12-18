@@ -1943,7 +1943,7 @@ let planetsLiveFloat = null;
 let planetsBarProbe = null;
 let planetsObservedRates = null;
 const PLANETS_SOFT_MS = 1000;
-const PLANETS_HEAVY_MS = 10000;
+const PLANETS_HEAVY_MS = 5000;
 let planetsChart = null;
 let planetsLaneBuildings = null;
 let planetsLaneShips = null;
@@ -2196,18 +2196,111 @@ function livePlanetStocks(planet, series) {
   };
 }
 
+function setFactText(root, key, text) {
+  if (!root) return;
+  const dd = root.querySelector(`[data-fact="${key}"] dd`);
+  if (dd && dd.textContent !== text) dd.textContent = text;
+}
+
+function setKpiText(root, key, text) {
+  if (!root) return;
+  const el = root.querySelector(`[data-kpi="${key}"] .v, [data-kpi="${key}"] .object-rate`);
+  if (!el) return;
+  if (el.classList.contains("object-rate")) {
+    if (el.dataset.raw === text) return;
+    el.dataset.raw = text;
+    const parts = String(text).split(" / ");
+    el.innerHTML =
+      `${escText(parts[0] || "—")}<span class="sep">/</span>` +
+      `${escText(parts[1] || "—")}<span class="sep">/</span>` +
+      `${escText(parts[2] || "—")}`;
+    return;
+  }
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function patchLivePlanetFacts() {
-  if (String(planetsSelectedId) === "__all__") return;
   const article = document.querySelector("#planets-body .planet-detail");
   if (!article) return;
+  const isGlobal = String(planetsSelectedId) === "__all__";
+  if (isGlobal) {
+    const series = timelineSeriesPayload("__all__");
+    const hourly = (series && series.hourly) || {};
+    const effective = (series && series.effective) || {};
+    setFactText(article, "rate-actual", prodLine(effective, hourly));
+    setFactText(
+      article,
+      "rate-potential",
+      `${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}`
+    );
+    return;
+  }
   const planets = Object.values((planetsAccount && planetsAccount.planets) || {});
   const planet = planets.find((p) => String(p.id) === String(planetsSelectedId));
   if (!planet) return;
-  const live = livePlanetStocks(planet, timelineSeriesPayload(planetsSelectedId));
+  const series = timelineSeriesPayload(planetsSelectedId);
+  const live = livePlanetStocks(planet, series);
   for (const key of ["metal", "crystal", "deuterium"]) {
-    const dd = article.querySelector(`[data-fact="${key}"] dd`);
-    if (dd) dd.textContent = fmtNum(live[key]);
+    setFactText(article, key, fmtNum(live[key]));
   }
+  const hourly = planet.hourly || planet.production || {};
+  const effective = planet.effective || {};
+  const temp =
+    planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
+  setFactText(article, "temp", temp);
+  setFactText(article, "rate-actual", prodLine(effective, hourly));
+  setFactText(
+    article,
+    "rate-potential",
+    `${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}`
+  );
+}
+
+function patchPlanetObjectFacts() {
+  const article = document.querySelector("#planet-object-detail .object-detail");
+  if (!article || !planetsAccount) return;
+  const id = String(planetsObjectsSelectedId || "");
+  const planet = Object.values(planetsAccount.planets || {}).find((p) => String(p.id) === id);
+  if (!planet) return;
+  const res = planet.resources || {};
+  const storage = planet.storage || {};
+  const hourly = planet.hourly || planet.production || {};
+  const effective = planet.effective || {};
+  const rate = {
+    metal: effective.metal != null ? effective.metal : hourly.metal,
+    crystal: effective.crystal != null ? effective.crystal : hourly.crystal,
+    deuterium: effective.deuterium != null ? effective.deuterium : hourly.deuterium,
+  };
+  const temp =
+    planet.temperature_max == null ? "brak skanu" : String(planet.temperature_max) + "°C";
+  setKpiText(article, "temp", temp);
+  setKpiText(article, "metal", fmtNum(res.metal));
+  setKpiText(article, "crystal", fmtNum(res.crystal));
+  setKpiText(article, "deuterium", fmtNum(res.deuterium));
+  const magM = article.querySelector('[data-kpi="metal"] .s');
+  if (magM) {
+    magM.textContent = storage.metal ? `na kupce · mag. ${fmtNum(storage.metal)}` : "na kupce";
+  }
+  const magC = article.querySelector('[data-kpi="crystal"] .s');
+  if (magC) {
+    magC.textContent = storage.crystal ? `na kupce · mag. ${fmtNum(storage.crystal)}` : "na kupce";
+  }
+  const magD = article.querySelector('[data-kpi="deuterium"] .s');
+  if (magD) {
+    magD.textContent = storage.deuterium
+      ? `na kupce · mag. ${fmtNum(storage.deuterium)}`
+      : "na kupce";
+  }
+  setKpiText(
+    article,
+    "rate-actual",
+    `${fmtNum(rate.metal)} / ${fmtNum(rate.crystal)} / ${fmtNum(rate.deuterium)}`
+  );
+  setKpiText(
+    article,
+    "rate-potential",
+    `${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}`
+  );
 }
 
 function timelineSeriesPayload(id) {
@@ -2962,8 +3055,19 @@ function renderBuildPlanList(orders, stop) {
     const order = orders[i];
     const kind = orderKind(order);
     const start = Number(order.start_at);
+    // Już w kolejce gry (opłacone albo slot bez timera) — zostają na osi, nie na liście planu.
+    const inGameQueue =
+      order.paid === true ||
+      order.queued === true ||
+      order.why === "in_game" ||
+      order.why === "queue_plan";
     // przerwa w torze budynków: po previous complete, zanim ruszy następny
-    if (kind === "building" && prevBuildingEnd != null && start > prevBuildingEnd + 30) {
+    if (
+      !inGameQueue &&
+      kind === "building" &&
+      prevBuildingEnd != null &&
+      start > prevBuildingEnd + 30
+    ) {
       const from = Number(order.idle_from);
       const gapFrom = Number.isFinite(from) && from >= prevBuildingEnd - 1 ? from : prevBuildingEnd;
       const gapTo = start;
@@ -2991,18 +3095,20 @@ function renderBuildPlanList(orders, stop) {
           `</button>`
       );
     }
-    const title = order.label || order.name || shortBuildTag(order);
-    const endAt = Number(order.complete_at);
-    const dur = fmtDuration(order.seconds || endAt - start);
-    parts.push(
-      `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
-        `<span class="bp-name">${escText(title)}</span>` +
-        `<span class="bp-start">${escText(planClock(start))}</span>` +
-        `<span class="bp-end">${escText(planClock(endAt))}</span>` +
-        `<span class="bp-dur">${escText(dur)}</span>` +
-        `<span class="bp-cost">${fmtNum(order.metal)} / ${fmtNum(order.crystal)} / ${fmtNum(order.deuterium)}</span>` +
-        `</button>`
-    );
+    if (!inGameQueue) {
+      const title = order.label || order.name || shortBuildTag(order);
+      const endAt = Number(order.complete_at);
+      const dur = fmtDuration(order.seconds || endAt - start);
+      parts.push(
+        `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
+          `<span class="bp-name">${escText(title)}</span>` +
+          `<span class="bp-start">${escText(planClock(start))}</span>` +
+          `<span class="bp-end">${escText(planClock(endAt))}</span>` +
+          `<span class="bp-dur">${escText(dur)}</span>` +
+          `<span class="bp-cost">${fmtNum(order.metal)} / ${fmtNum(order.crystal)} / ${fmtNum(order.deuterium)}</span>` +
+          `</button>`
+      );
+    }
     if (kind === "building") prevBuildingEnd = Number(order.complete_at);
   }
   if (stop && stop.message) {
@@ -3536,8 +3642,8 @@ function planetDetailHtml(planet, isGlobal) {
       `<article class="planet-detail">` +
       `<h3>Razem <span class="muted">wszystkie planety</span></h3>` +
       `<dl class="planet-facts">` +
-      `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
-      `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
+      `<div data-fact="rate-actual"><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
+      `<div data-fact="rate-potential"><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
       `</dl>` +
       timelineStackHtml(note) +
       `</article>`
@@ -3560,12 +3666,12 @@ function planetDetailHtml(planet, isGlobal) {
     `<article class="planet-detail">` +
     `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
     `<dl class="planet-facts">` +
-    `<div><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
+    `<div data-fact="temp"><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
     `<div data-fact="metal"><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
     `<div data-fact="crystal"><dt>Kryształ</dt><dd>${fmtNum(res.crystal)}</dd></div>` +
     `<div data-fact="deuterium"><dt>Deuter</dt><dd>${fmtNum(res.deuterium)}</dd></div>` +
-    `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
-    `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
+    `<div data-fact="rate-actual"><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
+    `<div data-fact="rate-potential"><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
     `</dl>` +
     timelineStackHtml(note) +
     `</article>`
@@ -3642,7 +3748,7 @@ function softPatchPlanetsMenu(planets, selected, isGlobal) {
 
   const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
   renderPlanetTimelineChart(series, { soft: true });
-  if (!isGlobal) patchLivePlanetFacts();
+  patchLivePlanetFacts();
   return true;
 }
 
@@ -3652,18 +3758,13 @@ function patchPlanetsBarEta() {
   const data = planetsAccount || {};
   const synced = Number(data.bar_synced_at) || 0;
   const gap = Math.max(1, Number(data.bar_interval_s) || 30);
-  const nPlanets = Object.keys(data.planets || {}).length;
   if (!synced) {
     el.textContent = "pasek: —";
     return;
   }
-  if (nPlanets > 1) {
-    const ago = Math.max(0, Math.round(Date.now() / 1000 - synced));
-    el.textContent = ago < 60 ? `pasek: ${ago}s temu` : `pasek: ${Math.floor(ago / 60)}m temu`;
-    return;
-  }
   const left = Math.max(0, Math.ceil(synced + gap - Date.now() / 1000));
   el.textContent = left > 0 ? `pasek: ${left}s` : "pasek: …";
+  el.title = "Do kolejnego odczytu top bara aktywnej planety";
 }
 
 function renderPlanetsMenu(data, opts = {}) {
@@ -3848,6 +3949,7 @@ function softDriftPlanetsTick() {
     }
   }
   if (isChartsTab()) patchPlanetsBarEta();
+  if (isPlanetsTab()) patchPlanetObjectFacts();
 }
 
 /** 10 s: pełne account + timeline + schedule. */
@@ -3855,7 +3957,10 @@ async function heavyRefreshPlanetsTick() {
   if (!isPlanetDataTab()) return;
   try {
     await refreshPlanetsData({ withSchedule: true });
-    if (isChartsTab()) renderPlanetsMenu(planetsAccount, { soft: true });
+    if (isChartsTab()) {
+      renderPlanetsMenu(planetsAccount, { soft: true });
+      patchLivePlanetFacts();
+    }
     if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId);
   } catch (_) {}
 }
@@ -4006,35 +4111,37 @@ function renderPlanetObjectDetail(planetId) {
       ? `${planet.fields_used ?? "?"} / ${planet.fields_total ?? "?"}`
       : "";
 
+  const rateLine = `${fmtNum(rate.metal)} / ${fmtNum(rate.crystal)} / ${fmtNum(rate.deuterium)}`;
+  const potLine = `${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}`;
   box.innerHTML =
     `<article class="planet-detail object-detail">` +
     `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
     `<div class="object-kpi-grid">` +
-    `<div class="object-kpi"><span class="k">Temperatura</span><span class="v">${escText(temp)}</span>` +
+    `<div class="object-kpi" data-kpi="temp"><span class="k">Temperatura</span><span class="v">${escText(temp)}</span>` +
     `<span class="s">max. na planecie</span></div>` +
     (fields
-      ? `<div class="object-kpi"><span class="k">Pola</span><span class="v">${escText(fields)}</span>` +
+      ? `<div class="object-kpi" data-kpi="fields"><span class="k">Pola</span><span class="v">${escText(fields)}</span>` +
         `<span class="s">zajęte / max</span></div>`
       : "") +
-    `<div class="object-kpi is-metal"><span class="k">Metal</span><span class="v">${fmtNum(res.metal)}</span>` +
+    `<div class="object-kpi is-metal" data-kpi="metal"><span class="k">Metal</span><span class="v">${fmtNum(res.metal)}</span>` +
     `<span class="s">na kupce` +
     (storage.metal ? ` · mag. ${fmtNum(storage.metal)}` : "") +
     `</span></div>` +
-    `<div class="object-kpi is-crystal"><span class="k">Kryształ</span><span class="v">${fmtNum(res.crystal)}</span>` +
+    `<div class="object-kpi is-crystal" data-kpi="crystal"><span class="k">Kryształ</span><span class="v">${fmtNum(res.crystal)}</span>` +
     `<span class="s">na kupce` +
     (storage.crystal ? ` · mag. ${fmtNum(storage.crystal)}` : "") +
     `</span></div>` +
-    `<div class="object-kpi is-deut"><span class="k">Deuter</span><span class="v">${fmtNum(res.deuterium)}</span>` +
+    `<div class="object-kpi is-deut" data-kpi="deuterium"><span class="k">Deuter</span><span class="v">${fmtNum(res.deuterium)}</span>` +
     `<span class="s">na kupce` +
     (storage.deuterium ? ` · mag. ${fmtNum(storage.deuterium)}` : "") +
     `</span></div>` +
-    `<div class="object-kpi is-rate"><span class="k">Produkcja / h</span>` +
-    `<span class="v object-rate">${fmtNum(rate.metal)}` +
+    `<div class="object-kpi is-rate" data-kpi="rate-actual"><span class="k">Produkcja / h</span>` +
+    `<span class="v object-rate" data-raw="${escText(rateLine)}">${fmtNum(rate.metal)}` +
     `<span class="sep">/</span>${fmtNum(rate.crystal)}` +
     `<span class="sep">/</span>${fmtNum(rate.deuterium)}</span>` +
     `<span class="s">aktualna (M / K / D) — z energii i bonusów</span></div>` +
-    `<div class="object-kpi is-rate"><span class="k">Potencjał / h</span>` +
-    `<span class="v object-rate">${fmtNum(hourly.metal)}` +
+    `<div class="object-kpi is-rate" data-kpi="rate-potential"><span class="k">Potencjał / h</span>` +
+    `<span class="v object-rate" data-raw="${escText(potLine)}">${fmtNum(hourly.metal)}` +
     `<span class="sep">/</span>${fmtNum(hourly.crystal)}` +
     `<span class="sep">/</span>${fmtNum(hourly.deuterium)}</span>` +
     `<span class="s">przy pełnej energii (wzór z poziomów)</span></div>` +

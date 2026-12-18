@@ -337,6 +337,10 @@ def apply_buildings_scan(
         view = str(data.get("view") or "")
         if view in ("supplies", "facilities") or queue_raw or data.get("active") is not None:
             planet.build_queue = paid_or_queued[:5]
+        if view == "supplies":
+            planet.supplies_scanned = True
+        elif view == "facilities":
+            planet.facilities_scanned = True
 
         ship_raw = data.get("ship_queue")
         if isinstance(ship_raw, list):
@@ -421,9 +425,10 @@ def tick_live_page(context) -> dict[str, Any]:
     if not is_game_url(url):
         return {"ok": False, "reason": "not_on_game"}
 
-    from backend.bot.game.account.game_meta import read_universe_and_production
-    from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar
+    from backend.bot.game.account.game_meta import apply_eco_and_hourly, read_universe_and_production
+    from backend.bot.game.expeditions.ui import read_resource_bar
 
+    # Kupkę nadpisuje tylko tick_resource_bar — tu bierzemy id planety + ewentualnie budynki.
     bar = read_resource_bar(page)
     view = detect_buildings_view(page)
     meta = read_universe_and_production(page)
@@ -437,12 +442,13 @@ def tick_live_page(context) -> dict[str, Any]:
         _last_live_at = now
         return {"ok": False, "reason": "unknown_planet", "bar": bar, "view": view}
 
-    # Pasek: kupka + eco/hourly — na każdej zakładce gry.
-    bar_ok = False
-    if bar and bar.get("metal") is not None:
-        bar_ok = bool(
-            apply_resource_bar_correction(bar, fallback_planet_id=pid, page=page)
-        )
+    # Tempo/h z paska (bez ruszania kupki — to robi sync bara).
+    if meta.get("eco_speed") or meta.get("hourly") or meta.get("energy") is not None:
+        fresh_meta = load_account()
+        target_meta = fresh_meta.planet(pid)
+        if target_meta is not None:
+            apply_eco_and_hourly(fresh_meta, target_meta, meta)
+            save_account(fresh_meta)
 
     buildings_ok = False
     active = None
@@ -470,10 +476,9 @@ def tick_live_page(context) -> dict[str, Any]:
     account_after = load_account()
     planet_after = account_after.planet(pid)
     logger.info(
-        "Live → %s view=%s bar=%s budynki=%s active=%s eco=×%s hourly=%s",
+        "Live → %s view=%s budynki=%s active=%s eco=×%s hourly=%s",
         pid,
         view or "—",
-        "ok" if bar_ok else "—",
         summary or ("ok" if buildings_ok else "—"),
         active,
         account_after.economy_speed,
@@ -484,7 +489,6 @@ def tick_live_page(context) -> dict[str, Any]:
         "reason": "live",
         "planet_id": pid,
         "view": view,
-        "bar": bar_ok,
         "buildings": buildings_ok,
         "active": active,
         "eco_speed": account_after.economy_speed,

@@ -1,7 +1,10 @@
 """Planeta i konto trzymają dane do kalkulatora.
 
-Zmiana poziomu w `buildings` (albo `set_building` / `temperature_max`) → `recalc()` → nowe `hourly`.
-Temperatura nie przychodzi z eksportu. Dopóki jej nie ma, godziny czekają na skan.
+Kupka na planecie — jeden stan, dwa wpisy:
+  1) sync paska → `snap_stocks` (hard overwrite + zerowanie ułamków),
+  2) między syncami → `catch_up` dokłada z production_seen/h (ułamki w resource_frac).
+
+Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
 """
 
 from __future__ import annotations
@@ -140,6 +143,16 @@ class Planet:
         self.resources_at = _float(raw.get("resources_at"))
         # Ostatni skan zakładki Surowce (poziomy + aktywna budowa).
         self.supplies_at = _float(raw.get("supplies_at"))
+        # Osobne flagi onboardingu: surowce i stacja zeskanowane choć raz.
+        self.supplies_scanned = bool(raw.get("supplies_scanned"))
+        self.facilities_scanned = bool(raw.get("facilities_scanned"))
+        # Ułamek surowca między sekundami — catch_up nie gubi produkcji przy krótkich krokach.
+        frac = raw.get("resource_frac") or {}
+        self._resource_frac = {
+            "metal": max(0.0, _float(frac.get("metal"))),
+            "crystal": max(0.0, _float(frac.get("crystal"))),
+            "deuterium": max(0.0, _float(frac.get("deuterium"))),
+        }
         self.recalc()
 
     def pending_sats(self) -> int:
@@ -171,7 +184,16 @@ class Planet:
         self.metal = int(metal)
         self.crystal = int(crystal)
         self.deuterium = int(deuterium)
+        self._resource_frac = {"metal": 0.0, "crystal": 0.0, "deuterium": 0.0}
         self.recalc()
+
+    def snap_stocks(self, metal: int, crystal: int, deuterium: int, *, at: float) -> None:
+        """Sync paska: wstaw prawdę z gry i wyzeruj ułamki — lokalny przyrost rusza od `at`."""
+        self.metal = int(metal)
+        self.crystal = int(crystal)
+        self.deuterium = int(deuterium)
+        self._resource_frac = {"metal": 0.0, "crystal": 0.0, "deuterium": 0.0}
+        self.resources_at = float(at)
 
     def level(self, item_id: int) -> int:
         return _int(self.buildings.get(str(item_id)))
@@ -289,16 +311,25 @@ class Planet:
         }
 
     def catch_up(self, t0: float, t1: float) -> None:
-        """Dociąga kupkę do t1. Kończy tylko opłacone budowy (paid) z end w przedziale."""
+        """
+        Lokalny przyrost kupki od t0 do t1 (tempo z production_seen / hourly).
+        Ułamki w `_resource_frac` — krótkie kroki nie gubią produkcji/h.
+        Sync paska robi `snap_stocks` i nadpisuje stan; stąd catch_up tylko między syncami.
+        """
         if t1 <= t0:
             return
-        stock = {"metal": self.metal, "crystal": self.crystal, "deuterium": self.deuterium}
-        rate = dict(self.hourly or {
-            "metal": int(self.production_game["metal"]),
-            "crystal": int(self.production_game["crystal"]),
-            "deuterium": int(self.production_game["deuterium"]),
-        })
-        storage = dict(self.storage)
+        # Float + ułamek z poprzedniego kroku.
+        stock = {
+            "metal": float(self.metal) + float(self._resource_frac.get("metal") or 0),
+            "crystal": float(self.crystal) + float(self._resource_frac.get("crystal") or 0),
+            "deuterium": float(self.deuterium) + float(self._resource_frac.get("deuterium") or 0),
+        }
+        rate = self.potential_hourly()
+        storage = {
+            "metal": float(self.storage.get("metal") or 0),
+            "crystal": float(self.storage.get("crystal") or 0),
+            "deuterium": float(self.storage.get("deuterium") or 0),
+        }
         # Tylko slot 1 z gry: surowce już zdjęte, czas z DOM.
         pending = [
             row
@@ -314,18 +345,28 @@ class Planet:
             for key in stock:
                 if not step or rate[key] <= 0 or stock[key] >= storage[key]:
                     continue
-                stock[key] = min(storage[key], int(stock[key] + rate[key] * step / 3600))
+                stock[key] = min(storage[key], stock[key] + rate[key] * step / 3600.0)
             done = [row for row in pending if float(row["end"]) <= mark + 0.001]
             for row in done:
                 pending.remove(row)
                 self.set_building(row["id"], row["to"])
-            if done and self.hourly:
-                rate = dict(self.hourly)
-                storage = dict(self.storage)
+            if done:
+                rate = self.potential_hourly()
+                storage = {
+                    "metal": float(self.storage.get("metal") or 0),
+                    "crystal": float(self.storage.get("crystal") or 0),
+                    "deuterium": float(self.storage.get("deuterium") or 0),
+                }
             cursor = mark
-        self.metal = stock["metal"]
-        self.crystal = stock["crystal"]
-        self.deuterium = stock["deuterium"]
+        for key in ("metal", "crystal", "deuterium"):
+            whole = int(stock[key])
+            self._resource_frac[key] = max(0.0, stock[key] - whole)
+            if key == "metal":
+                self.metal = whole
+            elif key == "crystal":
+                self.crystal = whole
+            else:
+                self.deuterium = whole
         kept: list[dict[str, Any]] = []
         for row in self.build_queue:
             if not row.get("paid"):
@@ -385,6 +426,13 @@ class Planet:
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,
             "supplies_at": self.supplies_at,
+            "supplies_scanned": bool(self.supplies_scanned),
+            "facilities_scanned": bool(self.facilities_scanned),
+            "resource_frac": {
+                "metal": float(self._resource_frac.get("metal") or 0),
+                "crystal": float(self._resource_frac.get("crystal") or 0),
+                "deuterium": float(self._resource_frac.get("deuterium") or 0),
+            },
         }
 
 
@@ -403,8 +451,9 @@ class Account:
         self.exported_at = ""
         self.imported_at = ""
         self.resources_at = 0.0
-        # Ostatni odczyt górnego paska surowców (solo co ~30 s / multi przy swapie).
+        # Ostatni odczyt górnego paska surowców; bar_interval_s = wylosowana przerwa do następnego.
         self.bar_synced_at = 0.0
+        self.bar_interval_s = 180
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -432,7 +481,7 @@ class Account:
             "imported_at": self.imported_at,
             "resources_at": self.resources_at,
             "bar_synced_at": self.bar_synced_at,
-            "bar_interval_s": 30,
+            "bar_interval_s": int(self.bar_interval_s or 180),
             "planets": {pid: planet.to_dict() for pid, planet in self.planets.items()},
             "archived_planets": {
                 pid: dict(row) for pid, row in self.archived_planets.items()
@@ -454,6 +503,8 @@ class Account:
         account.imported_at = str(raw.get("imported_at") or "")
         account.resources_at = _float(raw.get("resources_at"))
         account.bar_synced_at = _float(raw.get("bar_synced_at"))
+        gap = _int(raw.get("bar_interval_s"))
+        account.bar_interval_s = gap if gap > 0 else 180
         for pid, planet_raw in (raw.get("planets") or {}).items():
             body = dict(planet_raw)
             body.setdefault("id", pid)

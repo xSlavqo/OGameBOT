@@ -39,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v6_sat_after_mine"
+_SCHED_LOGIC = "build_seq_v7_merge_sats"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -187,7 +187,11 @@ def _strip_steps_matching_queue(
     steps: list[dict[str, Any]],
     queue_rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Wyrzuć z ROI kroki już w kolejce (ten sam id + to_level)."""
+    """
+    Wyrzuć z ROI kroki już w kolejce (ten sam id + to_level).
+    Razem z poprzedzającymi satelitami energii pod tę kopalnię — inaczej
+    sieroty ×N doklejają się do następnej budowy.
+    """
     blocked = {
         (int(row.get("id") or 0), int(row.get("to") or 0))
         for row in queue_rows
@@ -195,13 +199,23 @@ def _strip_steps_matching_queue(
     }
     if not blocked:
         return steps
-    out: list[dict[str, Any]] = []
-    for step in steps:
-        key = (int(step.get("item_id") or 0), int(step.get("to_level") or 0))
-        if key in blocked:
+    skip: set[int] = set()
+    for i, step in enumerate(steps):
+        kind = str(step.get("kind") or "building")
+        if kind == "ship":
             continue
-        out.append(step)
-    return out
+        key = (int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+        if key not in blocked:
+            continue
+        skip.add(i)
+        j = i - 1
+        while j >= 0 and j not in skip:
+            prev = steps[j]
+            if str(prev.get("kind") or "") != "ship" or int(prev.get("item_id") or 0) != 212:
+                break
+            skip.add(j)
+            j -= 1
+    return [step for i, step in enumerate(steps) if i not in skip]
 
 
 def _unpaid_as_scheme_steps(planet: Planet, unpaid: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -791,6 +805,48 @@ def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
             orders.insert(mine_idx + 1 + offset, sat)
         i = mine_idx + 1 + len(sat_block)
 
+    _merge_same_start_sats(orders)
+
+
+def _merge_same_start_sats(orders: list[dict[str, Any]]) -> None:
+    """Jedna wizyta / jeden start → jedna paczka satelit (×3 + ×1 → ×4)."""
+    i = 0
+    while i < len(orders):
+        row = orders[i]
+        if str(row.get("kind") or "") != "ship" or int(row.get("item_id") or 0) != 212:
+            i += 1
+            continue
+        start = float(row.get("start_at") or 0)
+        j = i + 1
+        while j < len(orders):
+            nxt = orders[j]
+            if str(nxt.get("kind") or "") != "ship" or int(nxt.get("item_id") or 0) != 212:
+                break
+            if abs(float(nxt.get("start_at") or 0) - start) > 2.0:
+                break
+            j += 1
+        if j <= i + 1:
+            i = j
+            continue
+        total_qty = 0
+        metal = crystal = deuterium = 0
+        for t in range(i, j):
+            total_qty += max(0, int(orders[t].get("quantity") or 0))
+            metal += int(orders[t].get("metal") or 0)
+            crystal += int(orders[t].get("crystal") or 0)
+            deuterium += int(orders[t].get("deuterium") or 0)
+        first = orders[i]
+        first["quantity"] = total_qty
+        first["metal"] = metal
+        first["crystal"] = crystal
+        first["deuterium"] = deuterium
+        # Czas ≈ suma (stocznia sekwencyjna) albo max — bierzemy sumę sekund.
+        total_sec = sum(max(1, int(orders[t].get("seconds") or 1)) for t in range(i, j))
+        first["seconds"] = total_sec
+        first["complete_at"] = float(first["start_at"]) + total_sec
+        del orders[i + 1 : j]
+        i += 1
+
 
 def _schedule_fresh(
     planet: Planet,
@@ -934,6 +990,7 @@ def _schedule_fresh(
             stock[key] = int(stock[key]) - cost[key]
         complete_at = start_at + duration
         to_level = int(step.get("to_level") or 0)
+        why = str(step.get("why") or "")
         order = {
             "item_id": item_id,
             "kind": kind,
@@ -948,7 +1005,9 @@ def _schedule_fresh(
             "complete_at": complete_at,
             "start_h": round((start_at - moment) / 3600.0, 6),
             "complete_h": round((complete_at - moment) / 3600.0, 6),
-            "why": str(step.get("why") or ""),
+            "why": why,
+            # Już w kolejce gry (slot bez timera) — oś tak, lista planu nie.
+            "queued": why == "queue_plan",
             # przerwa przed startem: od earliest (slot wolny) do start_at
             "idle_from": float(earliest),
             "idle_to": float(start_at),

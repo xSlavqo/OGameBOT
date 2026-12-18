@@ -18,12 +18,14 @@ from backend.bot.game.account.supplies import (
     detect_buildings_view,
     read_buildings_page,
 )
-from backend.bot.game.nav.left import go_to_facilities, go_to_supplies
+from backend.bot.game.nav.left import go_to_facilities, go_to_overview, go_to_supplies
 from backend.bot.log import logger
 
 _SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
 _FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
 _MIN_FREE = 3
+# Jedna wizyta onboardingu na raz — bez skakania co pół sekundy.
+_onboard_until = 0.0
 
 
 def _scan_page(page, planet: Planet, *, view: str = "") -> dict[str, Any]:
@@ -197,8 +199,113 @@ def run_visit(
     }
 
 
+def planet_needs_onboard(planet: Planet) -> bool:
+    """Brak temp albo brak pierwszego skanu Surowców / Stacji."""
+    if planet.temperature_max is None:
+        return True
+    if not getattr(planet, "supplies_scanned", False):
+        return True
+    if not getattr(planet, "facilities_scanned", False):
+        return True
+    return False
+
+
+def _read_temperature(page) -> int | None:
+    from backend.bot.game.account.temperature import _temperature_text
+    import re
+
+    match = re.search(r"do\s+(-?\d+)\s*°\s*C", _temperature_text(page) or "", re.IGNORECASE)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def onboard_planet(page, planet: Planet) -> dict[str, Any]:
+    """
+    Jedna planeta: overview (temp) → Surowce (skan) → Stacja (skan).
+    Potem da się liczyć ROI. Nie buduje.
+    """
+    from backend.bot.game.expeditions.ui import switch_home_planet
+
+    switch_home_planet(page, planet.id)
+    human_delay(0.6, 0.2)
+
+    if not go_to_overview(page):
+        return {"ok": False, "reason": "overview", "planet_id": planet.id}
+    human_delay(0.7, 0.25)
+    temp = _read_temperature(page)
+
+    if not go_to_supplies(page):
+        return {"ok": False, "reason": "supplies", "planet_id": planet.id}
+    human_delay(0.8, 0.25)
+    _scan_page(page, planet, view="supplies")
+    _refresh_bar(page)
+
+    if not go_to_facilities(page):
+        return {"ok": False, "reason": "facilities", "planet_id": planet.id}
+    human_delay(0.8, 0.25)
+    _scan_page(page, planet, view="facilities")
+
+    if temp is not None:
+        planet.temperature_max = temp
+
+    logger.info(
+        "Onboarding %s: temp=%s surowce=%s stacja=%s",
+        planet.name or planet.id,
+        planet.temperature_max,
+        planet.supplies_scanned,
+        planet.facilities_scanned,
+    )
+    return {
+        "ok": True,
+        "reason": "onboard",
+        "planet_id": planet.id,
+        "temp": planet.temperature_max,
+    }
+
+
+def tick_planet_sim(context) -> dict[str, Any]:
+    """
+    Planety z paska: jak brakuje temp albo skanu — wejdź i uzupełnij (jedna na tick).
+    Pełne planety tylko liczą plan w pamięci (request_and_schedule).
+    """
+    global _onboard_until
+    now = time.time()
+    if now < _onboard_until:
+        return {"ok": True, "reason": "cooldown"}
+
+    page = find_game_page(context)
+    if page is None:
+        return {"ok": False, "reason": "no_game_page"}
+    try:
+        url = str(page.url or "")
+    except Exception:
+        url = ""
+    if not is_game_url(url):
+        return {"ok": False, "reason": "not_on_game"}
+
+    account = load_account()
+    planets = list(account.planets.values())
+    missing = next((row for row in planets if planet_needs_onboard(row)), None)
+    if missing is None:
+        # Symulacja w pamięci — oś/ROI dla każdej pełnej planety (cache w schedule).
+        n = 0
+        for row in planets:
+            if row.temperature_max is None:
+                continue
+            request_and_schedule(row)
+            n += 1
+        return {"ok": True, "reason": "simulated", "n": n}
+
+    result = onboard_planet(page, missing)
+    save_account(account)
+    # Po wejściu chwila przerwy — nie skacz od razu na następną.
+    _onboard_until = time.time() + 8.0
+    return result
+
+
 def tick_autobuild(context) -> dict[str, Any]:
-    """Tick silnika: gdy flaga włączona i ≥3 wolne sloty na bieżącej planecie."""
+    """Tick silnika: pierwsza pełna planeta z gotowym batchem (≥3 wolne sloty)."""
     if not bool(settings.autobuild_enabled):
         return {"ok": True, "reason": "disabled"}
 
@@ -212,60 +319,41 @@ def tick_autobuild(context) -> dict[str, Any]:
     if not is_game_url(url):
         return {"ok": False, "reason": "not_on_game"}
 
-    from backend.bot.game.expeditions.ui import read_resource_bar
+    from backend.bot.game.expeditions.ui import read_resource_bar, switch_home_planet
 
-    bar = read_resource_bar(page)
     account = load_account()
-    pid = str((bar or {}).get("id") or "").strip()
-    if not pid and len(account.planets) == 1:
-        pid = str(next(iter(account.planets.values())).id)
-    planet = account.planet(pid) if pid else None
-    if planet is None:
-        return {"ok": False, "reason": "unknown_planet"}
+    bar = read_resource_bar(page)
+    active_id = str((bar or {}).get("id") or "").strip()
 
-    free = planet.free_build_slots()
-    if free < _MIN_FREE:
-        return {"ok": True, "reason": "slots", "free": free, "planet_id": pid}
+    chosen = None
+    orders: list[dict[str, Any]] = []
+    for planet in account.planets.values():
+        if planet_needs_onboard(planet):
+            continue
+        if planet.free_build_slots() < _MIN_FREE:
+            continue
+        painted = request_and_schedule(planet)
+        batch = pick_visit_batch(planet, list(painted.get("orders") or []))
+        if batch.get("ok"):
+            chosen = planet
+            orders = list(painted.get("orders") or [])
+            break
 
-    # Świeży pasek przed planem.
-    _refresh_bar(page)
+    if chosen is None:
+        return {"ok": True, "reason": "idle"}
+
+    pid = str(chosen.id)
+    if active_id != pid:
+        switch_home_planet(page, pid)
+        human_delay(0.5, 0.15)
+
     account = load_account()
     planet = account.planet(pid)
     if planet is None:
         return {"ok": False, "reason": "unknown_planet"}
 
-    view = detect_buildings_view(page)
-    if view in ("supplies", "facilities"):
-        _scan_page(page, planet, view=view)
-        save_account(account)
-        account = load_account()
-        planet = account.planet(pid)
-        if planet is None:
-            return {"ok": False, "reason": "unknown_planet"}
-
-    if planet.free_build_slots() < _MIN_FREE:
-        return {"ok": True, "reason": "slots", "free": planet.free_build_slots(), "planet_id": pid}
-
-    painted = request_and_schedule(planet)
-    orders = list(painted.get("orders") or [])
-    batch = pick_visit_batch(planet, orders)
-    if not batch.get("ok"):
-        return {
-            "ok": True,
-            "reason": batch.get("reason") or "idle",
-            "free": planet.free_build_slots(),
-            "planet_id": pid,
-        }
-
     result = run_visit(planet, orders, page=page)
-    account = load_account()
-    target = account.planet(pid)
-    if target is not None:
-        # stan po skanie w run_visit jest na kopii — odczytaj ponownie z DOM
-        view2 = detect_buildings_view(page)
-        if view2 in ("supplies", "facilities"):
-            _scan_page(page, target, view=view2)
-        save_account(account)
+    save_account(account)
 
     logger.info(
         "Autobudowa %s: budynki=%s sat=%s (%s)",

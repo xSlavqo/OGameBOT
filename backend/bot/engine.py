@@ -57,6 +57,12 @@ def run_bot() -> None:
 
             control.set_state(STATE_RUNNING, "w grze — podgląd flot")
             logger.notify("W grze — podgląd flot aktywny")
+            try:
+                from backend.bot.game.account.officers import tick_officers
+
+                tick_officers(context, force=True)
+            except Exception as exc:
+                logger.debug("officers start — %s", exc)
             _loop_until_stop(context)
     except StopRequested as exc:
         logger.notify("Bot zatrzymany: %s", exc.reason)
@@ -78,6 +84,13 @@ def _loop_until_stop(context) -> None:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
 
+        # Najpierw pasek gry (prawda), potem lokalne dociąganie od resources_at.
+        try:
+            from backend.bot.game.account.store import tick_resource_bar
+
+            tick_resource_bar(context)
+        except Exception as exc:
+            logger.debug("resource bar — %s", exc)
         try:
             from backend.bot.game.account.store import tick_account
 
@@ -99,13 +112,26 @@ def _loop_until_stop(context) -> None:
             sync_planets_from_watch()
         except Exception as exc:
             logger.debug("sync planet — %s", exc)
-        # Co 30 s: planeta + zakładka na ekranie → pasek / budynki bez przełączania menu.
+        try:
+            from backend.bot.game.account.officers import tick_officers
+
+            tick_officers(context)
+        except Exception as exc:
+            logger.debug("officers — %s", exc)
+        # Co 30 s: zakładka Surowce/Stacja → poziomy budynków (bez klikania).
         try:
             from backend.bot.game.account.supplies import tick_live_page
 
             tick_live_page(context)
         except Exception as exc:
             logger.debug("live page — %s", exc)
+        # Brak temp / skanu → overview, surowce, stacja. Pełne planety: symulacja w pamięci.
+        try:
+            from backend.bot.game.account.autobuild import tick_planet_sim
+
+            tick_planet_sim(context)
+        except Exception as exc:
+            logger.debug("planet sim — %s", exc)
         try:
             from backend.bot.game.account.autobuild import tick_autobuild
 

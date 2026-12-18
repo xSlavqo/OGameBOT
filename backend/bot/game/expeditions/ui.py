@@ -76,50 +76,84 @@ def switch_home_planet(page, planet_id: str) -> None:
 
 
 def read_resource_bar(page) -> dict | None:
-    """data-raw z paska: kupka metalu, kryształu i deuteru oraz id aktywnej planety."""
+    """Kupka M/K/D + id aktywnej planety. Preferuj resourcesBar (źródło gry), potem data-raw."""
     try:
         data = page.evaluate(
             """() => {
-                const raw = (sel) => {
+                const fromDom = (sel) => {
                     const el = document.querySelector(sel);
                     if (!el) return null;
-                    // data-raw (Preferowane) albo tekst z paska
                     const n = el.getAttribute('data-raw');
                     if (n != null && n !== '') {
-                        const v = Number(String(n).replace(/\\s/g, '').replace(/\\./g, ''));
-                        return Number.isFinite(v) ? v : null;
+                        const v = Number(String(n).replace(/\\s/g, '').replace(/\\./g, '').replace(',', '.'));
+                        return Number.isFinite(v) ? Math.floor(v) : null;
                     }
-                    const t = (el.textContent || '').replace(/\\s/g, '').replace(/\\./g, '');
+                    const t = (el.textContent || '').replace(/\\s/g, '').replace(/\\./g, '').replace(',', '.');
                     const v = Number(t);
-                    return Number.isFinite(v) ? v : null;
+                    return Number.isFinite(v) ? Math.floor(v) : null;
                 };
-                const link = document.querySelector(
-                    '#planetList a.planetlink.active, #planetList .smallplanet a.planetlink.active'
-                );
-                const box = link && (link.closest('[id^="planet-"]') || link.closest('.smallplanet'));
-                let id = '';
-                const domId = box && box.id ? String(box.id) : '';
-                const m = domId.match(/planet-(\\d+)/);
-                if (m) id = m[1];
-                if (!id && link) {
-                    const href = link.getAttribute('href') || link.getAttribute('data-link') || '';
-                    const cp = href.match(/[?&]cp=(\\d+)/);
-                    if (cp) id = cp[1];
+                const meta = (name) => {
+                    const el = document.querySelector('head meta[name=\"' + name + '\"]');
+                    return el ? String(el.getAttribute('content') || '').trim() : '';
+                };
+                let id = meta('ogame-planet-id');
+                if (!id) {
+                    const link = document.querySelector(
+                        '#planetList a.planetlink.active, #planetList .smallplanet a.planetlink.active'
+                    );
+                    const box = link && (link.closest('[id^=\"planet-\"]') || link.closest('.smallplanet'));
+                    const domId = box && box.id ? String(box.id) : '';
+                    const m = domId.match(/planet-(\\d+)/);
+                    if (m) id = m[1];
+                    if (!id && link) {
+                        const href = link.getAttribute('href') || link.getAttribute('data-link') || '';
+                        const cp = href.match(/[?&]cp=(\\d+)/);
+                        if (cp) id = cp[1];
+                    }
                 }
-                return {
-                    id,
-                    metal: raw('#resources_metal'),
-                    crystal: raw('#resources_crystal'),
-                    deuterium: raw('#resources_deuterium'),
-                };
+                let metal = null;
+                let crystal = null;
+                let deuterium = null;
+                let energy = null;
+                try {
+                    const bar = (typeof resourcesBar !== 'undefined' && resourcesBar)
+                        ? resourcesBar
+                        : (window.resourcesBar || null);
+                    const res = bar && bar.resources ? bar.resources : null;
+                    const take = (row) => {
+                        if (!row || row.amount == null) return null;
+                        const v = Number(row.amount);
+                        return Number.isFinite(v) ? Math.floor(v) : null;
+                    };
+                    if (res) {
+                        metal = take(res.metal);
+                        crystal = take(res.crystal);
+                        deuterium = take(res.deuterium);
+                        energy = take(res.energy);
+                    }
+                } catch (e) {}
+                if (metal == null) metal = fromDom('#resources_metal');
+                if (crystal == null) crystal = fromDom('#resources_crystal');
+                if (deuterium == null) deuterium = fromDom('#resources_deuterium');
+                if (energy == null) energy = fromDom('#resources_energy');
+                return { id, metal, crystal, deuterium, energy };
             }"""
         )
-    except Exception:
+    except Exception as exc:
+        from backend.bot.log import logger
+
+        logger.debug("read_resource_bar evaluate — %s", exc)
         return None
     return data if isinstance(data, dict) else None
 
 
-def apply_resource_bar_correction(data: dict | None, *, fallback_planet_id: str = "", page=None) -> bool:
+def apply_resource_bar_correction(
+    data: dict | None,
+    *,
+    fallback_planet_id: str = "",
+    page=None,
+    next_gap_s: float | None = None,
+) -> bool:
     """Zapis kupki z paska na obiekt planety. True gdy zapisano."""
     if not data:
         return False
@@ -129,14 +163,28 @@ def apply_resource_bar_correction(data: dict | None, *, fallback_planet_id: str 
         return False
     from backend.bot.game.account.store import correct_planet_stocks
 
-    ok = bool(correct_planet_stocks(pid, int(metal), int(crystal), int(deuterium)))
+    energy = data.get("energy")
+    try:
+        energy_i = int(energy) if energy is not None else None
+    except (TypeError, ValueError):
+        energy_i = None
+    ok = bool(
+        correct_planet_stocks(
+            pid,
+            int(metal),
+            int(crystal),
+            int(deuterium),
+            energy=energy_i,
+            next_gap_s=next_gap_s,
+        )
+    )
     if ok and page is not None:
         try:
             from backend.bot.game.account.game_meta import apply_eco_and_hourly, read_universe_and_production
             from backend.bot.game.account.store import load_account, save_account
 
             meta = read_universe_and_production(page)
-            if meta.get("eco_speed") or meta.get("hourly"):
+            if meta.get("eco_speed") or meta.get("hourly") or meta.get("energy") is not None:
                 account = load_account()
                 planet = account.planet(pid)
                 if planet is not None:
