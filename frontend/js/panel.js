@@ -1944,6 +1944,11 @@ let planetsBarProbe = null;
 let planetsObservedRates = null;
 const PLANETS_SOFT_MS = 1000;
 const PLANETS_HEAVY_MS = 5000;
+/** Trwa ciężkie odświeżenie (account+timeline+schedule) — soft nie maluje w pół drogi. */
+let planetsHeavyBusy = false;
+/** Soft custom bywa ślepy na STOP↔plan — pełny redraw przy zmianie. */
+let planetsLastOrderCount = -1;
+let planetsLastHadStop = false;
 let planetsChart = null;
 let planetsLaneBuildings = null;
 let planetsLaneShips = null;
@@ -3820,21 +3825,34 @@ function renderPlanetsMenu(data, opts = {}) {
 function mergeScheduleIntoTimeline(timeline, schedule) {
   if (!schedule || !schedule.planets || !timeline || !timeline.planets) return timeline;
   for (const [id, row] of Object.entries(schedule.planets)) {
-    if (!row || !Array.isArray(row.points) || !row.points.length) continue;
+    if (!row || row.ok === false) continue;
+    const orders = Array.isArray(row.orders) ? row.orders : [];
+    const stop = row.stop && row.stop.message ? row.stop : null;
+    const hasPoints = Array.isArray(row.points) && row.points.length;
+    // Zawsze nadpisuj orders/stop — nawet puste (czyści stary STOP z cache / soft).
+    if (!hasPoints && !orders.length && !stop) continue;
     const base = timeline.planets[id] || {};
     timeline.planets[id] = Object.assign({}, base, row, {
       name: row.name || base.name,
       coords: row.coords || base.coords,
+      orders,
+      stop,
+      points: hasPoints ? row.points : base.points,
     });
   }
   return timeline;
 }
 
+async function fetchPlanetsJson(path) {
+  // no-store: inaczej Chrome trzyma stary STOP z /schedule po resecie.
+  const res = await fetch(path, { cache: "no-store" });
+  if (!res.ok) throw new Error("http " + res.status);
+  return res.json();
+}
+
 async function fetchPlanetsSchedule() {
   try {
-    const res = await fetch("/api/account/schedule?limit=10");
-    if (!res.ok) return null;
-    return await res.json();
+    return await fetchPlanetsJson("/api/account/schedule?limit=10&_=" + Date.now());
   } catch (_) {
     return null;
   }
@@ -3842,18 +3860,24 @@ async function fetchPlanetsSchedule() {
 
 async function refreshPlanetsData({ withSchedule = true } = {}) {
   const [account, timeline] = await Promise.all([
-    (await fetch("/api/account")).json(),
-    (await fetch("/api/account/timeline")).json(),
+    fetchPlanetsJson("/api/account"),
+    fetchPlanetsJson("/api/account/timeline"),
   ]);
   planetsAccount = account;
-  planetsTimeline = timeline;
-  if (!withSchedule) return;
-  // ROI/kolejka osobno — nie blokuje pierwszego otwarcia menu.
-  const schedule = await fetchPlanetsSchedule();
-  if (schedule) {
-    planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
+  if (!withSchedule) {
+    // Zachowaj stary plan ROI na osi — goła timeline bez schedule miga STOP/pustką.
+    planetsTimeline = mergeScheduleIntoTimeline(timeline, {
+      planets: (planetsTimeline && planetsTimeline.planets) || {},
+    });
+    return;
   }
+  // Najpierw schedule, potem atomowo podmiana timeline — soft nie widzi osi bez planu.
+  const schedule = await fetchPlanetsSchedule();
+  planetsTimeline = schedule
+    ? mergeScheduleIntoTimeline(timeline, schedule)
+    : timeline;
   planetsDriftAt = Date.now() / 1000;
+  planetsPlanSig = "";
 }
 
 /** Przesuń absolutne czasy serii o dt (s) — lokalny dryf bez API. */
@@ -3904,7 +3928,7 @@ function clearPlanetsPulls() {
 
 /** 1 s: dryf osi + przyrost kupki w nagłówku (bez API). */
 function softDriftPlanetsTick() {
-  if (!isPlanetDataTab()) return;
+  if (!isPlanetDataTab() || planetsHeavyBusy) return;
   const now = Date.now() / 1000;
   if (!planetsDriftAt) {
     planetsDriftAt = now;
@@ -3952,17 +3976,39 @@ function softDriftPlanetsTick() {
   if (isPlanetsTab()) patchPlanetObjectFacts();
 }
 
-/** 10 s: pełne account + timeline + schedule. */
+/** Co kilka s: pełne account + timeline + schedule (atomowo). */
 async function heavyRefreshPlanetsTick() {
-  if (!isPlanetDataTab()) return;
+  if (!isPlanetDataTab() || planetsHeavyBusy) return;
+  planetsHeavyBusy = true;
   try {
     await refreshPlanetsData({ withSchedule: true });
     if (isChartsTab()) {
-      renderPlanetsMenu(planetsAccount, { soft: true });
+      planetsPlanSig = "";
+      const sid = String(planetsSelectedId) === "__all__" ? "__all__" : planetsSelectedId;
+      const series = timelineSeriesPayload(sid);
+      const nOrders = ((series && series.orders) || []).length;
+      const hasStop = !!(series && series.stop && series.stop.message);
+      // STOP↔plan: pełny redraw (soft custom czasem zostawia puste tory + stary STOP).
+      const flip =
+        nOrders !== planetsLastOrderCount || hasStop !== planetsLastHadStop;
+      if (flip) {
+        planetsLastOrderCount = nOrders;
+        planetsLastHadStop = hasStop;
+        planetsRenderedFor = "";
+        planetsSoftXRange = null;
+        disposePlanetsChart();
+        renderPlanetsMenu(planetsAccount);
+      } else {
+        renderPlanetsMenu(planetsAccount, { soft: true });
+        if (series) renderPlanetTimelineChart(series, { soft: true });
+      }
       patchLivePlanetFacts();
     }
     if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId);
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    planetsHeavyBusy = false;
+  }
 }
 
 function startPlanetsPulls() {
@@ -3977,25 +4023,23 @@ async function openPlanetsMenu() {
   if (body && !body.querySelector(".planets-layout")) {
     body.innerHTML = '<p class="fleets-empty">Ładuję…</p>';
   }
+  planetsHeavyBusy = true;
   try {
-    // Najpierw konto + oś — menu widać od razu; schemat ROI dokładamy zaraz potem.
-    await refreshPlanetsData({ withSchedule: false });
+    // Od razu z planem ROI — bez migania STOP / pustej osi.
+    await refreshPlanetsData({ withSchedule: true });
   } catch (_) {
     if (body) body.innerHTML = '<p class="fleets-empty">Brak połączenia</p>';
+    planetsHeavyBusy = false;
     return;
   }
+  planetsHeavyBusy = false;
+  planetsSoftXRange = null;
+  planetsSoftYMax = 0;
+  planetsPlanSig = "";
+  planetsRenderedFor = "";
+  planetsLastOrderCount = -1;
+  planetsLastHadStop = false;
   renderPlanetsMenu(planetsAccount);
-  fetchPlanetsSchedule().then((schedule) => {
-    if (!schedule || !isChartsTab()) return;
-    planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
-    planetsDriftAt = Date.now() / 1000;
-    // Jednorazowo pełny redraw z ROI — potem soft dryf + ciężki co 10 s.
-    planetsSoftXRange = null;
-    planetsSoftYMax = 0;
-    planetsPlanSig = "";
-    planetsRenderedFor = "";
-    renderPlanetsMenu(planetsAccount);
-  });
   startPlanetsPulls();
 }
 

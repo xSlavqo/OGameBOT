@@ -1235,8 +1235,12 @@ def request_and_schedule(
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """Planeta prosi ROI o schemat (cache); bez budów czasy dryfują w prawo."""
+    moment = time.time() if now is None else float(now)
+    # Kupka na „teraz” — schedule z pliku bez catch_up dawał fałszywy STOP.
+    if planet.resources_at > 0 and moment > planet.resources_at:
+        planet.catch_up(planet.resources_at, moment)
     scheme = _cached_scheme(planet, limit)
-    return schedule_scheme(planet, scheme, now=now, limit=limit)
+    return schedule_scheme(planet, scheme, now=moment, limit=limit)
 
 
 _MIN_FREE_SLOTS = 3
