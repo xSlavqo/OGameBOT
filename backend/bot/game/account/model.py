@@ -122,10 +122,23 @@ class Planet:
             "deuterium": _float(boost.get("deuterium")),
         }
         self.hourly: dict[str, int] | None = None
+        # Potencjał/h: wzór przy pełnej energii (UI „Potencjał”).
+        self.hourly_potential: dict[str, int] | None = None
+        # Ostatnia produkcja z paska gry — recalc jej nie kasuje.
+        seen_prod = raw.get("production_seen") or raw.get("productionSeen")
+        self.production_seen: dict[str, int] | None = None
+        if isinstance(seen_prod, dict) and seen_prod:
+            self.production_seen = {
+                "metal": _int(seen_prod.get("metal")),
+                "crystal": _int(seen_prod.get("crystal")),
+                "deuterium": _int(seen_prod.get("deuterium")),
+            }
         self.energy: dict[str, int] | None = None
         self.storage: dict[str, int] = {}
         self.build_queue = _queue_rows(raw.get("build_queue"))
         self.resources_at = _float(raw.get("resources_at"))
+        # Ostatni skan zakładki Surowce (poziomy + aktywna budowa).
+        self.supplies_at = _float(raw.get("supplies_at"))
         self.recalc()
 
     @property
@@ -149,6 +162,20 @@ class Planet:
 
     def level(self, item_id: int) -> int:
         return _int(self.buildings.get(str(item_id)))
+
+    def set_production_seen(self, metal: int, crystal: int, deuterium: int) -> None:
+        """Produkcja/h z paska gry — zostaje po recalc (wzór jej nie kasuje)."""
+        self.production_seen = {
+            "metal": int(metal),
+            "crystal": int(crystal),
+            "deuterium": int(deuterium),
+        }
+        self.hourly = dict(self.production_seen)
+        self.production_game = {
+            "metal": float(metal),
+            "crystal": float(crystal),
+            "deuterium": float(deuterium),
+        }
 
     def recalc(self) -> None:
         """Magazyny zawsze. Godziny ze wzoru dopiero, gdy znamy temperaturę."""
@@ -179,15 +206,14 @@ class Planet:
         crawlers = self.ships.get("217", 0)
         used = sum(mine_energy(mine, self.level(mine)) for mine in _MINES)
         used += crawler_energy_used(crawlers, self.level(1), self.level(2), self.level(3))
+        # Pasek: energia = produced − used → skoryguj zużycie, gdy wzór mocno mija się z grą.
+        if used > 0 and self.energy_left is not None:
+            used_bar = produced - int(self.energy_left)
+            if used_bar > 0 and abs(used_bar - used) > 40:
+                used = used_bar
         ratio = energy_ratio(produced, used)
         crawler = crawler_rate(crawlers, self.level(1), self.level(2), self.level(3), geologist=geologist)
-        metal, crystal, deuterium = planned_hourly(
-            self.buildings,
-            self.account.economy_speed,
-            self._temperature_max,
-            self.position,
-            plasma,
-            energy=ratio,
+        boosts = dict(
             geologist=geologist,
             staff=self.account.commanding_staff,
             collector=self.account.player_class == "collector",
@@ -195,12 +221,39 @@ class Planet:
             item_boosts=(self.item_boost["metal"], self.item_boost["crystal"], self.item_boost["deuterium"]),
             lifeform=(self.lifeform["metal"], self.lifeform["crystal"], self.lifeform["deuterium"]),
         )
+        pot_m, pot_c, pot_d = planned_hourly(
+            self.buildings,
+            self.account.economy_speed,
+            self._temperature_max,
+            self.position,
+            plasma,
+            energy=1.0,
+            **boosts,
+        )
+        self.hourly_potential = {"metal": pot_m, "crystal": pot_c, "deuterium": pot_d}
+        metal, crystal, deuterium = planned_hourly(
+            self.buildings,
+            self.account.economy_speed,
+            self._temperature_max,
+            self.position,
+            plasma,
+            energy=ratio,
+            **boosts,
+        )
         self.energy = {"produced": produced, "used": used}
-        self.hourly = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
-        self.production_game = {"metal": float(metal), "crystal": float(crystal), "deuterium": float(deuterium)}
+        if self.production_seen:
+            self.hourly = dict(self.production_seen)
+            self.production_game = {
+                "metal": float(self.production_seen["metal"]),
+                "crystal": float(self.production_seen["crystal"]),
+                "deuterium": float(self.production_seen["deuterium"]),
+            }
+        else:
+            self.hourly = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
+            self.production_game = {"metal": float(metal), "crystal": float(crystal), "deuterium": float(deuterium)}
 
     def potential_hourly(self) -> dict[str, int]:
-        """Produkcja z eko (niezależnie od pełnego magazynu)."""
+        """Tempo wzrostu kupki (z paska albo wzór) — przed bramką magazynu."""
         if self.hourly:
             return {
                 "metal": int(self.hourly.get("metal") or 0),
@@ -223,7 +276,7 @@ class Planet:
         }
 
     def catch_up(self, t0: float, t1: float) -> None:
-        """Dociąga kupkę od ostatniego zapisu do t1. Skończona budowa zmienia tylko poziom."""
+        """Dociąga kupkę do t1. Kończy tylko opłacone budowy (paid) z end w przedziale."""
         if t1 <= t0:
             return
         stock = {"metal": self.metal, "crystal": self.crystal, "deuterium": self.deuterium}
@@ -233,7 +286,12 @@ class Planet:
             "deuterium": int(self.production_game["deuterium"]),
         })
         storage = dict(self.storage)
-        pending = [row for row in self.build_queue if t0 < float(row["end"]) <= t1]
+        # Tylko slot 1 z gry: surowce już zdjęte, czas z DOM.
+        pending = [
+            row
+            for row in self.build_queue
+            if row.get("paid") and float(row.get("end") or 0) > 0 and t0 < float(row["end"]) <= t1
+        ]
         pending.sort(key=lambda row: float(row["end"]))
         marks = [float(row["end"]) for row in pending]
         marks.append(t1)
@@ -255,7 +313,14 @@ class Planet:
         self.metal = stock["metal"]
         self.crystal = stock["crystal"]
         self.deuterium = stock["deuterium"]
-        self.build_queue = [row for row in self.build_queue if float(row["end"]) > t1]
+        kept: list[dict[str, Any]] = []
+        for row in self.build_queue:
+            if not row.get("paid"):
+                kept.append(row)
+                continue
+            if float(row.get("end") or 0) > t1:
+                kept.append(row)
+        self.build_queue = kept[:5]
         self.resources_at = t1
 
     def advance_account_clock(self, t0: float, t1: float) -> None:
@@ -294,15 +359,18 @@ class Planet:
             },
             "baseProduction": dict(self.base_production),
             "production": dict(self.production_game),
+            "production_seen": dict(self.production_seen) if self.production_seen else None,
             "temperature_max": self._temperature_max,
             "lifeform": dict(self.lifeform),
             "item_boost": dict(self.item_boost),
-            "hourly": self.hourly,
+            # UI „Potencjał /h” = pełna energia; „aktualna” = effective (pasek / wzór + magazyn).
+            "hourly": self.hourly_potential or self.hourly,
             "effective": self.effective_hourly(),
             "energy_calc": self.energy,
             "storage": dict(self.storage),
             "build_queue": [dict(row) for row in self.build_queue],
             "resources_at": self.resources_at,
+            "supplies_at": self.supplies_at,
         }
 
 
@@ -321,6 +389,8 @@ class Account:
         self.exported_at = ""
         self.imported_at = ""
         self.resources_at = 0.0
+        # Ostatni odczyt górnego paska surowców (solo co ~30 s / multi przy swapie).
+        self.bar_synced_at = 0.0
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -347,6 +417,8 @@ class Account:
             "exported_at": self.exported_at,
             "imported_at": self.imported_at,
             "resources_at": self.resources_at,
+            "bar_synced_at": self.bar_synced_at,
+            "bar_interval_s": 30,
             "planets": {pid: planet.to_dict() for pid, planet in self.planets.items()},
             "archived_planets": {
                 pid: dict(row) for pid, row in self.archived_planets.items()
@@ -367,6 +439,7 @@ class Account:
         account.exported_at = str(raw.get("exported_at") or "")
         account.imported_at = str(raw.get("imported_at") or "")
         account.resources_at = _float(raw.get("resources_at"))
+        account.bar_synced_at = _float(raw.get("bar_synced_at"))
         for pid, planet_raw in (raw.get("planets") or {}).items():
             body = dict(planet_raw)
             body.setdefault("id", pid)
@@ -392,19 +465,31 @@ class Account:
 
 
 def _queue_rows(raw: Any) -> list[dict[str, Any]]:
-    """Najwyżej 5 budów: pierwsza trwa, kolejne mają swój start i koniec."""
+    """
+    Najwyżej 5 slotów.
+    paid=True: aktywna w grze (surowce zdjęte, start/end z DOM).
+    paid=False: plan (jeszcze bez kosztu / bez sztywnego end).
+    """
     if not isinstance(raw, list):
         return []
     rows = []
     for item in raw[:5]:
         if not isinstance(item, dict):
             continue
+        end = _float(item.get("end"))
+        start = _float(item.get("start"))
+        if "paid" in item:
+            paid = bool(item.get("paid"))
+        else:
+            # Stary zapis bez flagi: end w przyszłości = opłacona z gry.
+            paid = end > 0 and start > 0
         rows.append({
             "id": _int(item.get("id")),
             "name": str(item.get("name") or ""),
             "to": _int(item.get("to")),
-            "start": _float(item.get("start")),
-            "end": _float(item.get("end")),
+            "start": start,
+            "end": end,
+            "paid": paid,
         })
     return rows
 

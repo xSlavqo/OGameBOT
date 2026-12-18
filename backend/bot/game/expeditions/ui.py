@@ -63,7 +63,7 @@ def switch_home_planet(page, planet_id: str) -> None:
     active = page.locator(f"#planetList #planet-{pid} a.planetlink.active")
     if active.count() > 0:
         return
-    leaving = _read_resource_bar(page)
+    leaving = read_resource_bar(page)
     link = page.locator(f"#planetList #planet-{pid} a.planetlink").first
     if link.count() == 0:
         logger.debug("ekspo: brak planety #%s w planetList", pid)
@@ -71,11 +71,11 @@ def switch_home_planet(page, planet_id: str) -> None:
     human_click(link, dismiss=False, scroll=True)
     human_delay(1.6, 0.55)
     arrived = _wait_resource_bar(page, pid)
-    _correct_bar(leaving)
-    _correct_bar(arrived)
+    apply_resource_bar_correction(leaving)
+    apply_resource_bar_correction(arrived, page=page)
 
 
-def _read_resource_bar(page) -> dict | None:
+def read_resource_bar(page) -> dict | None:
     """data-raw z paska: kupka metalu, kryształu i deuteru oraz id aktywnej planety."""
     try:
         data = page.evaluate(
@@ -83,13 +83,31 @@ def _read_resource_bar(page) -> dict | None:
                 const raw = (sel) => {
                     const el = document.querySelector(sel);
                     if (!el) return null;
+                    // data-raw (Preferowane) albo tekst z paska
                     const n = el.getAttribute('data-raw');
-                    return n == null || n === '' ? null : Number(n);
+                    if (n != null && n !== '') {
+                        const v = Number(String(n).replace(/\\s/g, '').replace(/\\./g, ''));
+                        return Number.isFinite(v) ? v : null;
+                    }
+                    const t = (el.textContent || '').replace(/\\s/g, '').replace(/\\./g, '');
+                    const v = Number(t);
+                    return Number.isFinite(v) ? v : null;
                 };
-                const link = document.querySelector('#planetList a.planetlink.active');
-                const box = link && link.closest('[id^="planet-"]');
+                const link = document.querySelector(
+                    '#planetList a.planetlink.active, #planetList .smallplanet a.planetlink.active'
+                );
+                const box = link && (link.closest('[id^="planet-"]') || link.closest('.smallplanet'));
+                let id = '';
+                const domId = box && box.id ? String(box.id) : '';
+                const m = domId.match(/planet-(\\d+)/);
+                if (m) id = m[1];
+                if (!id && link) {
+                    const href = link.getAttribute('href') || link.getAttribute('data-link') || '';
+                    const cp = href.match(/[?&]cp=(\\d+)/);
+                    if (cp) id = cp[1];
+                }
                 return {
-                    id: box ? box.id.replace('planet-', '') : '',
+                    id,
                     metal: raw('#resources_metal'),
                     crystal: raw('#resources_crystal'),
                     deuterium: raw('#resources_deuterium'),
@@ -101,27 +119,48 @@ def _read_resource_bar(page) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def apply_resource_bar_correction(data: dict | None, *, fallback_planet_id: str = "", page=None) -> bool:
+    """Zapis kupki z paska na obiekt planety. True gdy zapisano."""
+    if not data:
+        return False
+    pid = str(data.get("id") or "").strip() or str(fallback_planet_id or "").strip()
+    metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
+    if not pid or metal is None or crystal is None or deuterium is None:
+        return False
+    from backend.bot.game.account.store import correct_planet_stocks
+
+    ok = bool(correct_planet_stocks(pid, int(metal), int(crystal), int(deuterium)))
+    if ok and page is not None:
+        try:
+            from backend.bot.game.account.game_meta import apply_eco_and_hourly, read_universe_and_production
+            from backend.bot.game.account.store import load_account, save_account
+
+            meta = read_universe_and_production(page)
+            if meta.get("eco_speed") or meta.get("hourly"):
+                account = load_account()
+                planet = account.planet(pid)
+                if planet is not None:
+                    apply_eco_and_hourly(account, planet, meta)
+                    save_account(account)
+        except Exception:
+            pass
+    return ok
+
+
+def correct_resource_bar_now(page) -> bool:
+    """Jednorazowy odczyt paska → correct_planet_stocks."""
+    return apply_resource_bar_correction(read_resource_bar(page), page=page)
+
+
 def _wait_resource_bar(page, planet_id: str) -> dict | None:
     """Czeka, aż pasek przełączy się na nową planetę."""
     last = None
     for _ in range(8):
-        last = _read_resource_bar(page)
+        last = read_resource_bar(page)
         if last and str(last.get("id") or "") == str(planet_id):
             return last
         human_delay(0.35, 0.1)
     return last
-
-
-def _correct_bar(data: dict | None) -> None:
-    if not data:
-        return
-    pid = str(data.get("id") or "")
-    metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
-    if not pid or metal is None or crystal is None or deuterium is None:
-        return
-    from backend.bot.game.account.store import correct_planet_stocks
-
-    correct_planet_stocks(pid, int(metal), int(crystal), int(deuterium))
 
 
 def _fill_input(page, selector: str, value: str) -> None:

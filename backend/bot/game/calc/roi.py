@@ -27,10 +27,16 @@ from backend.bot.game.calc.production import (
 _MINES = (1, 2, 3)
 _SOLAR = 4
 _ROBOTS = 14
+_NANITES = 15
 _SHIPYARD = 21
 _STORAGE = {22: "metal", 23: "crystal", 24: "deuterium"}
 _SAT = 212
 _FUSION = 12  # świadomie pomijane
+# Gra: stocznia wymaga fabryki robotów lvl 2.
+_ROBOTS_FOR_SHIPYARD = 2
+# Nanity: roboty 10 + technologia komputerowa 10.
+_ROBOTS_FOR_NANITES = 10
+_COMPUTER_FOR_NANITES = 10
 _SCHEME_LIMIT = 10
 _RES = ("metal", "crystal", "deuterium")
 # Poniżej tego % pojemności kupka jest „bezpieczna” przy czekaniu / budowie eko.
@@ -191,10 +197,10 @@ def eco_stage(
     tmax: int,
     **energy_opts: Any,
 ) -> int:
-    """1 słońce / 2 odblokowanie stoczni / 3 deuter wchodzi / 4 pętla eko+sat."""
+    """1 słońce / 2 odblokowanie stoczni (roboty 2 + stocznia 1) / 3 deuter / 4 eko+sat."""
     if not sats_beat_solar(levels, tmax, **energy_opts):
         return 1
-    if _level(levels, _ROBOTS) < 1 or _level(levels, _SHIPYARD) < 1:
+    if _level(levels, _ROBOTS) < _ROBOTS_FOR_SHIPYARD or _level(levels, _SHIPYARD) < 1:
         return 2
     if _level(levels, 3) < 1:
         return 3
@@ -327,7 +333,7 @@ def upgrade_roi(
         collector=collector, engineer=engineer, staff=staff, alliance_merchant=alliance_merchant
     )
     robotics = levels0.get(_ROBOTS, 0)
-    nanite = levels0.get(15, 0)
+    nanite = levels0.get(_NANITES, 0)
     shipyard = levels0.get(_SHIPYARD, 0)
     prefer_sats = sats_beat_solar(
         levels0,
@@ -724,14 +730,244 @@ def _stage_candidates(stage: int, levels: dict[int, int]) -> list[int]:
     if stage == 1:
         return [1, 2, _SOLAR]
     if stage == 2:
-        out = []
-        if levels.get(_ROBOTS, 0) < 1:
-            out.append(_ROBOTS)
+        # Najpierw roboty do 2 (wymóg gry), dopiero potem stocznia 1.
+        if levels.get(_ROBOTS, 0) < _ROBOTS_FOR_SHIPYARD:
+            return [_ROBOTS]
         if levels.get(_SHIPYARD, 0) < 1:
-            out.append(_SHIPYARD)
-        return out or [_ROBOTS, _SHIPYARD]
+            return [_SHIPYARD]
+        return []
     # 3 i 4: trzy kopalnie; energia domykana w upgrade_roi satelitami
     return [1, 2, 3]
+
+
+def _pack_seconds(row: dict[str, Any] | None) -> float:
+    if not row:
+        return 0.0
+    return float(sum(int(step.get("seconds") or 0) for step in (row.get("steps") or [])))
+
+
+def _best_mine_roi(
+    levels: dict[int, int],
+    *,
+    sats: int,
+    speed: float,
+    tmax: int,
+    slot: int,
+    plasma: int,
+    energy_tech: int,
+    crawlers: int,
+    geologist: bool,
+    staff: bool,
+    collector: bool,
+    engineer: bool,
+    alliance_merchant: bool,
+    item_boosts: tuple[float, float, float],
+    lifeform: tuple[float, float, float],
+    item_id: int | None = None,
+) -> dict[str, Any] | None:
+    """Najlepsza (lub wskazana) kopalnia z upgrade_roi — do testu fabryk."""
+    best: dict[str, Any] | None = None
+    ids = [int(item_id)] if item_id is not None else list(_MINES)
+    for mid in ids:
+        row = upgrade_roi(
+            levels,
+            mid,
+            sats=sats,
+            speed=speed,
+            tmax=tmax,
+            slot=slot,
+            plasma=plasma,
+            energy_tech=energy_tech,
+            crawlers=crawlers,
+            geologist=geologist,
+            staff=staff,
+            collector=collector,
+            engineer=engineer,
+            alliance_merchant=alliance_merchant,
+            item_boosts=item_boosts,
+            lifeform=lifeform,
+        )
+        if row is None or row["hours"] == float("inf"):
+            continue
+        if best is None or row["hours"] < best["hours"] - 1e-9 or (
+            abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
+        ):
+            best = row
+    return best
+
+
+def _facility_speed_candidate(
+    levels: dict[int, int],
+    item_id: int,
+    *,
+    mine: dict[str, Any],
+    sats: int,
+    speed: float,
+    tmax: int,
+    slot: int,
+    plasma: int,
+    energy_tech: int,
+    crawlers: int,
+    geologist: bool,
+    staff: bool,
+    collector: bool,
+    engineer: bool,
+    alliance_merchant: bool,
+    item_boosts: tuple[float, float, float],
+    lifeform: tuple[float, float, float],
+) -> dict[str, Any] | None:
+    """
+    +1 robotów / nanitów opłaca się, gdy:
+      lead_h = (T0 - T_f - T1) / 3600 > 0
+      value = lead_h * G >= C_f
+    (jedna najbliższa kopalnia startuje wcześniej i pokrywa koszt fabryki).
+    """
+    robotics = int(levels.get(_ROBOTS, 0))
+    nanite = int(levels.get(_NANITES, 0))
+    from_level = int(levels.get(item_id, 0))
+    fac = _building_step(
+        item_id,
+        from_level,
+        from_level + 1,
+        robotics=robotics,
+        nanite=nanite,
+        speed=speed,
+    )
+    t_f = float(fac["seconds"])
+    c_f = float(fac["cost_eq"])
+    if c_f <= 0:
+        return None
+
+    trial = dict(levels)
+    trial[item_id] = from_level + 1
+    after = _best_mine_roi(
+        trial,
+        sats=sats,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+        item_id=int(mine["item_id"]),
+    )
+    if after is None:
+        return None
+
+    t0 = _pack_seconds(mine)
+    t1 = _pack_seconds(after)
+    lead_h = (t0 - t_f - t1) / 3600.0
+    if lead_h <= 0:
+        return None
+    gain = float(mine.get("gain_eq_per_h") or 0)
+    if gain <= 1e-9:
+        return None
+    value = lead_h * gain
+    if value + 1e-9 < c_f:
+        return None
+
+    if item_id == _ROBOTS:
+        fac["why"] = (
+            f"fabryka robotów {from_level + 1} — skraca kolejną budowę "
+            f"(~{lead_h:.1f} h · {gain:.0f} eq ≥ {c_f:.0f})"
+        )
+    else:
+        fac["why"] = (
+            f"fabryka nanitów {from_level + 1} — ×2 tempo budowy "
+            f"(~{lead_h:.1f} h · {gain:.0f} eq ≥ {c_f:.0f})"
+        )
+    return {
+        "item_id": item_id,
+        "cost_eq": c_f,
+        "gain_eq_per_h": 0.0,
+        "hours": float("inf"),
+        "lead_h": lead_h,
+        "value": value,
+        "net": value - c_f,
+        "steps": [fac],
+    }
+
+
+def _pick_speed_facility(
+    levels: dict[int, int],
+    *,
+    computer_tech: int,
+    sats: int,
+    speed: float,
+    tmax: int,
+    slot: int,
+    plasma: int,
+    energy_tech: int,
+    crawlers: int,
+    geologist: bool,
+    staff: bool,
+    collector: bool,
+    engineer: bool,
+    alliance_merchant: bool,
+    item_boosts: tuple[float, float, float],
+    lifeform: tuple[float, float, float],
+) -> dict[str, Any] | None:
+    """Wybierz +1 robotów albo +1 nanitów, jeśli test opłacalności przechodzi."""
+    mine = _best_mine_roi(
+        levels,
+        sats=sats,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+    if mine is None:
+        return None
+
+    opts = dict(
+        mine=mine,
+        sats=sats,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+    cands: list[dict[str, Any]] = []
+    robots_row = _facility_speed_candidate(levels, _ROBOTS, **opts)
+    if robots_row is not None:
+        cands.append(robots_row)
+
+    robots_lvl = int(levels.get(_ROBOTS, 0))
+    if robots_lvl >= _ROBOTS_FOR_NANITES and int(computer_tech) >= _COMPUTER_FOR_NANITES:
+        nanite_row = _facility_speed_candidate(levels, _NANITES, **opts)
+        if nanite_row is not None:
+            cands.append(nanite_row)
+
+    if not cands:
+        return None
+    # Najlepszy zysk netto (value − C_f); remis → niższe item_id.
+    cands.sort(key=lambda row: (-float(row["net"]), int(row["item_id"])))
+    return cands[0]
 
 
 def best_scheme(
@@ -751,6 +987,7 @@ def best_scheme(
     alliance_merchant: bool = False,
     item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
     lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    computer_tech: int = 0,
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """
@@ -766,6 +1003,22 @@ def best_scheme(
     upgrades: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
     limit = max(1, int(limit))
+    roi_kw = dict(
+        sats=sats_n,
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
 
     while len(steps) < limit:
         stage = eco_stage(state, sats_n, tmax, **energy_opts)
@@ -774,7 +1027,7 @@ def best_scheme(
             break
 
         if stage == 2:
-            # Odblokowanie bez rankingu ROI produkcji — kolejno brakujące.
+            # Bramka satelitów: roboty → 2, potem stocznia 1 (bez rankingu godzin).
             item_id = candidates[0]
             from_level = state.get(item_id, 0)
             step = _building_step(
@@ -782,13 +1035,13 @@ def best_scheme(
                 from_level,
                 from_level + 1,
                 robotics=state.get(_ROBOTS, 0),
-                nanite=state.get(15, 0),
+                nanite=state.get(_NANITES, 0),
                 speed=speed,
             )
             if item_id == _ROBOTS:
-                step["why"] = "etap 2 — fabryka robotów (kolejka budów)"
+                step["why"] = f"roboty {from_level + 1} — wymóg stoczni"
             elif item_id == _SHIPYARD:
-                step["why"] = "etap 2 — stocznia (satelity)"
+                step["why"] = "stocznia 1 — satelity"
             else:
                 step["why"] = "etap 2 — odblokowanie"
             pack = {
@@ -804,13 +1057,11 @@ def best_scheme(
             state[item_id] = from_level + 1
             continue
 
-        best: dict[str, Any] | None = None
-        for item_id in candidates:
-            if item_id == _SOLAR and stage >= 3:
-                continue
-            row = upgrade_roi(
+        # Przed kopalnią: +1 robotów / nanitów, jeśli skracają czas i pokrywają koszt.
+        if stage >= 3:
+            fac = _pick_speed_facility(
                 state,
-                item_id,
+                computer_tech=computer_tech,
                 sats=sats_n,
                 speed=speed,
                 tmax=tmax,
@@ -826,6 +1077,27 @@ def best_scheme(
                 item_boosts=item_boosts,
                 lifeform=lifeform,
             )
+            if fac is not None:
+                step = fac["steps"][0]
+                upgrades.append({
+                    "item_id": fac["item_id"],
+                    "stage": stage,
+                    "cost_eq": fac["cost_eq"],
+                    "gain_eq_per_h": 0.0,
+                    "hours": float("inf"),
+                    "lead_h": fac.get("lead_h"),
+                    "value": fac.get("value"),
+                    "steps": [step],
+                })
+                steps.append(step)
+                state[int(step["item_id"])] = int(step["to_level"])
+                continue
+
+        best: dict[str, Any] | None = None
+        for item_id in candidates:
+            if item_id == _SOLAR and stage >= 3:
+                continue
+            row = upgrade_roi(state, item_id, **{**roi_kw, "sats": sats_n})
             if row is None or row["hours"] == float("inf"):
                 continue
             # remis → niższe item_id (stabilna kolejność przy odświeżeniu)
@@ -912,6 +1184,7 @@ def scheme_from_planet(
             float(planet.lifeform.get("crystal") or 0),
             float(planet.lifeform.get("deuterium") or 0),
         ),
+        computer_tech=account.research(108),
         limit=limit,
     )
     if not enrich_storage:
@@ -933,7 +1206,7 @@ def scheme_from_planet(
         list(scheme.get("steps") or []),
         levels,
         robotics=_level(levels, _ROBOTS),
-        nanite=_level(levels, 15),
+        nanite=_level(levels, _NANITES),
         speed=float(account.economy_speed),
         stock=stock,
         potential=potential,

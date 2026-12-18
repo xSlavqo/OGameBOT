@@ -99,6 +99,13 @@ def _loop_until_stop(context) -> None:
             sync_planets_from_watch()
         except Exception as exc:
             logger.debug("sync planet — %s", exc)
+        # Co 30 s: planeta + zakładka na ekranie → pasek / budynki bez przełączania menu.
+        try:
+            from backend.bot.game.account.supplies import tick_live_page
+
+            tick_live_page(context)
+        except Exception as exc:
+            logger.debug("live page — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
 
         try:

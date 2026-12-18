@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=timeline25" />
+  <link rel="stylesheet" href="/css/panel.css?v=timeline33" />
 </head>
 <body>
   <button type="button" id="btn-planets" class="btn-top btn-planets" title="Obiekty planet">Planety</button>
@@ -156,9 +156,10 @@
           Wgraj Origin
           <input type="file" id="planets-import-file" accept="application/json,.json" hidden />
         </label>
+        <span id="planets-bar-eta" class="muted planets-bar-eta" title="Do kolejnego odczytu paska surowców">pasek: —</span>
         <button type="button" id="planets-close" class="settings-close" title="Zamknij">×</button>
       </header>
-      <p id="planets-note" class="hint">Obiekty z paska + dane Origin. Surowce z importu — gra ich nie nadpisuje.</p>
+      <p id="planets-note" class="hint">Obiekty z paska (+ Origin). Surowce: pasek gry przy swapie / solo co 30 s; poziomy z Origin.</p>
       <div id="planets-body" class="stats-body">
         <p class="fleets-empty">Brak planet — uruchom bota albo wgraj Origin.</p>
       </div>
@@ -377,6 +378,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=timeline25"></script>
+  <script src="/js/panel.js?v=timeline33"></script>
 </body>
 </html>

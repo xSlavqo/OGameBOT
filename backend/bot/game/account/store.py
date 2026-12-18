@@ -26,19 +26,90 @@ def save_account(account: Account) -> None:
     save_file_atomic(ACCOUNT_PATH, account.to_dict())
 
 
+# Solo planeta: pasek po syncu obiektów (nie przed — inaczej brak planety w account).
+SOLO_BAR_GAP_S = 30.0
+_MIN_SOLO_BAR_GAP_S = SOLO_BAR_GAP_S
+_last_solo_bar_at = 0.0
+
+
 def correct_planet_stocks(
     planet_id: str, metal: int, crystal: int, deuterium: int, now: float | None = None
-) -> None:
-    """Pasek gry przy swapie → kupka na obiekcie planety (stara i nowa)."""
+) -> bool:
+    """Pasek gry → kupka na obiekcie planety (+ zapis pliku). True gdy zapisano."""
     account = load_account()
     planet = account.planet(str(planet_id or ""))
     if planet is None:
-        return
+        return False
+    moment = time.time() if now is None else float(now)
     planet.metal = int(metal)
     planet.crystal = int(crystal)
     planet.deuterium = int(deuterium)
-    planet.resources_at = time.time() if now is None else float(now)
+    planet.resources_at = moment
+    account.bar_synced_at = moment
     save_account(account)
+    return True
+
+
+def tick_solo_resource_bar(context) -> dict[str, Any]:
+    """
+    Jedna planeta na pasku → odczyt górnego paska surowców co 30 s
+    (albo od razu, gdy kupka w obiekcie jest zerowa).
+    Wiele planet: kupka przy swapie w switch_home_planet.
+    """
+    global _last_solo_bar_at
+    from backend.bot.browser.chrome import find_game_page, is_game_url
+    from backend.bot.game.expeditions.ui import read_resource_bar, apply_resource_bar_correction
+    from backend.bot.game.planet_watch.store import get_planets_snapshot
+
+    snap = get_planets_snapshot()
+    rows = list(snap.get("planets") or [])
+    if len(rows) != 1:
+        return {"ok": True, "reason": "multi_or_empty", "corrected": False}
+
+    account = load_account()
+    if len(account.planets) != 1:
+        return {"ok": True, "reason": "account_not_solo", "corrected": False}
+
+    planet = next(iter(account.planets.values()))
+    stocks_empty = int(planet.metal or 0) + int(planet.crystal or 0) + int(planet.deuterium or 0) <= 0
+    now = time.time()
+    if not stocks_empty and now - _last_solo_bar_at < SOLO_BAR_GAP_S:
+        return {"ok": True, "reason": "throttle", "corrected": False}
+
+    page = find_game_page(context)
+    if page is None:
+        return {"ok": False, "reason": "no_game_page", "corrected": False}
+    try:
+        url = str(page.url or "")
+    except Exception:
+        url = ""
+    if not is_game_url(url):
+        return {"ok": False, "reason": "not_on_game", "corrected": False}
+
+    data = read_resource_bar(page)
+    # Solo: jak id z DOM nie wstanie, i tak zapisz na jedyną planetę w account.
+    ok = apply_resource_bar_correction(data, fallback_planet_id=str(planet.id), page=page)
+    if not ok:
+        logger.debug(
+            "pasek surowców: nie zapisano (bar=%s account=%s)",
+            data,
+            planet.id,
+        )
+        return {"ok": False, "reason": "bar_unread_or_unknown_planet", "corrected": False, "bar": data}
+    _last_solo_bar_at = now
+    pid = str((data or {}).get("id") or planet.id)
+    account_after = load_account()
+    planet_after = account_after.planet(pid)
+    logger.info(
+        "Pasek surowców → %s: M=%s K=%s D=%s eco=×%s hourly=%s",
+        pid,
+        (data or {}).get("metal"),
+        (data or {}).get("crystal"),
+        (data or {}).get("deuterium"),
+        account_after.economy_speed,
+        planet_after.hourly if planet_after else None,
+    )
+    return {"ok": True, "reason": "corrected", "corrected": True, "planet_id": pid}
 
 
 def tick_account(now: float | None = None) -> Account:

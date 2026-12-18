@@ -1740,6 +1740,10 @@ let planetsPullSoft = null;
 let planetsPullHeavy = null;
 /** Ostatni wall-clock (s) do lokalnego dryfu osi bez API. */
 let planetsDriftAt = 0;
+/** Płynna kupka w WWW (float) + tempo z delty paska. */
+let planetsLiveFloat = null;
+let planetsBarProbe = null;
+let planetsObservedRates = null;
 const PLANETS_SOFT_MS = 1000;
 const PLANETS_HEAVY_MS = 10000;
 let planetsChart = null;
@@ -1827,9 +1831,11 @@ function queueSlotsHtml(planet) {
     }
     const name = row.name || ("#" + (row.id || "?"));
     const to = row.to != null ? " → " + row.to : "";
+    const tag = row.paid ? "gra" : "plan";
     slots.push(
-      `<li class="planet-queue-slot"><span class="slot-n">${i + 1}</span>` +
-        `<span class="slot-body"><b>${escText(name)}</b>${escText(to)}</span></li>`
+      `<li class="planet-queue-slot${row.paid ? " is-paid" : " is-plan"}"><span class="slot-n">${i + 1}</span>` +
+        `<span class="slot-body"><b>${escText(name)}</b>${escText(to)}` +
+        ` <span class="muted">(${tag})</span></span></li>`
     );
   }
   return `<ol class="planet-queue">${slots.join("")}</ol>`;
@@ -1845,6 +1851,153 @@ function prodLine(effective, hourly) {
     return fmtNum(a);
   });
   return parts.join(" / ");
+}
+
+function planetCapMap(planet, series) {
+  const p0 = series && Array.isArray(series.points) && series.points[0] ? series.points[0] : null;
+  const storage = (planet && planet.storage) || {};
+  return {
+    metal: Number(p0 && p0.cap_metal != null ? p0.cap_metal : storage.metal) || 0,
+    crystal: Number(p0 && p0.cap_crystal != null ? p0.cap_crystal : storage.crystal) || 0,
+    deuterium: Number(p0 && p0.cap_deuterium != null ? p0.cap_deuterium : storage.deuterium) || 0,
+  };
+}
+
+function planetModelRates(planet, series) {
+  const p0 = series && Array.isArray(series.points) && series.points[0] ? series.points[0] : null;
+  const hourly = (planet && (planet.hourly || planet.production)) || {};
+  const eff = (planet && planet.effective) || (series && series.effective) || {};
+  return {
+    metal: Number(p0 && p0.rate_metal != null ? p0.rate_metal : eff.metal != null ? eff.metal : hourly.metal) || 0,
+    crystal:
+      Number(p0 && p0.rate_crystal != null ? p0.rate_crystal : eff.crystal != null ? eff.crystal : hourly.crystal) || 0,
+    deuterium:
+      Number(
+        p0 && p0.rate_deuterium != null ? p0.rate_deuterium : eff.deuterium != null ? eff.deuterium : hourly.deuterium
+      ) || 0,
+  };
+}
+
+/** Tempo z przyrostu między odczytami paska — bliżej gry niż sam model eko. */
+function notePlanetBarSample(planet) {
+  if (!planet) return;
+  const res = planet.resources || {};
+  const at =
+    Number((planetsAccount && planetsAccount.bar_synced_at) || 0) ||
+    Number(planet.resources_at) ||
+    0;
+  const sample = {
+    id: String(planet.id),
+    metal: Number(res.metal) || 0,
+    crystal: Number(res.crystal) || 0,
+    deuterium: Number(res.deuterium) || 0,
+    at,
+  };
+  if (
+    planetsBarProbe &&
+    planetsBarProbe.id === sample.id &&
+    sample.at > planetsBarProbe.at + 2
+  ) {
+    const dt = sample.at - planetsBarProbe.at;
+    const obs = { id: sample.id, at: sample.at };
+    for (const key of ["metal", "crystal", "deuterium"]) {
+      const delta = sample[key] - planetsBarProbe[key];
+      // Spadek = budowa / wywóz — nie psuj tempa.
+      obs[key] = delta >= 0 ? (delta / dt) * 3600 : null;
+    }
+    planetsObservedRates = obs;
+  }
+  planetsBarProbe = sample;
+}
+
+function planetLiveRates(planet, series, stock) {
+  const caps = planetCapMap(planet, series);
+  const model = planetModelRates(planet, series);
+  const obs =
+    planetsObservedRates && String(planetsObservedRates.id) === String(planet.id)
+      ? planetsObservedRates
+      : null;
+  const rates = {};
+  for (const key of ["metal", "crystal", "deuterium"]) {
+    const cap = caps[key];
+    const have = Number(stock[key]) || 0;
+    if (cap > 0 && have >= cap) {
+      rates[key] = 0;
+      continue;
+    }
+    const seen = obs && obs[key] != null ? Number(obs[key]) : null;
+    rates[key] = seen != null && seen > 0 ? seen : model[key];
+  }
+  return { rates, caps };
+}
+
+function ensurePlanetsLiveFloat(planet, series) {
+  const res = (planet && planet.resources) || {};
+  const barAt = Number((planetsAccount && planetsAccount.bar_synced_at) || 0);
+  const seedKey = [
+    planet.id,
+    barAt,
+    Number(res.metal) || 0,
+    Number(res.crystal) || 0,
+    Number(res.deuterium) || 0,
+  ].join("|");
+  if (planetsLiveFloat && planetsLiveFloat.seedKey === seedKey) {
+    return planetsLiveFloat;
+  }
+  notePlanetBarSample(planet);
+  const stock = {
+    metal: Number(res.metal) || 0,
+    crystal: Number(res.crystal) || 0,
+    deuterium: Number(res.deuterium) || 0,
+  };
+  const { rates, caps } = planetLiveRates(planet, series, stock);
+  planetsLiveFloat = {
+    seedKey,
+    planetId: String(planet.id),
+    metal: stock.metal,
+    crystal: stock.crystal,
+    deuterium: stock.deuterium,
+    rates,
+    caps,
+  };
+  return planetsLiveFloat;
+}
+
+function advancePlanetsLiveFloat(dt) {
+  if (!planetsLiveFloat || !(dt > 0)) return planetsLiveFloat;
+  const f = planetsLiveFloat;
+  for (const key of ["metal", "crystal", "deuterium"]) {
+    const rate = Number(f.rates[key]) || 0;
+    if (rate <= 0) continue;
+    const cap = Number(f.caps[key]) || 0;
+    let next = f[key] + (rate * dt) / 3600;
+    if (cap > 0) next = Math.min(next, Math.max(cap, f[key]));
+    f[key] = next;
+  }
+  return f;
+}
+
+function livePlanetStocks(planet, series) {
+  const f = ensurePlanetsLiveFloat(planet, series);
+  return {
+    metal: Math.max(0, Math.floor(f.metal)),
+    crystal: Math.max(0, Math.floor(f.crystal)),
+    deuterium: Math.max(0, Math.floor(f.deuterium)),
+  };
+}
+
+function patchLivePlanetFacts() {
+  if (String(planetsSelectedId) === "__all__") return;
+  const article = document.querySelector("#planets-body .planet-detail");
+  if (!article) return;
+  const planets = Object.values((planetsAccount && planetsAccount.planets) || {});
+  const planet = planets.find((p) => String(p.id) === String(planetsSelectedId));
+  if (!planet) return;
+  const live = livePlanetStocks(planet, timelineSeriesPayload(planetsSelectedId));
+  for (const key of ["metal", "crystal", "deuterium"]) {
+    const dd = article.querySelector(`[data-fact="${key}"] dd`);
+    if (dd) dd.textContent = fmtNum(live[key]);
+  }
 }
 
 function timelineSeriesPayload(id) {
@@ -2354,14 +2507,16 @@ function waitForLabel(key) {
   return "";
 }
 
-function buildPlanSignature(orders) {
-  if (!orders || !orders.length) return "empty";
-  return orders
+function buildPlanSignature(orders, stop) {
+  const stopSig = stop && stop.message ? String(stop.message) : "";
+  if ((!orders || !orders.length) && !stopSig) return "empty";
+  const body = (orders || [])
     .map(
       (o) =>
         `${o.item_id}:${Math.round(Number(o.start_at))}:${Math.round(Number(o.complete_at))}:${o.wait_for || ""}`
     )
     .join("|");
+  return body + "#" + stopSig;
 }
 
 /** Sygnatura schodków magazynu — soft nie rusza linii, dopóki cap się nie zmieni. */
@@ -2418,19 +2573,19 @@ function capStepSeries(name, color, data) {
   };
 }
 
-function renderBuildPlanList(orders) {
+function renderBuildPlanList(orders, stop) {
   const box = document.getElementById("planet-build-plan");
   if (!box) return;
-  const sig = buildPlanSignature(orders);
+  const sig = buildPlanSignature(orders, stop);
   if (sig === planetsPlanSig && box.querySelector(".build-plan-list")) return;
   planetsPlanSig = sig;
-  if (!orders || !orders.length) {
+  if ((!orders || !orders.length) && !(stop && stop.message)) {
     box.innerHTML = '<p class="hint">Brak zaplanowanych budów</p>';
     return;
   }
   const parts = [];
   let prevBuildingEnd = null;
-  for (let i = 0; i < orders.length; i++) {
+  for (let i = 0; i < (orders || []).length; i++) {
     const order = orders[i];
     const kind = orderKind(order);
     const start = Number(order.start_at);
@@ -2463,10 +2618,25 @@ function renderBuildPlanList(orders) {
     );
     if (kind === "building") prevBuildingEnd = Number(order.complete_at);
   }
+  if (stop && stop.message) {
+    const rateTxt =
+      stop.rate != null
+        ? ` · prod. ${waitForLabel(stop.resource) || stop.resource || "?"} ${fmtNum(stop.rate)}/h`
+        : "";
+    parts.push(
+      `<div class="build-plan-stop" title="${escText(stop.message)}">` +
+        `<span class="build-plan-when">stop</span>` +
+        `<span class="build-plan-name">${escText(stop.message)}</span>` +
+        `<span class="build-plan-meta">${escText(
+          (stop.next_label || "") + rateTxt
+        )}</span>` +
+        `</div>`
+    );
+  }
   box.innerHTML =
     `<h4>Plan budów</h4>` +
     `<div class="build-plan-list">${parts.join("")}</div>` +
-    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Szary wiersz = przerwa (surowce).</p>`;
+    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Szary = przerwa. Czerwony = stop (prod. 0 / brak).</p>`;
   box.querySelectorAll(".build-plan-row").forEach((btn) => {
     const idx = Number(btn.getAttribute("data-build-idx"));
     const order = orders[idx];
@@ -2877,7 +3047,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
       if (needX && planetsChartZoom) {
         applyTimelineZoomWindow(planetsChartZoom.startValue, planetsChartZoom.endValue);
       }
-      if (!opts.skipPlanList) renderBuildPlanList(orders);
+      if (!opts.skipPlanList) renderBuildPlanList(orders, series && series.stop);
     } finally {
       planetsSoftUpdating = false;
     }
@@ -2889,7 +3059,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
     planetsChart = echarts.init(el, null, { renderer: "canvas" });
     planetsChart.setOption(resourceOption);
     planetsCapSig = capSig;
-    renderBuildPlanList(orders);
+    renderBuildPlanList(orders, series && series.stop);
     return;
   }
 
@@ -2915,7 +3085,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
   bindLaneHover(planetsLaneBuildings);
   bindLaneHover(planetsLaneShips);
 
-  renderBuildPlanList(orders);
+  renderBuildPlanList(orders, series && series.stop);
   requestAnimationFrame(() => {
     if (planetsChart) planetsChart.resize();
     if (planetsLaneBuildings) planetsLaneBuildings.resize();
@@ -2942,7 +3112,8 @@ function planetDetailHtml(planet, isGlobal) {
     );
   }
   if (!planet) return '<p class="fleets-empty">Wybierz planetę</p>';
-  const res = planet.resources || {};
+  const series = timelineSeriesPayload(planet.id);
+  const res = livePlanetStocks(planet, series);
   const coords = [planet.galaxy, planet.system, planet.position].join(":");
   const temp =
     planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
@@ -2958,9 +3129,9 @@ function planetDetailHtml(planet, isGlobal) {
     `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
     `<dl class="planet-facts">` +
     `<div><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
-    `<div><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
-    `<div><dt>Kryształ</dt><dd>${fmtNum(res.crystal)}</dd></div>` +
-    `<div><dt>Deuter</dt><dd>${fmtNum(res.deuterium)}</dd></div>` +
+    `<div data-fact="metal"><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
+    `<div data-fact="crystal"><dt>Kryształ</dt><dd>${fmtNum(res.crystal)}</dd></div>` +
+    `<div data-fact="deuterium"><dt>Deuter</dt><dd>${fmtNum(res.deuterium)}</dd></div>` +
     `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
     `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
     `</dl>` +
@@ -2988,11 +3159,14 @@ function timelineStackHtml(note) {
 }
 
 function planetsNavHtml(planets, isGlobal) {
+  // Jedna planeta → bez „Razem” (suma = ta sama oś).
   const navAll =
-    '<button type="button" class="planets-nav-item' +
-    (isGlobal ? " is-active" : "") +
-    '" data-planets-id="__all__"><span class="planets-nav-name">Razem</span>' +
-    '<span class="planets-nav-coords">suma planet</span></button>';
+    planets.length > 1
+      ? '<button type="button" class="planets-nav-item' +
+        (isGlobal ? " is-active" : "") +
+        '" data-planets-id="__all__"><span class="planets-nav-name">Razem</span>' +
+        '<span class="planets-nav-coords">suma planet</span></button>'
+      : "";
   const nav = planets
     .map((p) => {
       const on = String(p.id) === String(planetsSelectedId);
@@ -3038,7 +3212,28 @@ function softPatchPlanetsMenu(planets, selected, isGlobal) {
 
   const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
   renderPlanetTimelineChart(series, { soft: true });
+  if (!isGlobal) patchLivePlanetFacts();
   return true;
+}
+
+function patchPlanetsBarEta() {
+  const el = document.getElementById("planets-bar-eta");
+  if (!el) return;
+  const data = planetsAccount || {};
+  const synced = Number(data.bar_synced_at) || 0;
+  const gap = Math.max(1, Number(data.bar_interval_s) || 30);
+  const nPlanets = Object.keys(data.planets || {}).length;
+  if (!synced) {
+    el.textContent = "pasek: —";
+    return;
+  }
+  if (nPlanets > 1) {
+    const ago = Math.max(0, Math.round(Date.now() / 1000 - synced));
+    el.textContent = ago < 60 ? `pasek: ${ago}s temu` : `pasek: ${Math.floor(ago / 60)}m temu`;
+    return;
+  }
+  const left = Math.max(0, Math.ceil(synced + gap - Date.now() / 1000));
+  el.textContent = left > 0 ? `pasek: ${left}s` : "pasek: …";
 }
 
 function renderPlanetsMenu(data, opts = {}) {
@@ -3049,6 +3244,7 @@ function renderPlanetsMenu(data, opts = {}) {
   if (dateEl) {
     dateEl.textContent = "dane: " + formatImportDate(data.imported_at || data.exported_at);
   }
+  patchPlanetsBarEta();
   const planets = Object.values(data.planets || {});
   if (!planets.length) {
     disposePlanetsChart();
@@ -3056,9 +3252,14 @@ function renderPlanetsMenu(data, opts = {}) {
     body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota (pasek) albo wgraj Origin.</p>';
     return;
   }
-  const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
-  if (planetsSelectedId !== "__all__" && !known) {
-    planetsSelectedId = "__all__";
+  if (planets.length === 1) {
+    // Solo: zawsze ta planeta, bez widoku „Razem”.
+    planetsSelectedId = String(planets[0].id);
+  } else {
+    const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
+    if (planetsSelectedId !== "__all__" && !known) {
+      planetsSelectedId = "__all__";
+    }
   }
   const isGlobal = String(planetsSelectedId) === "__all__";
   const selected = isGlobal
@@ -3170,22 +3371,49 @@ function clearPlanetsPulls() {
   planetsPullHeavy = null;
 }
 
-/** 1 s: tylko dryf czasów + soft wykres (bez API). */
+/** 1 s: dryf osi + przyrost kupki w nagłówku (bez API). */
 function softDriftPlanetsTick() {
   if (document.getElementById("planets-overlay").hidden) return;
-  if (!planetsTimeline || !planetsChart) return;
   const now = Date.now() / 1000;
   if (!planetsDriftAt) {
     planetsDriftAt = now;
+    patchPlanetsBarEta();
     return;
   }
   const dt = now - planetsDriftAt;
   if (dt < 0.25) return;
   planetsDriftAt = now;
-  driftPlanetsTimeline(dt);
+
   const isGlobal = String(planetsSelectedId) === "__all__";
-  const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
-  renderPlanetTimelineChart(series, { soft: true, drift: true, skipPlanList: true });
+  if (!isGlobal && planetsAccount) {
+    const planet = Object.values(planetsAccount.planets || {}).find(
+      (p) => String(p.id) === String(planetsSelectedId)
+    );
+    if (planet) {
+      const series = timelineSeriesPayload(planetsSelectedId);
+      ensurePlanetsLiveFloat(planet, series);
+      // Odśwież tempo (magazyn pełny → 0) przed krokiem.
+      if (planetsLiveFloat) {
+        const stock = {
+          metal: planetsLiveFloat.metal,
+          crystal: planetsLiveFloat.crystal,
+          deuterium: planetsLiveFloat.deuterium,
+        };
+        const live = planetLiveRates(planet, series, stock);
+        planetsLiveFloat.rates = live.rates;
+        planetsLiveFloat.caps = live.caps;
+      }
+      advancePlanetsLiveFloat(dt);
+      patchLivePlanetFacts();
+    }
+  }
+
+  if (planetsTimeline && planetsChart) {
+    driftPlanetsTimeline(dt);
+    const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
+    renderPlanetTimelineChart(series, { soft: true, drift: true, skipPlanList: true });
+  }
+  patchPlanetsBarEta();
 }
 
 /** 10 s: pełne account + timeline + schedule. */
@@ -3237,6 +3465,7 @@ function closePlanetsMenu() {
   planetsChartZoom = null;
   planetsChartZoomFor = "";
   planetsDriftAt = 0;
+  planetsLiveFloat = null;
 }
 
 document.getElementById("btn-planets").addEventListener("click", () => {
