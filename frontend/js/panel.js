@@ -1738,8 +1738,64 @@ let planetsSelectedId = "__all__";
 let planetsRenderedFor = "";
 let planetsPull = null;
 let planetsChart = null;
+let planetsLaneBuildings = null;
+let planetsLaneShips = null;
 let planetsChartZoom = null;
 let planetsChartZoomFor = "";
+let planetsTipLock = null;
+let planetsSoftUpdating = false;
+let planetsResourcePoints = null;
+/** Zamrożony zakres X przy soft — inaczej co 1 s „teraz” przelicza etykiety i miga. */
+let planetsSoftXRange = null;
+let planetsSoftYMax = 0;
+let planetsPlanSig = "";
+let planetsCapSig = "";
+let planetsZoomSyncing = false;
+const TIMELINE_GROUP = "ogame-planet-timeline";
+const TIMELINE_DZ_INSIDE = "og-tl-inside";
+const TIMELINE_DZ_SLIDER = "og-tl-slider";
+const TIMELINE_DEFAULT_MS = 12 * 3600 * 1000;
+const TIMELINE_MAX_MS = 48 * 3600 * 1000;
+
+/** Max Y tylko z widocznego okna czasu — inaczej przyszłe piki / mag. rozciągają skalę. */
+function resourceYMaxForWindow(points, startMs, endMs) {
+  let m = 1;
+  const a = Number(startMs);
+  const b = Number(endMs);
+  const useWindow = Number.isFinite(a) && Number.isFinite(b) && b > a;
+  for (const p of points || []) {
+    const t = Number(p.t) * 1000;
+    if (useWindow && (t < a - 2000 || t > b + 2000)) continue;
+    m = Math.max(m, Number(p.metal) || 0, Number(p.crystal) || 0, Number(p.deuterium) || 0);
+  }
+  return Math.max(1, Math.ceil(m * 1.1));
+}
+
+function applyResourceYAxisMax(yMax) {
+  if (!planetsChart || !(yMax > 0)) return;
+  planetsChart.setOption(
+    { yAxis: { min: 0, max: yMax, scale: false } },
+    { lazyUpdate: true }
+  );
+}
+
+function refreshResourceYScaleFromZoom() {
+  if (!planetsChart || !planetsResourcePoints || !planetsResourcePoints.length) return;
+  rememberPlanetsChartZoom();
+  const keep = planetsChartZoom;
+  let startMs;
+  let endMs;
+  if (keep && keep.startValue != null && keep.endValue != null) {
+    startMs = Number(keep.startValue);
+    endMs = Number(keep.endValue);
+  } else {
+    const ext = chartTimeExtentMs(planetsChart);
+    if (!ext) return;
+    startMs = ext[0];
+    endMs = Math.min(ext[1], ext[0] + TIMELINE_DEFAULT_MS);
+  }
+  applyResourceYAxisMax(resourceYMaxForWindow(planetsResourcePoints, startMs, endMs));
+}
 
 function escText(value) {
   return String(value ?? "")
@@ -1793,23 +1849,212 @@ function timelineSeriesPayload(id) {
   return map[String(id)] || null;
 }
 
-function rememberPlanetsChartZoom() {
-  if (!planetsChart) return;
+function chartTimeExtentMs(chart) {
+  if (!chart) return null;
   try {
-    const zoom = planetsChart.getOption().dataZoom || [];
-    const xZoom = zoom.find((z) => z && (z.xAxisIndex === 0 || z.xAxisIndex == null || (Array.isArray(z.xAxisIndex) && z.xAxisIndex.includes(0))));
-    if (xZoom && typeof xZoom.start === "number" && typeof xZoom.end === "number") {
-      planetsChartZoom = { start: xZoom.start, end: xZoom.end };
-      planetsChartZoomFor = String(planetsSelectedId);
+    const xa = ((chart.getOption().xAxis || [])[0]) || {};
+    if (xa.min != null && xa.max != null) {
+      return [Number(xa.min), Number(xa.max)];
     }
   } catch (_) {}
+  return null;
+}
+
+function rememberPlanetsChartZoom() {
+  const z = readTimelineZoomFrom(planetsChart);
+  if (!z) return;
+  planetsChartZoom = z;
+  planetsChartZoomFor = String(planetsSelectedId);
 }
 
 function disposePlanetsChart() {
   rememberPlanetsChartZoom();
-  if (planetsChart) {
-    planetsChart.dispose();
-    planetsChart = null;
+  try {
+    if (typeof echarts !== "undefined") echarts.disconnect(TIMELINE_GROUP);
+  } catch (_) {}
+  for (const chart of [planetsChart, planetsLaneBuildings, planetsLaneShips]) {
+    if (chart) {
+      try {
+        chart.dispose();
+      } catch (_) {}
+    }
+  }
+  planetsChart = null;
+  planetsLaneBuildings = null;
+  planetsLaneShips = null;
+  planetsResourcePoints = null;
+  planetsSoftXRange = null;
+  planetsSoftYMax = 0;
+  planetsPlanSig = "";
+  planetsCapSig = "";
+}
+
+function timelineAxisRange(series, points) {
+  const fromSec = Number(series && series.from) || Number(points[0] && points[0].t) || Date.now() / 1000;
+  const xMin = fromSec * 1000;
+  const dataMax = Math.max(
+    xMin + TIMELINE_MAX_MS,
+    ...points.map((p) => Number(p.t) * 1000),
+    ...((series && series.orders) || []).map((o) => Number(o.complete_at) * 1000)
+  );
+  const xMax = Math.max(xMin + TIMELINE_MAX_MS, dataMax);
+  return { xMin, xMax, fromSec };
+}
+
+function timelineZoomWindow(xMin, xMax, dataEndMs) {
+  const defaultWin = () => ({
+    startValue: xMin,
+    endValue: Math.min(xMax, xMin + TIMELINE_DEFAULT_MS),
+  });
+  const keep =
+    planetsChartZoom && String(planetsChartZoomFor) === String(planetsSelectedId)
+      ? planetsChartZoom
+      : null;
+  let a;
+  let b;
+  if (keep && keep.startValue != null && keep.endValue != null) {
+    a = Number(keep.startValue);
+    b = Number(keep.endValue);
+  } else if (keep && typeof keep.start === "number" && typeof keep.end === "number") {
+    const spanAll = xMax - xMin;
+    a = xMin + (spanAll * Number(keep.start)) / 100;
+    b = xMin + (spanAll * Number(keep.end)) / 100;
+  } else {
+    return defaultWin();
+  }
+  if (!(b > a)) return defaultWin();
+
+  // Okno w pustce za danymi → wróć do domyślnych 12 h (tory wyglądały na puste).
+  const usefulEnd = Math.max(
+    xMin + TIMELINE_DEFAULT_MS,
+    Number(dataEndMs) || xMin
+  );
+  if (a >= usefulEnd - 60 * 1000) return defaultWin();
+
+  // Zachowaj szerokość okna przy przesuwaniu „teraz” (soft refresh).
+  let span = b - a;
+  if (span > TIMELINE_MAX_MS) span = TIMELINE_MAX_MS;
+  if (span < 60 * 1000) span = 60 * 1000;
+  if (a < xMin) {
+    a = xMin;
+    b = a + span;
+  }
+  if (b > xMax) {
+    b = xMax;
+    a = Math.max(xMin, b - span);
+  }
+  if (b - a > TIMELINE_MAX_MS) b = a + TIMELINE_MAX_MS;
+  return { startValue: a, endValue: b };
+}
+
+function sharedDataZoom(zoomWin, { slider = false } = {}) {
+  const base = {
+    xAxisIndex: 0,
+    filterMode: "none",
+    startValue: zoomWin.startValue,
+    endValue: zoomWin.endValue,
+    minValueSpan: 30 * 60 * 1000,
+    maxValueSpan: TIMELINE_MAX_MS,
+  };
+  const inside = {
+    ...base,
+    id: TIMELINE_DZ_INSIDE,
+    type: "inside",
+    zoomOnMouseWheel: true,
+    moveOnMouseMove: true,
+    moveOnMouseWheel: false,
+  };
+  if (!slider) return [inside];
+  return [
+    inside,
+    {
+      ...base,
+      id: TIMELINE_DZ_SLIDER,
+      type: "slider",
+      height: 22,
+      bottom: 4,
+      borderColor: "#3d5478",
+      backgroundColor: "rgba(10, 14, 22, 0.75)",
+      fillerColor: "rgba(88, 150, 230, 0.28)",
+      handleStyle: { color: "#5aa6d6", borderColor: "#8ec3ea" },
+      textStyle: { color: "#a8b0c0", fontSize: 10 },
+      labelFormatter(value) {
+        const d = new Date(value);
+        return d.toLocaleString("pl-PL", {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      },
+    },
+  ];
+}
+
+/** Odczyt okna X z dowolnego wykresu stacka. */
+function readTimelineZoomFrom(chart) {
+  if (!chart) return null;
+  try {
+    const zoom = chart.getOption().dataZoom || [];
+    const xZooms = zoom.filter(
+      (z) =>
+        z &&
+        (z.xAxisIndex === 0 ||
+          z.xAxisIndex == null ||
+          (Array.isArray(z.xAxisIndex) && z.xAxisIndex.includes(0)))
+    );
+    const xZoom =
+      xZooms.find((z) => z.startValue != null && z.endValue != null) || xZooms[0];
+    if (!xZoom) return null;
+    let a = xZoom.startValue != null ? Number(xZoom.startValue) : NaN;
+    let b = xZoom.endValue != null ? Number(xZoom.endValue) : NaN;
+    if (!(b > a)) {
+      const ext = chartTimeExtentMs(chart);
+      if (!ext || typeof xZoom.start !== "number" || typeof xZoom.end !== "number") return null;
+      const span = ext[1] - ext[0];
+      if (!(span > 0)) return null;
+      a = ext[0] + (span * Number(xZoom.start)) / 100;
+      b = ext[0] + (span * Number(xZoom.end)) / 100;
+    }
+    if (!(b > a)) return null;
+    return { startValue: a, endValue: b };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * To samo okno czasu na surowce + oba tory.
+ * connect echarts bywa zawodny przy różnej liczbie dataZoom — tu jawny sync.
+ */
+function applyTimelineZoomWindow(startValue, endValue, { skipChart = null } = {}) {
+  if (!(Number(endValue) > Number(startValue))) return;
+  const a = Number(startValue);
+  const b = Number(endValue);
+  planetsChartZoom = { startValue: a, endValue: b };
+  planetsChartZoomFor = String(planetsSelectedId);
+  const bit = { startValue: a, endValue: b };
+  const targets = [
+    [planetsChart, [bit, bit]],
+    [planetsLaneBuildings, [bit]],
+    [planetsLaneShips, [bit]],
+  ];
+  for (const [chart, dataZoom] of targets) {
+    if (!chart || chart === skipChart) continue;
+    chart.setOption({ dataZoom }, { lazyUpdate: true, silent: true });
+  }
+}
+
+function onTimelineDataZoom(sourceChart) {
+  if (planetsZoomSyncing || planetsSoftUpdating) return;
+  planetsZoomSyncing = true;
+  try {
+    const z = readTimelineZoomFrom(sourceChart) || readTimelineZoomFrom(planetsChart);
+    if (!z) return;
+    applyTimelineZoomWindow(z.startValue, z.endValue, { skipChart: sourceChart });
+    refreshResourceYScaleFromZoom();
+  } finally {
+    planetsZoomSyncing = false;
   }
 }
 
@@ -1974,85 +2219,249 @@ function markAreaForOrders(orders, style) {
   };
 }
 
+function highlightMarkLines(startMs, endMs, style) {
+  return {
+    silent: true,
+    symbol: "none",
+    label: { show: false },
+    lineStyle: {
+      color: style.areaBorder,
+      type: "dashed",
+      width: 1,
+    },
+    data: [{ xAxis: startMs }, { xAxis: endMs }],
+  };
+}
+
 function setBuildHighlight(orderOrGroup) {
-  if (!planetsChart || !orderOrGroup) return;
+  if (!orderOrGroup) return;
   const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
   if (!list.length) return;
   const buildings = list.filter((o) => orderKind(o) === "building");
   const ships = list.filter((o) => orderKind(o) === "ship");
-  // Metal = budynki (niebieski), Kryształ = stocznia (bursztyn).
-  planetsChart.setOption(
-    {
-      series: [
-        { markArea: markAreaForOrders(buildings, BUILD_KIND_STYLE.building) },
-        { markArea: markAreaForOrders(ships, BUILD_KIND_STYLE.ship) },
-      ],
-    },
-    { lazyUpdate: true }
-  );
+  const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
+  const endMs = Math.max(...list.map((o) => Number(o.complete_at) * 1000));
+  const style =
+    ships.length && !buildings.length ? BUILD_KIND_STYLE.ship : BUILD_KIND_STYLE.building;
+  const lines = highlightMarkLines(startMs, endMs, style);
+
+  if (planetsChart) {
+    planetsChart.setOption(
+      {
+        series: [
+          {
+            markArea: markAreaForOrders(buildings, BUILD_KIND_STYLE.building),
+            markLine: lines,
+          },
+          { markArea: markAreaForOrders(ships, BUILD_KIND_STYLE.ship) },
+        ],
+      },
+      { lazyUpdate: true }
+    );
+  }
+  if (planetsLaneBuildings) {
+    planetsLaneBuildings.setOption(
+      { series: [{ markLine: lines, markArea: markAreaForOrders(buildings, BUILD_KIND_STYLE.building) }] },
+      { lazyUpdate: true }
+    );
+  }
+  if (planetsLaneShips) {
+    planetsLaneShips.setOption(
+      { series: [{ markLine: lines, markArea: markAreaForOrders(ships, BUILD_KIND_STYLE.ship) }] },
+      { lazyUpdate: true }
+    );
+  }
+}
+
+function timelineTipEl() {
+  return document.getElementById("planet-timeline-tip");
+}
+
+function showUnifiedTimelineTip(html) {
+  const tip = timelineTipEl();
+  if (!tip) return;
+  tip.innerHTML = html || "";
+  tip.hidden = false;
+  tip.classList.add("is-open");
+}
+
+function hideUnifiedTimelineTip() {
+  const tip = timelineTipEl();
+  if (!tip) return;
+  tip.hidden = true;
+  tip.classList.remove("is-open");
+  tip.innerHTML = "";
 }
 
 function showBuildChartTip(orderOrGroup) {
-  if (!planetsChart || !orderOrGroup) return;
   const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
   if (!list.length) return;
+  planetsTipLock = list;
   setBuildHighlight(list);
-  // Tooltip echarts w punkcie startu — ten sam formatter co przy najeździe na oś.
-  try {
-    const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
-    const x = planetsChart.convertToPixel({ xAxisIndex: 0 }, startMs);
-    if (typeof x !== "number" || Number.isNaN(x)) return;
-    planetsChart.dispatchAction({ type: "showTip", x: x, y: 72 });
-  } catch (_) {}
+  showUnifiedTimelineTip(buildTooltipHtml(list));
 }
 
 function clearBuildHighlight() {
-  if (!planetsChart) return;
-  planetsChart.setOption(
-    {
-      series: [
-        { markArea: { silent: true, data: [] } },
-        { markArea: { silent: true, data: [] } },
-      ],
-    },
-    { lazyUpdate: true }
-  );
-  try {
-    planetsChart.dispatchAction({ type: "hideTip" });
-  } catch (_) {}
+  // Soft refresh (1 s) odpala mouseout — nie gasimy tipu w trakcie patcha.
+  if (planetsSoftUpdating) return;
+  planetsTipLock = null;
+  const emptyArea = { silent: true, data: [] };
+  const emptyLine = { silent: true, symbol: "none", data: [] };
+  hideUnifiedTimelineTip();
+  if (planetsChart) {
+    planetsChart.setOption(
+      {
+        series: [
+          { markArea: emptyArea, markLine: emptyLine },
+          { markArea: emptyArea },
+        ],
+      },
+      { lazyUpdate: true }
+    );
+  }
+  if (planetsLaneBuildings) {
+    planetsLaneBuildings.setOption(
+      { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+      { lazyUpdate: true }
+    );
+  }
+  if (planetsLaneShips) {
+    planetsLaneShips.setOption(
+      { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+      { lazyUpdate: true }
+    );
+  }
+}
+
+function planClock(sec) {
+  return new Date(Number(sec) * 1000).toLocaleString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function waitForLabel(key) {
+  if (key === "metal") return "metal";
+  if (key === "crystal") return "kryształ";
+  if (key === "deuterium") return "deuter";
+  return "";
+}
+
+function buildPlanSignature(orders) {
+  if (!orders || !orders.length) return "empty";
+  return orders
+    .map(
+      (o) =>
+        `${o.item_id}:${Math.round(Number(o.start_at))}:${Math.round(Number(o.complete_at))}:${o.wait_for || ""}`
+    )
+    .join("|");
+}
+
+/** Sygnatura schodków magazynu — soft nie rusza linii, dopóki cap się nie zmieni. */
+function capsSignature(points) {
+  if (!points || !points.length) return "";
+  const jumps = [];
+  let prev = "";
+  for (const p of points) {
+    const key = `${p.cap_metal}|${p.cap_crystal}|${p.cap_deuterium}`;
+    if (key === prev) continue;
+    jumps.push(`${Math.round(Number(p.t))}:${key}`);
+    prev = key;
+  }
+  return jumps.join(";");
+}
+
+/** Dane pod linię schodkową (step) — płasko, skok tylko gdy cap_*. */
+function capStepData(points, key) {
+  if (!points || !points.length) return [];
+  const out = [];
+  let prev = null;
+  for (const p of points) {
+    const t = Number(p.t) * 1000;
+    const v = Number(p[key]) || 0;
+    if (!(v > 0)) continue;
+    if (prev === null) {
+      out.push([t, v]);
+      prev = v;
+      continue;
+    }
+    if (v !== prev) {
+      out.push([t, v]);
+      prev = v;
+    }
+  }
+  if (!out.length) return [];
+  const lastT = Number(points[points.length - 1].t) * 1000;
+  if (out[out.length - 1][0] < lastT) out.push([lastT, prev]);
+  return out;
+}
+
+function capStepSeries(name, color, data) {
+  return {
+    name,
+    type: "line",
+    step: "end",
+    showSymbol: false,
+    silent: true,
+    legendHoverLink: false,
+    data,
+    lineStyle: { color, type: "dashed", width: 1, opacity: 0.85 },
+    itemStyle: { color },
+    z: 2,
+  };
 }
 
 function renderBuildPlanList(orders) {
   const box = document.getElementById("planet-build-plan");
   if (!box) return;
+  const sig = buildPlanSignature(orders);
+  if (sig === planetsPlanSig && box.querySelector(".build-plan-list")) return;
+  planetsPlanSig = sig;
   if (!orders || !orders.length) {
     box.innerHTML = '<p class="hint">Brak zaplanowanych budów</p>';
     return;
   }
-  const rows = orders
-    .map((order, i) => {
-      const title = order.label || order.name || shortBuildTag(order);
-      const kind = orderKind(order);
-      const when = new Date(Number(order.start_at) * 1000).toLocaleString("pl-PL", {
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      const dur = fmtDuration(order.seconds || Number(order.complete_at) - Number(order.start_at));
-      return (
-        `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
-        `<span class="build-plan-when">${escText(when)}</span>` +
+  const parts = [];
+  let prevBuildingEnd = null;
+  for (let i = 0; i < orders.length; i++) {
+    const order = orders[i];
+    const kind = orderKind(order);
+    const start = Number(order.start_at);
+    // przerwa w torze budynków: po previous complete, zanim ruszy następny
+    if (kind === "building" && prevBuildingEnd != null && start > prevBuildingEnd + 30) {
+      const from = Number(order.idle_from);
+      const gapFrom = Number.isFinite(from) && from >= prevBuildingEnd - 1 ? from : prevBuildingEnd;
+      const gapTo = start;
+      const waitKey = order.wait_for || "";
+      const waitTxt = waitForLabel(waitKey);
+      const reason = waitTxt
+        ? `oczekiwanie na ${waitTxt}`
+        : "oczekiwanie na surowce";
+      parts.push(
+        `<div class="build-plan-gap" title="${escText(reason)}">` +
+          `<span class="build-plan-when">przerwa</span>` +
+          `<span class="build-plan-name">${escText(planClock(gapFrom))} → ${escText(planClock(gapTo))}</span>` +
+          `<span class="build-plan-meta">${escText(reason)}</span>` +
+          `</div>`
+      );
+    }
+    const title = order.label || order.name || shortBuildTag(order);
+    const dur = fmtDuration(order.seconds || Number(order.complete_at) - start);
+    parts.push(
+      `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
+        `<span class="build-plan-when">${escText(planClock(start))}</span>` +
         `<span class="build-plan-name">${escText(title)}</span>` +
         `<span class="build-plan-meta">${escText(dur)} · ${fmtNum(order.metal)}/${fmtNum(order.crystal)}/${fmtNum(order.deuterium)}</span>` +
         `</button>`
-      );
-    })
-    .join("");
+    );
+    if (kind === "building") prevBuildingEnd = Number(order.complete_at);
+  }
   box.innerHTML =
     `<h4>Plan budów</h4>` +
-    `<div class="build-plan-list">${rows}</div>` +
-    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Najedź — podświetlenie + tooltip na osi.</p>`;
+    `<div class="build-plan-list">${parts.join("")}</div>` +
+    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Szary wiersz = przerwa (surowce).</p>`;
   box.querySelectorAll(".build-plan-row").forEach((btn) => {
     const idx = Number(btn.getAttribute("data-build-idx"));
     const order = orders[idx];
@@ -2065,8 +2474,104 @@ function renderBuildPlanList(orders) {
   });
 }
 
+function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
+  const list = orders || [];
+  const data = list.map((order, i) => ({
+    value: [Number(order.start_at) * 1000, Number(order.complete_at) * 1000, 0.5, i],
+    order,
+    orders: [order],
+  }));
+  return {
+    animation: false,
+    backgroundColor: "transparent",
+    grid: { left: 64, right: 28, top: 18, bottom: 6 },
+    title: {
+      text: title,
+      left: 68,
+      top: 0,
+      textStyle: { color: color, fontSize: 11, fontWeight: 600 },
+    },
+    // Tooltip wspólny (HTML w stack) — echarts tip wyłączony, żeby nie skakał.
+    tooltip: { show: false },
+    // Zoom/pan: sync z wykresem surowców (minimapka + kółko) — wspólne okno X.
+    dataZoom: sharedDataZoom(zoomWin, { slider: false }),
+    xAxis: {
+      type: "time",
+      min: xMin,
+      max: xMax,
+      axisLabel: { show: false },
+      splitLine: { show: false },
+      axisLine: { lineStyle: { color: "#2a3548" } },
+      axisTick: { show: false },
+    },
+    yAxis: { type: "value", min: 0, max: 1, show: false },
+    series: [
+      {
+        name: title,
+        type: "custom",
+        renderItem(params, api) {
+          const start = api.coord([api.value(0), 0.5]);
+          const end = api.coord([api.value(1), 0.5]);
+          const size = api.size([0, 1]);
+          const h = Math.max(14, size[1] * 0.5);
+          const w = Math.max(3, end[0] - start[0]);
+          // order z data item — soft update nie podmienia renderItem / zamknięcia list
+          const raw = params.data || {};
+          const order = raw.order || list[api.value(3)] || {};
+          const tag = shortBuildTag(order);
+          const kids = [
+            {
+              type: "rect",
+              shape: { x: start[0], y: start[1] - h / 2, width: w, height: h, r: 3 },
+              style: { fill: color, opacity: 0.88 },
+            },
+          ];
+          if (w > 28) {
+            kids.push({
+              type: "text",
+              style: {
+                text: tag,
+                x: start[0] + 5,
+                y: start[1],
+                fill: "#0a0e16",
+                font: "10px sans-serif",
+                textVerticalAlign: "middle",
+              },
+            });
+          }
+          return { type: "group", children: kids };
+        },
+        encode: { x: [0, 1], y: 2 },
+        data,
+        // clip:false — długie paski nie giną na brzegu przy zoomie / sync torów.
+        clip: false,
+        markLine: { silent: true, symbol: "none", data: [] },
+        markArea: { silent: true, data: [] },
+      },
+    ],
+  };
+}
+
+function bindLaneHover(chart) {
+  if (!chart || chart.__laneHoverBound) return;
+  chart.__laneHoverBound = true;
+  chart.on("mouseover", (params) => {
+    if (params && params.data && params.data.orders) showBuildChartTip(params.data.orders);
+  });
+  chart.on("mouseout", () => clearBuildHighlight());
+  chart.on("globalout", () => clearBuildHighlight());
+}
+
 function renderPlanetTimelineChart(series, opts = {}) {
-  const soft = !!opts.soft && planetsChart;
+  const laneBuildEl = document.getElementById("planet-lane-buildings");
+  const laneShipEl = document.getElementById("planet-lane-ships");
+  const soft =
+    !!opts.soft &&
+    planetsChart &&
+    planetsLaneBuildings &&
+    planetsLaneShips &&
+    laneBuildEl &&
+    laneShipEl;
   const el = document.getElementById("planet-timeline-chart");
   if (!el || typeof echarts === "undefined") return;
   if (!soft) disposePlanetsChart();
@@ -2079,86 +2584,57 @@ function renderPlanetTimelineChart(series, opts = {}) {
     return;
   }
   const points = densifyTimelinePoints(series.points);
+  planetsResourcePoints = points;
   const metal = points.map((p) => [p.t * 1000, p.metal]);
   const crystal = points.map((p) => [p.t * 1000, p.crystal]);
   const deuterium = points.map((p) => [p.t * 1000, p.deuterium]);
-  const caps = series.storage || {};
-  const capMetal = caps.metal
-    ? [{ yAxis: caps.metal, lineStyle: { color: "#c9a35a", type: "dashed", width: 1 }, label: { formatter: "mag. M", color: "#c9a35a", fontSize: 10 } }]
-    : [];
-  const capCrystal = caps.crystal
-    ? [{ yAxis: caps.crystal, lineStyle: { color: "#5aa6d6", type: "dashed", width: 1 }, label: { formatter: "mag. K", color: "#5aa6d6", fontSize: 10 } }]
-    : [];
-  const capDeut = caps.deuterium
-    ? [{ yAxis: caps.deuterium, lineStyle: { color: "#5dca8f", type: "dashed", width: 1 }, label: { formatter: "mag. D", color: "#5dca8f", fontSize: 10 } }]
-    : [];
-  const fleetLines = (series.events || [])
-    .filter((ev) => ev.kind === "fleet")
-    .map((ev) => ({
-      xAxis: ev.t * 1000,
-      lineStyle: { color: "#e0b35a", type: "dotted", width: 1 },
-      label: { formatter: "flota", color: "#e0b35a", fontSize: 10 },
-    }));
 
   const orders = buildOrdersForChart(series);
-  // Grupuj po sekundzie + rodzaju (budynek / stocznia) — osobne markery i kolory.
-  const groups = [];
-  const bySecKind = new Map();
-  for (const order of orders) {
-    const kind = orderKind(order);
-    const key = `${Math.round(Number(order.start_at))}|${kind}`;
-    if (!bySecKind.has(key)) {
-      const group = { start_at: Number(order.start_at), kind, orders: [] };
-      bySecKind.set(key, group);
-      groups.push(group);
+  const buildingOrders = orders.filter((o) => orderKind(o) === "building");
+  const shipOrders = orders.filter((o) => orderKind(o) === "ship");
+  let { xMin, xMax } = timelineAxisRange(series, points);
+  let softExpandX = false;
+  // Soft: trzymaj zakres X (etykiety nie migają). Wolno tylko rzadko rozszerzyć w prawo.
+  if (soft && planetsSoftXRange && planetsSoftXRange.xMax > planetsSoftXRange.xMin) {
+    if (xMax > planetsSoftXRange.xMax + 120000) {
+      planetsSoftXRange = { xMin: planetsSoftXRange.xMin, xMax };
+      softExpandX = true;
     }
-    bySecKind.get(key).orders.push(order);
+    xMin = planetsSoftXRange.xMin;
+    xMax = planetsSoftXRange.xMax;
+  } else {
+    planetsSoftXRange = { xMin, xMax };
   }
-  const yMax = Math.max(
-    1,
-    ...points.map((p) =>
-      Math.max(Number(p.metal) || 0, Number(p.crystal) || 0, Number(p.deuterium) || 0)
-    )
+  const dataEndMs = Math.max(
+    xMin,
+    ...points.map((p) => Number(p.t) * 1000),
+    ...orders.map((o) => Number(o.complete_at) * 1000)
   );
-  function scatterForKind(kind) {
-    const style = BUILD_KIND_STYLE[kind];
-    return groups
-      .filter((g) => g.kind === kind)
-      .map((group) => ({
-        value: [Number(group.start_at) * 1000, yMax * style.yFrac],
-        order: group.orders[0],
-        orders: group.orders,
-        kind,
-      }));
+  const zoomWin = timelineZoomWindow(xMin, xMax, dataEndMs);
+  let yAxisMax = resourceYMaxForWindow(points, zoomWin.startValue, zoomWin.endValue);
+  if (soft && planetsSoftYMax > 0) {
+    const ratio = yAxisMax / planetsSoftYMax;
+    // drobne wahania Y → zostaw; skok >25% → przyjmij nowy max
+    if (ratio > 0.75 && ratio < 1.25) yAxisMax = planetsSoftYMax;
+    else planetsSoftYMax = yAxisMax;
+  } else {
+    planetsSoftYMax = yAxisMax;
   }
-  const buildingScatter = scatterForKind("building");
-  const shipScatter = scatterForKind("ship");
-  const buildStartLines = groups.map((group) => ({
-    xAxis: Number(group.start_at) * 1000,
-    lineStyle: {
-      color: BUILD_KIND_STYLE[group.kind].line,
-      type: group.kind === "ship" ? "dotted" : "dashed",
-      width: 1,
-    },
-    label: { show: false },
-  }));
+  // Schodki mag. z cap_* (skok przy complete magazynu w symulacji).
+  const capMetalData = capStepData(points, "cap_metal");
+  const capCrystalData = capStepData(points, "cap_crystal");
+  const capDeutData = capStepData(points, "cap_deuterium");
+  const capSig = capsSignature(points);
 
-  const keepZoom =
-    planetsChartZoom &&
-    String(planetsChartZoomFor) === String(planetsSelectedId)
-      ? planetsChartZoom
-      : { start: 0, end: 100 };
-
-  const chartOption = {
+  const resourceOption = {
     animation: false,
     backgroundColor: "transparent",
     legend: {
-      data: ["Metal", "Kryształ", "Deuter", "Budynki", "Stocznia"],
+      data: ["Metal", "Kryształ", "Deuter"],
       textStyle: { color: "#a8b0c0", fontSize: 11 },
       top: 4,
       left: 8,
     },
-
     toolbox: {
       right: 10,
       top: 2,
@@ -2169,49 +2645,60 @@ function renderPlanetTimelineChart(series, opts = {}) {
           yAxisIndex: "none",
           title: { zoom: "Zaznacz zakres", back: "Cofnij zoom" },
         },
-        restore: { title: "Cały zakres" },
+        restore: { title: "Cały zakres (max 2 dni)" },
       },
     },
-    grid: { left: 64, right: 28, top: 56, bottom: 72 },
+    grid: { left: 64, right: 28, top: 40, bottom: 44 },
     tooltip: {
+      // showContent:false = jeden wspólny tip w stack, bez skakania echarts.
       trigger: "axis",
-      axisPointer: { type: "cross", snap: true },
+      showContent: false,
+      axisPointer: { type: "line", snap: true },
       formatter(params) {
-        if (!params || !params.length) return "";
-        // Najazd na marker — pełne dane (grupa w tej samej chwili + rodzaju).
-        const buildHit = params.find(
-          (p) => isBuildMarkerSeries(p.seriesName) && p.data && p.data.orders
-        );
-        if (buildHit) {
-          setBuildHighlight(buildHit.data.orders);
-          return buildTooltipHtml(buildHit.data.orders);
+        if (!params || !params.length) {
+          clearBuildHighlight();
+          return "";
         }
         const tMs = Number(params[0].axisValue);
+        let nearest = null;
         let nearestDt = 90;
-        let nearestT = null;
-        for (const group of groups) {
-          const dt = Math.abs(Number(group.start_at) * 1000 - tMs) / 1000;
+        for (const order of orders) {
+          const dt = Math.abs(Number(order.start_at) * 1000 - tMs) / 1000;
           if (dt < nearestDt) {
+            nearest = order;
             nearestDt = dt;
-            nearestT = Number(group.start_at);
           }
         }
-        if (nearestT != null && nearestDt <= 90) {
-          // Ta sama sekunda = budynek + stocznia startują razem.
-          const nearOrders = [];
-          for (const group of groups) {
-            if (Math.abs(Number(group.start_at) - nearestT) <= 1) {
-              nearOrders.push(...group.orders);
-            }
-          }
-          setBuildHighlight(nearOrders);
-          return buildTooltipHtml(nearOrders);
+        if (nearest && nearestDt <= 90) {
+          const sameSec = orders.filter(
+            (o) => Math.abs(Number(o.start_at) - Number(nearest.start_at)) <= 1
+          );
+          setBuildHighlight(sameSec);
+          showUnifiedTimelineTip(buildTooltipHtml(sameSec));
+          return "";
         }
-        clearBuildHighlight();
-
-        const t = params[0].axisValue;
-        const dt = new Date(t);
-        const clock = dt.toLocaleString("pl-PL", {
+        // Surowce w tym samym miejscu tipu (bez budów w pobliżu).
+        const emptyArea = { silent: true, data: [] };
+        const emptyLine = { silent: true, symbol: "none", data: [] };
+        if (planetsChart) {
+          planetsChart.setOption(
+            { series: [{ markArea: emptyArea, markLine: emptyLine }, { markArea: emptyArea }] },
+            { lazyUpdate: true }
+          );
+        }
+        if (planetsLaneBuildings) {
+          planetsLaneBuildings.setOption(
+            { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+            { lazyUpdate: true }
+          );
+        }
+        if (planetsLaneShips) {
+          planetsLaneShips.setOption(
+            { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+            { lazyUpdate: true }
+          );
+        }
+        const clock = new Date(tMs).toLocaleString("pl-PL", {
           day: "2-digit",
           month: "2-digit",
           hour: "2-digit",
@@ -2220,21 +2707,22 @@ function renderPlanetTimelineChart(series, opts = {}) {
         });
         const byName = new Map();
         for (const item of params) {
-          if (isBuildMarkerSeries(item.seriesName)) continue;
-          const list = byName.get(item.seriesName) || [];
-          list.push(item);
-          byName.set(item.seriesName, list);
+          const sn = String(item.seriesName || "");
+          if (sn.startsWith("mag.")) continue;
+          const row = byName.get(item.seriesName) || [];
+          row.push(item);
+          byName.set(item.seriesName, row);
         }
         const idx = params[params.length - 1].dataIndex;
-        const row = points[idx] || points[params[0].dataIndex] || {};
+        const point = points[idx] || points[params[0].dataIndex] || {};
         let html = `<div><b>${clock}</b></div>`;
-        for (const [name, list] of byName) {
-          const first = list[0];
-          const last = list[list.length - 1];
+        for (const [name, row] of byName) {
+          const first = row[0];
+          const last = row[row.length - 1];
           const a = first.data[1];
           const b = last.data[1];
           const marker = last.marker || first.marker;
-          if (list.length > 1 && a !== b) {
+          if (row.length > 1 && a !== b) {
             html += `<div>${marker}${name}: <b>${fmtNum(a)}</b> → <b>${fmtNum(b)}</b></div>`;
           } else {
             html += `<div>${marker}${name}: <b>${fmtNum(b)}</b></div>`;
@@ -2242,63 +2730,21 @@ function renderPlanetTimelineChart(series, opts = {}) {
         }
         html +=
           `<div class="muted" style="margin-top:4px">prod./h: ` +
-          `${fmtNum(row.rate_metal)} / ${fmtNum(row.rate_crystal)} / ${fmtNum(row.rate_deuterium)}</div>`;
-        if (row.cap_metal != null) {
+          `${fmtNum(point.rate_metal)} / ${fmtNum(point.rate_crystal)} / ${fmtNum(point.rate_deuterium)}</div>`;
+        if (point.cap_metal != null) {
           html +=
             `<div class="muted">magazyn: ` +
-            `${fmtNum(row.cap_metal)} / ${fmtNum(row.cap_crystal)} / ${fmtNum(row.cap_deuterium)}</div>`;
+            `${fmtNum(point.cap_metal)} / ${fmtNum(point.cap_crystal)} / ${fmtNum(point.cap_deuterium)}</div>`;
         }
-        return html;
+        showUnifiedTimelineTip(html);
+        return "";
       },
     },
-    dataZoom: [
-      {
-        type: "inside",
-        xAxisIndex: 0,
-        filterMode: "none",
-        zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
-        moveOnMouseWheel: false,
-        start: keepZoom.start,
-        end: keepZoom.end,
-      },
-      {
-        type: "slider",
-        xAxisIndex: 0,
-        filterMode: "none",
-        height: 26,
-        bottom: 8,
-        start: keepZoom.start,
-        end: keepZoom.end,
-        borderColor: "#3d5478",
-        backgroundColor: "rgba(10, 14, 22, 0.75)",
-        fillerColor: "rgba(88, 150, 230, 0.28)",
-        handleSize: "110%",
-        handleStyle: { color: "#5aa6d6", borderColor: "#8ec3ea" },
-        moveHandleSize: 8,
-        moveHandleStyle: { color: "#5aa6d6" },
-        dataBackground: {
-          lineStyle: { color: "#5aa6d6", width: 1 },
-          areaStyle: { color: "rgba(90, 166, 214, 0.18)" },
-        },
-        selectedDataBackground: {
-          lineStyle: { color: "#c9a35a", width: 1 },
-          areaStyle: { color: "rgba(201, 163, 90, 0.22)" },
-        },
-        textStyle: { color: "#a8b0c0", fontSize: 10 },
-        labelFormatter(value) {
-          const d = new Date(value);
-          return d.toLocaleString("pl-PL", {
-            day: "2-digit",
-            month: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-        },
-      },
-    ],
+    dataZoom: sharedDataZoom(zoomWin, { slider: true }),
     xAxis: {
       type: "time",
+      min: xMin,
+      max: xMax,
       axisLabel: {
         color: "#7a8498",
         fontSize: 10,
@@ -2316,7 +2762,9 @@ function renderPlanetTimelineChart(series, opts = {}) {
     },
     yAxis: {
       type: "value",
-      scale: true,
+      min: 0,
+      max: yAxisMax,
+      scale: false,
       axisLabel: {
         color: "#7a8498",
         fontSize: 10,
@@ -2326,7 +2774,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
           return String(v);
         },
       },
-      splitLine: { lineStyle: { color: "rgba(42,53,72,0.7)" } },
+      splitLine: { show: false },
       axisLine: { show: false },
     },
     series: [
@@ -2337,11 +2785,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
         data: metal,
         lineStyle: { color: "#c9a35a", width: 2 },
         itemStyle: { color: "#c9a35a" },
-        markLine: {
-          symbol: "none",
-          silent: true,
-          data: capMetal.concat(fleetLines, buildStartLines),
-        },
+        markLine: { symbol: "none", silent: true, data: [] },
         markArea: { silent: true, data: [] },
       },
       {
@@ -2351,7 +2795,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
         data: crystal,
         lineStyle: { color: "#5aa6d6", width: 2 },
         itemStyle: { color: "#5aa6d6" },
-        markLine: { symbol: "none", silent: true, data: capCrystal },
+        markLine: { symbol: "none", silent: true, data: [] },
         markArea: { silent: true, data: [] },
       },
       {
@@ -2361,68 +2805,115 @@ function renderPlanetTimelineChart(series, opts = {}) {
         data: deuterium,
         lineStyle: { color: "#5dca8f", width: 2 },
         itemStyle: { color: "#5dca8f" },
-        markLine: { symbol: "none", silent: true, data: capDeut },
+        markLine: { symbol: "none", silent: true, data: [] },
       },
-      {
-        name: "Budynki",
-        type: "scatter",
-        data: buildingScatter,
-        symbolSize: 12,
-        itemStyle: {
-          color: BUILD_KIND_STYLE.building.marker,
-          borderColor: "#0a0e16",
-          borderWidth: 1,
-        },
-        label: { show: false },
-        emphasis: {
-          scale: 1.35,
-          itemStyle: { color: BUILD_KIND_STYLE.building.markerHi },
-        },
-        z: 10,
-      },
-      {
-        name: "Stocznia",
-        type: "scatter",
-        data: shipScatter,
-        symbolSize: 11,
-        symbol: "diamond",
-        itemStyle: {
-          color: BUILD_KIND_STYLE.ship.marker,
-          borderColor: "#0a0e16",
-          borderWidth: 1,
-        },
-        label: { show: false },
-        emphasis: {
-          scale: 1.35,
-          itemStyle: { color: BUILD_KIND_STYLE.ship.markerHi },
-        },
-        z: 10,
-      },
+      capStepSeries("mag. M", "#c9a35a", capMetalData),
+      capStepSeries("mag. K", "#5aa6d6", capCrystalData),
+      capStepSeries("mag. D", "#5dca8f", capDeutData),
     ],
   };
 
-  if (soft && planetsChart) {
-    // Ten sam canvas — tylko dane; zoom zostaje z keepZoom / bieżącego widoku.
-    planetsChart.setOption(chartOption, { replaceMerge: ["series"] });
+  const laneBuildOpt = renderLaneOption({
+    title: "Budynki",
+    color: BUILD_KIND_STYLE.building.marker,
+    orders: buildingOrders,
+    xMin,
+    xMax,
+    zoomWin,
+  });
+  const laneShipOpt = renderLaneOption({
+    title: "Stocznia",
+    color: BUILD_KIND_STYLE.ship.marker,
+    orders: shipOrders,
+    xMin,
+    xMax,
+    zoomWin,
+  });
+
+  if (soft) {
+    // Tylko dane serii — bez xAxis / replaceMerge / przebudowy opcji (to migało etykiety i linie).
+    planetsSoftUpdating = true;
+    const tipKeep = planetsTipLock;
+    try {
+      // Surowce zawsze; mag. tylko gdy schodki cap się zmieniły (bez mrugania co 1 s).
+      const seriesPatch = [
+        { data: metal },
+        { data: crystal },
+        { data: deuterium },
+      ];
+      if (capSig !== planetsCapSig) {
+        planetsCapSig = capSig;
+        seriesPatch.push(
+          { data: capMetalData },
+          { data: capCrystalData },
+          { data: capDeutData }
+        );
+      }
+      const patch = { series: seriesPatch };
+      if (softExpandX) patch.xAxis = { min: xMin, max: xMax };
+      const yOpt = planetsChart.getOption().yAxis;
+      const prevY = Array.isArray(yOpt) ? Number((yOpt[0] || {}).max) : Number((yOpt || {}).max);
+      if (!(prevY > 0) || Math.abs(prevY - yAxisMax) / prevY > 0.2) {
+        patch.yAxis = { min: 0, max: yAxisMax, scale: false };
+      }
+      planetsChart.setOption(patch, { lazyUpdate: true, silent: true });
+      const lanePatch = softExpandX
+        ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneBuildOpt.series[0].data }] }
+        : { series: [{ data: laneBuildOpt.series[0].data }] };
+      planetsLaneBuildings.setOption(lanePatch, { lazyUpdate: true, silent: true });
+      planetsLaneShips.setOption(
+        softExpandX
+          ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneShipOpt.series[0].data }] }
+          : { series: [{ data: laneShipOpt.series[0].data }] },
+        { lazyUpdate: true, silent: true }
+      );
+      // Po rozszerzeniu osi X odśwież wspólne okno zoomu na wszystkich torach.
+      if (softExpandX && planetsChartZoom) {
+        applyTimelineZoomWindow(planetsChartZoom.startValue, planetsChartZoom.endValue);
+      }
+      renderBuildPlanList(orders);
+    } finally {
+      planetsSoftUpdating = false;
+    }
+    if (tipKeep && tipKeep.length) showBuildChartTip(tipKeep);
+    return;
+  }
+
+  if (!laneBuildEl || !laneShipEl) {
+    planetsChart = echarts.init(el, null, { renderer: "canvas" });
+    planetsChart.setOption(resourceOption);
+    planetsCapSig = capSig;
     renderBuildPlanList(orders);
     return;
   }
 
   planetsChart = echarts.init(el, null, { renderer: "canvas" });
-  planetsChart.setOption(chartOption);
-  planetsChart.on("datazoom", rememberPlanetsChartZoom);
-  planetsChart.on("mouseover", (params) => {
-    if (params && isBuildMarkerSeries(params.seriesName) && params.data && params.data.orders) {
-      setBuildHighlight(params.data.orders);
-    }
-  });
-  planetsChart.on("mouseout", (params) => {
-    if (params && isBuildMarkerSeries(params.seriesName)) clearBuildHighlight();
-  });
+  planetsLaneBuildings = echarts.init(laneBuildEl, null, { renderer: "canvas" });
+  planetsLaneShips = echarts.init(laneShipEl, null, { renderer: "canvas" });
+  // connect = wspólny axisPointer; okno czasu synchronizujemy ręcznie (datazoom).
+  planetsChart.group = TIMELINE_GROUP;
+  planetsLaneBuildings.group = TIMELINE_GROUP;
+  planetsLaneShips.group = TIMELINE_GROUP;
+  echarts.connect(TIMELINE_GROUP);
+
+  planetsChart.setOption(resourceOption);
+  planetsLaneBuildings.setOption(laneBuildOpt);
+  planetsLaneShips.setOption(laneShipOpt);
+  planetsCapSig = capSig;
+  applyTimelineZoomWindow(zoomWin.startValue, zoomWin.endValue);
+
+  planetsChart.on("datazoom", () => onTimelineDataZoom(planetsChart));
+  planetsLaneBuildings.on("datazoom", () => onTimelineDataZoom(planetsLaneBuildings));
+  planetsLaneShips.on("datazoom", () => onTimelineDataZoom(planetsLaneShips));
   planetsChart.on("globalout", () => clearBuildHighlight());
+  bindLaneHover(planetsLaneBuildings);
+  bindLaneHover(planetsLaneShips);
+
   renderBuildPlanList(orders);
   requestAnimationFrame(() => {
     if (planetsChart) planetsChart.resize();
+    if (planetsLaneBuildings) planetsLaneBuildings.resize();
+    if (planetsLaneShips) planetsLaneShips.resize();
   });
 }
 
@@ -2440,12 +2931,7 @@ function planetDetailHtml(planet, isGlobal) {
       `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
       `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
       `</dl>` +
-      `<div class="planet-timeline-wrap">` +
-      `<h4>Oś surowców</h4>` +
-      `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
-      `<div id="planet-build-plan" class="planet-build-plan"></div>` +
-      `<p class="hint planet-timeline-note">${escText(note)}</p>` +
-      `</div>` +
+      timelineStackHtml(note) +
       `</article>`
     );
   }
@@ -2456,7 +2942,8 @@ function planetDetailHtml(planet, isGlobal) {
     planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
   const hourly = planet.hourly || planet.production || {};
   const effective = planet.effective || {};
-  let note = "Zoom: kółko / pasek dołu. Kropka na osi = start budowy; lista poniżej = nazwy i podświetlenie.";
+  let note =
+    "Zoom wspólny (domyślnie 12 h, max 2 dni). Tory: budynki / stocznia. Lista planu pod spodem.";
   if (planet.temperature_max == null) {
     note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
   }
@@ -2471,15 +2958,26 @@ function planetDetailHtml(planet, isGlobal) {
     `<div><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
     `<div><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
     `</dl>` +
-    `<div class="planet-timeline-wrap">` +
-    `<h4>Oś surowców</h4>` +
-    `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
-    `<div id="planet-build-plan" class="planet-build-plan"></div>` +
-    `<p class="hint planet-timeline-note">${escText(note)}</p>` +
-    `</div>` +
+    timelineStackHtml(note) +
     `<h4>Kolejka (sloty 1–5)</h4>` +
     queueSlotsHtml(planet) +
     `</article>`
+  );
+}
+
+function timelineStackHtml(note) {
+  return (
+    `<div class="planet-timeline-wrap">` +
+    `<h4>Oś surowców</h4>` +
+    `<div class="planet-timeline-stack">` +
+    `<div id="planet-timeline-tip" class="planet-timeline-tip" hidden></div>` +
+    `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
+    `<div id="planet-lane-buildings" class="planet-timeline-lane is-buildings" title="Kolejka budynków"></div>` +
+    `<div id="planet-lane-ships" class="planet-timeline-lane is-ships" title="Kolejka stoczni"></div>` +
+    `</div>` +
+    `<div id="planet-build-plan" class="planet-build-plan"></div>` +
+    `<p class="hint planet-timeline-note">${escText(note)}</p>` +
+    `</div>`
   );
 }
 
@@ -2519,25 +3017,21 @@ function softPatchPlanetsMenu(planets, selected, isGlobal) {
   const liveWrap = article && article.querySelector(".planet-timeline-wrap");
   if (!layout || !detail || !aside || !article || !liveWrap || !planetsChart) return false;
   if (!document.getElementById("planet-timeline-chart")) return false;
+  if (!document.getElementById("planet-lane-buildings") || !document.getElementById("planet-lane-ships")) {
+    return false;
+  }
 
-  const detailScroll = detail.scrollTop;
+  // Nie podmieniaj całego article co 1 s — canvas/osie wtedy migają.
   const navScroll = aside.scrollTop;
-
-  aside.innerHTML = planetsNavHtml(planets, isGlobal);
-  aside.scrollTop = navScroll;
-
-  const tmp = document.createElement("div");
-  tmp.innerHTML = planetDetailHtml(selected, isGlobal);
-  const next = tmp.firstElementChild;
-  const nextWrap = next && next.querySelector(".planet-timeline-wrap");
-  if (!next || !nextWrap) return false;
-  nextWrap.replaceWith(liveWrap);
-  article.replaceWith(next);
-  detail.scrollTop = detailScroll;
+  const navHtml = planetsNavHtml(planets, isGlobal);
+  if (aside.dataset.navSig !== navHtml) {
+    aside.innerHTML = navHtml;
+    aside.dataset.navSig = navHtml;
+    aside.scrollTop = navScroll;
+  }
 
   const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
   renderPlanetTimelineChart(series, { soft: true });
-  detail.scrollTop = detailScroll;
   return true;
 }
 
@@ -2585,44 +3079,70 @@ function renderPlanetsMenu(data, opts = {}) {
   requestAnimationFrame(() => renderPlanetTimelineChart(series));
 }
 
-async function refreshPlanetsData() {
-  const [account, timeline, schedule] = await Promise.all([
+function mergeScheduleIntoTimeline(timeline, schedule) {
+  if (!schedule || !schedule.planets || !timeline || !timeline.planets) return timeline;
+  for (const [id, row] of Object.entries(schedule.planets)) {
+    if (!row || !Array.isArray(row.points) || !row.points.length) continue;
+    const base = timeline.planets[id] || {};
+    timeline.planets[id] = Object.assign({}, base, row, {
+      name: row.name || base.name,
+      coords: row.coords || base.coords,
+    });
+  }
+  return timeline;
+}
+
+async function fetchPlanetsSchedule() {
+  try {
+    const res = await fetch("/api/account/schedule?limit=10");
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function refreshPlanetsData({ withSchedule = true } = {}) {
+  const [account, timeline] = await Promise.all([
     (await fetch("/api/account")).json(),
     (await fetch("/api/account/timeline")).json(),
-    fetch("/api/account/schedule?limit=20")
-      .then((r) => r.json())
-      .catch(() => null),
   ]);
   planetsAccount = account;
-  // Oś z ROI: drop przy starcie budowy + markery — zamiast czystej projekcji.
-  if (schedule && schedule.planets && timeline && timeline.planets) {
-    for (const [id, row] of Object.entries(schedule.planets)) {
-      if (!row || !Array.isArray(row.points) || !row.points.length) continue;
-      const base = timeline.planets[id] || {};
-      timeline.planets[id] = Object.assign({}, base, row, {
-        name: row.name || base.name,
-        coords: row.coords || base.coords,
-      });
-    }
-  }
   planetsTimeline = timeline;
+  if (!withSchedule) return;
+  // ROI/kolejka osobno — nie blokuje pierwszego otwarcia menu.
+  const schedule = await fetchPlanetsSchedule();
+  if (schedule) {
+    planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
+  }
 }
 
 async function openPlanetsMenu() {
   document.getElementById("planets-overlay").hidden = false;
   document.getElementById("planets-body").innerHTML = '<p class="fleets-empty">Ładuję…</p>';
   try {
-    await refreshPlanetsData();
+    // Najpierw konto + oś — menu widać od razu; schemat ROI dokładamy zaraz potem.
+    await refreshPlanetsData({ withSchedule: false });
   } catch (_) {
     document.getElementById("planets-body").innerHTML = '<p class="fleets-empty">Brak połączenia</p>';
     return;
   }
   renderPlanetsMenu(planetsAccount);
+  fetchPlanetsSchedule().then((schedule) => {
+    if (!schedule || document.getElementById("planets-overlay").hidden) return;
+    planetsTimeline = mergeScheduleIntoTimeline(planetsTimeline, schedule);
+    // Jednorazowo pełny redraw z ROI — potem soft już bez migania osi.
+    planetsSoftXRange = null;
+    planetsSoftYMax = 0;
+    planetsPlanSig = "";
+    planetsRenderedFor = "";
+    renderPlanetsMenu(planetsAccount);
+  });
   if (planetsPull) clearInterval(planetsPull);
   planetsPull = setInterval(async () => {
     if (document.getElementById("planets-overlay").hidden) return;
     try {
-      await refreshPlanetsData();
+      await refreshPlanetsData({ withSchedule: true });
       renderPlanetsMenu(planetsAccount, { soft: true });
     } catch (_) {}
   }, 1000);

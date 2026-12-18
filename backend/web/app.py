@@ -139,7 +139,7 @@ def create_app(runner: Any) -> FastAPI:
         return project_account(load_account())
 
     @app.get("/api/account/schedule")
-    def account_schedule(limit: int = 20) -> dict[str, Any]:
+    def account_schedule(limit: int = 10) -> dict[str, Any]:
         """Planeta → ROI schemat → oś z kolejką ≤5 (markery budów). Bez klikania."""
         from backend.bot.game.account.schedule import request_and_schedule
         from backend.bot.game.account.store import load_account

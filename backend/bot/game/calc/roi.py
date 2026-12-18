@@ -31,7 +31,7 @@ _SHIPYARD = 21
 _STORAGE = {22: "metal", 23: "crystal", 24: "deuterium"}
 _SAT = 212
 _FUSION = 12  # świadomie pomijane
-_SCHEME_LIMIT = 20
+_SCHEME_LIMIT = 10
 _RES = ("metal", "crystal", "deuterium")
 # Poniżej tego % pojemności kupka jest „bezpieczna” przy czekaniu / budowie eko.
 _SAFE_FILL = 0.95

@@ -17,6 +17,7 @@ from typing import Any
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import (
     _RES,
+    _any_capped,
     _apply_drop,
     _effective,
     _grow,
@@ -30,11 +31,11 @@ from backend.bot.game.calc.production import storage_capacity
 from backend.bot.game.calc.roi import enrich_scheme_storage, scheme_from_planet
 
 _QUEUE_MAX = 5
-_SCHEME_LIMIT = 20
+_SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v1_store95"
+_SCHED_LOGIC = "build_seq_v2_10_waitgap"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -50,20 +51,27 @@ def when_afford(
     cost: dict[str, Any],
     cursor: float,
     drops: list[dict[str, Any]],
-) -> float | None:
-    """Najwcześniejszy czas ≥ cursor, gdy kupka pokrywa koszt (produkcja + doloty)."""
+) -> tuple[float | None, str | None]:
+    """Najwcześniejszy czas ≥ cursor na koszt + surowiec, który najbardziej blokował."""
     need = {key: int(cost.get(key) or 0) for key in _RES}
     sim = {key: int(stock[key]) for key in _RES}
     t = float(cursor)
     pending = [row for row in drops if float(row["at"]) >= cursor - 1e-6]
+    # surowiec z najdłuższym brakiem przy starcie czekania (albo ostatni „hit”)
+    short0 = [key for key in _RES if sim[key] < need[key]]
+    blocker: str | None = None
+    if short0:
+        # brak produkcji → i tak wskaż najdroższy brak
+        blocker = max(short0, key=lambda key: need[key] - sim[key])
 
     for _ in range(50_000):
         if all(sim[key] >= need[key] for key in _RES):
-            return t
+            return t, blocker if t > cursor + 1e-6 else None
 
         eff = _effective(sim, storage, potential)
         future = [row for row in pending if row["at"] > t + 1e-6]
         hit: float | None = None
+        hit_key: str | None = None
         for key in _RES:
             if sim[key] >= need[key] or eff[key] <= 0:
                 continue
@@ -71,18 +79,23 @@ def when_afford(
             cand = t + lack / eff[key] * 3600.0
             if hit is None or cand < hit:
                 hit = cand
+                hit_key = key
 
         drop_at = future[0]["at"] if future else None
         if hit is None and drop_at is None:
-            return None
+            return None, blocker
         if hit is None:
             next_t = drop_at
         elif drop_at is None:
             next_t = hit
+            if hit_key:
+                blocker = hit_key
         else:
             next_t = min(hit, drop_at)
+            if hit is not None and next_t == hit and hit_key:
+                blocker = hit_key
         if next_t is None or next_t <= t + 1e-9:
-            return None
+            return None, blocker
 
         _grow(sim, storage, eff, next_t - t)
         t = next_t
@@ -92,7 +105,7 @@ def when_afford(
         if landed:
             pending = [row for row in pending if abs(row["at"] - t) > 0.51]
 
-    return None
+    return None, blocker
 
 
 def _levels_from_planet(planet: Planet) -> dict[int, int]:
@@ -245,6 +258,9 @@ def _template_from_fresh(fresh: list[dict[str, Any]], anchor: float) -> list[dic
         row = dict(order)
         row["rel_start"] = start - anchor
         row["duration"] = max(1.0, complete - start)
+        if order.get("idle_from") is not None and order.get("idle_to") is not None:
+            row["rel_idle_from"] = float(order["idle_from"]) - anchor
+            row["rel_idle_to"] = float(order["idle_to"]) - anchor
         out.append(row)
     return out
 
@@ -282,11 +298,23 @@ def _apply_drift(
         order = {
             key: value
             for key, value in row.items()
-            if key not in ("rel_start", "duration", "start_h", "complete_h")
+            if key not in (
+                "rel_start",
+                "duration",
+                "start_h",
+                "complete_h",
+                "rel_idle_from",
+                "rel_idle_to",
+                "idle_from",
+                "idle_to",
+            )
         }
         order["start_at"] = start_at
         order["complete_at"] = start_at + duration
         order["seconds"] = int(row.get("seconds") or max(1, round(duration)))
+        if row.get("rel_idle_from") is not None and row.get("rel_idle_to") is not None:
+            order["idle_from"] = moment + float(row["rel_idle_from"])
+            order["idle_to"] = moment + float(row["rel_idle_to"])
         orders.append(order)
     return _stamp_relative(orders, moment)
 
@@ -502,6 +530,41 @@ def _simulate_orders(
                 active, levels, sats, planet, points, events,
             )
 
+    # Po kolejce: produkcja do pierwszego pełnego magazynu — tu oś staje.
+    if not _any_capped(stock, storage):
+        eff = _effective(stock, storage, potential)
+        fill_at = _next_fill_at(cursor, stock, storage, eff)
+        future_drop = min(
+            (row["at"] for row in drops if not row.get("_used") and row["at"] > cursor + 1e-6),
+            default=None,
+        )
+        # doloty przed capem — dojść co najwyżej do capu (albo pierwszego dolotu, potem dalej)
+        guard = 0
+        while not _any_capped(stock, storage) and guard < 5000:
+            guard += 1
+            eff = _effective(stock, storage, potential)
+            fill_at = _next_fill_at(cursor, stock, storage, eff)
+            future_drop = min(
+                (row["at"] for row in drops if not row.get("_used") and row["at"] > cursor + 1e-6),
+                default=None,
+            )
+            if fill_at is None and future_drop is None:
+                break
+            if fill_at is None:
+                next_t = future_drop
+            elif future_drop is None:
+                next_t = fill_at
+            else:
+                next_t = min(fill_at, future_drop)
+            if next_t is None or next_t <= cursor + 1e-9:
+                break
+            cursor, potential, storage, sats, active = _advance(
+                moment, cursor, next_t, stock, storage, potential, drops,
+                active, levels, sats, planet, points, events,
+            )
+            if _any_capped(stock, storage):
+                break
+
     # ujednolić h + nazwy na orders
     out_orders = []
     for order in orders:
@@ -602,7 +665,7 @@ def _schedule_fresh(
         if same:
             earliest = max(earliest, max(float(row["complete_at"]) for row in same))
 
-        afford_at = when_afford(stock, storage, potential, cost, earliest, drops)
+        afford_at, wait_for = when_afford(stock, storage, potential, cost, earliest, drops)
         if afford_at is None:
             break
 
@@ -634,6 +697,10 @@ def _schedule_fresh(
             "start_h": round((start_at - moment) / 3600.0, 6),
             "complete_h": round((complete_at - moment) / 3600.0, 6),
             "why": str(step.get("why") or ""),
+            # przerwa przed startem: od earliest (slot wolny) do start_at
+            "idle_from": float(earliest),
+            "idle_to": float(start_at),
+            "wait_for": wait_for if start_at > earliest + 30 else None,
         }
         orders.append(order)
         active.append({

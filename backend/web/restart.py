@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from backend.bot.log import logger
@@ -57,7 +58,8 @@ def _request_process_stop(
     runner = getattr(getattr(app, "state", None), "runner", None)
 
     def _run() -> None:
-        time.sleep(0.5)
+        global _pending
+        time.sleep(0.35)
         try:
             if runner is not None and getattr(runner, "is_alive", False):
                 logger.info("%s: hard-stop bota", "reset" if restart else "shutdown")
@@ -65,9 +67,9 @@ def _request_process_stop(
                     runner.hard_stop()
                 except Exception as exc:
                     logger.warning("stop bota — %s", exc)
-                deadline = time.time() + 10.0
+                deadline = time.time() + 5.0
                 while getattr(runner, "is_alive", False) and time.time() < deadline:
-                    time.sleep(0.25)
+                    time.sleep(0.2)
         except Exception as exc:
             logger.warning("stop bota — %s", exc)
 
@@ -76,32 +78,88 @@ def _request_process_stop(
                 server.should_exit = True
             except Exception as exc:
                 logger.warning("should_exit — %s", exc)
+
         try:
-            app.state.do_restart = bool(restart)
+            app.state.do_restart = False
         except Exception:
             pass
+
         logger.info(
             "%s: zamykam serwer%s",
             "reset" if restart else "shutdown",
             f" ({reason})" if reason else "",
         )
 
+        if restart:
+            # Od razu nowy proces (opóźniony) + _exit — nie czekaj na uvicorn
+            # (wątek daemon ginął razem z main zanim zdążył Popen).
+            try:
+                reexec_current_process()
+            except Exception as exc:
+                logger.error("reset: reexec nieudany — %s", exc)
+                with _lock:
+                    _pending = False
+            return
+
+    # NIE daemon: musi przeżyć wyjście uvicorn.run(), inaczej reset urywa się w połowie.
     threading.Thread(
         target=_run,
         name="panel-reset" if restart else "panel-shutdown",
-        daemon=True,
+        daemon=False,
     ).start()
     return True, ok_message
 
 
-def reexec_current_process() -> None:
-    """Nowy proces: ten sam python + argv."""
+def _python_for_reexec() -> str:
     python = sys.executable
-    args = [python, *sys.argv]
-    logger.info("reset: exec %s", " ".join(args))
+    if os.name == "nt":
+        pyw = Path(python).with_name("pythonw.exe")
+        if pyw.is_file():
+            return str(pyw)
+    return python
+
+
+def _main_script() -> Path:
+    try:
+        from backend.bot.core.state.settings import PROJECT_DIR
+
+        return Path(PROJECT_DIR) / "main_ogamebot.py"
+    except Exception:
+        return Path(__file__).resolve().parents[2] / "main_ogamebot.py"
+
+
+def reexec_current_process() -> None:
+    """
+    Nowy proces (pythonw + main), potem twarde wyjście starego.
+
+    Na Windows: start z krótkim opóźnieniem (ping), żeby port 8766
+    zdążył się zwolnić po os._exit — bez wyścigu z bind().
+    """
+    python = _python_for_reexec()
+    main = _main_script()
+    cwd = str(main.parent)
+    extra = " --no-bot" if "--no-bot" in sys.argv else ""
+    logger.info("reset: exec %s %s%s", python, main, extra)
+
     if os.name == "nt":
         import subprocess
 
-        subprocess.Popen(args, cwd=os.getcwd(), close_fds=False)
+        # ping -n 3 ≈ ~2 s przerwy; DETACHED przeżyje śmierć rodzica.
+        cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}" "{main}"{extra}'
+        flags = 0
+        flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        subprocess.Popen(
+            cmdline,
+            cwd=cwd,
+            shell=True,
+            close_fds=False,
+            creationflags=flags,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         os._exit(0)
-    os.execv(python, args)
+
+    os.execv(python, [python, str(main), *([a for a in sys.argv[1:] if a == "--no-bot"])])

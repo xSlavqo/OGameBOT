@@ -29,6 +29,14 @@ def _filled(stock: dict[str, int], storage: dict[str, int]) -> bool:
     return all(stock[key] >= storage[key] for key in _RES)
 
 
+def _any_capped(stock: dict[str, int], storage: dict[str, int]) -> bool:
+    """Pierwszy pełny magazyn — tu kończymy oś surowców planety."""
+    return any(
+        int(storage.get(key) or 0) > 0 and stock[key] >= storage[key]
+        for key in _RES
+    )
+
+
 def _coords(planet: Planet) -> str:
     return f"{planet.galaxy}:{planet.system}:{planet.position}"
 
@@ -122,7 +130,7 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
 
 
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
-    """Oś jednej planety od `now` do zapełnienia ostatniego surowca (+ piki flot)."""
+    """Oś jednej planety od `now` do pierwszego pełnego magazynu (+ piki flot po drodze)."""
     moment = time.time() if now is None else float(now)
     potential = _potential(planet)
     storage = {
@@ -143,18 +151,18 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
     eff = _effective(stock, storage, potential)
     points.append(_point(moment, cursor, stock, storage, potential, eff))
 
-    if _filled(stock, storage) and not drops:
-        # już pełno — krótka płaska kreska, żeby wykres miał oś
+    if _any_capped(stock, storage) and not drops:
+        # już coś pełne — krótka płaska kreska, żeby wykres miał oś
         cursor = moment + 6 * 3600
         points.append(_point(moment, cursor, stock, storage, potential, eff))
         return _planet_payload(planet, moment, points, events, potential, storage)
 
     for _ in range(20_000):
         future = [row for row in drops if row["at"] > cursor + 1e-6]
-        if _filled(stock, storage) and not future:
+        if _any_capped(stock, storage):
             break
 
-        fill_at = None if _filled(stock, storage) else _next_fill_at(cursor, stock, storage, eff)
+        fill_at = _next_fill_at(cursor, stock, storage, eff)
         drop_at = future[0]["at"] if future else None
 
         if fill_at is None and drop_at is None:
@@ -201,7 +209,7 @@ def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
                     "resource": key,
                 })
 
-        if _filled(stock, storage) and not [row for row in drops if row["at"] > cursor + 1e-6]:
+        if _any_capped(stock, storage):
             break
 
     return _planet_payload(planet, moment, points, events, potential, storage)
@@ -311,8 +319,8 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
                 out[key] += state["potential"][key]
         return out
 
-    def all_filled() -> bool:
-        return all(_filled(state["stock"], state["storage"]) for state in states)
+    def any_capped() -> bool:
+        return any(_any_capped(state["stock"], state["storage"]) for state in states)
 
     cursor = now
     stock_sum = sum_stock()
@@ -321,7 +329,7 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
     pot_sum = sum_potential()
     points.append(_point(now, cursor, stock_sum, cap_sum, pot_sum, eff_sum))
 
-    if all_filled() and not all_drops:
+    if any_capped() and not all_drops:
         cursor = now + 6 * 3600
         points.append(_point(now, cursor, stock_sum, cap_sum, pot_sum, eff_sum))
         return {
@@ -344,17 +352,18 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
             drop_i += 1
             future_drop = all_drops[drop_i] if drop_i < len(all_drops) else None
 
-        if all_filled() and future_drop is None:
+        if any_capped():
             break
 
         fill_at: float | None = None
-        if not all_filled():
-            for state in states:
-                hit = _next_fill_at(cursor, state["stock"], state["storage"], state["eff"])
-                if hit is None:
-                    continue
-                if fill_at is None or hit < fill_at:
-                    fill_at = hit
+        for state in states:
+            if _any_capped(state["stock"], state["storage"]):
+                continue
+            hit = _next_fill_at(cursor, state["stock"], state["storage"], state["eff"])
+            if hit is None:
+                continue
+            if fill_at is None or hit < fill_at:
+                fill_at = hit
 
         drop_at = future_drop[0] if future_drop is not None else None
         if fill_at is None and drop_at is None:
@@ -403,7 +412,7 @@ def _project_global(account: Account, now: float) -> dict[str, Any]:
             # Drugi punkt = pionowy pik cargo (ta sama chwila + 1 ms).
             points.append(_point(now, cursor + 0.001, sum_stock(), cap_sum, pot_sum, sum_eff()))
 
-        if all_filled() and drop_i >= len(all_drops):
+        if any_capped():
             break
 
     return {
