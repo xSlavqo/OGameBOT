@@ -2,7 +2,10 @@
 Planeta układa schemat ROI na osi czasu (kolejka budynków ≤5).
 
 Przepływ: planeta prosi ROI → dostaje schemat → when_afford / drop przy starcie /
-zmiana produkcji po complete → zlecenia (execute_orders = TODO stub).
+zmiana produkcji po complete → zlecenia (execute_orders / autobuild).
+
+Czas budowy liczony w chwili startu z robotów/nanitów już gotowych na osi.
+Satelity wyrównane do startu powiązanej kopalni (jedna paczka na wizytę).
 
 Stabilność osi: po pierwszej dłuższej przerwie (czekanie na surowce) czasy
 absolutne ogona są zamrożone — przy odświeżeniu rusza się tylko prefix przed luką.
@@ -36,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v4_paid_queue"
+_SCHED_LOGIC = "build_seq_v5_robot_time_sats"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -204,8 +207,6 @@ def _strip_steps_matching_queue(
 def _unpaid_as_scheme_steps(planet: Planet, unpaid: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Planowane sloty → kroki ze kosztem/czasem (płatność przy starcie na osi)."""
     levels = _levels_from_planet(planet)
-    robotics = int(levels.get(14, 0))
-    nanite = int(levels.get(15, 0))
     speed = float(planet.account.economy_speed)
     steps: list[dict[str, Any]] = []
     for row in unpaid:
@@ -216,6 +217,9 @@ def _unpaid_as_scheme_steps(planet: Planet, unpaid: list[dict[str, Any]]) -> lis
         from_level = max(int(levels.get(item_id, 0)), to_level - 1)
         if to_level <= from_level:
             continue
+        # Czas z robotów/nanitów już „stoących” w tym prefiksie kolejki.
+        robotics = int(levels.get(14, 0))
+        nanite = int(levels.get(15, 0))
         info = upgrade(
             item_id,
             from_level,
@@ -242,7 +246,7 @@ def _unpaid_as_scheme_steps(planet: Planet, unpaid: list[dict[str, Any]]) -> lis
                 "name": name,
             }
         )
-        # Kolejny plan tego samego budynku liczy od nowego poziomu.
+        # Kolejny plan tego samego budynku / fabryki liczy od nowego poziomu.
         levels[item_id] = to_level
     return steps
 
@@ -265,6 +269,7 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
         [
             str(levels),
             str(int(planet.ships.get("212") or 0)),
+            str(int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0),
             str(int(planet.ships.get("217") or 0)),
             str(float(account.economy_speed)),
             str(int(planet.temperature_max or 0)),
@@ -697,6 +702,82 @@ def _simulate_orders(
     }
 
 
+def _step_duration(
+    step: dict[str, Any],
+    levels: dict[int, int],
+    *,
+    speed: float,
+) -> int:
+    """Czas kroku z robotów/nanitów (i stoczni) aktualnych w chwili startu."""
+    kind = str(step.get("kind") or "building")
+    item_id = int(step.get("item_id") or 0)
+    robotics = int(levels.get(14, 0))
+    nanite = int(levels.get(15, 0))
+    if kind == "ship" or item_id in UNITS:
+        qty = max(1, int(step.get("quantity") or 1))
+        return max(
+            1,
+            int(
+                unit_time_s(
+                    item_id,
+                    qty,
+                    shipyard=int(levels.get(21, 0)),
+                    nanite=nanite,
+                    speed=float(speed) or 1.0,
+                )
+            ),
+        )
+    from_level = int(step.get("from_level") or levels.get(item_id, 0))
+    to_level = int(step.get("to_level") or from_level + 1)
+    if to_level <= from_level:
+        to_level = from_level + 1
+    info = upgrade(
+        item_id,
+        from_level,
+        to_level,
+        robotics=robotics,
+        nanite=nanite,
+        speed=float(speed) or 1.0,
+    )
+    return max(1, int(info["seconds"]))
+
+
+def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
+    """Start paczki satelit = start powiązanej kopalni (ta sama wizyta / moment)."""
+    i = 0
+    while i < len(orders):
+        row = orders[i]
+        if str(row.get("kind") or "") != "ship" or int(row.get("item_id") or 0) != 212:
+            i += 1
+            continue
+        j = i
+        while j < len(orders) and str(orders[j].get("kind") or "") == "ship":
+            j += 1
+        k = j
+        mine_start = None
+        while k < len(orders):
+            nxt = orders[k]
+            if str(nxt.get("kind") or "") == "ship":
+                break
+            tid = int(nxt.get("item_id") or 0)
+            if tid in (1, 2, 3):
+                mine_start = float(nxt["start_at"])
+                break
+            # Magazyn / słońce między satami a kopalnią — nie wiąż.
+            if tid not in (1, 2, 3):
+                break
+            k += 1
+        if mine_start is not None:
+            for t in range(i, j):
+                dur = max(1, int(orders[t].get("seconds") or 1))
+                orders[t]["start_at"] = mine_start
+                orders[t]["complete_at"] = mine_start + dur
+                orders[t]["idle_from"] = mine_start
+                orders[t]["idle_to"] = mine_start
+                orders[t]["wait_for"] = None
+        i = j
+
+
 def _schedule_fresh(
     planet: Planet,
     scheme: dict[str, Any],
@@ -705,6 +786,7 @@ def _schedule_fresh(
     """Jednorazowa symulacja czasów startu (bez locka) — tylko lista orders."""
     levels = _levels_from_planet(planet)
     sats = int(planet.ships.get("212") or 0)
+    speed = float(planet.account.economy_speed) or 1.0
     stock = {
         "metal": int(planet.metal),
         "crystal": int(planet.crystal),
@@ -736,6 +818,28 @@ def _schedule_fresh(
             "paid": True,
         })
 
+    ship_free_at = moment
+    energy_ready_at = moment
+    for row in getattr(planet, "ship_queue", None) or []:
+        item_id = int(row.get("id") or 0)
+        qty = max(1, int(row.get("quantity") or 1))
+        end = float(row.get("end") or 0)
+        start = float(row.get("start") or moment)
+        if not item_id or end <= moment:
+            continue
+        active.append({
+            "item_id": item_id,
+            "kind": "ship",
+            "to_level": 0,
+            "quantity": qty,
+            "start_at": start,
+            "complete_at": end,
+            "paid": True,
+        })
+        ship_free_at = max(ship_free_at, end)
+        if item_id == 212:
+            energy_ready_at = max(energy_ready_at, end)
+
     # ROI bez kroków już w kolejce; plan unpaid płaci przy starcie (prefix).
     scheme_steps = _strip_steps_matching_queue(
         [dict(step) for step in (scheme.get("steps") or [])],
@@ -747,13 +851,11 @@ def _schedule_fresh(
     points: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     cursor = moment
-    ship_free_at = moment
     # Budynki: 1 naraz (kolejka gry jest sekwencyjna). Satelity = stocznia, mogą równolegle.
     building_free_at = moment
     for row in active:
         if row.get("kind") == "building":
             building_free_at = max(building_free_at, float(row["complete_at"]))
-    energy_ready_at = moment
     guard = 0
     stop: dict[str, Any] | None = None
 
@@ -769,7 +871,6 @@ def _schedule_fresh(
             "crystal": int(step["crystal"]),
             "deuterium": int(step["deuterium"]),
         }
-        duration = max(1, int(step.get("seconds") or 1))
 
         earliest = cursor
         if kind == "ship":
@@ -777,8 +878,7 @@ def _schedule_fresh(
         else:
             # następny budynek dopiero po zakończeniu poprzedniego
             earliest = max(earliest, building_free_at)
-        if item_id in (1, 2, 3):
-            earliest = max(earliest, energy_ready_at)
+        # Kopalnia nie czeka na start satelit — start razem (align po pętli).
         # ten sam budynek: kolejny poziom po complete (także gdy w active z gry)
         same = [
             row
@@ -796,7 +896,7 @@ def _schedule_fresh(
                 stock,
                 potential,
                 levels,
-                speed=float(planet.account.economy_speed) or 1.0,
+                speed=speed,
             )
             if shrunk is not None:
                 pending[0] = shrunk
@@ -812,6 +912,9 @@ def _schedule_fresh(
             )
             if any(stock[key] < cost[key] for key in _RES):
                 continue
+
+        # Czas z fabryk gotowych przed tym startem (po _advance).
+        duration = _step_duration(step, levels, speed=speed)
 
         for key in _RES:
             stock[key] = int(stock[key]) - cost[key]
@@ -855,6 +958,7 @@ def _schedule_fresh(
         pending.pop(0)
         cursor = start_at
 
+    _align_sats_with_mines(orders)
     return orders, stop
 
 
@@ -1062,13 +1166,156 @@ def request_and_schedule(
     return schedule_scheme(planet, scheme, now=now, limit=limit)
 
 
-def execute_orders(planet: Planet, orders: list[dict[str, Any]]) -> None:
-    """
-    TODO: realizacja zleceń planety w grze (human_click / tick autobudowy).
+_MIN_FREE_SLOTS = 3
+_QUEUE_MAX_VISIT = 5
+_MINE_IDS = {1, 2, 3}
+_SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
+_FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
 
-    Warstwa 3 — na razie stub. Nie mieszać z ROI ani z czystą osią.
+
+def pick_visit_batch(
+    planet: Planet,
+    orders: list[dict[str, Any]],
+    *,
+    now: float | None = None,
+) -> dict[str, Any]:
     """
-    raise NotImplementedError(
-        "execute_orders: TODO — planeta zleca budowę według orders "
-        f"(planet={getattr(planet, 'id', '?')}, n={len(orders)})"
+    Jedna wizyta: prefix budynków bez czekania na surowce + suma satelit
+    tylko gdy każda kopalnia w prefiksie ma pokrycie z bieżącej kupki.
+    """
+    moment = time.time() if now is None else float(now)
+    free = int(planet.free_build_slots()) if hasattr(planet, "free_build_slots") else max(
+        0, _QUEUE_MAX_VISIT - len(planet.build_queue or [])
     )
+    empty: dict[str, Any] = {
+        "buildings": [],
+        "sat_qty": 0,
+        "free_slots": free,
+        "ok": False,
+        "reason": "none",
+    }
+    if free < _MIN_FREE_SLOTS:
+        empty["reason"] = "slots"
+        return empty
+
+    # Budynki z osi: bez luki surowcowej po poprzednim (wait_for / idle).
+    building_orders = [
+        dict(row)
+        for row in orders
+        if str(row.get("kind") or "building") != "ship"
+        and not row.get("paid")
+    ]
+    already = {
+        (int(row.get("id") or 0), int(row.get("to") or 0))
+        for row in (planet.build_queue or [])
+        if int(row.get("id") or 0) and int(row.get("to") or 0)
+    }
+    chain: list[dict[str, Any]] = []
+    prev_complete = moment
+    paid = _paid_queue_rows(planet, moment)
+    if paid:
+        prev_complete = max(float(row["end"]) for row in paid)
+
+    for row in building_orders:
+        start_at = float(row.get("start_at") or 0)
+        key = (int(row.get("item_id") or 0), int(row.get("to_level") or 0))
+        if key in already:
+            # Już w kolejce gry — nie klikamy drugi raz.
+            prev_complete = float(row.get("complete_at") or start_at)
+            continue
+        if len(chain) >= free:
+            break
+        idle_from = float(row.get("idle_from") or start_at)
+        wait_for = row.get("wait_for")
+        # Surowce muszą być na start (po końcu poprzedniego) — bez dodatkowego czekania.
+        if wait_for:
+            break
+        if start_at > idle_from + 30:
+            break
+        # Pierwszy: start ≈ teraz albo zaraz po aktywnej budowie.
+        if not chain:
+            if start_at > prev_complete + 30 and start_at > moment + 30:
+                break
+        else:
+            if start_at > prev_complete + 30:
+                break
+        chain.append(row)
+        prev_complete = float(row.get("complete_at") or start_at)
+
+    if not chain:
+        empty["reason"] = "no_building"
+        return empty
+
+    ship_orders = [
+        dict(row)
+        for row in orders
+        if str(row.get("kind") or "") == "ship" and int(row.get("item_id") or 0) == 212
+    ]
+
+    def sat_qty_for(buildings: list[dict[str, Any]]) -> int:
+        starts = [
+            float(b.get("start_at") or 0)
+            for b in buildings
+            if int(b.get("item_id") or 0) in _MINE_IDS
+        ]
+        if not starts:
+            return 0
+        total = 0
+        used: set[tuple[Any, ...]] = set()
+        for sat in ship_orders:
+            sat_start = float(sat.get("start_at") or 0)
+            qty = max(0, int(sat.get("quantity") or 0))
+            key = (qty, round(sat_start, 1))
+            if key in used or qty < 1:
+                continue
+            if any(abs(sat_start - s) <= 2.0 for s in starts):
+                used.add(key)
+                total += qty
+        return total
+
+    stock_now = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+
+    def can_pay_sats(qty: int) -> bool:
+        if qty < 1:
+            return True
+        cost = unit_cost(212, qty)
+        return not any(stock_now[k] < int(cost.get(k) or 0) for k in _RES)
+
+    kept = list(chain)
+    while kept:
+        qty = sat_qty_for(kept)
+        if can_pay_sats(qty):
+            break
+        kept.pop()
+
+    if not kept:
+        empty["reason"] = "no_sat_cover"
+        return empty
+
+    sat_qty = sat_qty_for(kept)
+    first_id = int(kept[0].get("item_id") or 0)
+    return {
+        "buildings": kept,
+        "sat_qty": int(sat_qty),
+        "free_slots": free,
+        "ok": True,
+        "reason": "ready",
+        "tab": "facilities" if first_id in _FACILITY_IDS else "supplies",
+    }
+
+
+def execute_orders(
+    planet: Planet,
+    orders: list[dict[str, Any]],
+    *,
+    page=None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Jedna wizyta autobudowy: zielone strzałki + ewentualnie paczka satelit."""
+    from backend.bot.game.account.autobuild import run_visit
+
+    return run_visit(planet, orders, page=page, now=now)

@@ -136,10 +136,23 @@ class Planet:
         self.energy: dict[str, int] | None = None
         self.storage: dict[str, int] = {}
         self.build_queue = _queue_rows(raw.get("build_queue"))
+        self.ship_queue = _ship_queue_rows(raw.get("ship_queue"))
         self.resources_at = _float(raw.get("resources_at"))
         # Ostatni skan zakładki Surowce (poziomy + aktywna budowa).
         self.supplies_at = _float(raw.get("supplies_at"))
         self.recalc()
+
+    def pending_sats(self) -> int:
+        """Satelity w kolejce stoczni (jeszcze nie na orbicie)."""
+        total = 0
+        for row in self.ship_queue or []:
+            if int(row.get("id") or 0) == 212:
+                total += max(0, int(row.get("quantity") or 0))
+        return total
+
+    def free_build_slots(self) -> int:
+        """Wolne miejsca w kolejce budynków (max 5)."""
+        return max(0, 5 - len(self.build_queue or []))
 
     @property
     def temperature_max(self) -> int | None:
@@ -369,6 +382,7 @@ class Planet:
             "energy_calc": self.energy,
             "storage": dict(self.storage),
             "build_queue": [dict(row) for row in self.build_queue],
+            "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,
             "supplies_at": self.supplies_at,
         }
@@ -468,7 +482,7 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
     """
     Najwyżej 5 slotów.
     paid=True: aktywna w grze (surowce zdjęte, start/end z DOM).
-    paid=False: plan (jeszcze bez kosztu / bez sztywnego end).
+    paid=False: w kolejce gry albo plan (koszt przy starcie).
     """
     if not isinstance(raw, list):
         return []
@@ -490,6 +504,29 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
             "start": start,
             "end": end,
             "paid": paid,
+        })
+    return rows
+
+
+def _ship_queue_rows(raw: Any) -> list[dict[str, Any]]:
+    """Kolejka stoczni z boxu (satelity / statki w produkcji)."""
+    if not isinstance(raw, list):
+        return []
+    rows = []
+    for item in raw[:10]:
+        if not isinstance(item, dict):
+            continue
+        item_id = _int(item.get("id"))
+        qty = _int(item.get("quantity") or item.get("qty"))
+        if not item_id or qty < 1:
+            continue
+        rows.append({
+            "id": item_id,
+            "name": str(item.get("name") or ""),
+            "quantity": qty,
+            "start": _float(item.get("start")),
+            "end": _float(item.get("end")),
+            "paid": True,
         })
     return rows
 

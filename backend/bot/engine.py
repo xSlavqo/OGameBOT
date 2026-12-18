@@ -106,6 +106,12 @@ def _loop_until_stop(context) -> None:
             tick_live_page(context)
         except Exception as exc:
             logger.debug("live page — %s", exc)
+        try:
+            from backend.bot.game.account.autobuild import tick_autobuild
+
+            tick_autobuild(context)
+        except Exception as exc:
+            logger.debug("autobuild — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
 
         try:

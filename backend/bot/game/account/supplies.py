@@ -43,46 +43,185 @@ _READ_TECH_JS = """() => {
         }
     });
 
-    let active = null;
-    const activeLi = document.querySelector(
-        '#producers li[data-status="active"][data-technology], #technologies li[data-status="active"][data-technology]'
-    );
-    if (activeLi) {
-        const id = Number(activeLi.getAttribute('data-technology'));
-        const start = Number(activeLi.getAttribute('data-start'));
-        const end = Number(activeLi.getAttribute('data-end'));
-        let to = null;
-        const tl = activeLi.querySelector('.targetlevel[data-value]');
-        if (tl) to = Number(tl.getAttribute('data-value'));
-        if (!Number.isFinite(to) && Number.isFinite(buildings[id])) to = buildings[id] + 1;
-        if (Number.isFinite(id) && Number.isFinite(end) && end > 0 && Number.isFinite(to)) {
-            active = { id, to, start: Number.isFinite(start) ? start : 0, end };
-        }
-    }
-    if (!active) {
+    const levelFromText = (text) => {
+        const m = String(text || '').match(/(\\d+)/);
+        return m ? Number(m[1]) : NaN;
+    };
+
+    const readBuildingQueue = () => {
         const box = document.querySelector('#productionboxbuildingcomponent');
-        if (box) {
-            const abort = box.querySelector('[onclick*="cancelbuilding"]');
-            const onclick = abort ? (abort.getAttribute('onclick') || '') : '';
-            const idMatch = onclick.match(/cancelbuilding\\s*\\(\\s*(\\d+)/);
-            const timeEl = box.querySelector('time.countdown[data-end], time[data-end]');
+        if (!box || box.querySelector('td.idle')) return [];
+        const seen = new Set();
+        const rows = [];
+        box.querySelectorAll('[onclick*="cancelbuilding"]').forEach((el) => {
+            const onclick = el.getAttribute('onclick') || '';
+            const m = onclick.match(/cancelbuilding\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);
+            if (!m) return;
+            const id = Number(m[1]);
+            const listId = String(m[2]);
+            const key = id + ':' + listId;
+            if (seen.has(key)) return;
+            seen.add(key);
+            let to = NaN;
+            const tip = el.getAttribute('data-tooltip-title') || '';
+            const tm = tip.match(/poziomu\\s+(\\d+)/i) || onclick.match(/poziomu\\s+(\\d+)/i);
+            if (tm) to = Number(tm[1]);
+            if (!Number.isFinite(to)) {
+                const cell = el.closest('td, tr') || el.parentElement;
+                const lvl = cell && cell.querySelector
+                    ? cell.querySelector('.level, .ausbau .level, span.level')
+                    : null;
+                to = levelFromText(lvl && lvl.textContent);
+            }
+            if (!Number.isFinite(to)) {
+                const table = el.closest('table') || box;
+                const lvl = table.querySelector('.ausbau .level, td.desc.ausbau .level, span.level');
+                to = levelFromText(lvl && lvl.textContent);
+            }
+            const table = el.closest('table') || box;
+            const timeEl = table.querySelector('time.countdown[data-end], time[data-end]');
             const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
             const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
-            let to = null;
+            if (!Number.isFinite(id) || !Number.isFinite(to)) return;
+            rows.push({
+                id,
+                to,
+                start: Number.isFinite(start) ? start : 0,
+                end: Number.isFinite(end) ? end : 0,
+                listId,
+            });
+        });
+        // Bez cancel (rzadki DOM) — jeden aktywny z timera.
+        if (!rows.length) {
+            const timeEl = box.querySelector('time.countdown[data-end], time[data-end]');
+            const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
+            const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
             const lvl = box.querySelector('.ausbau .level, td.desc.ausbau .level, span.level');
-            const t = (lvl && lvl.textContent) || '';
-            const m = t.match(/(\\d+)/);
-            if (m) to = Number(m[1]);
-            const id = idMatch ? Number(idMatch[1]) : NaN;
+            const to = levelFromText(lvl && lvl.textContent);
+            const th = box.querySelector('th');
+            let id = NaN;
+            // fallback: aktywna ikona na liście technologii
+            const activeLi = document.querySelector(
+                '#producers li[data-status="active"][data-technology], #technologies li[data-status="active"][data-technology]'
+            );
+            if (activeLi) id = Number(activeLi.getAttribute('data-technology'));
+            if (Number.isFinite(id) && Number.isFinite(to) && Number.isFinite(end) && end > 0) {
+                rows.push({
+                    id,
+                    to,
+                    start: Number.isFinite(start) ? start : 0,
+                    end,
+                    listId: '',
+                });
+            }
+        }
+        // Pierwszy wiersz z end > 0 = aktywny (opłacony); reszta w kolejce gry.
+        rows.sort((a, b) => {
+            const ae = a.end > 0 ? 0 : 1;
+            const be = b.end > 0 ? 0 : 1;
+            if (ae !== be) return ae - be;
+            return 0;
+        });
+        return rows.slice(0, 5);
+    };
+
+    const readShipQueue = () => {
+        const box = document.querySelector('#productionboxshipyardcomponent');
+        if (!box || box.querySelector('td.idle')) return [];
+        const seen = new Set();
+        const rows = [];
+        const push = (id, qty, start, end, key) => {
+            if (!Number.isFinite(id) || !Number.isFinite(qty) || qty < 1) return;
+            const k = key || (id + ':' + qty + ':' + (end || 0));
+            if (seen.has(k)) return;
+            seen.add(k);
+            rows.push({
+                id,
+                quantity: qty,
+                start: Number.isFinite(start) ? start : 0,
+                end: Number.isFinite(end) ? end : 0,
+            });
+        };
+        box.querySelectorAll('[onclick*="cancel"]').forEach((el) => {
+            const onclick = el.getAttribute('onclick') || '';
+            let id = NaN;
+            let qty = 1;
+            let listId = '';
+            let m = onclick.match(/cancel(?:shipyard|Ship|production|Production)?\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);
+            if (m) {
+                id = Number(m[1]);
+                qty = Number(m[2]);
+                listId = String(m[2]);
+            } else {
+                m = onclick.match(/cancelbuilding\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);
+                if (m) {
+                    id = Number(m[1]);
+                    listId = String(m[2]);
+                }
+            }
+            const tip = el.getAttribute('data-tooltip-title') || el.textContent || '';
+            const qm = tip.match(/[×x]\\s*(\\d+)/i) || tip.match(/(\\d+)\\s*(?:szt|unit)/i);
+            if (qm) qty = Number(qm[1]);
+            const amountEl = (el.closest('td, tr') || box).querySelector('.amount, .shipCount, [data-value]');
+            if (amountEl) {
+                const v = Number(amountEl.getAttribute('data-value') || amountEl.textContent);
+                if (Number.isFinite(v) && v > 0) qty = v;
+            }
+            const table = el.closest('table') || box;
+            const timeEl = table.querySelector('time.countdown[data-end], time[data-end]');
+            const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
+            const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
+            push(id, qty, start, end, id + ':' + listId);
+        });
+        if (!rows.length) {
+            const timeEl = box.querySelector('time.countdown[data-end], time[data-end]');
+            const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
+            const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
+            const th = box.querySelector('th');
+            const tip = (th && th.textContent) || '';
+            // Satelity często w nagłówku / ilości
+            const qtyM = tip.match(/(\\d+)/);
+            const qty = qtyM ? Number(qtyM[1]) : 1;
+            if (Number.isFinite(end) && end > 0) {
+                push(212, qty, start, end, 'fallback');
+            }
+        }
+        return rows.slice(0, 10);
+    };
+
+    let active = null;
+    const queue = readBuildingQueue();
+    if (queue.length && queue[0].end > 0) {
+        active = {
+            id: queue[0].id,
+            to: queue[0].to,
+            start: queue[0].start,
+            end: queue[0].end,
+        };
+    }
+    if (!active) {
+        const activeLi = document.querySelector(
+            '#producers li[data-status="active"][data-technology], #technologies li[data-status="active"][data-technology]'
+        );
+        if (activeLi) {
+            const id = Number(activeLi.getAttribute('data-technology'));
+            const start = Number(activeLi.getAttribute('data-start'));
+            const end = Number(activeLi.getAttribute('data-end'));
+            let to = null;
+            const tl = activeLi.querySelector('.targetlevel[data-value]');
+            if (tl) to = Number(tl.getAttribute('data-value'));
+            if (!Number.isFinite(to) && Number.isFinite(buildings[id])) to = buildings[id] + 1;
             if (Number.isFinite(id) && Number.isFinite(end) && end > 0 && Number.isFinite(to)) {
                 active = { id, to, start: Number.isFinite(start) ? start : 0, end };
             }
         }
     }
+
+    const ship_queue = readShipQueue();
     const view = document.querySelector('#facilitiescomponent, #facilities')
         ? 'facilities'
         : (document.querySelector('#suppliescomponent, #supplies, #producers') ? 'supplies' : '');
-    return { buildings, ships, active, view };
+    return { buildings, ships, active, queue, ship_queue, view };
 }"""
 
 
@@ -116,6 +255,14 @@ def read_supplies_page(page) -> dict[str, Any] | None:
     return read_buildings_page(page)
 
 
+def _item_name(item_id: int) -> str:
+    if item_id in BUILDINGS:
+        return str(BUILDINGS[item_id][1])
+    if item_id in UNITS:
+        return str(UNITS[item_id][1])
+    return ""
+
+
 def apply_buildings_scan(
     planet: Planet,
     data: dict[str, Any],
@@ -125,7 +272,7 @@ def apply_buildings_scan(
     meta: dict[str, Any] | None = None,
     allowed_ids: set[int] | None = None,
 ) -> None:
-    """Dopisz poziomy z widoku; slot paid z DOM. Nie kasuj poziomów spoza tej zakładki."""
+    """Dopisz poziomy z widoku; kolejka budynków + stoczni z boxów. Nie kasuj poziomów spoza tej zakładki."""
     moment = time.time() if now is None else float(now)
     allow = allowed_ids if allowed_ids is not None else _LEVEL_IDS
     planet.buildings._mute = True
@@ -150,40 +297,75 @@ def apply_buildings_scan(
                 continue
             planet.ships[str(tid)] = int(value or 0)
 
-        unpaid = [dict(row) for row in (planet.build_queue or []) if not row.get("paid")]
-        paid: list[dict[str, Any]] = []
-        active = data.get("active")
-        if isinstance(active, dict):
-            item_id = int(active.get("id") or 0)
-            to_level = int(active.get("to") or 0)
-            end = float(active.get("end") or 0)
-            start = float(active.get("start") or 0)
-            if item_id and to_level and end > 0:
-                name = ""
-                if item_id in BUILDINGS:
-                    name = str(BUILDINGS[item_id][1])
-                elif item_id in UNITS:
-                    name = str(UNITS[item_id][1])
-                paid = [
+        queue_raw = data.get("queue")
+        if not isinstance(queue_raw, list):
+            queue_raw = []
+            active = data.get("active")
+            if isinstance(active, dict):
+                queue_raw = [active]
+
+        paid_or_queued: list[dict[str, Any]] = []
+        for i, row in enumerate(queue_raw[:5]):
+            if not isinstance(row, dict):
+                continue
+            try:
+                item_id = int(row.get("id") or 0)
+                to_level = int(row.get("to") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not item_id or not to_level:
+                continue
+            start = float(row.get("start") or 0)
+            end = float(row.get("end") or 0)
+            # Pierwszy z timerem = opłacony w grze; reszta zajmuje slot, koszt przy starcie.
+            paid = bool(end > 0 and (i == 0 or start > 0))
+            if i == 0 and end > 0:
+                paid = True
+            elif end <= 0:
+                paid = False
+            paid_or_queued.append(
+                {
+                    "id": item_id,
+                    "name": _item_name(item_id),
+                    "to": to_level,
+                    "start": start,
+                    "end": end,
+                    "paid": paid,
+                }
+            )
+
+        view = str(data.get("view") or "")
+        if view in ("supplies", "facilities") or queue_raw or data.get("active") is not None:
+            planet.build_queue = paid_or_queued[:5]
+
+        ship_raw = data.get("ship_queue")
+        if isinstance(ship_raw, list):
+            ships_q: list[dict[str, Any]] = []
+            for row in ship_raw[:10]:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    item_id = int(row.get("id") or 0)
+                    qty = int(row.get("quantity") or row.get("qty") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if not item_id or qty < 1:
+                    continue
+                ships_q.append(
                     {
                         "id": item_id,
-                        "name": name,
-                        "to": to_level,
-                        "start": start,
-                        "end": end,
+                        "name": _item_name(item_id),
+                        "quantity": qty,
+                        "start": float(row.get("start") or 0),
+                        "end": float(row.get("end") or 0),
                         "paid": True,
                     }
-                ]
-                unpaid = [
-                    row
-                    for row in unpaid
-                    if not (int(row.get("id") or 0) == item_id and int(row.get("to") or 0) == to_level)
-                ]
+                )
+            # Box stoczni widać głównie na Surowcach; pusta = brak w grze.
+            if view == "supplies" or ships_q or view == "facilities":
+                if view == "supplies" or ships_q:
+                    planet.ship_queue = ships_q
 
-        # Widok z kolejką budynków → zsynchronizuj paid (brak = pusto w grze).
-        view = str(data.get("view") or "")
-        if view in ("supplies", "facilities") or active is not None or paid:
-            planet.build_queue = (paid + unpaid)[:5]
         planet.supplies_at = moment
     finally:
         planet.buildings._mute = False
@@ -273,7 +455,6 @@ def tick_live_page(context) -> dict[str, Any]:
         fresh = load_account()
         target = fresh.planet(pid)
         if target is not None:
-            # meta już w bar correction; tu tylko poziomy z tej zakładki
             apply_buildings_scan(target, data, now=now, allowed_ids=allow)
             save_account(fresh)
             buildings_ok = True

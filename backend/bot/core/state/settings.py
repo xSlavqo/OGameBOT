@@ -37,7 +37,7 @@ _DEFAULTS: dict[str, Any] = {
     "universe_host": "",
     # Ekspedycje
     "expedition_enabled": True,
-    # Autobudowa (na razie tylko plan/ROI — bez klików w grze)
+    # Autobudowa (ROI + kliknięcie zielonych strzałek / satelit)
     "autobuild_enabled": False,
     "expedition_slots_limit": 1,
     "expedition_resend_min_m": 1.0,

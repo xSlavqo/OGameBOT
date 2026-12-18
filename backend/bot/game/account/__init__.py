@@ -2,6 +2,7 @@
 
 from backend.bot.game.account.schedule import (
     execute_orders,
+    pick_visit_batch,
     request_and_schedule,
     schedule_scheme,
     when_afford,
@@ -17,6 +18,7 @@ __all__ = [
     "execute_orders",
     "import_origin_export",
     "load_account",
+    "pick_visit_batch",
     "request_and_schedule",
     "save_account",
     "schedule_scheme",

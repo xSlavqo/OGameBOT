@@ -672,7 +672,12 @@ def enrich_scheme_storage(
                     f"koszt następnej budowy > 50% pojemności"
                 )
                 inj = _storage_step(
-                    item_id, state, robotics=robotics, nanite=nanite, speed=speed, why=why
+                    item_id,
+                    state,
+                    robotics=int(state.get(_ROBOTS, robotics)),
+                    nanite=int(state.get(_NANITES, nanite)),
+                    speed=speed,
+                    why=why,
                 )
                 out.append(inj)
                 state[item_id] = int(inj["to_level"])
@@ -701,7 +706,12 @@ def enrich_scheme_storage(
                         f"bez niego przepełnienie (>{pct}%) przy eko/energii"
                     )
                     inj = _storage_step(
-                        item_id, state, robotics=robotics, nanite=nanite, speed=speed, why=why
+                        item_id,
+                        state,
+                        robotics=int(state.get(_ROBOTS, robotics)),
+                        nanite=int(state.get(_NANITES, nanite)),
+                        speed=speed,
+                        why=why,
                     )
                     out.append(inj)
                     state[item_id] = int(inj["to_level"])
@@ -717,7 +727,23 @@ def enrich_scheme_storage(
 
             break
 
-        out.append(dict(step))
+        # Przelicz czas kroku z robotów/nanitów już w schemacie (state).
+        row = dict(step)
+        if str(row.get("kind") or "building") != "ship":
+            tid = int(row.get("item_id") or 0)
+            from_level = int(row.get("from_level") or state.get(tid, 0))
+            to_level = int(row.get("to_level") or from_level + 1)
+            fresh = _building_step(
+                tid,
+                from_level,
+                to_level,
+                robotics=int(state.get(_ROBOTS, robotics)),
+                nanite=int(state.get(_NANITES, nanite)),
+                speed=speed,
+            )
+            row["seconds"] = int(fresh["seconds"])
+            duration = max(1.0, float(row["seconds"]))
+        out.append(row)
         if sim_stock is not None:
             _apply_step_to_stock(sim_stock, pot, _caps_from_levels(state), cost, duration)
         if step.get("kind") == "ship":
@@ -1160,9 +1186,12 @@ def scheme_from_planet(
     """Planeta → best_scheme; ROI dokłada magazyny (kupka + 95% / koszt > 50% cap)."""
     account = planet.account
     tmax = int(planet.temperature_max or 0)
+    owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)
+    pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
     scheme = best_scheme(
         planet.buildings,
-        sats=int(planet.ships.get("212") or planet.ships.get(212) or 0),
+        # Satelity w stoczni = już zamówione → ROI nie dokłada drugi raz.
+        sats=owned_sats + pending,
         speed=float(account.economy_speed),
         tmax=tmax,
         slot=int(planet.position),
