@@ -60,6 +60,7 @@ alwaysApply: true
 - Nie używaj portu/profilu Plemion w tym repo.
 - Stub (`NotImplementedError`) wypełniaj dopiero gdy robimy ten moduł — nie „przy okazji wszystko”.
 
-## Commit
+## Commit / GitHub
 - Commit gdy zmienia się logika / układ — po polsku, konkretnie.
 - Nie push bez prośby. Wątpliwość → zapytaj.
+- Jedna gałąź do pobrania: **main** (nie `master`). Push zawsze na `main`.
