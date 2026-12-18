@@ -61,7 +61,7 @@ def _schedule_autostart(runner: BotRunner) -> None:
     """Jeśli w ustawieniach włączono autostart: wystartuj bota po kilku sekundach."""
     if not bool(settings.bot_autostart_on_gui_launch):
         return
-    delay_s = max(1, min(600, int(settings.bot_autostart_delay_s or 5)))
+    delay_s = max(1, min(600, int(settings.bot_autostart_delay_s or 1)))
 
     def _auto() -> None:
         time.sleep(delay_s)

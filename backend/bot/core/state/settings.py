@@ -37,6 +37,8 @@ _DEFAULTS: dict[str, Any] = {
     "universe_host": "",
     # Ekspedycje
     "expedition_enabled": True,
+    # Autobudowa (na razie tylko plan/ROI — bez klików w grze)
+    "autobuild_enabled": False,
     "expedition_slots_limit": 1,
     "expedition_resend_min_m": 1.0,
     "expedition_resend_max_m": 2.0,
@@ -75,7 +77,7 @@ _DEFAULTS: dict[str, Any] = {
     "attack_ping_repeat_m": 3.0,
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
-    "bot_autostart_delay_s": 5,
+    "bot_autostart_delay_s": 1,
 }
 
 _ensured = False

@@ -19,6 +19,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "preferred_player",
     "universe_host",
     "expedition_enabled",
+    "autobuild_enabled",
     "expedition_slots_limit",
     "expedition_resend_min_m",
     "expedition_resend_max_m",
@@ -63,6 +64,7 @@ def get_settings_payload() -> dict[str, Any]:
         "preferred_player": str(settings.preferred_player or ""),
         "universe_host": str(settings.universe_host or ""),
         "expedition_enabled": bool(settings.expedition_enabled),
+        "autobuild_enabled": bool(settings.autobuild_enabled),
         "expedition_slots_limit": int(settings.expedition_slots_limit or 0),
         "expedition_resend_min_m": float(settings.expedition_resend_min_m or 1),
         "expedition_resend_max_m": float(settings.expedition_resend_max_m or 2),
@@ -82,7 +84,7 @@ def get_settings_payload() -> dict[str, Any]:
         "eventbox_alert_max_m": float(settings.eventbox_alert_max_m or 3),
         "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
-        "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 5),
+        "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 1),
     }
     return {
         "ok": True,
@@ -122,6 +124,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "expedition_enabled":
         settings.expedition_enabled = as_bool(raw, True)
         return
+    if key == "autobuild_enabled":
+        settings.autobuild_enabled = as_bool(raw, False)
+        return
     if key == "expedition_scan_messages_now":
         settings.expedition_scan_messages_now = as_bool(raw, False)
         return
@@ -129,7 +134,7 @@ def _apply_one(key: str, raw: Any) -> None:
         settings.bot_autostart_on_gui_launch = as_bool(raw, True)
         return
     if key == "bot_autostart_delay_s":
-        settings.bot_autostart_delay_s = max(1, min(600, int(raw or 5)))
+        settings.bot_autostart_delay_s = max(1, min(600, int(raw or 1)))
         return
     if key == "expedition_slots_limit":
         settings.expedition_slots_limit = max(0, int(raw or 0))

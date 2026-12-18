@@ -4,20 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=timeline33" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs18" />
 </head>
 <body>
-  <button type="button" id="btn-planets" class="btn-top btn-planets" title="Obiekty planet">Planety</button>
-  <button type="button" id="btn-calc" class="btn-top btn-calc" title="Kalkulator lotów i budowy">Kalkulator</button>
-  <button type="button" id="btn-settings" class="btn-top btn-settings" title="Ustawienia">Ustawienia</button>
-  <button type="button" id="btn-stats" class="btn-top btn-stats" title="Statystyki ekspo">Statystyki</button>
-  <button type="button" id="btn-logs" class="btn-top btn-logs" title="Logi">Logi</button>
-  <button type="button" id="btn-reset" class="btn-top btn-reset" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
-
   <div class="layout">
     <aside class="panel control-panel" aria-label="Sterowanie">
-      <h1>OGameBOT <span id="app-version" class="app-version" title="Wersja">—</span></h1>
-      <p class="hint">Start → Chrome → lobby → uniwersum</p>
+      <header class="side-brand">
+        <h1>OGameBOT</h1>
+        <span id="app-version" class="app-version" title="Wersja">—</span>
+      </header>
       <p id="update-hint" class="hint update-hint" hidden></p>
 
       <div class="row">
@@ -25,359 +20,396 @@
         <button type="button" id="btn-stop" class="btn danger">Stop</button>
       </div>
 
-      <dl class="status">
-        <div><dt>Stan</dt><dd id="state">—</dd></div>
-        <div><dt>Komunikat</dt><dd id="message">—</dd></div>
-        <div><dt>Uwaga</dt><dd id="notice">—</dd></div>
-        <div><dt>Ekspo</dt><dd id="expo-timer">—</dd></div>
-        <div><dt>Eventbox</dt><dd id="eventbox-timer">—</dd></div>
-      </dl>
+      <div class="side-status">
+        <div class="side-state-row">
+          <span id="state" class="state-pill" data-state="idle">—</span>
+        </div>
+        <p id="message" class="side-msg">—</p>
+        <p id="notice" class="side-notice" hidden></p>
+        <ul class="side-meta">
+          <li>
+            <span class="k">Ekspo</span>
+            <span id="expo-timer" class="v">—</span>
+          </li>
+          <li>
+            <span class="k">Eventbox</span>
+            <span id="eventbox-timer" class="v">—</span>
+          </li>
+        </ul>
+      </div>
 
-      <section class="expo-settings" aria-label="Ekspedycje">
-        <div class="expo-head">
-          <h2>Ekspedycje</h2>
-          <label class="expo-enabled-wrap">
-            <input type="checkbox" data-setting="expedition_enabled" checked />
-            włączone
-          </label>
-        </div>
-        <label class="expo-home-select-wrap">
-          Planeta ekspo
-          <select id="expo-home-select" data-setting="expedition_home_planet_id">
-            <option value="">— wybierz —</option>
-          </select>
+      <section class="side-tasks" aria-label="Zadania">
+        <h2 class="side-tasks-title">Zadania</h2>
+        <label class="side-task" title="Start bota po otwarciu panelu">
+          <span class="side-task-label">Autostart</span>
+          <input type="checkbox" data-setting="bot_autostart_on_gui_launch" checked />
         </label>
-        <p class="hint">Tryb: wyłącz · ×1 na flotę · równo (stock ÷ sloty). Zapis od razu.</p>
-        <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
-        <div class="expo-grid">
-          <label>Prędkość %
-            <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
-          </label>
-          <label>Długość h
-            <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
-          </label>
-          <label title="Ile ekspo na ten sam układ :16 — potem najbliższy układ obok">Na układ
-            <input type="number" data-setting="expedition_per_system" min="1" max="20" step="1" />
-          </label>
-        </div>
+        <label class="side-task">
+          <span class="side-task-label">Ekspedycje</span>
+          <input type="checkbox" data-setting="expedition_enabled" checked />
+        </label>
+        <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
+          <span class="side-task-label">Autobudowa <em class="todo-tag">TODO</em></span>
+          <input type="checkbox" data-setting="autobuild_enabled" />
+        </label>
       </section>
+
+      <button type="button" id="btn-reset" class="btn btn-reset-side" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
     </aside>
 
-    <section class="fleets-panel" aria-label="Ruch floty">
-      <header class="fleets-head">
-        <div class="fleets-title-row">
-          <h2>Ruch floty</h2>
-          <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
-        </div>
-        <div class="fleets-meta">
-          <label class="fleets-sort">
-            Sortuj
-            <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
-              <option value="action">czas akcji</option>
-              <option value="return">czas powrotu</option>
-              <option value="kind">rodzaj misji</option>
-            </select>
-          </label>
-          <span id="fleets-source" class="pill">—</span>
-          <span id="fleets-slots" class="fleets-slots">—</span>
-          <span id="fleets-counts" class="muted">0 flot</span>
-        </div>
-      </header>
-      <div id="fleets-list" class="fleets-list">
-        <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
-      </div>
-    </section>
-
-    <aside class="planets-rail" aria-label="Planety">
-      <header class="planets-head">
-        <h2>Planety</h2>
-        <div class="planets-meta">
-          <span id="planets-limit" class="planets-limit">—</span>
-          <span id="planets-source" class="pill">—</span>
-        </div>
-      </header>
-      <div id="planets-list" class="planets-list">
-        <p class="fleets-empty">Brak planet</p>
-      </div>
-    </aside>
-  </div>
-
-  <div id="logs-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel logs-panel" role="dialog" aria-modal="true" aria-labelledby="logs-title">
-      <header class="settings-head">
-        <h2 id="logs-title">Logi</h2>
-        <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
-        <button type="button" id="logs-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
-    </div>
-  </div>
-
-  <div id="stats-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel stats-panel" role="dialog" aria-modal="true" aria-labelledby="stats-title">
-      <header class="settings-head">
-        <h2 id="stats-title">Statystyki</h2>
-        <label class="stats-period-wrap">
-          Okres
-          <select id="stats-period" aria-label="Okres podsumowania">
-            <option value="all" selected>Wszystko</option>
-            <option value="today">Dziś (0–24)</option>
-            <option value="yesterday">Ostatni dzień</option>
-            <option value="days2">2 dni</option>
-            <option value="week">Tydzień</option>
-            <option value="month">Miesiąc</option>
-          </select>
-        </label>
-        <button type="button" id="stats-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <div class="stats-tabs" role="tablist">
-        <button type="button" class="stats-tab active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
-        <button type="button" class="stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
-      </div>
-      <div id="stats-summary" class="stats-pane" data-stats-pane="summary">
-        <div id="stats-summary-body" class="stats-body">
-          <p class="fleets-empty">Brak raportów ekspo.</p>
-        </div>
-      </div>
-      <div id="stats-history" class="stats-pane" data-stats-pane="history" hidden>
-        <div id="stats-history-body" class="stats-body">
-          <p class="fleets-empty">Brak raportów ekspo.</p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="planets-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel planets-panel" role="dialog" aria-modal="true" aria-labelledby="planets-title">
-      <header class="settings-head">
-        <h2 id="planets-title">Planety</h2>
-        <span id="planets-import-date" class="muted planets-import-date" title="Data wgrania Origin">—</span>
-        <label class="btn calc-btn planets-import-btn">
-          Wgraj Origin
-          <input type="file" id="planets-import-file" accept="application/json,.json" hidden />
-        </label>
-        <span id="planets-bar-eta" class="muted planets-bar-eta" title="Do kolejnego odczytu paska surowców">pasek: —</span>
-        <button type="button" id="planets-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <p id="planets-note" class="hint">Obiekty z paska (+ Origin). Surowce: pasek gry przy swapie / solo co 30 s; poziomy z Origin.</p>
-      <div id="planets-body" class="stats-body">
-        <p class="fleets-empty">Brak planet — uruchom bota albo wgraj Origin.</p>
-      </div>
-    </div>
-  </div>
-
-  <div id="calc-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel stats-panel calc-panel" role="dialog" aria-modal="true" aria-labelledby="calc-title">
-      <header class="settings-head">
-        <h2 id="calc-title">Kalkulator</h2>
-        <span id="calc-account" class="muted calc-account">—</span>
-        <button type="button" id="calc-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <details class="calc-params">
-        <summary>Parametry konta i uniwersum <span class="muted">(z obiektów planet — można zmienić ręcznie)</span></summary>
-        <div class="calc-form">
-          <label>Klasa
-            <select data-param="player_class">
-              <option value="none">bez klasy</option>
-              <option value="collector">Kolekcjoner</option>
-              <option value="general">Generał</option>
-              <option value="discoverer">Odkrywca</option>
-            </select>
-          </label>
-          <label>Napęd spalinowy <input type="number" min="0" data-param="combustion" /></label>
-          <label>Napęd impulsowy <input type="number" min="0" data-param="impulse" /></label>
-          <label>Napęd nadprzestrzenny <input type="number" min="0" data-param="hyperspace" /></label>
-          <label>Techn. nadprzestrzenna <input type="number" min="0" data-param="hyperspace_tech" /></label>
-        </div>
-        <div class="calc-form">
-          <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
-          <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
-          <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
-          <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
-          <label>Galaktyki <input type="number" min="1" data-param="galaxies" /></label>
-          <label>Układy <input type="number" min="1" data-param="systems" /></label>
-          <label>Zużycie deuteru
-            <select data-param="deuterium_factor">
-              <option value="0.5">50%</option>
-              <option value="0.6">60%</option>
-              <option value="0.7">70%</option>
-              <option value="0.8">80%</option>
-              <option value="0.9">90%</option>
-              <option value="1">100%</option>
-            </select>
-          </label>
-          <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
-          <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
-          <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
-        </div>
-      </details>
-      <div class="stats-tabs" role="tablist">
-        <button type="button" class="calc-tab active" data-calc-tab="flight" role="tab" aria-selected="true">Lot floty</button>
-        <button type="button" class="calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+    <main class="main-stage" aria-label="Panel">
+      <div class="chrome-tabs" role="tablist" aria-label="Karty">
+        <button type="button" class="chrome-tab is-active" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="true" aria-controls="pane-fleets">Floty</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-charts" data-tab="charts" aria-selected="false" aria-controls="pane-charts">Wykresy</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">Planety</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-expo" data-tab="expo" aria-selected="false" aria-controls="pane-expo">Ekspedycje</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-calc" data-tab="calc" aria-selected="false" aria-controls="pane-calc">Kalkulator</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-stats" data-tab="stats" aria-selected="false" aria-controls="pane-stats">Statystyki</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="pane-logs">Logi</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-settings" data-tab="settings" aria-selected="false" aria-controls="pane-settings">Ustawienia</button>
       </div>
 
-      <div class="calc-pane stats-body" data-calc-pane="flight">
-        <div class="calc-form">
-          <label>Start
-            <select id="calc-from-body" aria-label="Planeta startowa"></select>
-          </label>
-          <label>Współrzędne startu
-            <input id="calc-from" type="text" placeholder="G:S:P" />
-          </label>
-          <label>Cel
-            <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
-          </label>
-          <label>Misja
-            <select id="calc-mission">
-              <option value="peaceful" selected>pokojowa (transport, ekspo)</option>
-              <option value="war">wojenna (atak, szpieg)</option>
-              <option value="holding">zatrzymanie (ACS obrona)</option>
-            </select>
-          </label>
-        </div>
-        <div class="calc-ships-head">
-          <span class="muted">Statki (prędkość z Twoich napędów)</span>
-          <span>
-            <button type="button" id="calc-ships-all" class="btn calc-btn">Wszystkie z planety</button>
-            <button type="button" id="calc-ships-clear" class="btn calc-btn">Wyczyść</button>
-          </span>
-        </div>
-        <div id="calc-ships" class="calc-ships"></div>
-        <div id="calc-flight-result" class="calc-result"></div>
-      </div>
-
-      <div class="calc-pane stats-body" data-calc-pane="build" hidden>
-        <div class="calc-form">
-          <label>Planeta
-            <select id="calc-build-body" aria-label="Planeta budowy"></select>
-          </label>
-          <label>Co
-            <select id="calc-item" aria-label="Budynek, badanie lub statek"></select>
-          </label>
-          <label class="calc-levels">Z poziomu
-            <input id="calc-from-level" type="number" min="0" value="0" />
-          </label>
-          <label class="calc-levels">Na poziom
-            <input id="calc-to-level" type="number" min="1" value="1" />
-          </label>
-          <label class="calc-qty" hidden>Ilość
-            <input id="calc-qty" type="number" min="1" value="1" />
-          </label>
-          <label class="calc-check">
-            <input id="calc-technocrat" type="checkbox" /> Technokrata
-          </label>
-        </div>
-        <div class="calc-form">
-          <label>Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
-          <label>Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
-          <label>Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
-          <label title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
-          <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
-        </div>
-        <div id="calc-build-result" class="calc-result"></div>
-      </div>
-    </div>
-  </div>
-
-  <div id="settings-overlay" class="settings-overlay" hidden>
-    <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <header class="settings-head">
-        <h2 id="settings-title">Ustawienia</h2>
-        <span id="settings-save-hint" class="settings-save-hint" aria-live="polite"></span>
-        <button type="button" id="settings-close" class="settings-close" title="Zamknij">×</button>
-      </header>
-      <p class="hint settings-hint">Zmiana pola zapisuje się od razu — bez przycisku Zapisz.</p>
-
-      <div class="settings-groups">
-        <section class="settings-group" data-group="account">
-          <h3>Konto i uniwersum</h3>
-          <div class="settings-grid">
-            <label>Uniwersum (nazwa z lobby)
-              <input type="text" data-setting="universe_name" autocomplete="off" />
-            </label>
-            <label>Preferowany nick
-              <input type="text" data-setting="preferred_player" autocomplete="off" />
-            </label>
-            <label>Host uniwersum (np. s278-pl)
-              <input type="text" data-setting="universe_host" autocomplete="off" />
-            </label>
-            <label>Login (auto-login później)
-              <input type="text" data-setting="account_user" autocomplete="username" />
-            </label>
-            <label>Hasło
-              <input type="password" data-setting="account_password" autocomplete="current-password" />
-            </label>
+      <div class="tab-panes">
+        <section id="pane-fleets" class="tab-pane fleets-panel is-active" role="tabpanel" aria-labelledby="tab-fleets" data-tab="fleets">
+          <header class="fleets-head">
+            <div class="fleets-title-row">
+              <h2>Ruch floty</h2>
+              <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
+            </div>
+            <div class="fleets-meta">
+              <label class="fleets-sort">
+                Sortuj
+                <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
+                  <option value="action">czas akcji</option>
+                  <option value="return">czas powrotu</option>
+                  <option value="kind">rodzaj misji</option>
+                </select>
+              </label>
+              <span id="fleets-source" class="pill">—</span>
+              <span id="fleets-slots" class="fleets-slots">—</span>
+              <span id="fleets-counts" class="muted">0 flot</span>
+            </div>
+          </header>
+          <div id="fleets-list" class="fleets-list">
+            <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
           </div>
         </section>
 
-        <section class="settings-group" data-group="chrome">
-          <h3>Chrome / CDP</h3>
-          <div class="settings-grid">
-            <label class="span-2">Lobby URL
-              <input type="text" data-setting="lobby_url" autocomplete="off" />
+        <section id="pane-charts" class="tab-pane planets-panel" role="tabpanel" aria-labelledby="tab-charts" data-tab="charts" hidden>
+          <header class="settings-head pane-head">
+            <h2 id="planets-title">Wykresy</h2>
+            <span id="planets-import-date" class="muted planets-import-date" title="Data wgrania Origin">—</span>
+            <label class="btn calc-btn planets-import-btn">
+              Wgraj Origin
+              <input type="file" id="planets-import-file" accept="application/json,.json" hidden />
             </label>
-            <label class="span-2">Ścieżka Chrome
-              <input type="text" data-setting="chrome_path" autocomplete="off" />
-            </label>
-            <label>Katalog profilu
-              <input type="text" data-setting="chrome_profile_dir" autocomplete="off" />
-            </label>
-            <label>Port CDP
-              <input type="number" data-setting="cdp_port" min="1" max="65535" step="1" />
-            </label>
-            <label class="span-2">CDP URL
-              <input type="text" data-setting="cdp_url" autocomplete="off" />
-            </label>
+            <span id="planets-bar-eta" class="muted planets-bar-eta" title="Do kolejnego odczytu paska surowców">pasek: —</span>
+          </header>
+          <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce: pasek gry; poziomy z Origin / skanu.</p>
+          <div id="planets-body" class="stats-body planets-body">
+            <p class="fleets-empty">Brak planet — uruchom bota albo wgraj Origin.</p>
           </div>
         </section>
 
-        <section class="settings-group" data-group="expo">
-          <h3>Ekspedycje — zaawansowane</h3>
-          <p class="hint">Skład, planeta, prędkość i włączanie są na głównej stronie.</p>
-          <div class="settings-grid" id="expo-fields">
-            <label>Limit slotów ekspo
-              <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
+        <section id="pane-planets" class="tab-pane planets-objects-panel" role="tabpanel" aria-labelledby="tab-planets" data-tab="planets" hidden>
+          <header class="settings-head pane-head">
+            <h2>Planety</h2>
+            <div class="planets-meta">
+              <span id="planets-limit" class="planets-limit">—</span>
+              <span id="planets-source" class="pill">—</span>
+            </div>
+          </header>
+          <p class="hint">Obiekty z paska (+ Origin). Kliknij planetę, by zobaczyć dane z obiektu.</p>
+          <div class="planets-objects-layout">
+            <div id="planets-list" class="planets-list planets-list-wide" aria-label="Lista planet">
+              <p class="fleets-empty">Brak planet</p>
+            </div>
+            <div id="planet-object-detail" class="planet-object-detail">
+              <p class="fleets-empty">Wybierz planetę</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-expo" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-expo" data-tab="expo" hidden>
+          <header class="settings-head pane-head">
+            <h2>Ekspedycje</h2>
+            <label class="expo-enabled-wrap">
+              <input type="checkbox" data-setting="expedition_enabled" checked />
+              włączone
             </label>
-            <label>Resend min (min)
-              <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
+          </header>
+          <section class="expo-settings" aria-label="Ekspedycje">
+            <label class="expo-home-select-wrap">
+              Planeta ekspo
+              <select id="expo-home-select" data-setting="expedition_home_planet_id">
+                <option value="">— wybierz —</option>
+              </select>
             </label>
-            <label>Resend max (min)
-              <input type="number" data-setting="expedition_resend_max_m" min="0" step="0.1" />
+            <p class="hint">Tryb: wyłącz · ×1 na flotę · równo (stock ÷ sloty). Zapis od razu.</p>
+            <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
+            <div class="expo-grid">
+              <label>Prędkość %
+                <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
+              </label>
+              <label>Długość h
+                <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
+              </label>
+              <label title="Ile ekspo na ten sam układ :16 — potem najbliższy układ obok">Na układ
+                <input type="number" data-setting="expedition_per_system" min="1" max="20" step="1" />
+              </label>
+            </div>
+          </section>
+          <section class="settings-group" data-group="expo">
+            <h3>Zaawansowane</h3>
+            <div class="settings-grid" id="expo-fields">
+              <label>Limit slotów ekspo
+                <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
+              </label>
+              <label>Resend min (min)
+                <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
+              </label>
+              <label>Resend max (min)
+                <input type="number" data-setting="expedition_resend_max_m" min="0" step="0.1" />
+              </label>
+              <label>Wake min (s)
+                <input type="number" data-setting="expedition_wake_min_s" min="0" step="0.1" />
+              </label>
+              <label>Wake max (s)
+                <input type="number" data-setting="expedition_wake_max_s" min="0" step="0.1" />
+              </label>
+              <label>Między flotami min (s)
+                <input type="number" data-setting="expedition_between_min_s" min="0" step="0.1" />
+              </label>
+              <label>Między flotami max (s)
+                <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
+              </label>
+              <label>Eventbox min (min)
+                <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
+              </label>
+              <label>Eventbox max (min)
+                <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
+              </label>
+              <label>Eventbox przy ataku min (min)
+                <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
+              </label>
+              <label>Eventbox przy ataku max (min)
+                <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
+              </label>
+              <label>Ping ataku co (min)
+                <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
+              </label>
+            </div>
+          </section>
+        </section>
+
+        <section id="pane-calc" class="tab-pane calc-panel" role="tabpanel" aria-labelledby="tab-calc" data-tab="calc" hidden>
+          <header class="settings-head pane-head">
+            <h2 id="calc-title">Kalkulator</h2>
+            <span id="calc-account" class="muted calc-account">—</span>
+          </header>
+          <div id="calc-overlay" class="calc-inline">
+            <details class="calc-params">
+              <summary>Parametry konta i uniwersum <span class="muted">(z obiektów planet — można zmienić ręcznie)</span></summary>
+              <div class="calc-form">
+                <label>Klasa
+                  <select data-param="player_class">
+                    <option value="none">bez klasy</option>
+                    <option value="collector">Kolekcjoner</option>
+                    <option value="general">Generał</option>
+                    <option value="discoverer">Odkrywca</option>
+                  </select>
+                </label>
+                <label>Napęd spalinowy <input type="number" min="0" data-param="combustion" /></label>
+                <label>Napęd impulsowy <input type="number" min="0" data-param="impulse" /></label>
+                <label>Napęd nadprzestrzenny <input type="number" min="0" data-param="hyperspace" /></label>
+                <label>Techn. nadprzestrzenna <input type="number" min="0" data-param="hyperspace_tech" /></label>
+              </div>
+              <div class="calc-form">
+                <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
+                <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
+                <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
+                <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
+                <label>Galaktyki <input type="number" min="1" data-param="galaxies" /></label>
+                <label>Układy <input type="number" min="1" data-param="systems" /></label>
+                <label>Zużycie deuteru
+                  <select data-param="deuterium_factor">
+                    <option value="0.5">50%</option>
+                    <option value="0.6">60%</option>
+                    <option value="0.7">70%</option>
+                    <option value="0.8">80%</option>
+                    <option value="0.9">90%</option>
+                    <option value="1">100%</option>
+                  </select>
+                </label>
+                <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
+                <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
+                <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
+              </div>
+            </details>
+            <div class="stats-tabs" role="tablist">
+              <button type="button" class="calc-tab active" data-calc-tab="flight" role="tab" aria-selected="true">Lot floty</button>
+              <button type="button" class="calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+            </div>
+
+            <div class="calc-pane stats-body" data-calc-pane="flight">
+              <div class="calc-form">
+                <label>Start
+                  <select id="calc-from-body" aria-label="Planeta startowa"></select>
+                </label>
+                <label>Współrzędne startu
+                  <input id="calc-from" type="text" placeholder="G:S:P" />
+                </label>
+                <label>Cel
+                  <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
+                </label>
+                <label>Misja
+                  <select id="calc-mission">
+                    <option value="peaceful" selected>pokojowa (transport, ekspo)</option>
+                    <option value="war">wojenna (atak, szpieg)</option>
+                    <option value="holding">zatrzymanie (ACS obrona)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="calc-ships-head">
+                <span class="muted">Statki (prędkość z Twoich napędów)</span>
+                <span>
+                  <button type="button" id="calc-ships-all" class="btn calc-btn">Wszystkie z planety</button>
+                  <button type="button" id="calc-ships-clear" class="btn calc-btn">Wyczyść</button>
+                </span>
+              </div>
+              <div id="calc-ships" class="calc-ships"></div>
+              <div id="calc-flight-result" class="calc-result"></div>
+            </div>
+
+            <div class="calc-pane stats-body" data-calc-pane="build" hidden>
+              <div class="calc-form">
+                <label>Planeta
+                  <select id="calc-build-body" aria-label="Planeta budowy"></select>
+                </label>
+                <label>Co
+                  <select id="calc-item" aria-label="Budynek, badanie lub statek"></select>
+                </label>
+                <label class="calc-levels">Z poziomu
+                  <input id="calc-from-level" type="number" min="0" value="0" />
+                </label>
+                <label class="calc-levels">Na poziom
+                  <input id="calc-to-level" type="number" min="1" value="1" />
+                </label>
+                <label class="calc-qty" hidden>Ilość
+                  <input id="calc-qty" type="number" min="1" value="1" />
+                </label>
+                <label class="calc-check">
+                  <input id="calc-technocrat" type="checkbox" /> Technokrata
+                </label>
+              </div>
+              <div class="calc-form">
+                <label>Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
+                <label>Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
+                <label>Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
+                <label title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
+                <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
+              </div>
+              <div id="calc-build-result" class="calc-result"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-stats" class="tab-pane stats-panel" role="tabpanel" aria-labelledby="tab-stats" data-tab="stats" hidden>
+          <header class="settings-head pane-head">
+            <h2 id="stats-title">Statystyki</h2>
+            <label class="stats-period-wrap">
+              Okres
+              <select id="stats-period" aria-label="Okres podsumowania">
+                <option value="all" selected>Wszystko</option>
+                <option value="today">Dziś (0–24)</option>
+                <option value="yesterday">Ostatni dzień</option>
+                <option value="days2">2 dni</option>
+                <option value="week">Tydzień</option>
+                <option value="month">Miesiąc</option>
+              </select>
             </label>
-            <label>Wake min (s)
-              <input type="number" data-setting="expedition_wake_min_s" min="0" step="0.1" />
-            </label>
-            <label>Wake max (s)
-              <input type="number" data-setting="expedition_wake_max_s" min="0" step="0.1" />
-            </label>
-            <label>Między flotami min (s)
-              <input type="number" data-setting="expedition_between_min_s" min="0" step="0.1" />
-            </label>
-            <label>Między flotami max (s)
-              <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
-            </label>
-            <label>Eventbox min (min)
-              <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
-            </label>
-            <label>Eventbox max (min)
-              <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
-            </label>
-            <label>Eventbox przy ataku min (min)
-              <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
-            </label>
-            <label>Eventbox przy ataku max (min)
-              <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
-            </label>
-            <label>Ping ataku co (min)
-              <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
-            </label>
+          </header>
+          <div class="stats-tabs" role="tablist">
+            <button type="button" class="stats-tab active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
+            <button type="button" class="stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
+          </div>
+          <div id="stats-summary" class="stats-pane" data-stats-pane="summary">
+            <div id="stats-summary-body" class="stats-body">
+              <p class="fleets-empty">Brak raportów ekspo.</p>
+            </div>
+          </div>
+          <div id="stats-history" class="stats-pane" data-stats-pane="history" hidden>
+            <div id="stats-history-body" class="stats-body">
+              <p class="fleets-empty">Brak raportów ekspo.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-logs" class="tab-pane logs-panel" role="tabpanel" aria-labelledby="tab-logs" data-tab="logs" hidden>
+          <header class="settings-head pane-head">
+            <h2 id="logs-title">Logi</h2>
+            <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+          </header>
+          <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
+        </section>
+
+        <section id="pane-settings" class="tab-pane settings-panel-inline" role="tabpanel" aria-labelledby="tab-settings" data-tab="settings" hidden>
+          <header class="settings-head pane-head">
+            <h2 id="settings-title">Ustawienia</h2>
+            <span id="settings-save-hint" class="settings-save-hint" aria-live="polite"></span>
+          </header>
+          <p class="hint settings-hint">Zmiana pola zapisuje się od razu — bez przycisku Zapisz.</p>
+          <div id="settings-overlay" class="settings-inline">
+            <div class="settings-groups">
+              <section class="settings-group" data-group="account">
+                <h3>Konto i uniwersum</h3>
+                <div class="settings-grid">
+                  <label>Uniwersum (nazwa z lobby)
+                    <input type="text" data-setting="universe_name" autocomplete="off" />
+                  </label>
+                  <label>Preferowany nick
+                    <input type="text" data-setting="preferred_player" autocomplete="off" />
+                  </label>
+                  <label>Host uniwersum (np. s278-pl)
+                    <input type="text" data-setting="universe_host" autocomplete="off" />
+                  </label>
+                  <label>Login (auto-login później)
+                    <input type="text" data-setting="account_user" autocomplete="username" />
+                  </label>
+                  <label>Hasło
+                    <input type="password" data-setting="account_password" autocomplete="current-password" />
+                  </label>
+                </div>
+              </section>
+
+              <section class="settings-group" data-group="chrome">
+                <h3>Chrome / CDP</h3>
+                <div class="settings-grid">
+                  <label class="span-2">Lobby URL
+                    <input type="text" data-setting="lobby_url" autocomplete="off" />
+                  </label>
+                  <label class="span-2">Ścieżka Chrome
+                    <input type="text" data-setting="chrome_path" autocomplete="off" />
+                  </label>
+                  <label>Katalog profilu
+                    <input type="text" data-setting="chrome_profile_dir" autocomplete="off" />
+                  </label>
+                  <label>Port CDP
+                    <input type="number" data-setting="cdp_port" min="1" max="65535" step="1" />
+                  </label>
+                  <label class="span-2">CDP URL
+                    <input type="text" data-setting="cdp_url" autocomplete="off" />
+                  </label>
+                </div>
+              </section>
+            </div>
           </div>
         </section>
       </div>
-    </div>
+    </main>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=timeline33"></script>
+  <script src="/js/panel.js?v=tabs16"></script>
 </body>
 </html>

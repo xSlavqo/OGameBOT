@@ -131,6 +131,15 @@ def tick_expeditions(context) -> None:
     if not bool(settings.expedition_enabled):
         return
 
+    # Astrofizyka 0 → ekspo i tak nie da się wysłać; nie ruszamy Floty.
+    try:
+        from backend.bot.game.account.store import load_account
+
+        if int(load_account().research(124) or 0) <= 0:
+            return
+    except Exception:
+        pass
+
     snap = get_live_snapshot()
     trips = snap.get("trips") or []
     own = own_expedition_count(trips)

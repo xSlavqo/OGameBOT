@@ -10,6 +10,7 @@
   "preferred_player": "",
   "universe_host": "",
   "expedition_enabled": true,
+  "autobuild_enabled": false,
   "expedition_slots_limit": 1,
   "expedition_resend_min_m": 1.0,
   "expedition_resend_max_m": 2.0,
@@ -34,5 +35,5 @@
   "eventbox_alert_max_m": 3.0,
   "attack_ping_repeat_m": 3.0,
   "bot_autostart_on_gui_launch": true,
-  "bot_autostart_delay_s": 5
+  "bot_autostart_delay_s": 1
 }
