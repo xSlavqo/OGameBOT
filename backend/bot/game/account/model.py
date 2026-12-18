@@ -238,16 +238,12 @@ class Planet:
 
     def storage_caps(self, levels: dict | None = None, *, real_levels: dict | None = None) -> dict[str, int]:
         """
-        Cap na oś.
-        Znane poziomy → wzór. Inaczej pasek. Bez paska i z kupką nad poziomem 0 → brak sufitu (0).
+        Cap niezależny od kupki.
+        Znany poziom → wzór. Inaczej pasek. Brak obu → brak sufitu (0), także pod 10 000.
+        Wyższy poziom w symulacji (magazyn skończony) podnosi cap wzorem.
         """
         trusted = self.storage_levels_trusted()
         seen = self.storage_seen or {}
-        stock = {
-            "metal": int(self.metal),
-            "crystal": int(self.crystal),
-            "deuterium": int(self.deuterium),
-        }
         out: dict[str, int] = {}
         for key, item_id in _STORAGE_BUILDINGS:
             real = _pick_level(real_levels, item_id, self.level(item_id))
@@ -256,14 +252,13 @@ class Planet:
             bar = _int(seen.get(key))
             if trusted:
                 out[key] = formula
-            elif bar > 0 and level <= real:
-                out[key] = bar
+            elif level > real:
+                # Ukończony magazyn w symulacji podnosi cap, nie zbija odczytu z paska.
+                out[key] = max(bar, formula) if bar > 0 else formula
             elif bar > 0:
-                out[key] = max(bar, formula)
-            elif stock[key] > formula and level <= real:
-                out[key] = 0
+                out[key] = bar
             else:
-                out[key] = formula
+                out[key] = 0
         return out
 
     def set_production_seen(self, metal: int, crystal: int, deuterium: int) -> None:
