@@ -3055,7 +3055,9 @@ function renderBuildPlanList(orders, stop) {
   }
   const parts = [];
   const gapTips = [];
+  const nowSec = Date.now() / 1000;
   let prevBuildingEnd = null;
+  let shownHeadGap = false;
   for (let i = 0; i < (orders || []).length; i++) {
     const order = orders[i];
     const kind = orderKind(order);
@@ -3066,6 +3068,37 @@ function renderBuildPlanList(orders, stop) {
       order.queued === true ||
       order.why === "in_game" ||
       order.why === "queue_plan";
+    // Pierwszy krok planu nie startuje od razu — powód czekania nad nim.
+    if (!inGameQueue && !shownHeadGap && start > nowSec + 30) {
+      shownHeadGap = true;
+      const waitKey = order.wait_for || "";
+      const waitTxt = waitForLabel(waitKey);
+      const idleFrom = Number(order.idle_from);
+      const slotBusy =
+        !waitTxt && Number.isFinite(idleFrom) && idleFrom > nowSec + 30 && start <= idleFrom + 30;
+      const reason = waitTxt
+        ? `oczekiwanie na ${waitTxt}`
+        : slotBusy
+          ? "zajęta kolejka"
+          : "oczekiwanie na surowce";
+      const gapIdx = gapTips.length;
+      gapTips.push({
+        kind: "gap",
+        start_at: nowSec,
+        complete_at: start,
+        label: "Przerwa",
+        why: reason,
+      });
+      parts.push(
+        `<button type="button" class="build-plan-gap" data-gap-idx="${gapIdx}" title="${escText(reason)}">` +
+          `<span class="bp-name">przerwa · ${escText(reason)}</span>` +
+          `<span class="bp-start">${escText(planClock(nowSec))}</span>` +
+          `<span class="bp-end">${escText(planClock(start))}</span>` +
+          `<span class="bp-dur">${escText(fmtDuration(start - nowSec))}</span>` +
+          `<span class="bp-cost">—</span>` +
+          `</button>`
+      );
+    }
     // przerwa w torze budynków: po previous complete, zanim ruszy następny
     if (
       !inGameQueue &&
