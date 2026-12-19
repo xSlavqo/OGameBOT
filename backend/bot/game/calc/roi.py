@@ -1,7 +1,9 @@
 """
 ROI eko — sam schemat z poziomów (bez kupki / osi / kolejki).
 
-metal_eq: handel 3:2:1 → M + 1,5·K + 3·D
+Kopalnie: cel produkcji 3:2:1 (M:K:D w jednostkach /h) — największa dziura.
+hours (metal_eq) tylko w opisie i przy remisie dziury.
+metal_eq: handel 3:2:1 → M + 1,5·K + 3·D (koszt / energia / fabryki).
 Planeta woła best_scheme(...); fuzja pomijana.
 """
 
@@ -39,6 +41,9 @@ _ROBOTS_FOR_NANITES = 10
 _COMPUTER_FOR_NANITES = 10
 _SCHEME_LIMIT = 10
 _RES = ("metal", "crystal", "deuterium")
+# Cel eko w jednostkach /h: metal : kryształ : deuter = 3 : 2 : 1.
+_RATIO_SHARE = (0.5, 1.0 / 3.0, 1.0 / 6.0)
+_MINE_PL = {1: "metalu", 2: "kryształu", 3: "deuteru"}
 # Poniżej tego % pojemności kupka jest „bezpieczna” przy czekaniu / budowie eko.
 _SAFE_FILL = 0.95
 _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
@@ -139,6 +144,21 @@ def _hourly(
 
 def _hourly_eq(parts: list[int]) -> float:
     return metal_eq(parts[0], parts[1], parts[2])
+
+
+def _ratio_deficits(parts: list[int]) -> tuple[float, float, float]:
+    """Cel 3:2:1 minus bieżąca produkcja (dodatnie = dziura)."""
+    metal = float(parts[0])
+    crystal = float(parts[1])
+    deuterium = float(parts[2])
+    total = metal + crystal + deuterium
+    if total <= 0:
+        return (0.5, 1.0 / 3.0, 1.0 / 6.0)
+    return (
+        _RATIO_SHARE[0] * total - metal,
+        _RATIO_SHARE[1] * total - crystal,
+        _RATIO_SHARE[2] * total - deuterium,
+    )
 
 
 def energy_unit_cost_solar(levels: dict[Any, Any], *, factor: float = 1.0) -> float | None:
@@ -396,7 +416,7 @@ def upgrade_roi(
         mine_step = _building_step(
             item_id, from_level, from_level + 1, robotics=robotics, nanite=nanite, speed=speed
         )
-        mine_step["why"] = "najlepsze ROI produkcji (kopalnia)"
+        mine_step["why"] = "kopalnia — cel 3:2:1"
         steps.append(mine_step)
         levels1[item_id] = from_level + 1
     elif item_id == _SAT:
@@ -817,35 +837,45 @@ def _best_mine_roi(
     lifeform: tuple[float, float, float],
     item_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Najlepsza (lub wskazana) kopalnia z upgrade_roi — do testu fabryk."""
-    best: dict[str, Any] | None = None
+    """Kopalnia z największą dziurą 3:2:1 (albo wskazana) — do schematu i fabryk."""
+    hourly_kw = dict(
+        speed=speed,
+        tmax=tmax,
+        slot=slot,
+        plasma=plasma,
+        energy_tech=energy_tech,
+        crawlers=crawlers,
+        geologist=geologist,
+        staff=staff,
+        collector=collector,
+        engineer=engineer,
+        alliance_merchant=alliance_merchant,
+        item_boosts=item_boosts,
+        lifeform=lifeform,
+    )
+    parts = _hourly(levels, sats, **hourly_kw)
+    deficits = _ratio_deficits(parts)
     ids = [int(item_id)] if item_id is not None else list(_MINES)
+    rows: list[dict[str, Any]] = []
     for mid in ids:
         row = upgrade_roi(
             levels,
             mid,
             sats=sats,
-            speed=speed,
-            tmax=tmax,
-            slot=slot,
-            plasma=plasma,
-            energy_tech=energy_tech,
-            crawlers=crawlers,
-            geologist=geologist,
-            staff=staff,
-            collector=collector,
-            engineer=engineer,
-            alliance_merchant=alliance_merchant,
-            item_boosts=item_boosts,
-            lifeform=lifeform,
+            **hourly_kw,
         )
         if row is None or row["hours"] == float("inf"):
             continue
-        if best is None or row["hours"] < best["hours"] - 1e-9 or (
-            abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
-        ):
-            best = row
-    return best
+        row = dict(row)
+        row["deficit"] = float(deficits[int(mid) - 1])
+        rows.append(row)
+    if not rows:
+        return None
+    max_def = max(float(row["deficit"]) for row in rows)
+    # Remis dziury (~1 /h) → niższe hours, potem niższe item_id.
+    tied = [row for row in rows if float(row["deficit"]) >= max_def - 1.0]
+    tied.sort(key=lambda row: (float(row["hours"]), int(row["item_id"])))
+    return tied[0]
 
 
 def _facility_speed_candidate(
@@ -1043,9 +1073,10 @@ def best_scheme(
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """
-    Najlepszy schemat zaleceń z samych poziomów eko.
+    Schemat z poziomów eko.
 
-    Zwraca flat listę `steps` (energia przed kopalnią) oraz `upgrades` (paczki ROI).
+    Kopalnie: największa dziura vs 3:2:1 /h. Energia przed kopalnią.
+    Zwraca `steps` oraz `upgrades` (paczki).
     """
     state = _copy_levels(levels)
     sats_n = int(sats)
@@ -1202,17 +1233,36 @@ def best_scheme(
                 continue
 
         best: dict[str, Any] | None = None
-        for item_id in candidates:
-            if item_id == _SOLAR and stage >= 3:
-                continue
-            row = upgrade_roi(state, item_id, **{**roi_kw, "sats": sats_n})
-            if row is None or row["hours"] == float("inf"):
-                continue
-            # remis → niższe item_id (stabilna kolejność przy odświeżeniu)
-            if best is None or row["hours"] < best["hours"] - 1e-9 or (
-                abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
-            ):
-                best = row
+        if stage >= 3:
+            # Etap eko: kopalnia z największą dziurą 3:2:1 (energia w pakiecie).
+            best = _best_mine_roi(
+                state,
+                sats=sats_n,
+                speed=speed,
+                tmax=tmax,
+                slot=slot,
+                plasma=plasma,
+                energy_tech=energy_tech,
+                crawlers=crawlers,
+                geologist=geologist,
+                staff=staff,
+                collector=collector,
+                engineer=engineer,
+                alliance_merchant=alliance_merchant,
+                item_boosts=item_boosts,
+                lifeform=lifeform,
+            )
+        else:
+            for item_id in candidates:
+                if item_id == _SOLAR and stage >= 3:
+                    continue
+                row = upgrade_roi(state, item_id, **{**roi_kw, "sats": sats_n})
+                if row is None or row["hours"] == float("inf"):
+                    continue
+                if best is None or row["hours"] < best["hours"] - 1e-9 or (
+                    abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
+                ):
+                    best = row
         if best is None:
             break
 
@@ -1243,7 +1293,11 @@ def best_scheme(
             if int(step["item_id"]) == int(best["item_id"]) and not step.get("why", "").startswith(
                 "energia"
             ):
-                step["why"] = f"najlepsze ROI eko (~{hours_txt} h zwrotu metal_eq)"
+                if stage >= 3:
+                    name = _MINE_PL.get(int(best["item_id"]), "eko")
+                    step["why"] = f"cel 3:2:1 ({name}) — ~{hours_txt} h zwrotu"
+                else:
+                    step["why"] = f"najlepsze ROI eko (~{hours_txt} h zwrotu metal_eq)"
             elif not step.get("why"):
                 step["why"] = f"pakiet ROI (~{hours_txt} h)"
             steps.append(step)

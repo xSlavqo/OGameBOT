@@ -1,7 +1,7 @@
 """
 Planer osi: zegar 1 s + ROI (doradca) + kalkulator.
 
-ROI mówi, co jest opłacalne (eko + energia). Planer nanosi drop / mag / complete.
+ROI: eko do 3:2:1 + energia. Planer nanosi drop / mag / complete.
 Slot 1 z gry już opłacony. Sloty 2–5 płacą w sekundzie startu.
 """
 
