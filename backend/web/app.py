@@ -101,6 +101,18 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_process_restart(request.app, reason="panel")
         return {"ok": ok, "message": message}
 
+    @app.post("/api/control/update")
+    def update_from_github(request: Request) -> dict[str, Any]:
+        """Pobierz ZIP z GitHuba, podmień kod, zrestartuj panel."""
+        from backend.web.github_update import apply_github_update
+        from backend.web.restart import request_process_restart
+
+        ok, message = apply_github_update()
+        if not ok:
+            return {"ok": False, "message": message}
+        request_process_restart(request.app, reason="update")
+        return {"ok": True, "message": message}
+
     @app.post("/api/control/shutdown")
     def shutdown(request: Request) -> dict[str, Any]:
         """Zamknij panel (tray / czyste wyjście)."""

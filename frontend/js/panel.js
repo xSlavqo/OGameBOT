@@ -1807,6 +1807,18 @@ document.getElementById("btn-stop").addEventListener("click", async () => {
   refreshStatus();
 });
 
+function waitPanelBack() {
+  setTimeout(() => {
+    const tick = setInterval(async () => {
+      try {
+        await fetch("/api/status");
+        clearInterval(tick);
+        location.reload();
+      } catch (_) {}
+    }, 800);
+  }, 1500);
+}
+
 document.getElementById("btn-reset").addEventListener("click", async () => {
   const btn = document.getElementById("btn-reset");
   btn.disabled = true;
@@ -1818,15 +1830,31 @@ document.getElementById("btn-reset").addEventListener("click", async () => {
   } catch (err) {
     document.getElementById("message").textContent = "Reset — czekam na restart";
   }
-  setTimeout(() => {
-    const tick = setInterval(async () => {
-      try {
-        await fetch("/api/status");
-        clearInterval(tick);
-        location.reload();
-      } catch (_) {}
-    }, 800);
-  }, 1500);
+  waitPanelBack();
+});
+
+document.getElementById("btn-update").addEventListener("click", async () => {
+  if (!confirm("Pobrać nową wersję z GitHuba i zrestartować panel?")) return;
+  const btn = document.getElementById("btn-update");
+  const resetBtn = document.getElementById("btn-reset");
+  btn.disabled = true;
+  resetBtn.disabled = true;
+  btn.textContent = "Pobieram…";
+  document.getElementById("message").textContent = "Aktualizacja z GitHuba…";
+  try {
+    const data = await post("/api/control/update");
+    document.getElementById("message").textContent =
+      (data && data.message) || "Aktualizacja…";
+    if (data && data.ok) {
+      waitPanelBack();
+      return;
+    }
+  } catch (err) {
+    document.getElementById("message").textContent = "Aktualizacja — błąd połączenia";
+  }
+  btn.disabled = false;
+  resetBtn.disabled = false;
+  btn.textContent = "Aktualizuj";
 });
 
 document.querySelectorAll(".chrome-tab").forEach((btn) => {

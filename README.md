@@ -10,6 +10,8 @@ python main_ogamebot.py
 
 Panel: `http://127.0.0.1:8766/` → Start / Stop.
 
+**Aktualizuj** (obok Reset): pobiera ZIP z GitHuba (`main`), podmienia kod, kasuje temp. Zostają `config/settings.json`, Discord, `runtime/`, logi, profil Chrome.
+
 Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `preferred_player`.
 
 ## Chrome OGame

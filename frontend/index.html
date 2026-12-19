@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs28" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs30" />
 </head>
 <body>
   <div class="layout">
@@ -54,7 +54,10 @@
         </label>
       </section>
 
-      <button type="button" id="btn-reset" class="btn btn-reset-side" title="Restart panelu i sprawdzenie aktualizacji">Reset</button>
+      <div class="side-reset-row">
+        <button type="button" id="btn-reset" class="btn btn-reset-side" title="Restart panelu">Reset</button>
+        <button type="button" id="btn-update" class="btn btn-reset-side" title="Pobierz nowy kod z GitHuba i zrestartuj">Aktualizuj</button>
+      </div>
     </aside>
 
     <main class="main-stage" aria-label="Panel">
@@ -410,6 +413,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs29"></script>
+  <script src="/js/panel.js?v=tabs30"></script>
 </body>
 </html>
