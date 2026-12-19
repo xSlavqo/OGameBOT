@@ -56,6 +56,11 @@ _return_confirmed = False
 # po F5 przy niezgodności slotów — blokada 5 min
 _slots_blocked_until = 0.0
 _FULL_SLOTS_RETRY_S = 5.0 * 60.0
+# Flota pokazała 0 slotów ekspo (brak Astrofizyki) — sprawdź znów za ~30 min
+_no_astro_until = 0.0
+_no_astro_logged = False
+_NO_ASTRO_MIN_S = 25.0 * 60.0
+_NO_ASTRO_MAX_S = 35.0 * 60.0
 # skan wiadomości raz na falę (gdy wszystkie ekspo już wracają)
 _reports_scanned_for_wave = False
 _reports_scan_busy = False
@@ -69,6 +74,8 @@ def get_expedition_timer() -> dict[str, Any]:
         return {"phase": "sending", "next_at": None}
     if _slots_blocked_until > now:
         return {"phase": "slots_blocked", "next_at": _slots_blocked_until}
+    if _no_astro_until > now:
+        return {"phase": "no_astro", "next_at": _no_astro_until}
     if _return_confirm_at is not None and _return_confirm_at > now:
         return {"phase": "return_confirm", "next_at": _return_confirm_at}
     if _return_confirm_at is not None and _return_confirm_at <= now:
@@ -92,10 +99,12 @@ def tick_expeditions(context) -> None:
     - gdy 0 własnych ekspo (start) → wake 3–15 s,
     - gdy now >= ready → fala,
     - gdy fala urwała się w połowie → uzupełnij pozostałe sloty,
-    - gdy sloty Flota ≠ eventlista → F5 / eventbox.
+    - gdy sloty Flota ≠ eventlista → F5 / eventbox,
+    - gdy Flota pokaże 0 slotów ekspo → przerwa ~30 min (albo restart bota).
     """
     global _wake_ready_at, _resend_ready_at, _wave_busy, _wait_until_seen_expo
     global _fill_remaining, _slots_blocked_until
+    global _no_astro_until, _no_astro_logged
     global _return_confirm_at, _return_retry_left, _return_confirmed
     global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
 
@@ -109,6 +118,8 @@ def tick_expeditions(context) -> None:
         _fill_remaining = False
         _wait_until_seen_expo = False
         _slots_blocked_until = 0.0
+        _no_astro_until = 0.0
+        _no_astro_logged = False
         _return_confirm_at = None
         _return_retry_left = 0
         _return_confirmed = False
@@ -130,15 +141,6 @@ def tick_expeditions(context) -> None:
 
     if not bool(settings.expedition_enabled):
         return
-
-    # Astrofizyka 0 → ekspo i tak nie da się wysłać; nie ruszamy Floty.
-    try:
-        from backend.bot.game.account.store import load_account
-
-        if int(load_account().research(124) or 0) <= 0:
-            return
-    except Exception:
-        pass
 
     snap = get_live_snapshot()
     trips = snap.get("trips") or []
@@ -207,6 +209,10 @@ def tick_expeditions(context) -> None:
     # po F5 przy niezgodności — nie spamuj Flotą
     now = time.time()
     if _slots_blocked_until > now:
+        return
+
+    # 0 slotów na Flocie — nie wchodź co chwilę, aż minie przerwa
+    if _no_astro_until > now:
         return
 
     if _wait_until_seen_expo and not _fill_remaining:
@@ -378,6 +384,31 @@ def _finish_return_confirm() -> None:
     )
 
 
+def _block_no_astro() -> None:
+    """Flota: 0 slotów ekspo → przerwa ~30 min, potem znów sprawdź."""
+    global _no_astro_until, _no_astro_logged, _wake_ready_at
+
+    delay = random.uniform(_NO_ASTRO_MIN_S, _NO_ASTRO_MAX_S)
+    _no_astro_until = time.time() + delay
+    _wake_ready_at = None
+    mins = delay / 60.0
+    if not _no_astro_logged:
+        logger.notify(
+            "Ekspo: brak slotów na Flocie — sprawdzę za %.0f min",
+            mins,
+        )
+        _no_astro_logged = True
+    else:
+        logger.debug("ekspo: nadal 0 slotów — kolejna próba za %.0f min", mins)
+
+
+def _clear_no_astro() -> None:
+    """Są sloty ekspo — zdejmij przerwę po Astro 0."""
+    global _no_astro_until, _no_astro_logged
+    _no_astro_until = 0.0
+    _no_astro_logged = False
+
+
 def _check_slots_vs_eventlist(page, scan: dict[str, Any]) -> bool:
     """
     Porównaj expeditionCount ze strony Flota z unikalnymi ekspo na eventliście.
@@ -500,6 +531,16 @@ def _run_wave(page) -> tuple[int, int]:
 
     used = int(scan.get("expeditionCount") or 0)
     maximum = int(scan.get("maxExpeditionCount") or 0)
+    fleet_max = int(scan.get("maxFleetCount") or 0)
+    if maximum <= 0:
+        # Pusty skan (brak max floty) ≠ pewne 0 slotów — nie blokuj na 30 min.
+        if fleet_max <= 0:
+            logger.debug("ekspo: skan Floty bez limitu slotów — spróbuję później")
+            return 0, 0
+        _block_no_astro()
+        return 0, 0
+    _clear_no_astro()
+
     expo_free = max(0, maximum - used)
     if expo_free <= 0:
         logger.notify("Ekspo: brak wolnych slotów %s/%s", used, maximum)

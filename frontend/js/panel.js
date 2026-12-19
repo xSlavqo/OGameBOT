@@ -28,12 +28,13 @@ function formatExpoTimer(timer) {
     resend_pause: "następna fala za",
     return_confirm: "potwierdzam powrót",
     slots_blocked: "blokada slotów",
+    no_astro: "brak slotów ekspo",
     sending: "wysyłka…",
     idle: "bezczynność",
   };
   const label = labels[phase] || phase;
   const cd = formatCountdown(timer.next_at);
-  if (cd && (phase === "wake" || phase === "resend_pause" || phase === "return_confirm" || phase === "slots_blocked")) {
+  if (cd && (phase === "wake" || phase === "resend_pause" || phase === "return_confirm" || phase === "slots_blocked" || phase === "no_astro")) {
     return `${label} ${cd}`;
   }
   return label;
