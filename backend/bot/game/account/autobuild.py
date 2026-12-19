@@ -26,6 +26,10 @@ _FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
 _MIN_FREE = 3
 # Jedna wizyta onboardingu na raz — bez skakania co pół sekundy.
 _onboard_until = 0.0
+# Kolejka w bocie, a na pasku brak kluczyka — dwa live odczyty z rzędu.
+_WRENCH_MISS_NEED = 2
+_wrench_miss: dict[str, int] = {}
+_wrench_watch_at = 0.0
 
 
 def _scan_page(page, planet: Planet, *, view: str = "") -> dict[str, Any]:
@@ -104,6 +108,38 @@ def _reload_for_arrow(page, planet: Planet, tab: str, item_id: int) -> bool:
     return _click_upgrade(page, item_id)
 
 
+def _sats_requirements_ok(page) -> bool:
+    """Na Surowcach: satelita da się zbudować (stocznia / wymagania gry)."""
+    icon = page.locator('li[data-technology="212"]').first
+    try:
+        if icon.count() < 1:
+            return False
+        status = str(icon.get_attribute("data-status") or "").lower()
+        title = str(icon.get_attribute("data-tooltip-title") or "")
+        if status == "off":
+            return False
+        if "nie są osiągnięte" in title or "Wymagania" in title:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _sync_facilities(page, planet: Planet) -> bool:
+    """Stacja: roboty + stocznia — gdy satelity w grze są zablokowane."""
+    if not go_to_facilities(page):
+        return False
+    human_delay(0.8, 0.25)
+    _scan_page(page, planet, view="facilities")
+    _refresh_bar(page)
+    logger.info(
+        "autobuild: satelity niedostępne → skan stacji (roboty %s, stocznia %s)",
+        planet.level(14),
+        planet.level(21),
+    )
+    return True
+
+
 def _build_satellites(page, qty: int) -> bool:
     """Panel satelit: ilość + buduj."""
     if qty < 1:
@@ -166,7 +202,7 @@ def run_visit(
     page=None,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """Jedna wizyta: budynki z batcha, potem jedna paczka satelit, skan na końcu."""
+    """Jedna wizyta: przy satelitach najpierw wymagania, potem saty i budynek."""
     moment = time.time() if now is None else float(now)
     batch = pick_visit_batch(planet, orders, now=moment)
     if not batch.get("ok"):
@@ -175,17 +211,47 @@ def run_visit(
     if page is None:
         return {"ok": False, "reason": "no_page", "built": [], "sats": 0}
 
+    sats = int(batch.get("sat_qty") or 0)
     tab = str(batch.get("tab") or "supplies")
-    if tab == "facilities":
-        ok_nav = go_to_facilities(page)
-    else:
-        ok_nav = go_to_supplies(page)
-    if not ok_nav:
-        return {"ok": False, "reason": "nav", "built": [], "sats": 0}
-    human_delay(0.9, 0.3)
 
-    _scan_page(page, planet, view=tab)
-    _refresh_bar(page)
+    # Fala z satelitami: zawsze najpierw Surowce i sprawdzenie wymagań.
+    if sats > 0:
+        if not go_to_supplies(page):
+            return {"ok": False, "reason": "nav", "built": [], "sats": 0}
+        human_delay(0.9, 0.3)
+        tab = "supplies"
+        _scan_page(page, planet, view=tab)
+        _refresh_bar(page)
+        if not _sats_requirements_ok(page):
+            _sync_facilities(page, planet)
+            return {
+                "ok": False,
+                "reason": "sats_locked",
+                "built": [],
+                "sats": 0,
+                "sat_attempt": sats,
+            }
+        if not _build_satellites(page, sats):
+            _scan_page(page, planet, view="supplies")
+            return {
+                "ok": False,
+                "reason": "sats_click",
+                "built": [],
+                "sats": 0,
+                "sat_attempt": sats,
+            }
+        sats_ok = True
+    else:
+        sats_ok = False
+        if tab == "facilities":
+            ok_nav = go_to_facilities(page)
+        else:
+            ok_nav = go_to_supplies(page)
+        if not ok_nav:
+            return {"ok": False, "reason": "nav", "built": [], "sats": 0}
+        human_delay(0.9, 0.3)
+        _scan_page(page, planet, view=tab)
+        _refresh_bar(page)
 
     built: list[dict[str, Any]] = []
     for row in batch.get("buildings") or []:
@@ -211,15 +277,6 @@ def run_visit(
                 break
         built.append(row)
         human_delay(0.55, 0.2)
-
-    sats = int(batch.get("sat_qty") or 0)
-    sats_ok = False
-    if sats > 0 and built:
-        if tab != "supplies":
-            go_to_supplies(page)
-            human_delay(0.8, 0.25)
-            tab = "supplies"
-        sats_ok = _build_satellites(page, sats)
 
     _scan_page(page, planet, view=tab)
     _refresh_bar(page)
@@ -310,12 +367,100 @@ def onboard_planet(page, planet: Planet) -> dict[str, Any]:
     }
 
 
+def _note_wrench_mismatch() -> None:
+    """Live pasek: kolejka budynków w bocie, a kluczyka nie ma — licz kolejne trafienia."""
+    global _wrench_watch_at
+    from backend.bot.game.planet_watch.store import get_planets_snapshot
+
+    snap = get_planets_snapshot()
+    if str(snap.get("source") or "") != "live":
+        return
+    updated = float(snap.get("updated_at") or 0)
+    if updated <= 0 or updated <= _wrench_watch_at:
+        return
+    _wrench_watch_at = updated
+
+    account = load_account()
+    seen: set[str] = set()
+    for row in snap.get("planets") or []:
+        pid = str(row.get("planet_id") or "").strip()
+        if not pid:
+            continue
+        seen.add(pid)
+        planet = account.planet(pid)
+        if planet is None:
+            _wrench_miss.pop(pid, None)
+            continue
+        has_queue = bool(planet.build_queue)
+        has_wrench = bool(row.get("building"))
+        if has_queue and not has_wrench:
+            _wrench_miss[pid] = int(_wrench_miss.get(pid) or 0) + 1
+            logger.info(
+                "Pasek %s: kolejka w bocie bez kluczyka (%s/%s)",
+                planet.name or pid,
+                _wrench_miss[pid],
+                _WRENCH_MISS_NEED,
+            )
+        else:
+            _wrench_miss[pid] = 0
+
+    for pid in list(_wrench_miss):
+        if pid not in seen:
+            del _wrench_miss[pid]
+
+
+def _planet_needs_queue_resync(planet: Planet) -> bool:
+    return int(_wrench_miss.get(str(planet.id)) or 0) >= _WRENCH_MISS_NEED
+
+
+def resync_planet_queues(page, planet: Planet) -> dict[str, Any]:
+    """
+    Rozjazd kolejki: Surowce (budynki + stocznia + kupka) → Stacja.
+    Skan nadpisuje kolejkę z gry. Nie buduje.
+    """
+    from backend.bot.game.expeditions.ui import switch_home_planet
+
+    switch_home_planet(page, planet.id)
+    human_delay(0.6, 0.2)
+
+    if not go_to_supplies(page):
+        return {"ok": False, "reason": "supplies", "planet_id": planet.id}
+    human_delay(0.8, 0.25)
+    if detect_buildings_view(page) != "supplies":
+        return {"ok": False, "reason": "supplies_view", "planet_id": planet.id}
+    _scan_page(page, planet, view="supplies")
+    _refresh_bar(page)
+
+    if not go_to_facilities(page):
+        return {"ok": False, "reason": "facilities", "planet_id": planet.id}
+    human_delay(0.8, 0.25)
+    if detect_buildings_view(page) != "facilities":
+        return {"ok": False, "reason": "facilities_view", "planet_id": planet.id}
+    _scan_page(page, planet, view="facilities")
+
+    logger.info(
+        "Sync kolejki %s: budynki=%s stocznia=%s",
+        planet.name or planet.id,
+        len(planet.build_queue or []),
+        len(planet.ship_queue or []),
+    )
+    return {
+        "ok": True,
+        "reason": "queue_resync",
+        "planet_id": planet.id,
+        "queue": len(planet.build_queue or []),
+        "ships": len(planet.ship_queue or []),
+    }
+
+
 def tick_planet_sim(context) -> dict[str, Any]:
     """
-    Planety z paska: jak brakuje temp albo skanu — wejdź i uzupełnij (jedna na tick).
-    Pełne planety tylko liczą plan w pamięci (request_and_schedule).
+    Planety z paska: nowa / bez skanu → onboard.
+    Kolejka bez kluczyka (2×) → sync Surowce+Stacja.
+    Pełne planety liczą plan w pamięci (request_and_schedule).
     """
     global _onboard_until
+    _note_wrench_mismatch()
     now = time.time()
     if now < _onboard_until:
         return {"ok": True, "reason": "cooldown"}
@@ -333,21 +478,42 @@ def tick_planet_sim(context) -> dict[str, Any]:
     account = load_account()
     planets = list(account.planets.values())
     missing = next((row for row in planets if planet_needs_onboard(row)), None)
-    if missing is None:
-        # Symulacja w pamięci — oś/ROI dla każdej pełnej planety (cache w schedule).
-        n = 0
-        for row in planets:
-            if row.temperature_max is None:
-                continue
-            request_and_schedule(row)
-            n += 1
-        return {"ok": True, "reason": "simulated", "n": n}
+    if missing is not None:
+        result = onboard_planet(page, missing)
+        save_account_keep_stocks(account)
+        _wrench_miss[str(missing.id)] = 0
+        # Po wejściu chwila przerwy — nie skacz od razu na następną.
+        _onboard_until = time.time() + 8.0
+        return result
 
-    result = onboard_planet(page, missing)
-    save_account_keep_stocks(account)
-    # Po wejściu chwila przerwy — nie skacz od razu na następną.
-    _onboard_until = time.time() + 8.0
-    return result
+    stale = next(
+        (
+            row
+            for row in planets
+            if not planet_needs_onboard(row) and _planet_needs_queue_resync(row)
+        ),
+        None,
+    )
+    if stale is not None:
+        result = resync_planet_queues(page, stale)
+        save_account_keep_stocks(account)
+        if result.get("ok"):
+            _wrench_miss[str(stale.id)] = 0
+            fresh = load_account()
+            planet = fresh.planet(str(stale.id))
+            if planet is not None:
+                request_and_schedule(planet)
+        _onboard_until = time.time() + 8.0
+        return result
+
+    # Symulacja w pamięci — oś/ROI dla każdej pełnej planety (cache w schedule).
+    n = 0
+    for row in planets:
+        if row.temperature_max is None:
+            continue
+        request_and_schedule(row)
+        n += 1
+    return {"ok": True, "reason": "simulated", "n": n}
 
 
 def tick_autobuild(context) -> dict[str, Any]:

@@ -2083,6 +2083,18 @@ function formatImportDate(raw) {
   return s.replace("T", " ").replace("Z", "").slice(0, 16);
 }
 
+function frozenQueueHint(planet) {
+  const f = planet.frozen_queue || {};
+  const m = Number(f.metal) || 0;
+  const c = Number(f.crystal) || 0;
+  const d = Number(f.deuterium) || 0;
+  if (m + c + d <= 0) return "";
+  return (
+    `<p class="hint object-section-hint">Zamrożone na 2–5: ` +
+    `${fmtNum(m)} M / ${fmtNum(c)} K / ${fmtNum(d)} D — ROI i nowy klik tego nie ruszają.</p>`
+  );
+}
+
 function queueSlotsHtml(planet) {
   const rows = Array.isArray(planet.build_queue) ? planet.build_queue.slice(0, 5) : [];
   const slots = [];
@@ -3106,6 +3118,7 @@ function renderBuildPlanList(orders, stop) {
   const nowSec = Date.now() / 1000;
   let prevBuildingEnd = null;
   let shownHeadGap = false;
+  let lastWaveStart = null;
   for (let i = 0; i < (orders || []).length; i++) {
     const order = orders[i];
     const kind = orderKind(order);
@@ -3116,9 +3129,8 @@ function renderBuildPlanList(orders, stop) {
       order.queued === true ||
       order.why === "in_game" ||
       order.why === "queue_plan";
+    const sameWave = lastWaveStart != null && Math.abs(start - lastWaveStart) <= 2;
     // Pierwszy widoczny krok nie startuje od razu — jedna przerwa od teraz.
-    // Nie dublować, gdy na liście już jest wcześniejszy budynek (np. elektrownia
-    // ruszyła, a kopalnia czeka — wtedy tylko luka po jej complete).
     if (
       !inGameQueue &&
       !shownHeadGap &&
@@ -3130,7 +3142,10 @@ function renderBuildPlanList(orders, stop) {
       const waitTxt = waitForLabel(waitKey);
       const idleFrom = Number(order.idle_from);
       const slotBusy =
-        !waitTxt && Number.isFinite(idleFrom) && idleFrom > nowSec + 30 && start <= idleFrom + 30;
+        !waitTxt &&
+        Number.isFinite(idleFrom) &&
+        idleFrom > nowSec + 30 &&
+        start <= idleFrom + 30;
       const reason = waitTxt
         ? `oczekiwanie na ${waitTxt}`
         : slotBusy
@@ -3154,15 +3169,14 @@ function renderBuildPlanList(orders, stop) {
           `</button>`
       );
     }
-    // przerwa w torze budynków: po previous complete, zanim ruszy następny
+    // Przerwa przed całą falą (saty + budynek), nie 0 s między nimi.
     if (
       !inGameQueue &&
-      kind === "building" &&
+      !sameWave &&
       prevBuildingEnd != null &&
       start > prevBuildingEnd + 30
     ) {
-      const from = Number(order.idle_from);
-      const gapFrom = Number.isFinite(from) && from >= prevBuildingEnd - 1 ? from : prevBuildingEnd;
+      const gapFrom = prevBuildingEnd;
       const gapTo = start;
       const waitKey = order.wait_for || "";
       const waitTxt = waitForLabel(waitKey);
@@ -3177,13 +3191,12 @@ function renderBuildPlanList(orders, stop) {
         label: "Przerwa",
         why: reason,
       });
-      const gapDur = fmtDuration(gapTo - gapFrom);
       parts.push(
         `<button type="button" class="build-plan-gap" data-gap-idx="${gapIdx}" title="${escText(reason)}">` +
           `<span class="bp-name">przerwa · ${escText(reason)}</span>` +
           `<span class="bp-start">${escText(planClock(gapFrom))}</span>` +
           `<span class="bp-end">${escText(planClock(gapTo))}</span>` +
-          `<span class="bp-dur">${escText(gapDur)}</span>` +
+          `<span class="bp-dur">${escText(fmtDuration(gapTo - gapFrom))}</span>` +
           `<span class="bp-cost">—</span>` +
           `</button>`
       );
@@ -3201,6 +3214,7 @@ function renderBuildPlanList(orders, stop) {
           `<span class="bp-cost">${fmtNum(order.metal)} / ${fmtNum(order.crystal)} / ${fmtNum(order.deuterium)}</span>` +
           `</button>`
       );
+      lastWaveStart = start;
     }
     if (kind === "building") prevBuildingEnd = Number(order.complete_at);
   }
@@ -4292,6 +4306,7 @@ function renderPlanetObjectDetail(planetId) {
     `</div>` +
     `<h4>Kolejka budowy</h4>` +
     `<p class="hint object-section-hint">Slot 1 = opłacony w grze; 2–5 = zaplanowane bez kosztu do startu.</p>` +
+    frozenQueueHint(planet) +
     queueSlotsHtml(planet) +
     `<h4>Budynki</h4>` +
     `<p class="hint object-section-hint">Poziomy z obiektu planety (Origin / skan).</p>` +
@@ -4314,6 +4329,18 @@ document.getElementById("planets-body").addEventListener("click", (ev) => {
   planetsSelectedId = nextId;
   if (nextId && nextId !== "__all__") planetsObjectsSelectedId = String(nextId);
   renderPlanetsMenu(planetsAccount);
+});
+document.getElementById("planets-bar-sync").addEventListener("click", async () => {
+  try {
+    const res = await (
+      await fetch("/api/account/bar-sync-now", { method: "POST", cache: "no-store" })
+    ).json();
+    if (!res.ok) return;
+    if (!planetsAccount) planetsAccount = {};
+    planetsAccount.bar_synced_at = res.bar_synced_at;
+    planetsAccount.bar_interval_s = res.bar_interval_s;
+    patchPlanetsBarEta();
+  } catch (_) {}
 });
 document.getElementById("planets-import-file").addEventListener("change", async (ev) => {
   const file = ev.target.files && ev.target.files[0];

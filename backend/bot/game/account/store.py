@@ -68,6 +68,25 @@ def _roll_bar_gap_s() -> float:
     return float(random.uniform(BAR_GAP_MIN_S, BAR_GAP_MAX_S))
 
 
+def request_bar_sync_soon(delay_s: float = 2.0) -> dict[str, Any]:
+    """WWW: kolejny odczyt paska za delay_s (domyślnie 2 s)."""
+    global _next_bar_at
+    delay = max(0.5, float(delay_s))
+    now = time.time()
+    _next_bar_at = now + delay
+    account = load_account()
+    account.bar_synced_at = now
+    account.bar_interval_s = int(round(delay))
+    save_account(account)
+    logger.info("Pasek: sync za %.0f s (przycisk WWW)", delay)
+    return {
+        "ok": True,
+        "in_s": delay,
+        "bar_synced_at": now,
+        "bar_interval_s": int(round(delay)),
+    }
+
+
 def correct_planet_stocks(
     planet_id: str,
     metal: int,

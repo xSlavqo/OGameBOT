@@ -1024,6 +1024,10 @@ dd.alert {
   cursor: pointer;
 }
 
+.planets-sync-btn {
+  flex: 0 0 auto;
+}
+
 .planets-bar-eta {
   flex: 0 0 auto;
   font-size: 0.75rem;

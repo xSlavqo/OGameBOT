@@ -191,6 +191,10 @@ def sats_beat_solar(
     return sat < solar
 
 
+def _pending_costs_deut(pending: list[dict[str, Any]]) -> bool:
+    return any(int(step.get("deuterium") or 0) > 0 for step in pending)
+
+
 def eco_stage(
     levels: dict[Any, Any],
     sats: int,
@@ -517,42 +521,33 @@ def _overflow_res_in_window(
 ) -> str | None:
     """
     Który surowiec przekroczy fill*cap w oknie: czekanie na koszt + budowa.
-    None = eko zużywa bezpiecznie / nie ma overflow.
+    None = w tym oknie bezpiecznie.
+    Samo „kupka już ≥ 95%” nie wystarczy: przy wait=0 najpierw spada koszt.
+    Czekanie > 0 przy kupce już ≥ 95% = overflow (siedzimy przy capie).
     """
     sim = {key: float(stock.get(key) or 0) for key in _RES}
-
-    def _already() -> str | None:
-        for key in _RES:
-            cap = float(caps.get(key) or 0)
-            if cap <= 0:
-                continue
-            if sim[key] >= fill * cap - 1e-6:
-                return key
-        return None
-
-    # Już ponad próg — magazyn zaraz, nawet gdy kosztu nigdy nie zbierzemy.
-    hit0 = _already()
-    if hit0:
-        return hit0
     if wait_s == float("inf"):
         return None
     wait_s = max(0.0, float(wait_s))
     build_s = max(0.0, float(build_s))
 
-    def _hit(during_s: float) -> str | None:
+    def _crosses(during_s: float) -> str | None:
+        if during_s <= 1e-9:
+            return None
         for key in _RES:
             cap = float(caps.get(key) or 0)
             if cap <= 0:
                 continue
             safe = fill * cap
             rate_s = float(potential.get(key) or 0) / 3600.0
-            if sim[key] >= safe - 1e-6:
+            now = sim[key]
+            if now >= safe - 1e-6:
                 return key
-            if rate_s > 0 and sim[key] + rate_s * during_s > safe + 1e-6:
+            if rate_s > 0 and now + rate_s * during_s > safe + 1e-6:
                 return key
         return None
 
-    hit = _hit(wait_s)
+    hit = _crosses(wait_s)
     if hit:
         return hit
     for key in _RES:
@@ -563,7 +558,7 @@ def _overflow_res_in_window(
             sim[key] = min(sim[key], cap)
     for key in _RES:
         sim[key] = max(0.0, sim[key] - int(cost.get(key) or 0))
-    return _hit(build_s)
+    return _crosses(build_s)
 
 
 # Kopalnie / elektrownie — po complete tempo na osi (następne eko widzi stromiej).
@@ -604,7 +599,8 @@ def _apply_step_to_stock(
     cost: dict[str, int],
     duration_s: float,
 ) -> None:
-    """Po decyzji: czekanie → drop kosztu → wzrost w trakcie budowy (cap)."""
+    """Po decyzji: czekanie → drop kosztu → wzrost w trakcie budowy.
+    `caps` = pojemność aż do complete (nowy mag dopiero po tej funkcji)."""
     wait = _wait_to_afford_s(stock, potential, cost)
     if wait == float("inf"):
         wait = 0.0
@@ -636,12 +632,11 @@ def enrich_scheme_storage(
     potential_of=None,
 ) -> list[dict[str, Any]]:
     """
-    ROI panuje nad magazynami przed eko/energią:
+    Na każdy slot: ROI eko → czy okno wait+budowa przepełni cap → mag albo eko.
 
-    1) koszt kroku > 50% cap → +magazyn (da się zebrać),
-    2) przy żywej kupce: jeśli w oknie czekanie+budowa eko coś > safe_fill
-       → +magazyn tego surowca przed eko (nie na zapas po planie / 48 h).
-    Bez kupki → tylko reguła (1).
+    Mag: sim do complete przy STARYM capie, potem większy cap i znowu to eko.
+    50% cap = da się zebrać koszt (osobno od 95%).
+    Bez kupki → tylko 50%.
     """
     state = _copy_levels(levels)
     sim_stock = (
@@ -681,7 +676,7 @@ def enrich_scheme_storage(
             why=why,
         )
         out.append(inj)
-        state[item_id] = int(inj["to_level"])
+        cap_during = caps(state)
         if sim_stock is not None:
             inj_cost = {
                 "metal": int(inj["metal"]),
@@ -689,15 +684,17 @@ def enrich_scheme_storage(
                 "deuterium": int(inj["deuterium"]),
             }
             _apply_step_to_stock(
-                sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
+                sim_stock, pot, cap_during, inj_cost, float(inj["seconds"])
             )
+        state[item_id] = int(inj["to_level"])
 
     for step in steps:
         if step.get("_storage_inject"):
             # już wstawiony — przepisz i zaktualizuj stan
             row = dict(step)
             out.append(row)
-            state[int(row["item_id"])] = int(row.get("to_level") or state.get(int(row["item_id"]), 0) + 1)
+            tid = int(row["item_id"])
+            cap_during = caps(state)
             if sim_stock is not None:
                 cost_s = {
                     "metal": int(row.get("metal") or 0),
@@ -705,8 +702,9 @@ def enrich_scheme_storage(
                     "deuterium": int(row.get("deuterium") or 0),
                 }
                 _apply_step_to_stock(
-                    sim_stock, pot, caps(state), cost_s, float(row.get("seconds") or 1)
+                    sim_stock, pot, cap_during, cost_s, float(row.get("seconds") or 1)
                 )
+            state[tid] = int(row.get("to_level") or state.get(tid, 0) + 1)
             continue
 
         cost = {
@@ -1074,6 +1072,54 @@ def best_scheme(
         lifeform=lifeform,
     )
 
+    def ensure_deut(pending: list[dict[str, Any]]) -> bool:
+        """Przed krokiem z kosztem D: odblokuj ekstraktor (energia + deut 1)."""
+        nonlocal sats_n
+        if _level(state, 3) >= 1:
+            return True
+        if not _pending_costs_deut(pending):
+            return True
+        room = limit - len(steps)
+        if room < 1:
+            return False
+        row = upgrade_roi(state, 3, **{**roi_kw, "sats": sats_n})
+        pack = list((row or {}).get("steps") or [])[:room]
+        if not pack:
+            from_l = _level(state, 3)
+            pack = [
+                _building_step(
+                    3,
+                    from_l,
+                    from_l + 1,
+                    robotics=state.get(_ROBOTS, 0),
+                    nanite=state.get(_NANITES, 0),
+                    speed=speed,
+                )
+            ]
+        for step in pack:
+            tid = int(step.get("item_id") or 0)
+            if tid == 3:
+                step["why"] = "ekstraktor deuteru — odblokowanie (koszt D)"
+            elif not step.get("why"):
+                step["why"] = "energia pod ekstraktor deuteru"
+        upgrades.append({
+            "item_id": 3,
+            "stage": stage,
+            "cost_eq": metal_eq_cost(pack[0]) if pack else 0,
+            "gain_eq_per_h": 0.0,
+            "hours": float("inf"),
+            "steps": pack,
+        })
+        for step in pack:
+            steps.append(step)
+            if str(step.get("kind") or "") == "ship":
+                sats_n += int(step.get("quantity") or 1)
+            else:
+                state[int(step["item_id"])] = int(
+                    step.get("to_level") or state.get(int(step["item_id"]), 0) + 1
+                )
+        return True
+
     while len(steps) < limit:
         stage = eco_stage(state, sats_n, tmax, **energy_opts)
         candidates = _stage_candidates(stage, state)
@@ -1098,6 +1144,10 @@ def best_scheme(
                 step["why"] = "stocznia 1 — satelity"
             else:
                 step["why"] = "etap 2 — odblokowanie"
+            if not ensure_deut([step]):
+                break
+            if len(steps) >= limit:
+                break
             pack = {
                 "item_id": item_id,
                 "stage": stage,
@@ -1133,6 +1183,10 @@ def best_scheme(
             )
             if fac is not None:
                 step = fac["steps"][0]
+                if not ensure_deut([step]):
+                    break
+                if len(steps) >= limit:
+                    break
                 upgrades.append({
                     "item_id": fac["item_id"],
                     "stage": stage,
@@ -1166,6 +1220,14 @@ def best_scheme(
         pack_steps = best["steps"][:room]
         if not pack_steps:
             break
+        if not ensure_deut(pack_steps):
+            break
+        if len(steps) >= limit:
+            break
+        room = limit - len(steps)
+        pack_steps = best["steps"][:room]
+        if not pack_steps:
+            break
         upgrades.append({
             "item_id": best["item_id"],
             "stage": stage,
@@ -1192,7 +1254,7 @@ def best_scheme(
         if len(pack_steps) < len(best["steps"]):
             break
 
-    # Magazyny (50% + overflow 95%) dokłada scheme_from_planet / schedule z kupką.
+    # Magazyny (50% cap + overflow w oknie kroku) dokłada schedule / scheme_from_planet.
     steps = steps[:limit]
 
     return {
@@ -1211,7 +1273,7 @@ def scheme_from_planet(
     limit: int = _SCHEME_LIMIT,
     enrich_storage: bool = True,
 ) -> dict[str, Any]:
-    """Planeta → best_scheme; ROI dokłada magazyny (kupka + 95% / koszt > 50% cap)."""
+    """Planeta → best_scheme; ROI dokłada magazyny (okno kroku / koszt > 50% cap)."""
     account = planet.account
     tmax = int(planet.temperature_max or 0)
     owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)
@@ -1244,6 +1306,7 @@ def scheme_from_planet(
         computer_tech=account.research(108),
         limit=limit,
     )
+    # Oś buduje planer (zegar). Magazyny z ROI nie sterują schedule.
     if not enrich_storage:
         return scheme
 

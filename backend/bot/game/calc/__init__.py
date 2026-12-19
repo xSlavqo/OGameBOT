@@ -10,6 +10,7 @@ from backend.bot.game.calc.costs import (
     upgrade,
 )
 from backend.bot.game.calc.flight import Universe, distance, flight, ship_speed
+from backend.bot.game.calc.sim import Clock
 from backend.bot.game.calc.roi import (
     best_scheme,
     eco_stage,
@@ -27,6 +28,7 @@ from backend.bot.game.calc.roi import (
 __all__ = [
     "Universe",
     "best_scheme",
+    "Clock",
     "building_time_s",
     "distance",
     "eco_stage",

@@ -178,6 +178,13 @@ def create_app(runner: Any) -> FastAPI:
             planets[planet.id] = request_and_schedule(planet, limit=max(1, min(50, int(limit))))
         return {"planets": planets, "queue_max": 5}
 
+    @app.post("/api/account/bar-sync-now")
+    def account_bar_sync_now() -> dict[str, Any]:
+        """Ustawia odczyt paska na za 2 s (łatwiej łapać sync przy zmianach)."""
+        from backend.bot.game.account.store import request_bar_sync_soon
+
+        return request_bar_sync_soon(2.0)
+
     @app.post("/api/account/import")
     async def account_import(request: Request) -> dict[str, Any]:
         """Wgrywa JSON Origin → obiekty planet (surowce z importu)."""

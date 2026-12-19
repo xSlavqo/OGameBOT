@@ -189,6 +189,74 @@ class Planet:
         """Wolne miejsca w kolejce budynków (max 5)."""
         return max(0, 5 - len(self.build_queue or []))
 
+    def unpaid_build_steps(self) -> list[dict[str, Any]]:
+        """
+        Sloty 2–5: koszt i czas, płatność przy starcie (nie teraz).
+        Kolejność jak w kolejce; ten sam budynek: poziomy po kolei
+        (kopalnia metalu +produkcja dopiero po complete — to liczy oś).
+        """
+        levels: dict[int, int] = {}
+        for key, value in self.buildings.items():
+            try:
+                levels[int(key)] = int(value or 0)
+            except (TypeError, ValueError):
+                continue
+        speed = float(self.account.economy_speed) if self.account else 1.0
+        steps: list[dict[str, Any]] = []
+        for row in self.build_queue or []:
+            if row.get("paid"):
+                continue
+            item_id = int(row.get("id") or 0)
+            to_level = int(row.get("to") or 0)
+            if not item_id or not to_level:
+                continue
+            from_level = max(int(levels.get(item_id, 0)), to_level - 1)
+            if to_level <= from_level:
+                continue
+            info = upgrade(
+                item_id,
+                from_level,
+                to_level,
+                robotics=int(levels.get(14, 0)),
+                nanite=int(levels.get(15, 0)),
+                speed=speed,
+            )
+            steps.append(
+                {
+                    "item_id": item_id,
+                    "kind": "building",
+                    "from_level": from_level,
+                    "to_level": to_level,
+                    "quantity": 1,
+                    "metal": int(info["metal"]),
+                    "crystal": int(info["crystal"]),
+                    "deuterium": int(info["deuterium"]),
+                    "seconds": max(1, int(info["seconds"])),
+                    "why": "queue_plan",
+                    "name": str(row.get("name") or ""),
+                }
+            )
+            levels[item_id] = to_level
+        return steps
+
+    def frozen_queue_cost(self) -> dict[str, int]:
+        """Surowce zamrożone na sloty 2–5 (gra zbierze je przy starcie)."""
+        metal = crystal = deuterium = 0
+        for step in self.unpaid_build_steps():
+            metal += int(step.get("metal") or 0)
+            crystal += int(step.get("crystal") or 0)
+            deuterium += int(step.get("deuterium") or 0)
+        return {"metal": metal, "crystal": crystal, "deuterium": deuterium}
+
+    def stock_free_of_queue(self) -> dict[str, int]:
+        """Kupka minus zamrożone 2–5 — to wolno wydać na nowy klik / ROI."""
+        frozen = self.frozen_queue_cost()
+        return {
+            "metal": max(0, int(self.metal) - frozen["metal"]),
+            "crystal": max(0, int(self.crystal) - frozen["crystal"]),
+            "deuterium": max(0, int(self.deuterium) - frozen["deuterium"]),
+        }
+
     @property
     def temperature_max(self) -> int | None:
         return self._temperature_max
@@ -484,6 +552,7 @@ class Planet:
             "storage": dict(self.storage),
             "storage_seen": dict(self.storage_seen) if self.storage_seen else None,
             "build_queue": [dict(row) for row in self.build_queue],
+            "frozen_queue": self.frozen_queue_cost(),
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,
             "supplies_at": self.supplies_at,

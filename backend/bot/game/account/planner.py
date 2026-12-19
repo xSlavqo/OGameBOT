@@ -1,0 +1,535 @@
+"""
+Planer osi: zegar 1 s + ROI (doradca) + kalkulator.
+
+ROI mówi, co jest opłacalne (eko + energia). Planer nanosi drop / mag / complete.
+Slot 1 z gry już opłacony. Sloty 2–5 płacą w sekundzie startu.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backend.bot.game.account.model import Planet
+from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
+from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
+from backend.bot.game.calc.data import UNITS
+from backend.bot.game.calc.roi import best_scheme
+from backend.bot.game.calc.sim import Clock
+
+_STORAGE = {"metal": 22, "crystal": 23, "deuterium": 24}
+_STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
+_GUARD = 400
+
+
+def _levels(planet: Planet) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for key, value in planet.buildings.items():
+        try:
+            out[int(key)] = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _rates(planet: Planet, levels: dict[int, int], sats: int) -> tuple[dict[str, int], dict[str, int]]:
+    """Tempo i cap z wirtualnych poziomów (po complete)."""
+    saved_buildings = dict(planet.buildings)
+    saved_ships = dict(planet.ships)
+    planet.buildings._mute = True
+    try:
+        planet.buildings.clear()
+        for key, value in levels.items():
+            planet.buildings[str(key)] = int(value)
+        planet.ships = {**saved_ships, "212": int(sats)}
+        planet.buildings._mute = False
+        planet.recalc()
+        pot = {
+            "metal": int((planet.hourly or {}).get("metal") or 0),
+            "crystal": int((planet.hourly or {}).get("crystal") or 0),
+            "deuterium": int((planet.hourly or {}).get("deuterium") or 0),
+        }
+        storage = planet.storage_caps(levels, real_levels=saved_buildings)
+    finally:
+        planet.buildings._mute = True
+        planet.buildings.clear()
+        for key, value in saved_buildings.items():
+            planet.buildings[str(key)] = int(value)
+        planet.ships = saved_ships
+        planet.buildings._mute = False
+        planet.recalc()
+    return pot, storage
+
+
+def _roi_kw(planet: Planet) -> dict[str, Any]:
+    account = planet.account
+    return dict(
+        speed=float(account.economy_speed),
+        tmax=int(planet.temperature_max or 0),
+        slot=int(planet.position),
+        plasma=account.research(122),
+        energy_tech=account.research(113),
+        crawlers=int(planet.ships.get("217") or planet.ships.get(217) or 0),
+        geologist=account.officer("geologist"),
+        staff=account.commanding_staff,
+        collector=account.player_class == "collector",
+        engineer=account.officer("engineer"),
+        alliance_merchant=account.alliance_trader,
+        item_boosts=(
+            float(planet.item_boost.get("metal") or 0),
+            float(planet.item_boost.get("crystal") or 0),
+            float(planet.item_boost.get("deuterium") or 0),
+        ),
+        lifeform=(
+            float(planet.lifeform.get("metal") or 0),
+            float(planet.lifeform.get("crystal") or 0),
+            float(planet.lifeform.get("deuterium") or 0),
+        ),
+        computer_tech=account.research(108),
+        # Pełny pierwszy pakiet (energia + kopalnia); nie ucinamy limitem 1.
+        limit=10,
+    )
+
+
+def roi_next_pack(planet: Planet, levels: dict[int, int], sats: int, pending_sats: int) -> list[dict[str, Any]]:
+    """Jeden pakiet ROI: eko + źródło energii, jeśli pakiet tak każe."""
+    buildings = {str(k): int(v) for k, v in levels.items()}
+    scheme = best_scheme(buildings, sats=int(sats) + int(pending_sats), **_roi_kw(planet))
+    upgrades = scheme.get("upgrades") or []
+    if upgrades:
+        return [dict(step) for step in (upgrades[0].get("steps") or [])]
+    return [dict(step) for step in (scheme.get("steps") or [])]
+
+
+def _cost(step: dict[str, Any]) -> dict[str, int]:
+    return {key: int(step.get(key) or 0) for key in _RES}
+
+
+def _afford(clock: Clock, cost: dict[str, int]) -> bool:
+    return all(int(clock.stock[key]) >= int(cost[key]) for key in _RES)
+
+
+def _sum_cost(steps: list[dict[str, Any]]) -> dict[str, int]:
+    out = {key: 0 for key in _RES}
+    for step in steps:
+        for key in _RES:
+            out[key] += int(step.get(key) or 0)
+    return out
+
+
+def _duration(step: dict[str, Any], levels: dict[int, int], speed: float) -> int:
+    kind = str(step.get("kind") or "building")
+    item_id = int(step.get("item_id") or 0)
+    robotics = int(levels.get(14, 0))
+    nanite = int(levels.get(15, 0))
+    if kind == "ship" or item_id in UNITS:
+        qty = max(1, int(step.get("quantity") or 1))
+        return max(
+            1,
+            int(
+                unit_time_s(
+                    item_id,
+                    qty,
+                    shipyard=int(levels.get(21, 0)),
+                    nanite=nanite,
+                    speed=float(speed) or 1.0,
+                )
+            ),
+        )
+    from_level = int(step.get("from_level") or levels.get(item_id, 0))
+    to_level = int(step.get("to_level") or from_level + 1)
+    if to_level <= from_level:
+        to_level = from_level + 1
+    info = upgrade(
+        item_id,
+        from_level,
+        to_level,
+        robotics=robotics,
+        nanite=nanite,
+        speed=float(speed) or 1.0,
+    )
+    return max(1, int(info["seconds"]))
+
+
+def _mag_step(levels: dict[int, int], item_id: int, speed: float, why: str) -> dict[str, Any]:
+    from_level = int(levels.get(item_id, 0))
+    info = upgrade(
+        item_id,
+        from_level,
+        from_level + 1,
+        robotics=int(levels.get(14, 0)),
+        nanite=int(levels.get(15, 0)),
+        speed=float(speed) or 1.0,
+    )
+    return {
+        "item_id": item_id,
+        "kind": "building",
+        "from_level": from_level,
+        "to_level": from_level + 1,
+        "quantity": 1,
+        "metal": int(info["metal"]),
+        "crystal": int(info["crystal"]),
+        "deuterium": int(info["deuterium"]),
+        "seconds": max(1, int(info["seconds"])),
+        "why": why,
+    }
+
+
+def _order(
+    step: dict[str, Any],
+    start_at: float,
+    duration: int,
+    earliest: float,
+    *,
+    moment: float,
+) -> dict[str, Any]:
+    complete_at = start_at + duration
+    wait_for = None
+    return {
+        "item_id": int(step.get("item_id") or 0),
+        "kind": str(step.get("kind") or "building"),
+        "from_level": int(step.get("from_level") or 0),
+        "to_level": int(step.get("to_level") or 0),
+        "quantity": int(step.get("quantity") or 1),
+        "metal": int(step.get("metal") or 0),
+        "crystal": int(step.get("crystal") or 0),
+        "deuterium": int(step.get("deuterium") or 0),
+        "seconds": int(duration),
+        "start_at": start_at,
+        "complete_at": complete_at,
+        "start_h": round((start_at - moment) / 3600.0, 6),
+        "complete_h": round((complete_at - moment) / 3600.0, 6),
+        "why": str(step.get("why") or ""),
+        "queued": str(step.get("why") or "") == "queue_plan",
+        "idle_from": float(earliest),
+        "idle_to": float(start_at),
+        "wait_for": wait_for,
+        "name": str(step.get("name") or ""),
+    }
+
+
+class _Sim:
+    """Zegar + poziomy + aktywne budowy na osi."""
+
+    def __init__(self, planet: Planet, moment: float) -> None:
+        self.planet = planet
+        self.moment = moment
+        self.horizon = moment + float(_OPEN_HORIZON_S)
+        self.speed = float(planet.account.economy_speed) or 1.0
+        self.levels = _levels(planet)
+        self.sats = int(planet.ships.get("212") or 0)
+        self.pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
+        self.building_free = moment
+        self.ship_free = moment
+        pot = _potential(planet)
+        caps = {
+            "metal": int(planet.storage.get("metal") or 0),
+            "crystal": int(planet.storage.get("crystal") or 0),
+            "deuterium": int(planet.storage.get("deuterium") or 0),
+        }
+        if not any(caps.values()):
+            _, caps = _rates(planet, self.levels, self.sats)
+        stock = {
+            "metal": int(planet.metal),
+            "crystal": int(planet.crystal),
+            "deuterium": int(planet.deuterium),
+        }
+        drops = _planet_drops(planet, moment)
+        self.clock = Clock(stock, pot, caps, drops, t=moment)
+        self.active: list[dict[str, Any]] = []
+        self.orders: list[dict[str, Any]] = []
+
+    def refresh(self) -> None:
+        pot, caps = _rates(self.planet, self.levels, self.sats)
+        self.clock.set_rates(pot)
+        self.clock.set_caps(caps)
+
+    def apply_due(self) -> None:
+        due = [row for row in self.active if float(row["complete_at"]) <= self.clock.t + 1e-6]
+        if not due:
+            return
+        self.active = [row for row in self.active if float(row["complete_at"]) > self.clock.t + 1e-6]
+        for row in due:
+            if str(row.get("kind") or "") == "ship":
+                qty = max(1, int(row.get("quantity") or 1))
+                self.sats += qty
+                if int(row.get("item_id") or 0) == 212:
+                    self.pending_sats = max(0, self.pending_sats - qty)
+            else:
+                self.levels[int(row["item_id"])] = int(row["to_level"])
+        self.refresh()
+
+    def tick(self) -> None:
+        if self.clock.t >= self.horizon:
+            return
+        self.clock.tick()
+        self.apply_due()
+
+    def tick_until(self, target: float) -> None:
+        while self.clock.t < target - 1e-9 and self.clock.t < self.horizon:
+            self.tick()
+
+    def preview_overflow(self, costs: list[dict[str, int]], seconds: int) -> str | None:
+        """Po dropie: czy w T sekundach któraś linia wbije cap."""
+        ghost = self.clock.clone()
+        for cost in costs:
+            ghost.drop(cost)
+        for _ in range(max(1, int(seconds))):
+            hits = ghost.tick()
+            if hits:
+                return hits[0]
+        return None
+
+
+def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
+    """Dociągnij zegar do wolnego slotu budynku albo stoczni."""
+    free = sim.ship_free if ship else sim.building_free
+    if free > sim.clock.t + 1e-9:
+        sim.tick_until(free)
+    return sim.clock.t < sim.horizon
+
+
+def _wait_afford(
+    sim: _Sim,
+    cost: dict[str, int],
+    *,
+    locked: bool,
+) -> str | None:
+    """
+    Tick aż stać na koszt.
+    Zwraca surowiec capu, gdy trzeba mag (tylko gdy nie locked).
+    """
+    guard = 0
+    while guard < 500_000:
+        guard += 1
+        if sim.clock.t >= sim.horizon:
+            return None
+        sitting = sim.clock.sitting_on_cap()
+        if _afford(sim.clock, cost):
+            return None
+        if sitting and not locked:
+            return sitting[0]
+        sim.tick()
+        if sim.clock.hit_caps and not locked and not _afford(sim.clock, cost):
+            return sim.clock.hit_caps[0]
+    return None
+
+
+def _start_step(sim: _Sim, step: dict[str, Any], earliest: float) -> dict[str, Any]:
+    duration = _duration(step, sim.levels, sim.speed)
+    start_at = sim.clock.t
+    sim.clock.drop(_cost(step))
+    order = _order(step, start_at, duration, earliest, moment=sim.moment)
+    sim.orders.append(order)
+    kind = str(step.get("kind") or "building")
+    sim.active.append(
+        {
+            "item_id": int(step["item_id"]),
+            "kind": kind,
+            "to_level": int(step.get("to_level") or 0),
+            "quantity": int(step.get("quantity") or 1),
+            "complete_at": start_at + duration,
+        }
+    )
+    if kind == "ship":
+        sim.ship_free = start_at + duration
+        if int(step.get("item_id") or 0) == 212:
+            sim.pending_sats += int(step.get("quantity") or 1)
+    else:
+        sim.building_free = start_at + duration
+    return order
+
+
+def _run_locked_building(sim: _Sim, step: dict[str, Any]) -> bool:
+    """Slot z gry: czekaj, zapłać przy starcie, cap w trakcie tylko na osi."""
+    if not _wait_slot(sim, ship=False):
+        return False
+    earliest = sim.clock.t
+    cost = _cost(step)
+    _wait_afford(sim, cost, locked=True)
+    if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
+        return False
+    order = _start_step(sim, step, earliest)
+    sim.tick_until(float(order["complete_at"]))
+    return True
+
+
+def _run_locked_sats(sim: _Sim) -> None:
+    """Satelity już w stoczni: koszt zdjęty, tykaj do complete."""
+    for row in sim.planet.ship_queue or []:
+        item_id = int(row.get("id") or 0)
+        qty = max(1, int(row.get("quantity") or 1))
+        end = float(row.get("end") or 0)
+        if not item_id or end <= sim.moment:
+            continue
+        start = float(row.get("start") or sim.moment)
+        sim.active.append(
+            {
+                "item_id": item_id,
+                "kind": "ship",
+                "to_level": 0,
+                "quantity": qty,
+                "complete_at": end,
+            }
+        )
+        sim.ship_free = max(sim.ship_free, end)
+        if start < sim.moment:
+            pass
+    # pending_sats już wliczone z kolejki; apply_due doda sats po complete
+
+
+def _try_mag(sim: _Sim, res: str) -> bool:
+    item_id = _STORAGE[res]
+    step = _mag_step(
+        sim.levels,
+        item_id,
+        sim.speed,
+        f"magazyn {_STORAGE_NAME[item_id]} — cap przy zbieraniu / budowie",
+    )
+    if not _wait_slot(sim, ship=False):
+        return False
+    earliest = sim.clock.t
+    cost = _cost(step)
+    _wait_afford(sim, cost, locked=False)
+    if not _afford(sim.clock, cost):
+        return False
+    # Mag sam nie podmieniamy drugi raz w podglądzie — i tak musi pójść przy capie.
+    order = _start_step(sim, step, earliest)
+    sim.tick_until(float(order["complete_at"]))
+    return True
+
+
+def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
+    """
+    Pakiet ROI: saty równolegle z kopalnią (jeden drop w tej samej sekundzie).
+    Overflow w T → mag zamiast pakietu.
+    """
+    sats = [s for s in pack if str(s.get("kind") or "") == "ship"]
+    buildings = [s for s in pack if str(s.get("kind") or "building") != "ship"]
+    sat_step = None
+    if sats:
+        qty = sum(max(1, int(s.get("quantity") or 1)) for s in sats)
+        sat_step = dict(sats[0])
+        sat_step["quantity"] = qty
+        sat_cost = unit_cost(212, qty)
+        sat_step["metal"] = int(sat_cost["metal"])
+        sat_step["crystal"] = int(sat_cost["crystal"])
+        sat_step["deuterium"] = int(sat_cost["deuterium"])
+        sat_step["kind"] = "ship"
+        sat_step["item_id"] = 212
+
+    for i, building in enumerate(buildings):
+        pair_sats = sat_step is not None and (
+            int(building.get("item_id") or 0) in (1, 2, 3) or i == len(buildings) - 1
+        )
+        # Saty startują z pierwszą kopalnią (albo z ostatnim budynkiem pakietu).
+        if sat_step is not None and int(building.get("item_id") or 0) not in (1, 2, 3):
+            pair_sats = False
+        if i == 0 and sat_step is not None and not any(
+            int(b.get("item_id") or 0) in (1, 2, 3) for b in buildings
+        ):
+            pair_sats = True
+
+        guard = 0
+        while guard < _GUARD:
+            guard += 1
+            if not _wait_slot(sim, ship=False):
+                return False
+            if pair_sats and sat_step is not None:
+                _wait_slot(sim, ship=True)
+            # Slot wolny od tej chwili; start później = czekanie na surowce.
+            earliest = sim.clock.t
+            need = _cost(building)
+            if pair_sats and sat_step is not None:
+                sc = _cost(sat_step)
+                need = {key: need[key] + sc[key] for key in _RES}
+            hit = _wait_afford(sim, need, locked=False)
+            if hit:
+                if not _try_mag(sim, hit):
+                    return False
+                continue
+            if not _afford(sim.clock, need):
+                return False
+            T = _duration(building, sim.levels, sim.speed)
+            costs = [_cost(building)]
+            if pair_sats and sat_step is not None:
+                costs.append(_cost(sat_step))
+                T = max(T, _duration(sat_step, sim.levels, sim.speed))
+            overflow = sim.preview_overflow(costs, T)
+            if overflow:
+                if not _try_mag(sim, overflow):
+                    return False
+                continue
+            if pair_sats and sat_step is not None:
+                _start_step(sim, sat_step, earliest)
+                sat_step = None
+                pair_sats = False
+            _start_step(sim, building, earliest)
+            sim.tick_until(sim.building_free)
+            break
+        else:
+            return False
+
+    if sat_step is not None:
+        # Pakiet samych satelit.
+        guard = 0
+        while guard < _GUARD:
+            guard += 1
+            if not _wait_slot(sim, ship=True):
+                return False
+            earliest = sim.clock.t
+            hit = _wait_afford(sim, _cost(sat_step), locked=False)
+            if hit:
+                if not _try_mag(sim, hit):
+                    return False
+                continue
+            T = _duration(sat_step, sim.levels, sim.speed)
+            overflow = sim.preview_overflow([_cost(sat_step)], T)
+            if overflow:
+                if not _try_mag(sim, overflow):
+                    return False
+                continue
+            _start_step(sim, sat_step, earliest)
+            sim.tick_until(sim.ship_free)
+            break
+    return True
+
+
+def plan_orders(planet: Planet, moment: float, *, limit: int = 10) -> list[dict[str, Any]]:
+    """Zlecenia na oś (bez paid — te dokłada schedule)."""
+    sim = _Sim(planet, moment)
+    _run_locked_sats(sim)
+
+    paid = [
+        dict(row)
+        for row in (planet.build_queue or [])
+        if row.get("paid") and float(row.get("end") or 0) > moment
+    ]
+    for row in paid:
+        end = float(row["end"])
+        sim.active.append(
+            {
+                "item_id": int(row["id"]),
+                "kind": "building",
+                "to_level": int(row["to"]),
+                "quantity": 1,
+                "complete_at": end,
+            }
+        )
+        sim.building_free = max(sim.building_free, end)
+    sim.tick_until(max(sim.building_free, sim.ship_free))
+
+    unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
+    for step in unpaid:
+        if not _run_locked_building(sim, step):
+            break
+
+    eco = 0
+    while eco < max(1, int(limit)) and sim.clock.t < sim.horizon:
+        pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
+        if not pack:
+            break
+        if not _plan_pack(sim, pack):
+            break
+        eco += 1
+
+    return sim.orders
