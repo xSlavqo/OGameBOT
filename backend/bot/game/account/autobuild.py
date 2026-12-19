@@ -12,7 +12,7 @@ from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.state import settings
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import load_account, save_account_keep_stocks
 from backend.bot.game.account.supplies import (
     apply_buildings_scan,
     detect_buildings_view,
@@ -30,10 +30,17 @@ _onboard_until = 0.0
 
 def _scan_page(page, planet: Planet, *, view: str = "") -> dict[str, Any]:
     data = read_buildings_page(page) or {}
+    seen = detect_buildings_view(page) or str(data.get("view") or "")
     if view:
+        # Zapis tylko gdy ta zakładka naprawdę jest na ekranie.
+        if seen != view:
+            logger.info("Skan: oczekiwano %s, jest %s — bez zapisu", view, seen or "—")
+            return data
         data["view"] = view
-    elif not data.get("view"):
-        data["view"] = detect_buildings_view(page) or "supplies"
+    elif seen:
+        data["view"] = seen
+    else:
+        return data
     allow = _SUPPLY_IDS if data["view"] == "supplies" else _FACILITY_IDS
     if data["view"] not in ("supplies", "facilities"):
         allow = _SUPPLY_IDS | _FACILITY_IDS
@@ -199,11 +206,18 @@ def run_visit(
     }
 
 
+def _has_supply_levels(planet: Planet) -> bool:
+    """Prawdziwy skan Surowców dopisuje kopalnie / magazyny, nawet na poziomie 0."""
+    return any(str(item_id) in planet.buildings for item_id in _SUPPLY_IDS)
+
+
 def planet_needs_onboard(planet: Planet) -> bool:
     """Brak temp albo brak pierwszego skanu Surowców / Stacji."""
     if planet.temperature_max is None:
         return True
     if not getattr(planet, "supplies_scanned", False):
+        return True
+    if not _has_supply_levels(planet):
         return True
     if not getattr(planet, "facilities_scanned", False):
         return True
@@ -238,12 +252,16 @@ def onboard_planet(page, planet: Planet) -> dict[str, Any]:
     if not go_to_supplies(page):
         return {"ok": False, "reason": "supplies", "planet_id": planet.id}
     human_delay(0.8, 0.25)
+    if detect_buildings_view(page) != "supplies":
+        return {"ok": False, "reason": "supplies_view", "planet_id": planet.id}
     _scan_page(page, planet, view="supplies")
     _refresh_bar(page)
 
     if not go_to_facilities(page):
         return {"ok": False, "reason": "facilities", "planet_id": planet.id}
     human_delay(0.8, 0.25)
+    if detect_buildings_view(page) != "facilities":
+        return {"ok": False, "reason": "facilities_view", "planet_id": planet.id}
     _scan_page(page, planet, view="facilities")
 
     if temp is not None:
@@ -298,7 +316,7 @@ def tick_planet_sim(context) -> dict[str, Any]:
         return {"ok": True, "reason": "simulated", "n": n}
 
     result = onboard_planet(page, missing)
-    save_account(account)
+    save_account_keep_stocks(account)
     # Po wejściu chwila przerwy — nie skacz od razu na następną.
     _onboard_until = time.time() + 8.0
     return result
@@ -353,7 +371,7 @@ def tick_autobuild(context) -> dict[str, Any]:
         return {"ok": False, "reason": "unknown_planet"}
 
     result = run_visit(planet, orders, page=page)
-    save_account(account)
+    save_account_keep_stocks(account)
 
     logger.info(
         "Autobudowa %s: budynki=%s sat=%s (%s)",

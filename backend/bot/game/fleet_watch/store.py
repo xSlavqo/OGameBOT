@@ -59,7 +59,7 @@ def get_eventbox_state() -> dict[str, Any]:
         return dict(_eventbox)
 
 
-def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live") -> None:
+def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live", page=None) -> None:
     now = int(time.time())
     rows: list[dict[str, Any]] = []
     for f in fleets:
@@ -72,11 +72,11 @@ def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live") -> None:
         _snapshot["updated_at"] = time.time()
         _snapshot["source"] = source
         _snapshot["fleets"] = rows
-    _alert_hostiles(prev, rows, now)
+    _alert_hostiles(prev, rows, now, page=page)
     _push_trip_memory(rows, now)
 
 
-def sync_live_fleets(fleets: list[dict[str, Any]]) -> None:
+def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
     """
     Powrót do live: aktualizuj po event_id / fleet_id, dorzuć nowe,
     zostaw tylko to, co widać w grze (lekka synchronizacja).
@@ -128,7 +128,7 @@ def sync_live_fleets(fleets: list[dict[str, Any]]) -> None:
         _snapshot["updated_at"] = time.time()
         _snapshot["source"] = "live"
         _snapshot["fleets"] = kept
-    _alert_hostiles(prev, kept, now)
+    _alert_hostiles(prev, kept, now, page=page)
     _push_trip_memory(kept, now)
 
 
@@ -136,11 +136,13 @@ def _alert_hostiles(
     prev: list[dict[str, Any]],
     current: list[dict[str, Any]],
     now: int,
+    *,
+    page=None,
 ) -> None:
     try:
         from backend.bot.game.fleet_watch.alerts import notify_new_hostiles
 
-        notify_new_hostiles(prev, current, now=now)
+        notify_new_hostiles(prev, current, now=now, page=page)
     except Exception:
         pass
 

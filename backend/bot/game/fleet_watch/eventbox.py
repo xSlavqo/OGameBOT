@@ -95,9 +95,9 @@ def apply_eventbox_and_parse(page) -> dict[str, Any]:
 
     fleets = list(parsed.get("fleets") or [])
     if fleets and has_any_fleets():
-        sync_live_fleets(fleets)
+        sync_live_fleets(fleets, page=page)
     else:
-        save_fleets(fleets, source="live")
+        save_fleets(fleets, source="live", page=page)
 
     own_expo = _count_own_expos(fleets)
     return {
@@ -118,7 +118,8 @@ def tick_eventbox(context) -> dict[str, Any]:
     alert = attack_active()
     if alert and not _was_alert_mode:
         _next_poll_at = 0.0
-        logger.notify("Eventbox: tryb ataku — częstsze odświeżanie")
+        # Bez Discord — komunikat ataku idzie tylko z alerts (obce floty).
+        logger.info("Eventbox: tryb ataku — częstsze odświeżanie")
     elif not alert and _was_alert_mode:
         logger.info("Eventbox: koniec trybu ataku")
         _roll_next(alert=False)

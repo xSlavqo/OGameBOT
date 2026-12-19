@@ -151,7 +151,7 @@ def go_to_supplies(page) -> bool:
         page,
         component="supplies",
         link_selector="#menuTable a.menubutton[href*='component=supplies']",
-        markers=("#suppliescomponent", "#resources"),
+        markers=("#suppliescomponent", "#supplies", "#producers"),
     )
 
 

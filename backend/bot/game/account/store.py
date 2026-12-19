@@ -26,6 +26,33 @@ def save_account(account: Account) -> None:
     save_file_atomic(ACCOUNT_PATH, account.to_dict())
 
 
+def save_account_keep_stocks(account: Account) -> None:
+    """Zapis skanu / temp / kolejki. Kupka zostaje z pliku — pasek jej nie cofamy."""
+    disk = load_account()
+    if disk.resources_at:
+        account.resources_at = disk.resources_at
+    if disk.bar_synced_at:
+        account.bar_synced_at = disk.bar_synced_at
+    if disk.bar_interval_s:
+        account.bar_interval_s = disk.bar_interval_s
+    for pid, planet in account.planets.items():
+        saved = disk.planet(pid)
+        if saved is None:
+            continue
+        at = float(saved.resources_at or 0) or time.time()
+        planet.snap_stocks(saved.metal, saved.crystal, saved.deuterium, at=at)
+        planet._resource_frac = {
+            "metal": float(saved._resource_frac.get("metal") or 0),
+            "crystal": float(saved._resource_frac.get("crystal") or 0),
+            "deuterium": float(saved._resource_frac.get("deuterium") or 0),
+        }
+        planet.energy_left = saved.energy_left
+        if saved.storage_seen:
+            planet.storage_seen = dict(saved.storage_seen)
+        planet.recalc()
+    save_account(account)
+
+
 # Sync paska: pierwszy od razu, potem losowo 2–5 min (po ludzku).
 BAR_GAP_MIN_S = 2 * 60.0
 BAR_GAP_MAX_S = 5 * 60.0

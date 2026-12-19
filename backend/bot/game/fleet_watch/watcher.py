@@ -75,9 +75,9 @@ def tick_fleet_watch(context) -> dict[str, Any]:
 
     _last_live_at = now
     if fleets and has_any_fleets():
-        sync_live_fleets(fleets)
+        sync_live_fleets(fleets, page=page)
     else:
-        save_fleets(fleets, source="live")
+        save_fleets(fleets, source="live", page=page)
 
     return {
         "ok": True,

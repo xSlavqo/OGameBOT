@@ -1,4 +1,4 @@
-"""Ping Discord przy wrogim ataku — pierwszy + powtórzenia."""
+"""Ping Discord + budzenie gry tylko przy obcym ataku. Własne floty — cisza."""
 
 from __future__ import annotations
 
@@ -19,16 +19,20 @@ def notify_new_hostiles(
     current: list[dict[str, Any]],
     *,
     now: int | None = None,
+    page=None,
 ) -> None:
     """
-    Wrogie loty (atak / ACS / niszcz, nie powrót):
-    - nowy → Discord @everyone od razu,
-    - nadal na liście → ping co attack_ping_repeat_m.
+    Tylko obce floty (atak / ACS / niszcz, nie powrót).
+    Własne / przyjazne / ekspo — bez pingów, bez zmiany karty.
+    Nowy atak → Discord @everyone + karta Ruch floty + okno gry na wierzch.
+    Nadal na liście → sam ping co attack_ping_repeat_m (bez skakania po UI).
     """
+    _ = prev  # porównanie id idzie przez _announced
     ts = int(now if now is not None else time.time())
     repeat_s = max(30.0, float(settings.attack_ping_repeat_m or 3.0) * 60.0)
 
     live_ids: set[str] = set()
+    woke = False
     for f in current:
         if not _is_inbound_hostile(f):
             continue
@@ -40,6 +44,9 @@ def notify_new_hostiles(
         if last is None:
             _announced[hid] = float(ts)
             _ping_attack(f, ts, repeat=False)
+            if page is not None and not woke:
+                _wake_game_for_attack(page)
+                woke = True
             continue
         if (ts - last) >= repeat_s:
             _announced[hid] = float(ts)
@@ -56,7 +63,10 @@ def attack_active() -> bool:
 
 
 def _is_inbound_hostile(fleet: dict[str, Any]) -> bool:
+    # Własne / przyjazne / bez relation → nie.
     if str(fleet.get("relation") or "") != "hostile":
+        return False
+    if fleet.get("is_own"):
         return False
     if fleet.get("return_flight"):
         return False
@@ -108,3 +118,43 @@ def _ping_attack(fleet: dict[str, Any], now: int, *, repeat: bool) -> None:
         logger.notify(msg, ping=True, kind="alert")
     except Exception as exc:
         logger.debug("fleet alert discord: %s", exc)
+
+
+def _wake_game_for_attack(page) -> None:
+    """Karta gry na wierzch + Ruch floty — tylko przy nowym obcym ataku."""
+    try:
+        page.bring_to_front()
+    except Exception as exc:
+        logger.debug("atak: bring_to_front — %s", exc)
+
+    _raise_chrome_window(page)
+
+    try:
+        from backend.bot.game.nav.left import go_to_fleet_movement
+
+        if go_to_fleet_movement(page):
+            logger.info("Atak: otwarto Ruch floty")
+        else:
+            logger.info("Atak: nie otwarto Ruchu floty")
+    except Exception as exc:
+        logger.debug("atak: ruch floty — %s", exc)
+
+
+def _raise_chrome_window(page) -> None:
+    """Przywróć / zmaksymalizuj okno Chrome (OS czasem trzyma je z tyłu)."""
+    try:
+        cdp = page.context.new_cdp_session(page)
+        info = cdp.send("Browser.getWindowForTarget")
+        window_id = info.get("windowId")
+        if window_id is None:
+            return
+        cdp.send(
+            "Browser.setWindowBounds",
+            {"windowId": window_id, "bounds": {"windowState": "normal"}},
+        )
+        cdp.send(
+            "Browser.setWindowBounds",
+            {"windowId": window_id, "bounds": {"windowState": "maximized"}},
+        )
+    except Exception as exc:
+        logger.debug("atak: okno Chrome — %s", exc)

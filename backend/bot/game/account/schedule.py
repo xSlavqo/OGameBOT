@@ -39,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v9_formula_rates"
+_SCHED_LOGIC = "build_seq_v10_live_stock"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -418,6 +418,14 @@ def _apply_drift(
     if [_order_key(o) for o in template] != fresh_keys:
         _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
         return _stamp_relative(fresh, moment)
+
+    # Kupka skoczyła (pasek) — świeży plan startuje wcześniej niż zamrożona przerwa.
+    if fresh and template:
+        fresh_start = float(fresh[0].get("start_at") or moment)
+        drift_start = moment + float(template[0].get("rel_start") or 0)
+        if fresh_start + 30 < drift_start:
+            _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
+            return _stamp_relative(fresh, moment)
 
     orders: list[dict[str, Any]] = []
     for row in template:
