@@ -121,14 +121,10 @@ def _ping_attack(fleet: dict[str, Any], now: int, *, repeat: bool) -> None:
 
 
 def _wake_game_for_attack(page) -> None:
-    """Karta gry na wierzch + Ruch floty — tylko przy nowym obcym ataku."""
-    try:
-        page.bring_to_front()
-    except Exception as exc:
-        logger.debug("atak: bring_to_front — %s", exc)
-
-    _raise_chrome_window(page)
-
+    """
+    Tylko przy nowym obcym ataku: Ruch floty + okno na wierzch.
+    Własne loty nigdy tu nie wchodzą (_is_inbound_hostile).
+    """
     try:
         from backend.bot.game.nav.left import go_to_fleet_movement
 
@@ -139,19 +135,18 @@ def _wake_game_for_attack(page) -> None:
     except Exception as exc:
         logger.debug("atak: ruch floty — %s", exc)
 
+    try:
+        page.bring_to_front()
+    except Exception as exc:
+        logger.debug("atak: bring_to_front — %s", exc)
 
-def _raise_chrome_window(page) -> None:
-    """Przywróć / zmaksymalizuj okno Chrome (OS czasem trzyma je z tyłu)."""
     try:
         cdp = page.context.new_cdp_session(page)
         info = cdp.send("Browser.getWindowForTarget")
         window_id = info.get("windowId")
         if window_id is None:
             return
-        cdp.send(
-            "Browser.setWindowBounds",
-            {"windowId": window_id, "bounds": {"windowState": "normal"}},
-        )
+        # Sam maximize — bez normal→maximized (mniej „pingu” okna).
         cdp.send(
             "Browser.setWindowBounds",
             {"windowId": window_id, "bounds": {"windowState": "maximized"}},

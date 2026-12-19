@@ -1282,7 +1282,7 @@ function nudgeBrowserAttention(msg) {
   if (typeof Notification === "undefined") return;
   if (Notification.permission === "granted") {
     try {
-      const note = new Notification("OGameBOT — ruch floty", {
+      const note = new Notification("OGameBOT — obca flota", {
         body: text,
         tag: "ogamebot-fleet",
         renotify: true,
@@ -1309,13 +1309,13 @@ function maybeFocusFleetsOnActivity(trips) {
   if (sig === fleetsActivitySig) return;
   fleetsActivitySig = sig;
   if (!sig) return;
-  const n = (trips || []).length;
-  const hostile = (trips || []).some((t) => String(t.relation || "") === "hostile");
-  const label = hostile
-    ? `obca flota (${n})`
-    : n === 1
-      ? "nowy ruch floty"
-      : `ruch floty (${n})`;
+  // Tylko obce floty — własne ekspo / kolonizacja / transport nie mrugają tytułem.
+  const hostileTrips = (trips || []).filter(
+    (t) => String(t.relation || "") === "hostile"
+  );
+  if (!hostileTrips.length) return;
+  const n = hostileTrips.length;
+  const label = n === 1 ? "obca flota" : `obca flota (${n})`;
   if (activeTab !== "fleets") showTab("fleets");
   nudgeBrowserAttention(label);
 }
@@ -1453,9 +1453,22 @@ function renderPlanets(data) {
     return;
   }
 
-  if (!planetsObjectsSelectedId && planets.length) {
-    const active = planets.find((p) => p.active) || planets[0];
-    planetsObjectsSelectedId = String(active.planet_id || active.id || "");
+  const active = planets.find((p) => p.active) || planets[0];
+  const activeId = String(active.planet_id || active.id || "");
+  if (activeId) planetsActiveId = activeId;
+  if (!planetsObjectsSelectedId && activeId) {
+    planetsObjectsSelectedId = activeId;
+  }
+  if (planetsFollowActive && planetsActiveId) {
+    const prevSel = planetsSelectedId;
+    planetsSelectedId = planetsActiveId;
+    if (
+      planetsAccount &&
+      isChartsTab() &&
+      String(prevSel) !== String(planetsSelectedId)
+    ) {
+      renderPlanetsMenu(planetsAccount);
+    }
   }
 
   list.innerHTML = planets
@@ -1955,13 +1968,19 @@ document.getElementById("planets-list").addEventListener("click", (ev) => {
   });
   if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId);
   if (planetsObjectsSelectedId) {
+    planetsFollowActive = false;
     planetsSelectedId = planetsObjectsSelectedId;
   }
 });
 
 let planetsAccount = null;
 let planetsTimeline = null;
-let planetsSelectedId = "__all__";
+/** Pusta = auto (aktywna planeta z gry); „__all__” = Razem. */
+let planetsSelectedId = "";
+/** planet_id z paska gry (p.active). */
+let planetsActiveId = "";
+/** true = wykres idzie za aktywną planetą w grze; klik w nav wyłącza. */
+let planetsFollowActive = true;
 let planetsRenderedFor = "";
 let planetsPullSoft = null;
 let planetsPullHeavy = null;
@@ -3854,9 +3873,21 @@ function renderPlanetsMenu(data, opts = {}) {
     // Solo: zawsze ta planeta, bez widoku „Razem”.
     planetsSelectedId = String(planets[0].id);
   } else {
+    if (planetsFollowActive && planetsActiveId) {
+      const activeKnown = planets.some(
+        (p) => String(p.id) === String(planetsActiveId)
+      );
+      if (activeKnown) planetsSelectedId = planetsActiveId;
+    }
     const known = planets.some((p) => String(p.id) === String(planetsSelectedId));
-    if (planetsSelectedId !== "__all__" && !known) {
-      planetsSelectedId = "__all__";
+    if (!planetsSelectedId || (planetsSelectedId !== "__all__" && !known)) {
+      // Domyślnie aktywna z gry, nie „Razem”.
+      const activeKnown = planets.some(
+        (p) => String(p.id) === String(planetsActiveId)
+      );
+      planetsSelectedId = activeKnown
+        ? planetsActiveId
+        : String(planets[0].id);
     }
   }
   const isGlobal = String(planetsSelectedId) === "__all__";
@@ -4272,6 +4303,7 @@ document.getElementById("planets-body").addEventListener("click", (ev) => {
     planetsChartZoomFor = "";
     planetsZoomUserSet = false;
   }
+  planetsFollowActive = false;
   planetsSelectedId = nextId;
   if (nextId && nextId !== "__all__") planetsObjectsSelectedId = String(nextId);
   renderPlanetsMenu(planetsAccount);

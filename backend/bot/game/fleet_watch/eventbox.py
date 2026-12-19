@@ -1,7 +1,8 @@
 """
-Cykliczne getAjaxEventbox() — świeże liczniki flot bez F5.
+Cykliczne liczniki flot (hostile/neutral/friendly).
 
-Harmonogram: 10–15 min normalnie, 1–3 min przy ataku.
+Routine tick: cichy fetch JSON — bez getAjaxEventbox (nie odświeża UI listy lotów).
+Po ekspo / gdy trzeba świeżą listę: apply_eventbox_and_parse → getAjaxEventbox + DOM.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import random
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.core.session.activity import mark_activity
@@ -27,11 +29,54 @@ _next_poll_at = 0.0
 _was_alert_mode = False
 
 
-def poll_eventbox(page) -> dict[str, Any] | None:
+def _eventbox_fetch_url(page) -> str:
+    """URL fetchEventBox względem bieżącej karty gry."""
+    try:
+        href = str(page.url or "")
+    except Exception:
+        href = ""
+    base = ""
+    try:
+        parsed = urlparse(href)
+        if parsed.scheme and parsed.netloc:
+            base = f"{parsed.scheme}://{parsed.netloc}"
+    except Exception:
+        base = ""
+    path = "/game/index.php?page=componentOnly&component=eventList&action=fetchEventBox&ajax=1"
+    return f"{base}{path}" if base else path
+
+
+def poll_eventbox(page, *, refresh_ui: bool = False) -> dict[str, Any] | None:
     """
-    Wywołaj getAjaxEventbox() i złap odpowiedź fetchEventBox.
-    Zwraca {hostile, neutral, friendly} albo None.
+    Liczniki flot. Domyślnie cichy fetch (bez odświeżania eventlisty w DOM).
+    refresh_ui=True → getAjaxEventbox() jak w grze (po ekspo / gdy trzeba listę).
     """
+    if refresh_ui:
+        return _poll_eventbox_via_game_js(page)
+    return _poll_eventbox_silent(page)
+
+
+def _poll_eventbox_silent(page) -> dict[str, Any] | None:
+    """HTTP fetch JSON — nie woła reloadEventbox, nie rusza UI lotów."""
+    url = _eventbox_fetch_url(page)
+    try:
+        resp = page.request.get(
+            url,
+            headers={"X-Requested-With": "XMLHttpRequest"},
+            timeout=8000,
+        )
+        data = resp.json()
+    except Exception as exc:
+        logger.debug("eventbox silent: %s — fallback JS", exc)
+        return _poll_eventbox_via_game_js(page)
+
+    if not isinstance(data, dict):
+        return None
+    return _counters_from_payload(page, data)
+
+
+def _poll_eventbox_via_game_js(page) -> dict[str, Any] | None:
+    """getAjaxEventbox — odświeża liczniki i DOM listy (używane po ekspo)."""
     try:
         with page.expect_response(
             lambda r: "fetchEventBox" in (r.url or ""),
@@ -50,7 +95,10 @@ def poll_eventbox(page) -> dict[str, Any] | None:
 
     if not isinstance(data, dict):
         return None
+    return _counters_from_payload(page, data)
 
+
+def _counters_from_payload(page, data: dict[str, Any]) -> dict[str, Any]:
     token = data.get("newAjaxToken")
     if token:
         try:
@@ -72,10 +120,10 @@ def poll_eventbox(page) -> dict[str, Any] | None:
 
 def apply_eventbox_and_parse(page) -> dict[str, Any]:
     """
-    Poll eventbox → krótka pauza → parse eventlisty → zapis do store.
-    Zwraca status + own_expo_count.
+    Poll z odświeżeniem UI → parse eventlisty → zapis.
+    Tylko gdy naprawdę potrzeba świeżej listy (np. powrót ekspo).
     """
-    counters = poll_eventbox(page)
+    counters = poll_eventbox(page, refresh_ui=True)
     if counters is None:
         return {"ok": False, "reason": "poll_failed", "own_expo_count": -1}
 
@@ -110,7 +158,7 @@ def apply_eventbox_and_parse(page) -> dict[str, Any]:
 
 
 def tick_eventbox(context) -> dict[str, Any]:
-    """Jeden tick harmonogramu — wywołuje eventbox gdy minął termin."""
+    """Jeden tick harmonogramu — ciche liczniki, bez odświeżania listy lotów."""
     global _next_poll_at, _was_alert_mode
 
     from backend.bot.game.fleet_watch.alerts import attack_active
@@ -118,7 +166,6 @@ def tick_eventbox(context) -> dict[str, Any]:
     alert = attack_active()
     if alert and not _was_alert_mode:
         _next_poll_at = 0.0
-        # Bez Discord — komunikat ataku idzie tylko z alerts (obce floty).
         logger.info("Eventbox: tryb ataku — częstsze odświeżanie")
     elif not alert and _was_alert_mode:
         logger.info("Eventbox: koniec trybu ataku")
@@ -148,18 +195,35 @@ def tick_eventbox(context) -> dict[str, Any]:
         _roll_next(alert=alert)
         return {"ok": False, "reason": "not_on_game"}
 
-    result = apply_eventbox_and_parse(page)
+    counters = poll_eventbox(page, refresh_ui=False)
+    if counters is None:
+        _roll_next(alert=alert)
+        return {"ok": False, "reason": "poll_failed"}
+
+    save_eventbox_counters(counters)
+    # Przy obcym ataku (licznik) — pełne odświeżenie listy, żeby alerts dostały wiersze.
+    if int(counters.get("hostile") or 0) > 0:
+        result = apply_eventbox_and_parse(page)
+        _roll_next(alert=attack_active())
+        if result.get("ok"):
+            c = result.get("counters") or counters
+            logger.debug(
+                "eventbox: h=%s n=%s f=%s fleets=%s",
+                c.get("hostile"),
+                c.get("neutral"),
+                c.get("friendly"),
+                result.get("count"),
+            )
+        return result
+
     _roll_next(alert=attack_active())
-    if result.get("ok"):
-        c = result.get("counters") or {}
-        logger.debug(
-            "eventbox: h=%s n=%s f=%s fleets=%s",
-            c.get("hostile"),
-            c.get("neutral"),
-            c.get("friendly"),
-            result.get("count"),
-        )
-    return result
+    logger.debug(
+        "eventbox: h=%s n=%s f=%s (cichy)",
+        counters.get("hostile"),
+        counters.get("neutral"),
+        counters.get("friendly"),
+    )
+    return {"ok": True, "reason": "silent", "counters": counters}
 
 
 def get_eventbox_timer() -> dict[str, Any]:
@@ -210,6 +274,5 @@ def _count_own_expos(fleets: list[dict[str, Any]]) -> int:
             continue
         eid = str(f.get("event_id") or "").strip()
         if eid:
-            # event_id bywa osobny dla dolot/hold/return — bez fleet_id licz wiersze ostrożnie
             seen.add(f"e:{eid}")
     return len(seen)

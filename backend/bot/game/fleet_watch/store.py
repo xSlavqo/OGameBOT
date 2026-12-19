@@ -225,16 +225,17 @@ def _cargo_delivery_coords(fleet: dict[str, Any]) -> str:
     Gdzie fizycznie dolecą surowce.
 
     OGame w (R) często zostawia origin=dom, dest=cel (albo :16 przy ekspo).
-    Transport (3): surowce zrzucane przy dolocie; tip na powrocie często
-    nadal pokazuje „Dostawę” — tego nie liczymy jako nadchodzące na dom.
+    Transport (3) / stacjonuj (4) / kolonizacja (7): surowce zrzucane przy dolocie
+    „tam”; tip na powrocie często nadal pokazuje „Dostawę” — nie liczymy na dom.
+    Kolonizacja: ładunek należy do nowej planety (cel), nie do planety startowej.
     """
     origin = str(fleet.get("origin_coords") or "").strip()
     dest = str(fleet.get("dest_coords") or "").strip()
     returning = bool(fleet.get("return_flight"))
     mission = int(fleet.get("mission_type") or 0)
 
-    # Transport / stacjonuj z ładunkiem: dostawa na cel przy locie „tam”
-    if mission in (3, 4):
+    # Transport / stacjonuj / kolonizacja: dostawa na cel przy locie „tam”
+    if mission in (3, 4, 7):
         if returning:
             return ""
         if _is_pos16(dest):

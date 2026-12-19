@@ -122,9 +122,8 @@ def start_chrome(playwright):
 
 
 def _maximize_chrome_windows(browser) -> None:
-    """Pełny ekran okien Chrome (CDP) — bez trybu popup."""
+    """Pełny ekran tylko gdy okno nie jest już maximized — bez zbędnego „pingu” fokusu."""
     try:
-        # Playwright CDP session na pierwszym page / browser
         contexts = list(browser.contexts)
         if not contexts:
             return
@@ -135,6 +134,10 @@ def _maximize_chrome_windows(browser) -> None:
         targets = cdp.send("Browser.getWindowForTarget")
         window_id = targets.get("windowId")
         if window_id is None:
+            return
+        bounds = cdp.send("Browser.getWindowBounds", {"windowId": window_id}) or {}
+        state = str((bounds.get("bounds") or bounds).get("windowState") or "")
+        if state == "maximized":
             return
         cdp.send(
             "Browser.setWindowBounds",

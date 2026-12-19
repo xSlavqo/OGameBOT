@@ -134,10 +134,7 @@ def _finish_game_session(context, game) -> tuple[object, bool]:
     nick = read_ingame_player_name(game) or "?"
     logger.notify("Zalogowany w grze jako %s (%s)", nick, host or "?")
     control.clear_notice()
-    try:
-        game.bring_to_front()
-    except Exception:
-        pass
+    # Bez bring_to_front — własne loty / zwykły start nie wyciągają okna na wierzch.
     return context, True
 
 
