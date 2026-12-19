@@ -7,8 +7,9 @@ zmiana produkcji po complete → zlecenia (execute_orders / autobuild).
 Czas budowy liczony w chwili startu z robotów/nanitów już gotowych na osi.
 Satelity wyrównane do startu powiązanej kopalni (jedna paczka na wizytę).
 
-Stabilność osi: po pierwszej dłuższej przerwie (czekanie na surowce) czasy
-absolutne ogona są zamrożone — przy odświeżeniu rusza się tylko prefix przed luką.
+Stabilność osi: bez execute godzina startu z symulacji jest zamrożona (anchor +
+rel). Odświeżenie tylko przelicza odliczanie (start − teraz). Nowy szablon przy
+zmianie poziomów / kolejki albo gdy żywa kupka pozwala zacząć ≥30 s wcześniej.
 """
 
 from __future__ import annotations
@@ -39,12 +40,12 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v10_live_stock"
+_SCHED_LOGIC = "build_seq_v14_sat_pack"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
 # Plan bez execute: (fingerprint, anchor_now, szablon z rel_start/duration).
-# Z każdą sekundą bez budowy cała formacja dryfuje w prawo (rel + delay).
+# Absolutne start_at = anchor + rel_start — godzina na osi stoi, maleje tylko odliczanie.
 _plan_drift: dict[str, tuple[str, float, list[dict[str, Any]]]] = {}
 
 
@@ -317,6 +318,13 @@ def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
 
     levels = _levels_from_planet(planet)
     hourly = planet.hourly or {}
+    sats = int(planet.ships.get("212") or 0)
+
+    def _pot_of(state: dict) -> dict[str, int]:
+        lvl = {int(k): int(v or 0) for k, v in state.items()}
+        pot, _ = _rates(planet, lvl, sats)
+        return pot
+
     steps = enrich_scheme_storage(
         [dict(s) for s in (bare.get("steps") or [])],
         levels,
@@ -334,6 +342,7 @@ def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
             "deuterium": int(hourly.get("deuterium") or 0),
         },
         caps_of=lambda state: planet.storage_caps(state),
+        potential_of=_pot_of,
     )
     out = dict(bare)
     out["steps"] = steps
@@ -401,11 +410,10 @@ def _apply_drift(
     fresh: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """
-    Bez execute: plan nie przelicza czasów od żywej kupki.
+    Bez execute: godzina startu z pierwszej symulacji stoi (anchor + rel_start).
 
-    start = now + rel_start
-    → 1 s prawdziwego życia = +1 s na osi (wcześniej było +2 przez podwójny delay).
-    Zmiana poziomów (fingerprint) → nowy szablon.
+    Odświeżenie tylko aktualizuje start_h = (start − teraz) — odliczanie maleje.
+    Zmiana poziomów / kolejki → nowy szablon. Żywa kupka ≥30 s wcześniej → reset.
     """
     hit = _plan_drift.get(planet_id)
     fresh_keys = [_order_key(o) for o in fresh]
@@ -413,24 +421,24 @@ def _apply_drift(
         _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
         return _stamp_relative(fresh, moment)
 
-    _finger, _anchor, template = hit
-    # Magazyny od kupki (95%) mogą dojść / zniknąć — wtedy nowy szablon, bez starego dryfu.
+    _finger, anchor, template = hit
+    # Magazyny od kupki (95%) mogą dojść / zniknąć — wtedy nowy szablon.
     if [_order_key(o) for o in template] != fresh_keys:
         _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
         return _stamp_relative(fresh, moment)
 
-    # Kupka skoczyła (pasek) — świeży plan startuje wcześniej niż zamrożona przerwa.
+    # Kupka skoczyła (pasek) — świeży plan startuje wcześniej niż zamrożona godzina.
     if fresh and template:
         fresh_start = float(fresh[0].get("start_at") or moment)
-        drift_start = moment + float(template[0].get("rel_start") or 0)
-        if fresh_start + 30 < drift_start:
+        frozen_start = float(anchor) + float(template[0].get("rel_start") or 0)
+        if fresh_start + 30 < frozen_start:
             _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
             return _stamp_relative(fresh, moment)
 
     orders: list[dict[str, Any]] = []
     for row in template:
-        # rel_start liczone przy anchor; moment już zawiera upływ czasu — bez +delay.
-        start_at = moment + float(row["rel_start"])
+        # Zamrożona godzina zegarowa z chwili pierwszego wyliczenia.
+        start_at = float(anchor) + float(row["rel_start"])
         duration = float(row["duration"])
         order = {
             key: value
@@ -450,8 +458,8 @@ def _apply_drift(
         order["complete_at"] = start_at + duration
         order["seconds"] = int(row.get("seconds") or max(1, round(duration)))
         if row.get("rel_idle_from") is not None and row.get("rel_idle_to") is not None:
-            order["idle_from"] = moment + float(row["rel_idle_from"])
-            order["idle_to"] = moment + float(row["rel_idle_to"])
+            order["idle_from"] = float(anchor) + float(row["rel_idle_from"])
+            order["idle_to"] = float(anchor) + float(row["rel_idle_to"])
         orders.append(order)
     return _stamp_relative(orders, moment)
 
@@ -760,6 +768,73 @@ def _step_duration(
     return max(1, int(info["seconds"]))
 
 
+def _is_sat_order(row: dict[str, Any]) -> bool:
+    return str(row.get("kind") or "") == "ship" and int(row.get("item_id") or 0) == 212
+
+
+def _is_mine_order(row: dict[str, Any]) -> bool:
+    if str(row.get("kind") or "building") == "ship":
+        return False
+    return int(row.get("item_id") or 0) in (1, 2, 3)
+
+
+def _sat_pack_from(rows: list[dict[str, Any]], levels: dict[int, int], *, speed: float) -> dict[str, Any]:
+    """Jedna paczka satelit z kilku kroków ROI (×3 + ×2 → ×5)."""
+    qty = sum(max(1, int(row.get("quantity") or 1)) for row in rows)
+    qty = max(1, qty)
+    shipyard = int(levels.get(21, 0))
+    nanite = int(levels.get(15, 0))
+    cost = unit_cost(212, qty)
+    out = dict(rows[0])
+    out["item_id"] = 212
+    out["kind"] = "ship"
+    out["quantity"] = qty
+    out["metal"] = int(cost["metal"])
+    out["crystal"] = int(cost["crystal"])
+    out["deuterium"] = int(cost["deuterium"])
+    out["seconds"] = max(
+        1,
+        int(unit_time_s(212, qty, shipyard=shipyard, nanite=nanite, speed=float(speed) or 1.0)),
+    )
+    return out
+
+
+def _coalesce_sat_steps(
+    steps: list[dict[str, Any]],
+    levels: dict[int, int],
+    *,
+    speed: float,
+) -> list[dict[str, Any]]:
+    """
+    Satelity pod jedną kopalnię = jedna paczka.
+    ROI bywa: ×3, kopalnia, ×2 → ×5 + kopalnia (jedna wizyta w stoczni).
+    """
+    out: list[dict[str, Any]] = []
+    i = 0
+    n = len(steps)
+    while i < n:
+        row = steps[i]
+        if not _is_sat_order(row):
+            out.append(row)
+            i += 1
+            continue
+        sats = []
+        while i < n and _is_sat_order(steps[i]):
+            sats.append(steps[i])
+            i += 1
+        mine = None
+        if i < n and _is_mine_order(steps[i]):
+            mine = steps[i]
+            i += 1
+            while i < n and _is_sat_order(steps[i]):
+                sats.append(steps[i])
+                i += 1
+        out.append(_sat_pack_from(sats, levels, speed=speed))
+        if mine is not None:
+            out.append(mine)
+    return out
+
+
 def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
     """
     Start paczki satelit = start powiązanej kopalni.
@@ -808,6 +883,26 @@ def _align_sats_with_mines(orders: list[dict[str, Any]]) -> None:
         for offset, sat in enumerate(sat_block):
             orders.insert(mine_idx + 1 + offset, sat)
         i = mine_idx + 1 + len(sat_block)
+
+    # Sieroty ×2 zaraz po kopalni (bez następnej kopalni) — ten sam start, potem merge.
+    i = 0
+    while i < len(orders):
+        row = orders[i]
+        if not _is_mine_order(row):
+            i += 1
+            continue
+        mine_start = float(row["start_at"])
+        j = i + 1
+        while j < len(orders) and _is_sat_order(orders[j]):
+            sat = orders[j]
+            dur = max(1, int(sat.get("seconds") or 1))
+            sat["start_at"] = mine_start
+            sat["complete_at"] = mine_start + dur
+            sat["idle_from"] = mine_start
+            sat["idle_to"] = mine_start
+            sat["wait_for"] = None
+            j += 1
+        i = j
 
     _merge_same_start_sats(orders)
 
@@ -920,7 +1015,7 @@ def _schedule_fresh(
         paid_rows + unpaid_rows,
     )
     plan_steps = _unpaid_as_scheme_steps(planet, unpaid_rows)
-    pending = plan_steps + scheme_steps
+    pending = _coalesce_sat_steps(plan_steps + scheme_steps, levels, speed=speed)
     orders: list[dict[str, Any]] = []
     points: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
@@ -1246,7 +1341,7 @@ def request_and_schedule(
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
-    """Planeta prosi ROI o schemat (cache); bez budów czasy dryfują w prawo."""
+    """Planeta prosi ROI o schemat (cache); bez budów godzina startu stoi."""
     moment = time.time() if now is None else float(now)
     # Kupka na „teraz” — schedule z pliku bez catch_up dawał fałszywy STOP.
     if planet.resources_at > 0 and moment > planet.resources_at:

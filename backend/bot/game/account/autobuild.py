@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from backend.bot.browser.chrome import find_game_page, is_game_url
+from backend.bot.browser.chrome import find_game_page, is_game_url, reload_page
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_shortcut, type_text
@@ -59,8 +59,8 @@ def _refresh_bar(page) -> None:
         logger.debug("autobuild pasek — %s", exc)
 
 
-def _click_upgrade(page, item_id: int) -> bool:
-    """Zielona strzałka na liście technologii."""
+def _upgrade_arrow(page, item_id: int):
+    """Locator zielonej strzałki (albo None)."""
     sel = (
         f'li[data-technology="{int(item_id)}"] button.upgrade, '
         f'button.upgrade[data-technology="{int(item_id)}"]'
@@ -68,13 +68,40 @@ def _click_upgrade(page, item_id: int) -> bool:
     loc = page.locator(sel).first
     try:
         if loc.count() < 1:
-            return False
+            return None
+        if not loc.is_visible():
+            return None
+        return loc
+    except Exception:
+        return None
+
+
+def _click_upgrade(page, item_id: int) -> bool:
+    """Zielona strzałka na liście technologii."""
+    loc = _upgrade_arrow(page, item_id)
+    if loc is None:
+        return False
+    try:
         human_click(loc, dismiss=False, scroll=True)
         human_delay(0.85, 0.3)
         return True
     except Exception as exc:
         logger.debug("upgrade %s — %s", item_id, exc)
         return False
+
+
+def _reload_for_arrow(page, planet: Planet, tab: str, item_id: int) -> bool:
+    """Surowce są, strzałki nie widać — F5 i druga próba."""
+    logger.info("autobuild: brak strzałki %s na %s — F5", item_id, tab)
+    try:
+        reload_page(page)
+    except Exception as exc:
+        logger.debug("autobuild F5 — %s", exc)
+        return False
+    human_delay(0.7, 0.25)
+    _scan_page(page, planet, view=tab)
+    _refresh_bar(page)
+    return _click_upgrade(page, item_id)
 
 
 def _build_satellites(page, qty: int) -> bool:
@@ -176,11 +203,12 @@ def run_visit(
             _scan_page(page, planet, view=tab)
 
         if not _click_upgrade(page, item_id):
-            logger.info(
-                "autobuild: brak strzałki %s → stop wizyty",
-                item_id,
-            )
-            break
+            if not _reload_for_arrow(page, planet, tab, item_id):
+                logger.info(
+                    "autobuild: brak strzałki %s po F5 → stop wizyty",
+                    item_id,
+                )
+                break
         built.append(row)
         human_delay(0.55, 0.2)
 

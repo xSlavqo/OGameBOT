@@ -519,9 +519,23 @@ def _overflow_res_in_window(
     Który surowiec przekroczy fill*cap w oknie: czekanie na koszt + budowa.
     None = eko zużywa bezpiecznie / nie ma overflow.
     """
+    sim = {key: float(stock.get(key) or 0) for key in _RES}
+
+    def _already() -> str | None:
+        for key in _RES:
+            cap = float(caps.get(key) or 0)
+            if cap <= 0:
+                continue
+            if sim[key] >= fill * cap - 1e-6:
+                return key
+        return None
+
+    # Już ponad próg — magazyn zaraz, nawet gdy kosztu nigdy nie zbierzemy.
+    hit0 = _already()
+    if hit0:
+        return hit0
     if wait_s == float("inf"):
         return None
-    sim = {key: float(stock.get(key) or 0) for key in _RES}
     wait_s = max(0.0, float(wait_s))
     build_s = max(0.0, float(build_s))
 
@@ -550,6 +564,10 @@ def _overflow_res_in_window(
     for key in _RES:
         sim[key] = max(0.0, sim[key] - int(cost.get(key) or 0))
     return _hit(build_s)
+
+
+# Kopalnie / elektrownie — po complete tempo na osi (następne eko widzi stromiej).
+_PROD_LEVEL_IDS = {1, 2, 3, 4, 12}
 
 
 def _storage_step(
@@ -615,13 +633,14 @@ def enrich_scheme_storage(
     potential: dict[str, int] | None = None,
     safe_fill: float = _SAFE_FILL,
     caps_of=None,
+    potential_of=None,
 ) -> list[dict[str, Any]]:
     """
     ROI panuje nad magazynami przed eko/energią:
 
     1) koszt kroku > 50% cap → +magazyn (da się zebrać),
     2) przy żywej kupce: jeśli w oknie czekanie+budowa eko coś > safe_fill
-       → +magazyn tego surowca zamiast / przed eko; pętla aż eko jest bezpieczna.
+       → +magazyn tego surowca przed eko (nie na zapas po planie / 48 h).
     Bez kupki → tylko reguła (1).
     """
     state = _copy_levels(levels)
@@ -634,11 +653,44 @@ def enrich_scheme_storage(
         "deuterium": int((potential or {}).get("deuterium") or 0),
     }
     out: list[dict[str, Any]] = []
+    pct = int(round(safe_fill * 100))
 
     def caps(state_levels: dict[Any, Any]) -> dict[str, int]:
         if caps_of is not None:
             return caps_of(state_levels)
         return _caps_from_levels(state_levels)
+
+    def refresh_pot() -> None:
+        nonlocal pot
+        if potential_of is None:
+            return
+        fresh = potential_of(state) or {}
+        pot = {
+            "metal": int(fresh.get("metal") or 0),
+            "crystal": int(fresh.get("crystal") or 0),
+            "deuterium": int(fresh.get("deuterium") or 0),
+        }
+
+    def append_storage(item_id: int, why: str) -> None:
+        inj = _storage_step(
+            item_id,
+            state,
+            robotics=int(state.get(_ROBOTS, robotics)),
+            nanite=int(state.get(_NANITES, nanite)),
+            speed=speed,
+            why=why,
+        )
+        out.append(inj)
+        state[item_id] = int(inj["to_level"])
+        if sim_stock is not None:
+            inj_cost = {
+                "metal": int(inj["metal"]),
+                "crystal": int(inj["crystal"]),
+                "deuterium": int(inj["deuterium"]),
+            }
+            _apply_step_to_stock(
+                sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
+            )
 
     for step in steps:
         if step.get("_storage_inject"):
@@ -674,29 +726,11 @@ def enrich_scheme_storage(
             urgent = storage_needed(state, cost, caps=cap_now)
             if urgent:
                 item_id = urgent[0]
-                why = (
-                    f"magazyn {_STORAGE_NAME[item_id]} — "
-                    f"koszt następnej budowy > 50% pojemności"
-                )
-                inj = _storage_step(
+                append_storage(
                     item_id,
-                    state,
-                    robotics=int(state.get(_ROBOTS, robotics)),
-                    nanite=int(state.get(_NANITES, nanite)),
-                    speed=speed,
-                    why=why,
+                    f"magazyn {_STORAGE_NAME[item_id]} — "
+                    f"koszt następnej budowy > 50% pojemności",
                 )
-                out.append(inj)
-                state[item_id] = int(inj["to_level"])
-                if sim_stock is not None:
-                    inj_cost = {
-                        "metal": int(inj["metal"]),
-                        "crystal": int(inj["crystal"]),
-                        "deuterium": int(inj["deuterium"]),
-                    }
-                    _apply_step_to_stock(
-                        sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
-                    )
                 continue
 
             # (2) overflow w oknie eko / energii
@@ -707,28 +741,10 @@ def enrich_scheme_storage(
                 )
                 if hit is not None:
                     item_id = _STORAGE_BY_RES[hit]
-                    pct = int(round(safe_fill * 100))
-                    why = (
-                        f"magazyn {_STORAGE_NAME[item_id]} — "
-                        f"bez niego przepełnienie (>{pct}%) przy eko/energii"
-                    )
-                    inj = _storage_step(
+                    append_storage(
                         item_id,
-                        state,
-                        robotics=int(state.get(_ROBOTS, robotics)),
-                        nanite=int(state.get(_NANITES, nanite)),
-                        speed=speed,
-                        why=why,
-                    )
-                    out.append(inj)
-                    state[item_id] = int(inj["to_level"])
-                    inj_cost = {
-                        "metal": int(inj["metal"]),
-                        "crystal": int(inj["crystal"]),
-                        "deuterium": int(inj["deuterium"]),
-                    }
-                    _apply_step_to_stock(
-                        sim_stock, pot, caps(state), inj_cost, float(inj["seconds"])
+                        f"magazyn {_STORAGE_NAME[item_id]} — "
+                        f"bez niego przepełnienie (>{pct}%) przy eko/energii",
                     )
                     continue
 
@@ -755,7 +771,12 @@ def enrich_scheme_storage(
             _apply_step_to_stock(sim_stock, pot, caps(state), cost, duration)
         if step.get("kind") == "ship":
             continue
-        state[int(step["item_id"])] = int(step.get("to_level") or state.get(int(step["item_id"]), 0) + 1)
+        item_id = int(step["item_id"])
+        state[item_id] = int(step.get("to_level") or state.get(item_id, 0) + 1)
+        # Po kopalni / elektrowni tempo jak na wykresie (stromiej).
+        if item_id in _PROD_LEVEL_IDS:
+            refresh_pot()
+
     return out
 
 
@@ -1238,6 +1259,7 @@ def scheme_from_planet(
         "deuterium": int(hourly.get("deuterium") or 0),
     }
     levels = _copy_levels(planet.buildings)
+    # Tempo po kopalni: schedule._cached_scheme podaje potential_of (bez cyklu importu).
     steps = enrich_scheme_storage(
         list(scheme.get("steps") or []),
         levels,

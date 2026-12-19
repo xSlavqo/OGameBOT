@@ -3116,8 +3116,15 @@ function renderBuildPlanList(orders, stop) {
       order.queued === true ||
       order.why === "in_game" ||
       order.why === "queue_plan";
-    // Pierwszy krok planu nie startuje od razu — powód czekania nad nim.
-    if (!inGameQueue && !shownHeadGap && start > nowSec + 30) {
+    // Pierwszy widoczny krok nie startuje od razu — jedna przerwa od teraz.
+    // Nie dublować, gdy na liście już jest wcześniejszy budynek (np. elektrownia
+    // ruszyła, a kopalnia czeka — wtedy tylko luka po jej complete).
+    if (
+      !inGameQueue &&
+      !shownHeadGap &&
+      prevBuildingEnd == null &&
+      start > nowSec + 30
+    ) {
       shownHeadGap = true;
       const waitKey = order.wait_for || "";
       const waitTxt = waitForLabel(waitKey);
