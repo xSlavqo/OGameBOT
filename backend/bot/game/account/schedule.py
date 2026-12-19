@@ -39,7 +39,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v8_bar_storage"
+_SCHED_LOGIC = "build_seq_v9_formula_rates"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -137,7 +137,7 @@ def _levels_from_planet(planet: Planet) -> dict[int, int]:
 
 
 def _rates(planet: Planet, levels: dict[int, int], sats: int) -> tuple[dict[str, int], dict[str, int]]:
-    """Policz hourly + storage dla wirtualnych poziomów (bez trwałej zmiany planety)."""
+    """Wzór eko + storage dla wirtualnych poziomów (po complete kopalni linia idzie stromiej)."""
     saved_buildings = dict(planet.buildings)
     saved_ships = dict(planet.ships)
     planet.buildings._mute = True

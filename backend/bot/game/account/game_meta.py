@@ -95,7 +95,7 @@ def read_universe_and_production(page) -> dict[str, Any]:
 
 
 def apply_eco_and_hourly(account, planet, meta: dict[str, Any] | None) -> None:
-    """Ustaw economy_speed z meta; godzinówki z resourcesBar gdy są."""
+    """Pasek: eco_speed + energia. Tempo /h liczy kalkulator z poziomów eko — nie z production paska."""
     if not meta or planet is None:
         return
     eco = meta.get("eco_speed")
@@ -109,20 +109,11 @@ def apply_eco_and_hourly(account, planet, meta: dict[str, Any] | None) -> None:
             planet.energy_left = int(energy)
         except (TypeError, ValueError):
             pass
+    changed = False
     if eco_f > 0 and abs(float(account.economy_speed) - eco_f) > 0.01:
         account.economy_speed = eco_f
+        changed = True
+    if energy is not None:
+        changed = True
+    if changed:
         planet.recalc()
-    elif energy is not None:
-        # Nowa energia z paska → przelicz wzór (production_seen zostaje).
-        planet.recalc()
-
-    hourly = meta.get("hourly") or {}
-    metal = hourly.get("metal")
-    crystal = hourly.get("crystal")
-    deuterium = hourly.get("deuterium")
-    if metal is None and crystal is None and deuterium is None:
-        return
-    m = int(metal if metal is not None else (planet.hourly or {}).get("metal") or 0)
-    c = int(crystal if crystal is not None else (planet.hourly or {}).get("crystal") or 0)
-    d = int(deuterium if deuterium is not None else (planet.hourly or {}).get("deuterium") or 0)
-    planet.set_production_seen(m, c, d)

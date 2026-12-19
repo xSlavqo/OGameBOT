@@ -1,9 +1,10 @@
 """Planeta i konto trzymają dane do kalkulatora.
 
 Kupka na planecie — jeden stan, dwa wpisy:
-  1) sync paska → `snap_stocks` (hard overwrite + zerowanie ułamków),
-  2) między syncami → `catch_up` dokłada z production_seen/h (ułamki w resource_frac).
+  1) sync paska → `snap_stocks` (kupka + pojemność magazynu + energia),
+  2) między syncami → `catch_up` dokłada z hourly ze wzoru (ułamki w resource_frac).
 
+Tempo /h zawsze z kalkulatora (poziomy eko + energia). Pasek nie nadpisuje prędkości.
 Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
 """
 
@@ -262,24 +263,18 @@ class Planet:
         return out
 
     def set_production_seen(self, metal: int, crystal: int, deuterium: int) -> None:
-        """Produkcja/h z paska gry — zostaje po recalc (wzór jej nie kasuje)."""
+        """Stary zapis z paska — tylko awaryjnie bez temperatury. Sync paska tego nie woła."""
         self.production_seen = {
             "metal": int(metal),
             "crystal": int(crystal),
             "deuterium": int(deuterium),
         }
-        self.hourly = dict(self.production_seen)
-        self.production_game = {
-            "metal": float(metal),
-            "crystal": float(crystal),
-            "deuterium": float(deuterium),
-        }
 
     def recalc(self) -> None:
-        """Magazyn z paska, dopóki nie ma importu albo skanu. Godziny ze wzoru, gdy znamy temperaturę."""
+        """Magazyn z paska/poziomów. Tempo /h ze wzoru eko, gdy znamy temperaturę."""
         self.storage = self.storage_caps()
         if self._temperature_max is None:
-            # Bez skanu temperatury wzór milczy, ale tempo z paska ma zostać.
+            # Bez temp wzór milczy — awaryjnie stary production_seen, jeśli jest.
             if self.production_seen:
                 self.hourly = dict(self.production_seen)
                 self.production_game = {
@@ -343,19 +338,11 @@ class Planet:
             **boosts,
         )
         self.energy = {"produced": produced, "used": used}
-        if self.production_seen:
-            self.hourly = dict(self.production_seen)
-            self.production_game = {
-                "metal": float(self.production_seen["metal"]),
-                "crystal": float(self.production_seen["crystal"]),
-                "deuterium": float(self.production_seen["deuterium"]),
-            }
-        else:
-            self.hourly = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
-            self.production_game = {"metal": float(metal), "crystal": float(crystal), "deuterium": float(deuterium)}
+        self.hourly = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
+        self.production_game = {"metal": float(metal), "crystal": float(crystal), "deuterium": float(deuterium)}
 
     def potential_hourly(self) -> dict[str, int]:
-        """Tempo wzrostu kupki (z paska albo wzór) — przed bramką magazynu."""
+        """Tempo wzrostu kupki ze wzoru eko — przed bramką magazynu."""
         if self.hourly:
             return {
                 "metal": int(self.hourly.get("metal") or 0),
@@ -381,9 +368,9 @@ class Planet:
 
     def catch_up(self, t0: float, t1: float) -> None:
         """
-        Lokalny przyrost kupki od t0 do t1 (tempo z production_seen / hourly).
+        Lokalny przyrost kupki od t0 do t1 (tempo ze wzoru eko / hourly).
         Ułamki w `_resource_frac` — krótkie kroki nie gubią produkcji/h.
-        Sync paska robi `snap_stocks` i nadpisuje stan; stąd catch_up tylko między syncami.
+        Sync paska robi `snap_stocks` i nadpisuje kupkę; stąd catch_up tylko między syncami.
         """
         if t1 <= t0:
             return
@@ -490,7 +477,7 @@ class Planet:
             "temperature_max": self._temperature_max,
             "lifeform": dict(self.lifeform),
             "item_boost": dict(self.item_boost),
-            # UI „Potencjał /h” = pełna energia; „aktualna” = effective (pasek / wzór + magazyn).
+            # UI „Potencjał /h” = pełna energia; „aktualna” = wzór + energia + bramka magazynu.
             "hourly": self.hourly_potential or self.hourly,
             "effective": self.effective_hourly(),
             "energy_calc": self.energy,
