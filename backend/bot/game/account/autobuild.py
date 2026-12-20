@@ -226,8 +226,10 @@ def run_visit(
         _refresh_bar(page)
         # Box stoczni: transporter w toku + saty w queue → nie dokładaj drugiej paczki.
         painted = request_and_schedule(planet, now=moment)
-        batch = pick_visit_batch(planet, list(painted.get("orders") or []), now=moment)
-        sats = int(batch.get("sat_qty") or 0)
+        fresh = pick_visit_batch(planet, list(painted.get("orders") or []), now=moment)
+        if fresh.get("ok"):
+            batch = fresh
+            sats = int(batch.get("sat_qty") or 0)
         logger.info(
             "autobuild: stocznia saty_w_kolejce=%s plan_dolewka=%s",
             planet.pending_sats(),
@@ -564,10 +566,10 @@ def tick_autobuild(context) -> dict[str, Any]:
             continue
         if planet_needs_onboard(planet):
             continue
-        if planet.free_build_slots() < _MIN_FREE:
-            continue
         painted = request_and_schedule(planet)
         batch = pick_visit_batch(planet, list(painted.get("orders") or []))
+        if planet.free_build_slots() < _MIN_FREE and str(batch.get("reason") or "") != "energy_patch":
+            continue
         if batch.get("ok"):
             chosen = planet
             orders = list(painted.get("orders") or [])

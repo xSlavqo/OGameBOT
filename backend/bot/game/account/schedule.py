@@ -15,6 +15,7 @@ zmianie poziomów / kolejki albo gdy żywa kupka pozwala zacząć ≥30 s wcześ
 from __future__ import annotations
 
 import copy
+import math
 import time
 from typing import Any
 
@@ -34,6 +35,7 @@ from backend.bot.game.account.timeline import (
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
 from backend.bot.game.account.planner import blocker_for, plan_orders, roi_next_pack
+from backend.bot.game.calc.production import energy_production_factor, satellite_energy
 from backend.bot.game.calc.roi import scheme_from_planet
 
 _QUEUE_MAX = 5
@@ -41,7 +43,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v20_wait_for"
+_SCHED_LOGIC = "build_seq_v21_natural_mag_95"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -1370,6 +1372,49 @@ _SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
 _FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
 
 
+def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:
+    """
+    Osobna reguła: energia na minusie → saty z kupki (choć 1), aż 0+.
+    Saty już w stoczni liczą się do dziury. Nie rusza pakietu kopalni.
+    """
+    if int(planet.level(21) if hasattr(planet, "level") else 0) < 1:
+        return 0
+    if planet.temperature_max is None:
+        return 0
+    tmax = int(planet.temperature_max or 0)
+    account = planet.account
+    factor = energy_production_factor(
+        collector=account.player_class == "collector",
+        engineer=account.officer("engineer"),
+        commanding_staff=account.commanding_staff,
+        alliance_merchant=account.alliance_trader,
+    )
+    raw = satellite_energy(tmax)
+    per = math.floor(raw * factor + 1e-9) if abs(factor - 1.0) >= 1e-12 else int(raw)
+    per = max(1, int(per))
+    left = getattr(planet, "energy_left", None)
+    if left is not None:
+        hole = max(0, -int(left))
+    else:
+        calc = getattr(planet, "energy", None) or {}
+        hole = max(0, int(calc.get("used") or 0) - int(calc.get("produced") or 0))
+    pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
+    hole = max(0, hole - pending * per)
+    if hole < 1:
+        return 0
+    need = max(1, int(math.ceil(hole / float(per))))
+    one = unit_cost(212, 1)
+    have = {key: int(stock.get(key) or 0) for key in _RES}
+    qty = 0
+    while qty < need:
+        if any(have[key] < int(one.get(key) or 0) for key in _RES):
+            break
+        for key in _RES:
+            have[key] -= int(one.get(key) or 0)
+        qty += 1
+    return qty
+
+
 def pick_visit_batch(
     planet: Planet,
     orders: list[dict[str, Any]],
@@ -1379,6 +1424,7 @@ def pick_visit_batch(
     """
     Jedna wizyta: prefix budynków bez czekania na surowce + suma satelit
     tylko gdy każda kopalnia w prefiksie ma pokrycie z bieżącej kupki.
+    Osobno: minus energii → saty z kupki (choć 1), nawet bez budynku.
     """
     moment = time.time() if now is None else float(now)
     free = int(planet.free_build_slots()) if hasattr(planet, "free_build_slots") else max(
@@ -1391,7 +1437,29 @@ def pick_visit_batch(
         "ok": False,
         "reason": "none",
     }
+    free_stock0 = planet.stock_free_of_queue() if hasattr(planet, "stock_free_of_queue") else {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+
+    def _patch_batch(stock: dict[str, int]) -> dict[str, Any] | None:
+        qty = _energy_patch_sat_qty(planet, stock)
+        if qty < 1:
+            return None
+        return {
+            "buildings": [],
+            "sat_qty": int(qty),
+            "free_slots": free,
+            "ok": True,
+            "reason": "energy_patch",
+            "tab": "supplies",
+        }
+
     if free < _MIN_FREE_SLOTS:
+        patched = _patch_batch(free_stock0)
+        if patched is not None:
+            return patched
         empty["reason"] = "slots"
         return empty
 
@@ -1413,11 +1481,7 @@ def pick_visit_batch(
     if paid:
         prev_complete = max(float(row["end"]) for row in paid)
     # Kupka minus zamrożone 2–5 — nowy klik nie zjada rezerwy kolejki.
-    free_stock = planet.stock_free_of_queue() if hasattr(planet, "stock_free_of_queue") else {
-        "metal": int(planet.metal),
-        "crystal": int(planet.crystal),
-        "deuterium": int(planet.deuterium),
-    }
+    free_stock = dict(free_stock0)
 
     for row in building_orders:
         start_at = float(row.get("start_at") or 0)
@@ -1451,6 +1515,9 @@ def pick_visit_batch(
         prev_complete = float(row.get("complete_at") or start_at)
 
     if not chain:
+        patched = _patch_batch(free_stock0)
+        if patched is not None:
+            return patched
         empty["reason"] = "no_building"
         return empty
 
@@ -1495,10 +1562,16 @@ def pick_visit_batch(
         kept.pop()
 
     if not kept:
+        patched = _patch_batch(free_stock0)
+        if patched is not None:
+            return patched
         empty["reason"] = "no_sat_cover"
         return empty
 
     sat_qty = sat_qty_for(kept)
+    patch = _energy_patch_sat_qty(planet, free_stock)
+    if patch > sat_qty:
+        sat_qty = patch
     # Bez stoczni satelity nie wejdą — najpierw roboty / stocznia, bez kopalń pod saty.
     yard = int(planet.level(21)) if hasattr(planet, "level") else 0
     if yard < 1:

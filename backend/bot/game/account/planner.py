@@ -13,7 +13,11 @@ from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import UNITS
-from backend.bot.game.calc.roi import best_scheme
+from backend.bot.game.calc.roi import (
+    _overflow_res_in_window,
+    _wait_to_afford_s,
+    best_scheme,
+)
 from backend.bot.game.calc.sim import Clock
 
 _STORAGE = {"metal": 22, "crystal": 23, "deuterium": 24}
@@ -235,6 +239,9 @@ class _Sim:
             "crystal": int(planet.crystal),
             "deuterium": int(planet.deuterium),
         }
+        self.fleet_over_cap = {
+            key for key in _RES if int(caps.get(key) or 0) > 0 and int(stock.get(key) or 0) > int(caps.get(key) or 0)
+        }
         drops = _planet_drops(planet, moment)
         self.clock = Clock(stock, pot, caps, drops, t=moment)
         self.active: list[dict[str, Any]] = []
@@ -300,6 +307,33 @@ def _over_cap_key(clock: Clock, cost: dict[str, int]) -> str | None:
         if cap > 0 and need > cap:
             return key
     return None
+
+
+def _natural_overflow_key(
+    clock: Clock,
+    cost: dict[str, int],
+    duration_s: float,
+    skip: set[str] | None = None,
+) -> str | None:
+    """
+    Mag, gdy w oknie czekanie+budowa kupka dobije 95% capu.
+    Po dropie kosztu luz → None (eko bez magu).
+    Kupka już > cap (dolot) albo skip z startu planety → ten surowiec pomijany.
+    """
+    skip = skip or set()
+    caps: dict[str, int] = {}
+    stock: dict[str, int] = {}
+    rates: dict[str, int] = {}
+    for key in _RES:
+        cap = int(clock.caps.get(key) or 0)
+        have = int(clock.stock.get(key) or 0)
+        stock[key] = have
+        rates[key] = int(clock.rates.get(key) or 0)
+        # Nad capem = flota, nie naturalne zapełnienie (zegar i tak zetnie do capu).
+        over = key in skip or (cap > 0 and have > cap)
+        caps[key] = 0 if over else cap
+    wait = _wait_to_afford_s(stock, rates, cost)
+    return _overflow_res_in_window(stock, rates, caps, cost, wait, duration_s)
 
 
 def blocker_for(
@@ -429,14 +463,14 @@ def _run_locked_sats(sim: _Sim) -> None:
     # pending_sats już wliczone z kolejki; apply_due doda sats po complete
 
 
-def _try_mag(sim: _Sim, res: str) -> bool:
+def _try_mag(sim: _Sim, res: str, why: str | None = None) -> bool:
     """Mag z bieżącej kupki. Bez zbierania 48 h i bez mag-na-mag."""
     item_id = _STORAGE[res]
     step = _mag_step(
         sim.levels,
         item_id,
         sim.speed,
-        f"magazyn {_STORAGE_NAME[item_id]} — cap przy zbieraniu / budowie",
+        why or f"magazyn {_STORAGE_NAME[item_id]} — cap przy zbieraniu / budowie",
     )
     if not _wait_slot(sim, ship=False):
         return False
@@ -451,8 +485,8 @@ def _try_mag(sim: _Sim, res: str) -> bool:
 def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
     """
     Pakiet ROI: saty równolegle z kopalnią (jeden drop w tej samej sekundzie).
-    Najpierw wydatek z kupki (oś: płasko + drop). Mag tylko gdy koszt > cap
-    albo brakuje surowca stojącego na capie.
+    Najpierw wydatek z kupki (oś: płasko + drop). Mag: koszt > cap, brakuje
+    surowca na capie, albo okno czekanie+budowa dobije 95% (nie gdy kupka > cap).
     """
     sats = [s for s in pack if str(s.get("kind") or "") == "ship"]
     buildings = [s for s in pack if str(s.get("kind") or "building") != "ship"]
@@ -499,6 +533,16 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                     continue
                 if not _afford(sim.clock, need):
                     return False
+            build_s = float(_duration(building, sim.levels, sim.speed))
+            overflow = _natural_overflow_key(
+                sim.clock, need, build_s, skip=sim.fleet_over_cap
+            )
+            if overflow and _try_mag(
+                sim,
+                overflow,
+                why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
+            ):
+                continue
             blocker = _blocker(sim.clock, need)
             hit = _wait_afford(sim, need, locked=False)
             if hit:
@@ -531,6 +575,16 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                     continue
                 if not _afford(sim.clock, need):
                     return False
+            build_s = float(_duration(sat_step, sim.levels, sim.speed))
+            overflow = _natural_overflow_key(
+                sim.clock, need, build_s, skip=sim.fleet_over_cap
+            )
+            if overflow and _try_mag(
+                sim,
+                overflow,
+                why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
+            ):
+                continue
             blocker = _blocker(sim.clock, need)
             hit = _wait_afford(sim, need, locked=False)
             if hit:
