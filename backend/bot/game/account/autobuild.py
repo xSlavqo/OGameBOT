@@ -224,7 +224,18 @@ def run_visit(
         tab = "supplies"
         _scan_page(page, planet, view=tab)
         _refresh_bar(page)
-        if not _sats_requirements_ok(page):
+        # Box stoczni: transporter w toku + saty w queue → nie dokładaj drugiej paczki.
+        painted = request_and_schedule(planet, now=moment)
+        batch = pick_visit_batch(planet, list(painted.get("orders") or []), now=moment)
+        sats = int(batch.get("sat_qty") or 0)
+        logger.info(
+            "autobuild: stocznia saty_w_kolejce=%s plan_dolewka=%s",
+            planet.pending_sats(),
+            sats,
+        )
+        if sats < 1:
+            sats_ok = False
+        elif not _sats_requirements_ok(page):
             # Stocznia jeszcze nie stoi — skan Stacji i klik budynków (stocznia), bez satelit.
             _sync_facilities(page, planet)
             sats = 0

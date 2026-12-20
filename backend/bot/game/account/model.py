@@ -694,7 +694,7 @@ def _ship_queue_rows(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     rows = []
-    for item in raw[:10]:
+    for item in raw[:40]:
         if not isinstance(item, dict):
             continue
         item_id = _int(item.get("id"))

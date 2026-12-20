@@ -9,6 +9,8 @@ from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.store import load_account, save_account
 from backend.bot.game.calc.data import BUILDINGS, UNITS
+
+_SHIP_QUEUE_MAX = 40
 from backend.bot.log import logger
 
 # Surowce: kopalnie, energia, magazyny.
@@ -128,65 +130,72 @@ _READ_TECH_JS = """() => {
     const readShipQueue = () => {
         const box = document.querySelector('#productionboxshipyardcomponent');
         if (!box || box.querySelector('td.idle')) return [];
-        const seen = new Set();
         const rows = [];
-        const push = (id, qty, start, end, key) => {
-            if (!Number.isFinite(id) || !Number.isFinite(qty) || qty < 1) return;
-            const k = key || (id + ':' + qty + ':' + (end || 0));
-            if (seen.has(k)) return;
-            seen.add(k);
+        const qtyFromTextNodes = (el) => {
+            let qty = NaN;
+            const walk = (node) => {
+                if (!node) return;
+                if (node.nodeType === 3) {
+                    const m = String(node.textContent || '').match(/\\d+/);
+                    if (m) qty = Number(m[0]);
+                } else if (node.nodeType === 1) {
+                    const tag = String(node.tagName || '');
+                    if (tag === 'IMG' || tag === 'TIME' || tag === 'SCRIPT') return;
+                    node.childNodes.forEach(walk);
+                }
+            };
+            walk(el);
+            return qty;
+        };
+        const qtyFromEl = (el) => {
+            const sum = el.querySelector('.shipSumCount');
+            if (sum) {
+                const v = Number(String(sum.textContent || '').replace(/[^0-9]/g, ''));
+                if (Number.isFinite(v) && v > 0) return v;
+            }
+            return qtyFromTextNodes(el);
+        };
+        const idFromHref = (root) => {
+            const a = root.querySelector('a[href*="openTech="]');
+            if (!a) return NaN;
+            const m = String(a.getAttribute('href') || '').match(/openTech=(\\d+)/);
+            return m ? Number(m[1]) : NaN;
+        };
+        const nameFrom = (root) => {
+            const img = root.querySelector('img.queuePic[alt], img[alt]');
+            const alt = img && (img.getAttribute('alt') || img.getAttribute('title'));
+            if (alt) return String(alt).trim();
+            const th = root.querySelector('th');
+            return th ? String(th.textContent || '').trim() : '';
+        };
+        const timesFrom = (root) => {
+            const timeEl = root.querySelector(
+                'time.shipyardCountdown[data-end], time.countdown[data-end], time[data-end]'
+            );
+            return {
+                start: timeEl ? Number(timeEl.getAttribute('data-start')) : 0,
+                end: timeEl ? Number(timeEl.getAttribute('data-end')) : 0,
+            };
+        };
+        const push = (id, name, qty, start, end) => {
+            if (!Number.isFinite(qty) || qty < 1) return;
             rows.push({
-                id,
+                id: Number.isFinite(id) ? id : 0,
+                name: String(name || ''),
                 quantity: qty,
                 start: Number.isFinite(start) ? start : 0,
                 end: Number.isFinite(end) ? end : 0,
             });
         };
-        box.querySelectorAll('[onclick*="cancel"]').forEach((el) => {
-            const onclick = el.getAttribute('onclick') || '';
-            let id = NaN;
-            let qty = 1;
-            let listId = '';
-            let m = onclick.match(/cancel(?:shipyard|Ship|production|Production)?\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);
-            if (m) {
-                id = Number(m[1]);
-                qty = Number(m[2]);
-                listId = String(m[2]);
-            } else {
-                m = onclick.match(/cancelbuilding\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);
-                if (m) {
-                    id = Number(m[1]);
-                    listId = String(m[2]);
-                }
-            }
-            const tip = el.getAttribute('data-tooltip-title') || el.textContent || '';
-            const qm = tip.match(/[×x]\\s*(\\d+)/i) || tip.match(/(\\d+)\\s*(?:szt|unit)/i);
-            if (qm) qty = Number(qm[1]);
-            const amountEl = (el.closest('td, tr') || box).querySelector('.amount, .shipCount, [data-value]');
-            if (amountEl) {
-                const v = Number(amountEl.getAttribute('data-value') || amountEl.textContent);
-                if (Number.isFinite(v) && v > 0) qty = v;
-            }
-            const table = el.closest('table') || box;
-            const timeEl = table.querySelector('time.countdown[data-end], time[data-end]');
-            const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
-            const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
-            push(id, qty, start, end, id + ':' + listId);
-        });
-        if (!rows.length) {
-            const timeEl = box.querySelector('time.countdown[data-end], time[data-end]');
-            const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
-            const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
-            const th = box.querySelector('th');
-            const tip = (th && th.textContent) || '';
-            // Satelity często w nagłówku / ilości
-            const qtyM = tip.match(/(\\d+)/);
-            const qty = qtyM ? Number(qtyM[1]) : 1;
-            if (Number.isFinite(end) && end > 0) {
-                push(212, qty, start, end, 'fallback');
-            }
+        const active = box.querySelector('table.construction');
+        if (active && !active.querySelector('td.idle')) {
+            const t = timesFrom(active);
+            push(idFromHref(active), nameFrom(active), qtyFromEl(active), t.start, t.end);
         }
-        return rows.slice(0, 10);
+        box.querySelectorAll('table.queue td').forEach((td) => {
+            push(NaN, nameFrom(td), qtyFromEl(td), 0, 0);
+        });
+        return rows;
     };
 
     let active = null;
@@ -253,6 +262,20 @@ def read_buildings_page(page) -> dict[str, Any] | None:
 
 def read_supplies_page(page) -> dict[str, Any] | None:
     return read_buildings_page(page)
+
+
+def _unit_id_from_name(name: str) -> int:
+    label = str(name or "").strip().lower()
+    if not label:
+        return 0
+    for tid, (_key, unit_name, _cost) in UNITS.items():
+        if str(unit_name).lower() == label:
+            return int(tid)
+    for tid, (_key, unit_name, _cost) in UNITS.items():
+        unit = str(unit_name).lower()
+        if unit and unit in label:
+            return int(tid)
+    return 0
 
 
 def _item_name(item_id: int) -> str:
@@ -345,7 +368,7 @@ def apply_buildings_scan(
         ship_raw = data.get("ship_queue")
         if isinstance(ship_raw, list):
             ships_q: list[dict[str, Any]] = []
-            for row in ship_raw[:10]:
+            for row in ship_raw[:_SHIP_QUEUE_MAX]:
                 if not isinstance(row, dict):
                     continue
                 try:
@@ -353,12 +376,14 @@ def apply_buildings_scan(
                     qty = int(row.get("quantity") or row.get("qty") or 0)
                 except (TypeError, ValueError):
                     continue
+                if not item_id:
+                    item_id = _unit_id_from_name(str(row.get("name") or ""))
                 if not item_id or qty < 1:
                     continue
                 ships_q.append(
                     {
                         "id": item_id,
-                        "name": _item_name(item_id),
+                        "name": _item_name(item_id) or str(row.get("name") or ""),
                         "quantity": qty,
                         "start": float(row.get("start") or 0),
                         "end": float(row.get("end") or 0),
