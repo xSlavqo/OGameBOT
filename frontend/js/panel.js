@@ -3046,6 +3046,76 @@ function waitForLabel(key) {
   return "";
 }
 
+function waitForGenitive(key) {
+  if (key === "metal") return "metalu";
+  if (key === "crystal") return "kryształu";
+  if (key === "deuterium") return "deuteru";
+  return "";
+}
+
+function stockAtSec(tSec) {
+  const pts = planetsResourcePoints;
+  if (!pts || !pts.length || !Number.isFinite(tSec)) return selectedPlanetStock();
+  let best = pts[0];
+  let bestDt = Math.abs(Number(best.t) - tSec);
+  for (const p of pts) {
+    const dt = Math.abs(Number(p.t) - tSec);
+    if (dt < bestDt) {
+      best = p;
+      bestDt = dt;
+    }
+  }
+  return {
+    metal: Number(best.metal) || 0,
+    crystal: Number(best.crystal) || 0,
+    deuterium: Number(best.deuterium) || 0,
+  };
+}
+
+function waveCostOrder(orders, index) {
+  const order = orders[index];
+  if (!order) return order;
+  const start = Number(order.start_at);
+  const cost = {
+    metal: 0,
+    crystal: 0,
+    deuterium: 0,
+    wait_for: order.wait_for,
+    item_id: order.item_id,
+    why: order.why,
+  };
+  for (let j = index; j < (orders || []).length; j++) {
+    const row = orders[j];
+    if (isGameQueueOrder(row)) continue;
+    if (Math.abs(Number(row.start_at) - start) > 2) break;
+    cost.metal += Number(row.metal) || 0;
+    cost.crystal += Number(row.crystal) || 0;
+    cost.deuterium += Number(row.deuterium) || 0;
+    if (!cost.wait_for && row.wait_for) cost.wait_for = row.wait_for;
+  }
+  return cost;
+}
+
+function gapResourceFromStock(order, atSec) {
+  const stock = stockAtSec(atSec);
+  if (!stock || !order) return "";
+  const rows = [
+    ["metal", "metalu"],
+    ["crystal", "kryształu"],
+    ["deuterium", "deuteru"],
+  ];
+  let worst = "";
+  let worstLack = 0;
+  for (const [key, name] of rows) {
+    const lack = (Number(order[key]) || 0) - (Number(stock[key]) || 0);
+    if (lack > worstLack) {
+      worstLack = lack;
+      worst = name;
+    }
+  }
+  return worst;
+}
+
 function buildPlanSignature(orders, stop) {
   const stopSig = stop && stop.message ? String(stop.message) : "";
   if ((!orders || !orders.length) && !stopSig) return "empty";
@@ -3115,20 +3185,23 @@ function selectedPlanetStock() {
   };
 }
 
-/** Przerwa przed krokiem: magazyn się zapełnia, albo brak surowców. */
-function planGapReason(order) {
+/** Przerwa przed krokiem: magazyn się zapełnia, albo brak konkretnego surowca. */
+function planGapReason(order, atSec) {
   const itemId = Number(order && order.item_id);
   const magName =
     itemId === 22 ? "metalu" : itemId === 23 ? "kryształu" : itemId === 24 ? "deuteru" : "";
   const why = String((order && order.why) || "");
-  if (!magName || why.indexOf("cap") < 0) return "brak surowców";
+  const resName =
+    waitForGenitive(order && order.wait_for) || gapResourceFromStock(order, atSec);
+  const lack = resName ? "brak " + resName : "brak surowców";
+  if (!magName || why.indexOf("cap") < 0) return lack;
   const stock = selectedPlanetStock();
   if (!stock) return "czekam aż zapełni się magazyn " + magName;
   const covered =
     stock.metal >= (Number(order.metal) || 0) &&
     stock.crystal >= (Number(order.crystal) || 0) &&
     stock.deuterium >= (Number(order.deuterium) || 0);
-  if (!covered) return "brak surowców";
+  if (!covered) return lack;
   return "czekam aż zapełni się magazyn " + magName;
 }
 
@@ -3271,15 +3344,15 @@ function renderBuildPlanList(orders, stop) {
         shownHead = true;
         const readyAt = Math.max(nowSec, lastQueueEnd);
         if (start > readyAt + 30) {
-          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(order));
+          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(waveCostOrder(orders, i), readyAt));
         }
       } else if (lastWaveStart == null) {
         const readyAt = Math.max(waitFrom, lastQueueEnd);
         if (start > readyAt + 30) {
-          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(order));
+          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(waveCostOrder(orders, i), readyAt));
         }
       } else if (start > waitFrom + 30) {
-        pushPlanGap(parts, gapTips, waitFrom, start, planGapReason(order));
+        pushPlanGap(parts, gapTips, waitFrom, start, planGapReason(waveCostOrder(orders, i), waitFrom));
       }
     }
     if (!inGameQueue) {

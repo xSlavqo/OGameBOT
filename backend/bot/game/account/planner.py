@@ -181,9 +181,11 @@ def _order(
     earliest: float,
     *,
     moment: float,
+    wait_for: str | None = None,
 ) -> dict[str, Any]:
     complete_at = start_at + duration
-    wait_for = None
+    if wait_for and start_at <= earliest + 30:
+        wait_for = None
     return {
         "item_id": int(step.get("item_id") or 0),
         "kind": str(step.get("kind") or "building"),
@@ -268,17 +270,6 @@ class _Sim:
         while self.clock.t < target - 1e-9 and self.clock.t < self.horizon:
             self.tick()
 
-    def preview_overflow(self, costs: list[dict[str, int]], seconds: int) -> str | None:
-        """Po dropie: czy w T sekundach któraś linia wbije cap."""
-        ghost = self.clock.clone()
-        for cost in costs:
-            ghost.drop(cost)
-        for _ in range(max(1, int(seconds))):
-            hits = ghost.tick()
-            if hits:
-                return hits[0]
-        return None
-
 
 def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
     """Dociągnij zegar do wolnego slotu budynku albo stoczni."""
@@ -286,6 +277,47 @@ def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
     if free > sim.clock.t + 1e-9:
         sim.tick_until(free)
     return sim.clock.t < sim.horizon
+
+
+def _short_keys(clock: Clock, cost: dict[str, int]) -> list[str]:
+    return [key for key in _RES if int(clock.stock[key]) < int(cost.get(key) or 0)]
+
+
+def _can_grow(clock: Clock, key: str) -> bool:
+    if int(clock.rates.get(key) or 0) <= 0:
+        return False
+    cap = int(clock.caps.get(key) or 0)
+    if cap > 0 and int(clock.stock[key]) >= cap:
+        return False
+    return True
+
+
+def _over_cap_key(clock: Clock, cost: dict[str, int]) -> str | None:
+    """Koszt większy niż pojemność — bez mag nie zapłacimy, nawet z pełnej kupki."""
+    for key in _RES:
+        cap = int(clock.caps.get(key) or 0)
+        need = int(cost.get(key) or 0)
+        if cap > 0 and need > cap:
+            return key
+    return None
+
+
+def blocker_for(
+    stock: dict[str, int],
+    rates: dict[str, int],
+    cost: dict[str, int],
+) -> str | None:
+    """Surowiec, którego najbardziej brakuje do kosztu (etykieta przerwy)."""
+    short = [key for key in _RES if int(stock.get(key) or 0) < int(cost.get(key) or 0)]
+    if not short:
+        return None
+    zero = [key for key in short if int((rates or {}).get(key) or 0) <= 0]
+    pool = zero or short
+    return max(pool, key=lambda key: int(cost.get(key) or 0) - int(stock.get(key) or 0))
+
+
+def _blocker(clock: Clock, cost: dict[str, int]) -> str | None:
+    return blocker_for(clock.stock, clock.rates, cost)
 
 
 def _wait_afford(
@@ -296,29 +328,48 @@ def _wait_afford(
 ) -> str | None:
     """
     Tick aż stać na koszt.
-    Zwraca surowiec capu, gdy trzeba mag (tylko gdy nie locked).
+    Mag tylko gdy brakuje surowca, który stoi na capie (miejsce na produkcję).
+    Nie tyka 48 h, gdy kupka nie urośnie.
     """
     guard = 0
     while guard < 500_000:
         guard += 1
         if sim.clock.t >= sim.horizon:
             return None
-        sitting = sim.clock.sitting_on_cap()
         if _afford(sim.clock, cost):
             return None
-        if sitting and not locked:
-            return sitting[0]
+        short = _short_keys(sim.clock, cost)
+        sitting = sim.clock.sitting_on_cap()
+        blocked = [key for key in short if key in sitting]
+        if not locked and blocked:
+            return blocked[0]
+        if not any(_can_grow(sim.clock, key) for key in short):
+            return None
         sim.tick()
-        if sim.clock.hit_caps and not locked and not _afford(sim.clock, cost):
-            return sim.clock.hit_caps[0]
+        if not locked and sim.clock.hit_caps and not _afford(sim.clock, cost):
+            hit_short = [key for key in _short_keys(sim.clock, cost) if key in sim.clock.hit_caps]
+            if hit_short:
+                return hit_short[0]
     return None
 
 
-def _start_step(sim: _Sim, step: dict[str, Any], earliest: float) -> dict[str, Any]:
+def _start_step(
+    sim: _Sim,
+    step: dict[str, Any],
+    earliest: float,
+    wait_for: str | None = None,
+) -> dict[str, Any]:
     duration = _duration(step, sim.levels, sim.speed)
     start_at = sim.clock.t
     sim.clock.drop(_cost(step))
-    order = _order(step, start_at, duration, earliest, moment=sim.moment)
+    order = _order(
+        step,
+        start_at,
+        duration,
+        earliest,
+        moment=sim.moment,
+        wait_for=wait_for,
+    )
     sim.orders.append(order)
     kind = str(step.get("kind") or "building")
     sim.active.append(
@@ -345,10 +396,11 @@ def _run_locked_building(sim: _Sim, step: dict[str, Any]) -> bool:
         return False
     earliest = sim.clock.t
     cost = _cost(step)
+    blocker = _blocker(sim.clock, cost)
     _wait_afford(sim, cost, locked=True)
     if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
         return False
-    order = _start_step(sim, step, earliest)
+    order = _start_step(sim, step, earliest, wait_for=blocker)
     sim.tick_until(float(order["complete_at"]))
     return True
 
@@ -378,6 +430,7 @@ def _run_locked_sats(sim: _Sim) -> None:
 
 
 def _try_mag(sim: _Sim, res: str) -> bool:
+    """Mag z bieżącej kupki. Bez zbierania 48 h i bez mag-na-mag."""
     item_id = _STORAGE[res]
     step = _mag_step(
         sim.levels,
@@ -388,11 +441,8 @@ def _try_mag(sim: _Sim, res: str) -> bool:
     if not _wait_slot(sim, ship=False):
         return False
     earliest = sim.clock.t
-    cost = _cost(step)
-    _wait_afford(sim, cost, locked=False)
-    if not _afford(sim.clock, cost):
+    if not _afford(sim.clock, _cost(step)):
         return False
-    # Mag sam nie podmieniamy drugi raz w podglądzie — i tak musi pójść przy capie.
     order = _start_step(sim, step, earliest)
     sim.tick_until(float(order["complete_at"]))
     return True
@@ -401,7 +451,8 @@ def _try_mag(sim: _Sim, res: str) -> bool:
 def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
     """
     Pakiet ROI: saty równolegle z kopalnią (jeden drop w tej samej sekundzie).
-    Overflow w T → mag zamiast pakietu.
+    Najpierw wydatek z kupki (oś: płasko + drop). Mag tylko gdy koszt > cap
+    albo brakuje surowca stojącego na capie.
     """
     sats = [s for s in pack if str(s.get("kind") or "") == "ship"]
     buildings = [s for s in pack if str(s.get("kind") or "building") != "ship"]
@@ -442,28 +493,24 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             if pair_sats and sat_step is not None:
                 sc = _cost(sat_step)
                 need = {key: need[key] + sc[key] for key in _RES}
+            tight = _over_cap_key(sim.clock, need)
+            if tight:
+                if _try_mag(sim, tight):
+                    continue
+                if not _afford(sim.clock, need):
+                    return False
+            blocker = _blocker(sim.clock, need)
             hit = _wait_afford(sim, need, locked=False)
             if hit:
-                if not _try_mag(sim, hit):
-                    return False
-                continue
+                if _try_mag(sim, hit):
+                    continue
             if not _afford(sim.clock, need):
                 return False
-            T = _duration(building, sim.levels, sim.speed)
-            costs = [_cost(building)]
             if pair_sats and sat_step is not None:
-                costs.append(_cost(sat_step))
-                T = max(T, _duration(sat_step, sim.levels, sim.speed))
-            overflow = sim.preview_overflow(costs, T)
-            if overflow:
-                if not _try_mag(sim, overflow):
-                    return False
-                continue
-            if pair_sats and sat_step is not None:
-                _start_step(sim, sat_step, earliest)
+                _start_step(sim, sat_step, earliest, wait_for=blocker)
                 sat_step = None
                 pair_sats = False
-            _start_step(sim, building, earliest)
+            _start_step(sim, building, earliest, wait_for=blocker)
             sim.tick_until(sim.building_free)
             break
         else:
@@ -477,18 +524,21 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             if not _wait_slot(sim, ship=True):
                 return False
             earliest = sim.clock.t
-            hit = _wait_afford(sim, _cost(sat_step), locked=False)
+            need = _cost(sat_step)
+            tight = _over_cap_key(sim.clock, need)
+            if tight:
+                if _try_mag(sim, tight):
+                    continue
+                if not _afford(sim.clock, need):
+                    return False
+            blocker = _blocker(sim.clock, need)
+            hit = _wait_afford(sim, need, locked=False)
             if hit:
-                if not _try_mag(sim, hit):
-                    return False
-                continue
-            T = _duration(sat_step, sim.levels, sim.speed)
-            overflow = sim.preview_overflow([_cost(sat_step)], T)
-            if overflow:
-                if not _try_mag(sim, overflow):
-                    return False
-                continue
-            _start_step(sim, sat_step, earliest)
+                if _try_mag(sim, hit):
+                    continue
+            if not _afford(sim.clock, need):
+                return False
+            _start_step(sim, sat_step, earliest, wait_for=blocker)
             sim.tick_until(sim.ship_free)
             break
     return True
@@ -521,6 +571,7 @@ def plan_orders(planet: Planet, moment: float, *, limit: int = 10) -> list[dict[
     unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
     for step in unpaid:
         if not _run_locked_building(sim, step):
+            # Slot z gry nie wszedł — ROI i tak z kupki, bez spalenia horyzontu.
             break
 
     eco = 0

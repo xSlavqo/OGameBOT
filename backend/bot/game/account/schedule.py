@@ -33,7 +33,7 @@ from backend.bot.game.account.timeline import (
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
-from backend.bot.game.account.planner import plan_orders, roi_next_pack
+from backend.bot.game.account.planner import blocker_for, plan_orders, roi_next_pack
 from backend.bot.game.calc.roi import scheme_from_planet
 
 _QUEUE_MAX = 5
@@ -41,7 +41,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v18_clock_planner"
+_SCHED_LOGIC = "build_seq_v20_wait_for"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -532,6 +532,28 @@ def _simulate_orders(
         start_at = float(order0["start_at"])
         if start_at < moment - 1e-6:
             start_at = moment
+        # Paczka z tym samym startem — etykieta przerwy z kupki PRZED dolotem do startu.
+        look = idx
+        peek: list[dict[str, Any]] = []
+        while look < len(pending):
+            nxt = pending[look]
+            nxt_start = float(nxt["start_at"])
+            if nxt_start < moment - 1e-6:
+                nxt_start = moment
+            if abs(nxt_start - start_at) > 0.51:
+                break
+            peek.append(nxt)
+            look += 1
+        if start_at > cursor + 30 and peek:
+            need = {key: 0 for key in _RES}
+            for row in peek:
+                for key in _RES:
+                    need[key] += int(row.get(key) or 0)
+            wait_res = blocker_for(stock, potential, need)
+            if wait_res:
+                for row in peek:
+                    if not row.get("wait_for"):
+                        row["wait_for"] = wait_res
         if start_at > cursor + 1e-9:
             cursor, potential, storage, sats, active = _advance(
                 moment, cursor, start_at, stock, storage, potential, drops,
@@ -1182,6 +1204,27 @@ def _plan_stop(
     }
 
 
+def _delay_new_starts(orders: list[dict[str, Any]], moment: float) -> list[dict[str, Any]]:
+    """Plan liczy realnie; start nowego kroku jest 5 s później. Kolejka z gry bez zmian."""
+    out: list[dict[str, Any]] = []
+    for row in orders:
+        item = dict(row)
+        queued = (
+            item.get("paid")
+            or item.get("queued")
+            or item.get("why") in ("in_game", "queue_plan")
+        )
+        if not queued:
+            for key in ("start_at", "complete_at", "idle_from", "idle_to"):
+                if item.get(key) is None:
+                    continue
+                item[key] = float(item[key]) + _START_DELAY_S
+            item["start_h"] = round((float(item["start_at"]) - moment) / 3600.0, 6)
+            item["complete_h"] = round((float(item["complete_at"]) - moment) / 3600.0, 6)
+        out.append(item)
+    return out
+
+
 def _paid_as_orders(planet: Planet, moment: float) -> list[dict[str, Any]]:
     """Aktywna budowa z gry na listę zleceń (koszt 0 — już zdjęty w pasku)."""
     out: list[dict[str, Any]] = []
@@ -1236,7 +1279,9 @@ def schedule_scheme(
     orders = _apply_drift(str(planet.id), finger, moment, fresh)
     painted = _simulate_orders(planet, moment, orders)
     # Paid z gry poza dryfem — sztywne czasy z DOM.
-    all_orders = _paid_as_orders(planet, moment) + list(painted["orders"])
+    # Nowe kroki: start 5 s po realnym czasie surowców.
+    planned = _delay_new_starts(list(painted["orders"]), moment)
+    all_orders = _paid_as_orders(planet, moment) + planned
 
     return {
         "planet_id": planet.id,
@@ -1318,6 +1363,8 @@ def request_and_schedule(
 
 _MIN_FREE_SLOTS = 3
 _QUEUE_MAX_VISIT = 5
+# Start z planu i wejście bota: 5 s po chwili, gdy surowce już są.
+_START_DELAY_S = 5.0
 _MINE_IDS = {1, 2, 3}
 _SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
 _FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
@@ -1381,13 +1428,17 @@ def pick_visit_batch(
             continue
         if len(chain) >= free:
             break
-        wait_for = row.get("wait_for")
-        # Czekanie na osi już minęło, gdy start_at ≤ teraz. idle_from to wolny slot,
-        # nie start — inaczej po >30 s zbierania bot nigdy nie klika.
-        if wait_for and start_at > moment + 30:
-            break
+        idle_from = float(row.get("idle_from") or start_at)
         if not chain:
-            if start_at > prev_complete + 30 and start_at > moment + 30:
+            # Slot zajęty: wolno dopisać kolejkę, gdy surowce na klik już są.
+            # Gdy start czeka na surowce — wejście dopiero po czasie z planu
+            # (plan jest już +5 s po realnej chwili, gdy stać).
+            queue_ahead = (
+                prev_complete > moment + 1.0
+                and idle_from > moment + 1.0
+                and start_at <= prev_complete + _START_DELAY_S + 2.0
+            )
+            if not queue_ahead and moment < start_at:
                 break
         else:
             if start_at > prev_complete + 30:
@@ -1448,6 +1499,18 @@ def pick_visit_batch(
         return empty
 
     sat_qty = sat_qty_for(kept)
+    # Bez stoczni satelity nie wejdą — najpierw roboty / stocznia, bez kopalń pod saty.
+    yard = int(planet.level(21)) if hasattr(planet, "level") else 0
+    if yard < 1:
+        sat_qty = 0
+        unlock: list[dict[str, Any]] = []
+        for row in kept:
+            if int(row.get("item_id") or 0) in (14, 21):
+                unlock.append(row)
+            else:
+                break
+        if unlock:
+            kept = unlock
     first_id = int(kept[0].get("item_id") or 0)
     return {
         "buildings": kept,
