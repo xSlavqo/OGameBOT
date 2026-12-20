@@ -203,6 +203,8 @@ def run_visit(
     now: float | None = None,
 ) -> dict[str, Any]:
     """Jedna wizyta: przy satelitach najpierw wymagania, potem saty i budynek."""
+    if not planet_queue_enabled(planet.id):
+        return {"ok": True, "reason": "planet_paused", "built": [], "sats": 0}
     moment = time.time() if now is None else float(now)
     batch = pick_visit_batch(planet, orders, now=moment)
     if not batch.get("ok"):
@@ -223,15 +225,12 @@ def run_visit(
         _scan_page(page, planet, view=tab)
         _refresh_bar(page)
         if not _sats_requirements_ok(page):
+            # Stocznia jeszcze nie stoi — skan Stacji i klik budynków (stocznia), bez satelit.
             _sync_facilities(page, planet)
-            return {
-                "ok": False,
-                "reason": "sats_locked",
-                "built": [],
-                "sats": 0,
-                "sat_attempt": sats,
-            }
-        if not _build_satellites(page, sats):
+            sats = 0
+            sats_ok = False
+            tab = "facilities"
+        elif not _build_satellites(page, sats):
             _scan_page(page, planet, view="supplies")
             return {
                 "ok": False,
@@ -240,7 +239,8 @@ def run_visit(
                 "sats": 0,
                 "sat_attempt": sats,
             }
-        sats_ok = True
+        else:
+            sats_ok = True
     else:
         sats_ok = False
         if tab == "facilities":
@@ -516,6 +516,15 @@ def tick_planet_sim(context) -> dict[str, Any]:
     return {"ok": True, "reason": "simulated", "n": n}
 
 
+def planet_queue_enabled(planet_id: str) -> bool:
+    """False = plan się liczy, bot nie klika kolejki na tej planecie."""
+    paused = settings.autobuild_paused_planets
+    if not isinstance(paused, (list, tuple)):
+        return True
+    pid = str(planet_id or "")
+    return pid not in {str(item) for item in paused}
+
+
 def tick_autobuild(context) -> dict[str, Any]:
     """Tick silnika: pierwsza pełna planeta z gotowym batchem (≥3 wolne sloty)."""
     if not bool(settings.autobuild_enabled):
@@ -540,6 +549,8 @@ def tick_autobuild(context) -> dict[str, Any]:
     chosen = None
     orders: list[dict[str, Any]] = []
     for planet in account.planets.values():
+        if not planet_queue_enabled(planet.id):
+            continue
         if planet_needs_onboard(planet):
             continue
         if planet.free_build_slots() < _MIN_FREE:

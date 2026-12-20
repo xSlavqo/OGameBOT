@@ -2,6 +2,7 @@
 ROI eko — sam schemat z poziomów (bez kupki / osi / kolejki).
 
 Kopalnie: cel produkcji 3:2:1 (M:K:D w jednostkach /h) — największa dziura.
+Roboty: cel min(10, max kopalń − 10), doganianie pod rząd. Nanity ze spłaty.
 hours (metal_eq) tylko w opisie i przy remisie dziury.
 metal_eq: handel 3:2:1 → M + 1,5·K + 3·D (koszt / energia / fabryki).
 Planeta woła best_scheme(...); fuzja pomijana.
@@ -39,6 +40,7 @@ _ROBOTS_FOR_SHIPYARD = 2
 # Nanity: roboty 10 + technologia komputerowa 10.
 _ROBOTS_FOR_NANITES = 10
 _COMPUTER_FOR_NANITES = 10
+# Cel robotów: max(kopalń) − 10, nie powyżej 10. Min. 2 daje etap stoczni.
 _SCHEME_LIMIT = 10
 _RES = ("metal", "crystal", "deuterium")
 # Cel eko w jednostkach /h: metal : kryształ : deuter = 3 : 2 : 1.
@@ -977,6 +979,45 @@ def _facility_speed_candidate(
     }
 
 
+def _robots_target(levels: dict[int, int]) -> int:
+    """min(10, max(0, najwyższa kopalnia − 10))."""
+    top = 0
+    for mid in _MINES:
+        lvl = int(levels.get(mid, 0) or 0)
+        if lvl > top:
+            top = lvl
+    return min(_ROBOTS_FOR_NANITES, max(0, top - 10))
+
+
+def _robots_catchup(
+    levels: dict[int, int],
+    *,
+    speed: float,
+) -> dict[str, Any] | None:
+    """+1 robotów, gdy poziom < cel (doganianie pod rząd)."""
+    current = int(levels.get(_ROBOTS, 0) or 0)
+    target = _robots_target(levels)
+    if current >= target:
+        return None
+    from_level = current
+    step = _building_step(
+        _ROBOTS,
+        from_level,
+        from_level + 1,
+        robotics=from_level,
+        nanite=int(levels.get(_NANITES, 0) or 0),
+        speed=speed,
+    )
+    step["why"] = f"roboty {from_level + 1} — cel {target} (max eko − 10)"
+    return {
+        "item_id": _ROBOTS,
+        "cost_eq": step["cost_eq"],
+        "gain_eq_per_h": 0.0,
+        "hours": float("inf"),
+        "steps": [step],
+    }
+
+
 def _pick_speed_facility(
     levels: dict[int, int],
     *,
@@ -996,7 +1037,10 @@ def _pick_speed_facility(
     item_boosts: tuple[float, float, float],
     lifeform: tuple[float, float, float],
 ) -> dict[str, Any] | None:
-    """Wybierz +1 robotów albo +1 nanitów, jeśli test opłacalności przechodzi."""
+    """+1 nanitów, gdy test opłacalności przechodzi. Roboty: cel max eko − 10."""
+    robots_lvl = int(levels.get(_ROBOTS, 0))
+    if robots_lvl < _ROBOTS_FOR_NANITES or int(computer_tech) < _COMPUTER_FOR_NANITES:
+        return None
     mine = _best_mine_roi(
         levels,
         sats=sats,
@@ -1016,8 +1060,9 @@ def _pick_speed_facility(
     )
     if mine is None:
         return None
-
-    opts = dict(
+    return _facility_speed_candidate(
+        levels,
+        _NANITES,
         mine=mine,
         sats=sats,
         speed=speed,
@@ -1034,22 +1079,6 @@ def _pick_speed_facility(
         item_boosts=item_boosts,
         lifeform=lifeform,
     )
-    cands: list[dict[str, Any]] = []
-    robots_row = _facility_speed_candidate(levels, _ROBOTS, **opts)
-    if robots_row is not None:
-        cands.append(robots_row)
-
-    robots_lvl = int(levels.get(_ROBOTS, 0))
-    if robots_lvl >= _ROBOTS_FOR_NANITES and int(computer_tech) >= _COMPUTER_FOR_NANITES:
-        nanite_row = _facility_speed_candidate(levels, _NANITES, **opts)
-        if nanite_row is not None:
-            cands.append(nanite_row)
-
-    if not cands:
-        return None
-    # Najlepszy zysk netto (value − C_f); remis → niższe item_id.
-    cands.sort(key=lambda row: (-float(row["net"]), int(row["item_id"])))
-    return cands[0]
 
 
 def best_scheme(
@@ -1192,8 +1221,26 @@ def best_scheme(
             state[item_id] = from_level + 1
             continue
 
-        # Przed kopalnią: +1 robotów / nanitów, jeśli skracają czas i pokrywają koszt.
+        # Przed kopalnią: dogoń roboty (max eko − 10), potem nanity ze spłaty.
         if stage >= 3:
+            catch = _robots_catchup(state, speed=speed)
+            if catch is not None:
+                step = catch["steps"][0]
+                if not ensure_deut([step]):
+                    break
+                if len(steps) >= limit:
+                    break
+                upgrades.append({
+                    "item_id": catch["item_id"],
+                    "stage": stage,
+                    "cost_eq": catch["cost_eq"],
+                    "gain_eq_per_h": 0.0,
+                    "hours": float("inf"),
+                    "steps": [step],
+                })
+                steps.append(step)
+                state[int(step["item_id"])] = int(step["to_level"])
+                continue
             fac = _pick_speed_facility(
                 state,
                 computer_tech=computer_tech,

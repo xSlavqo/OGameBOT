@@ -1489,7 +1489,7 @@ function renderPlanets(data) {
       return `
         <article class="planet-card${p.active ? " active" : ""}${selected}${
           incomingHtml ? " has-incoming" : ""
-        }" data-planet-id="${esc(pid)}" role="button" tabindex="0">
+        }${!planetBuildOn(pid) ? " is-paused" : ""}" data-planet-id="${esc(pid)}" role="button" tabindex="0">
           ${img}
           <div class="planet-info">
             <span class="name">${esc(p.name || "?")}</span>
@@ -1532,11 +1532,9 @@ function settingsHint(text, kind) {
 }
 
 function setExpoEnabledUi(on) {
-  const section = document.querySelector(".expo-settings");
   document.querySelectorAll('[data-setting="expedition_enabled"]').forEach((cb) => {
     cb.checked = Boolean(on);
   });
-  if (section) section.classList.toggle("is-off", !on);
 }
 
 function collectExpoShipModes() {
@@ -1629,6 +1627,11 @@ function fillSettingsForm(values) {
     }
   }
   expoHomePlanetId = String(v.expedition_home_planet_id || "");
+  if ("autobuild_paused_planets" in v) {
+    autobuildPausedIds = new Set(
+      (Array.isArray(v.autobuild_paused_planets) ? v.autobuild_paused_planets : []).map(String)
+    );
+  }
   setExpoEnabledUi(v.expedition_enabled !== false);
   const sel = document.getElementById("expo-home-select");
   if (sel && expoHomePlanetId) sel.value = expoHomePlanetId;
@@ -1720,6 +1723,9 @@ async function loadSettings() {
     fillSettingsForm(values);
     renderExpoShips(data.ship_catalog || [], values.expedition_ships || {});
     settingsLoaded = true;
+    if (activeTab === "planets" && planetsAccount) {
+      renderPlanetsMenu(planetsAccount, { soft: true });
+    }
   } catch (_) {
     settingsHint("nie wczytano", "err");
   }
@@ -1972,6 +1978,13 @@ document.getElementById("planets-list").addEventListener("click", (ev) => {
     planetsSelectedId = planetsObjectsSelectedId;
   }
 });
+
+/** Id planet z wyłączonym klikaniem kolejki (plan i tak się liczy). */
+let autobuildPausedIds = new Set();
+
+function planetBuildOn(id) {
+  return !autobuildPausedIds.has(String(id));
+}
 
 let planetsAccount = null;
 let planetsTimeline = null;
@@ -2773,7 +2786,7 @@ function buildTooltipHtml(orderOrGroup) {
     const start = new Date(Number(order.start_at) * 1000).toLocaleString("pl-PL");
     const end = new Date(Number(order.complete_at) * 1000).toLocaleString("pl-PL");
     if (kind === "gap") {
-      const reason = order.why || order.label || "oczekiwanie na surowce";
+      const reason = order.why || order.label || "brak surowców";
       return (
         (i ? `<hr style="border:0;border-top:1px solid #2a3548;margin:6px 0">` : "") +
         `<div><b>Przerwa</b> <span class="muted">(oczekiwanie)</span></div>` +
@@ -3045,6 +3058,120 @@ function buildPlanSignature(orders, stop) {
   return body + "#" + stopSig;
 }
 
+function isGameQueueOrder(order) {
+  return (
+    !!order &&
+    (order.paid === true ||
+      order.queued === true ||
+      order.why === "in_game" ||
+      order.why === "queue_plan")
+  );
+}
+
+/** Budynki nadal w kolejce gry, w kolejności startu. */
+function gameQueueBuildings(orders, nowSec) {
+  const rows = [];
+  for (const order of orders || []) {
+    if (orderKind(order) !== "building" || !isGameQueueOrder(order)) continue;
+    const end = Number(order.complete_at);
+    if (!(end > nowSec)) continue;
+    rows.push(order);
+  }
+  rows.sort(
+    (a, b) =>
+      Number(a.start_at) - Number(b.start_at) ||
+      Number(a.complete_at) - Number(b.complete_at)
+  );
+  return rows;
+}
+
+/**
+ * Kiedy w kolejce zostaną 2 budynki.
+ * 3 zajęte → koniec 1., 4 → koniec 2., 5 → koniec 3.
+ */
+function queueDropToTwo(orders, nowSec) {
+  if (String(planetsSelectedId) === "__all__") return null;
+  const queue = gameQueueBuildings(orders, nowSec);
+  if (queue.length <= 2) return null;
+  const at = Number(queue[queue.length - 3].complete_at);
+  if (!Number.isFinite(at)) return null;
+  return { occupied: queue.length, at };
+}
+
+function slotWaitLabel(occupied) {
+  if (occupied >= 5) return "5 slotów zajętych · czekam aż zostaną 2";
+  return `${occupied} sloty zajęte · czekam aż zostaną 2`;
+}
+
+function selectedPlanetStock() {
+  const planets = Object.values((planetsAccount && planetsAccount.planets) || {});
+  const planet = planets.find((p) => String(p.id) === String(planetsSelectedId));
+  if (!planet) return null;
+  const res = planet.resources || planet;
+  return {
+    metal: Number(res.metal) || 0,
+    crystal: Number(res.crystal) || 0,
+    deuterium: Number(res.deuterium) || 0,
+  };
+}
+
+/** Przerwa przed krokiem: magazyn się zapełnia, albo brak surowców. */
+function planGapReason(order) {
+  const itemId = Number(order && order.item_id);
+  const magName =
+    itemId === 22 ? "metalu" : itemId === 23 ? "kryształu" : itemId === 24 ? "deuteru" : "";
+  const why = String((order && order.why) || "");
+  if (!magName || why.indexOf("cap") < 0) return "brak surowców";
+  const stock = selectedPlanetStock();
+  if (!stock) return "czekam aż zapełni się magazyn " + magName;
+  const covered =
+    stock.metal >= (Number(order.metal) || 0) &&
+    stock.crystal >= (Number(order.crystal) || 0) &&
+    stock.deuterium >= (Number(order.deuterium) || 0);
+  if (!covered) return "brak surowców";
+  return "czekam aż zapełni się magazyn " + magName;
+}
+
+function pushPlanGap(parts, gapTips, from, to, reason, live) {
+  const gapIdx = gapTips.length;
+  gapTips.push({
+    kind: "gap",
+    start_at: from,
+    complete_at: to,
+    label: "Przerwa",
+    why: reason,
+  });
+  // Slot: odliczanie do chwili, aż zostaną 2. Surowce: długość przerwy.
+  const dur = live ? to - Date.now() / 1000 : to - from;
+  const liveAttr = live ? ` data-gap-end="${to}"` : "";
+  parts.push(
+    `<button type="button" class="build-plan-gap" data-gap-idx="${gapIdx}"${liveAttr} title="${escText(reason)}">` +
+      `<span class="bp-name">przerwa · ${escText(reason)}</span>` +
+      `<span class="bp-start">${escText(planClock(from))}</span>` +
+      `<span class="bp-end">${escText(planClock(to))}</span>` +
+      `<span class="bp-dur">${escText(fmtDuration(dur))}</span>` +
+      `<span class="bp-cost">—</span>` +
+      `</button>`
+  );
+}
+
+/** Odliczanie na przerwie — bez przebudowy całej listy. */
+function patchBuildPlanCountdowns() {
+  const box = document.getElementById("planet-build-plan");
+  if (!box) return false;
+  const now = Date.now() / 1000;
+  let expired = false;
+  box.querySelectorAll(".build-plan-gap[data-gap-end]").forEach((btn) => {
+    const end = Number(btn.getAttribute("data-gap-end"));
+    if (!Number.isFinite(end)) return;
+    const left = end - now;
+    if (left <= 0) expired = true;
+    const dur = btn.querySelector(".bp-dur");
+    if (dur) dur.textContent = fmtDuration(Math.max(0, left));
+  });
+  return expired;
+}
+
 /** Sygnatura schodków magazynu — soft nie rusza linii, dopóki cap się nie zmieni. */
 function capsSignature(points) {
   if (!points || !points.length) return "";
@@ -3116,90 +3243,44 @@ function renderBuildPlanList(orders, stop) {
   const parts = [];
   const gapTips = [];
   const nowSec = Date.now() / 1000;
-  let prevBuildingEnd = null;
-  let shownHeadGap = false;
+  const queueRows = gameQueueBuildings(orders, nowSec);
+  const lastQueueEnd = queueRows.length
+    ? Math.max(...queueRows.map((row) => Number(row.complete_at) || 0))
+    : 0;
+  const slotDrop = queueDropToTwo(orders, nowSec);
   let lastWaveStart = null;
+  let shownHead = false;
+  let waitFrom = nowSec;
+  // Kolejka dłuższa niż 2 — bot czeka, aż zejdą budynki i zostaną 2 sloty.
+  if (slotDrop && slotDrop.at > nowSec + 30) {
+    pushPlanGap(parts, gapTips, nowSec, slotDrop.at, slotWaitLabel(slotDrop.occupied), true);
+    waitFrom = slotDrop.at;
+    shownHead = true;
+  }
   for (let i = 0; i < (orders || []).length; i++) {
     const order = orders[i];
     const kind = orderKind(order);
     const start = Number(order.start_at);
     // Już w kolejce gry (opłacone albo slot bez timera) — zostają na osi, nie na liście planu.
-    const inGameQueue =
-      order.paid === true ||
-      order.queued === true ||
-      order.why === "in_game" ||
-      order.why === "queue_plan";
+    const inGameQueue = isGameQueueOrder(order);
     const sameWave = lastWaveStart != null && Math.abs(start - lastWaveStart) <= 2;
-    // Pierwszy widoczny krok nie startuje od razu — jedna przerwa od teraz.
-    if (
-      !inGameQueue &&
-      !shownHeadGap &&
-      prevBuildingEnd == null &&
-      start > nowSec + 30
-    ) {
-      shownHeadGap = true;
-      const waitKey = order.wait_for || "";
-      const waitTxt = waitForLabel(waitKey);
-      const idleFrom = Number(order.idle_from);
-      const slotBusy =
-        !waitTxt &&
-        Number.isFinite(idleFrom) &&
-        idleFrom > nowSec + 30 &&
-        start <= idleFrom + 30;
-      const reason = waitTxt
-        ? `oczekiwanie na ${waitTxt}`
-        : slotBusy
-          ? "zajęta kolejka"
-          : "oczekiwanie na surowce";
-      const gapIdx = gapTips.length;
-      gapTips.push({
-        kind: "gap",
-        start_at: nowSec,
-        complete_at: start,
-        label: "Przerwa",
-        why: reason,
-      });
-      parts.push(
-        `<button type="button" class="build-plan-gap" data-gap-idx="${gapIdx}" title="${escText(reason)}">` +
-          `<span class="bp-name">przerwa · ${escText(reason)}</span>` +
-          `<span class="bp-start">${escText(planClock(nowSec))}</span>` +
-          `<span class="bp-end">${escText(planClock(start))}</span>` +
-          `<span class="bp-dur">${escText(fmtDuration(start - nowSec))}</span>` +
-          `<span class="bp-cost">—</span>` +
-          `</button>`
-      );
-    }
-    // Przerwa przed całą falą (saty + budynek), nie 0 s między nimi.
-    if (
-      !inGameQueue &&
-      !sameWave &&
-      prevBuildingEnd != null &&
-      start > prevBuildingEnd + 30
-    ) {
-      const gapFrom = prevBuildingEnd;
-      const gapTo = start;
-      const waitKey = order.wait_for || "";
-      const waitTxt = waitForLabel(waitKey);
-      const reason = waitTxt
-        ? `oczekiwanie na ${waitTxt}`
-        : "oczekiwanie na surowce";
-      const gapIdx = gapTips.length;
-      gapTips.push({
-        kind: "gap",
-        start_at: gapFrom,
-        complete_at: gapTo,
-        label: "Przerwa",
-        why: reason,
-      });
-      parts.push(
-        `<button type="button" class="build-plan-gap" data-gap-idx="${gapIdx}" title="${escText(reason)}">` +
-          `<span class="bp-name">przerwa · ${escText(reason)}</span>` +
-          `<span class="bp-start">${escText(planClock(gapFrom))}</span>` +
-          `<span class="bp-end">${escText(planClock(gapTo))}</span>` +
-          `<span class="bp-dur">${escText(fmtDuration(gapTo - gapFrom))}</span>` +
-          `<span class="bp-cost">—</span>` +
-          `</button>`
-      );
+    if (!inGameQueue && !sameWave) {
+      // Przed krokiem: sloty już pokazane albo brak surowców.
+      // Start zaraz po schowanej kolejce to nie przerwa surowcowa.
+      if (!shownHead) {
+        shownHead = true;
+        const readyAt = Math.max(nowSec, lastQueueEnd);
+        if (start > readyAt + 30) {
+          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(order));
+        }
+      } else if (lastWaveStart == null) {
+        const readyAt = Math.max(waitFrom, lastQueueEnd);
+        if (start > readyAt + 30) {
+          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(order));
+        }
+      } else if (start > waitFrom + 30) {
+        pushPlanGap(parts, gapTips, waitFrom, start, planGapReason(order));
+      }
     }
     if (!inGameQueue) {
       const title = order.label || order.name || shortBuildTag(order);
@@ -3215,8 +3296,9 @@ function renderBuildPlanList(orders, stop) {
           `</button>`
       );
       lastWaveStart = start;
+      shownHead = true;
+      if (kind === "building") waitFrom = Number(order.complete_at);
     }
-    if (kind === "building") prevBuildingEnd = Number(order.complete_at);
   }
   if (stop && stop.message) {
     const rateTxt =
@@ -3769,9 +3851,16 @@ function planetDetailHtml(planet, isGlobal) {
   if (planet.temperature_max == null) {
     note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
   }
+  const buildOn = planetBuildOn(planet.id);
   return (
     `<article class="planet-detail">` +
-    `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
+    `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
+    `Budowa` +
+    `</label>` +
+    `</h3>` +
     `<dl class="planet-facts">` +
     `<div data-fact="temp"><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
     `<div data-fact="metal"><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
@@ -3814,16 +3903,20 @@ function planetsNavHtml(planets, isGlobal) {
     .map((p) => {
       const on = String(p.id) === String(planetsSelectedId);
       const coords = p.galaxy + ":" + p.system + ":" + p.position;
+      const paused = !planetBuildOn(p.id);
       return (
         '<button type="button" class="planets-nav-item' +
         (on ? " is-active" : "") +
+        (paused ? " is-paused" : "") +
         '" data-planets-id="' +
         escText(p.id) +
         '"><span class="planets-nav-name">' +
         escText(p.name) +
         '</span><span class="planets-nav-coords">' +
         escText(coords) +
-        "</span></button>"
+        "</span>" +
+        (paused ? '<span class="planets-nav-off">stop</span>' : "") +
+        "</button>"
       );
     })
     .join("");
@@ -4085,6 +4178,7 @@ function softDriftPlanetsTick() {
       const series = timelineSeriesPayload(isGlobal ? "__all__" : planetsSelectedId);
       renderPlanetTimelineChart(series, { soft: true, drift: true, skipPlanList: true });
     }
+    patchBuildPlanCountdowns();
   }
   if (isChartsTab()) patchPlanetsBarEta();
   if (isPlanetsTab()) patchPlanetObjectFacts();
@@ -4271,9 +4365,16 @@ function renderPlanetObjectDetail(planetId) {
 
   const rateLine = `${fmtNum(rate.metal)} / ${fmtNum(rate.crystal)} / ${fmtNum(rate.deuterium)}`;
   const potLine = `${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}`;
+  const buildOn = planetBuildOn(planet.id);
   box.innerHTML =
     `<article class="planet-detail object-detail">` +
-    `<h3>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></h3>` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
+    `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
+    `Budowa` +
+    `</label>` +
+    `</h3>` +
     `<div class="object-kpi-grid">` +
     `<div class="object-kpi" data-kpi="temp"><span class="k">Temperatura</span><span class="v">${escText(temp)}</span>` +
     `<span class="s">max. na planecie</span></div>` +
@@ -4316,7 +4417,22 @@ function renderPlanetObjectDetail(planetId) {
     `</article>`;
 }
 
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (!(el instanceof HTMLInputElement) || !el.hasAttribute("data-planet-build")) return;
+  const id = String(el.getAttribute("data-planet-build") || "");
+  if (!id) return;
+  if (el.checked) autobuildPausedIds.delete(id);
+  else autobuildPausedIds.add(id);
+  patchSettings({ autobuild_paused_planets: Array.from(autobuildPausedIds) });
+  if (planetsAccount && isChartsTab()) renderPlanetsMenu(planetsAccount, { soft: true });
+  document.querySelectorAll("#planets-list .planet-card").forEach((card) => {
+    const pid = card.getAttribute("data-planet-id");
+    card.classList.toggle("is-paused", !planetBuildOn(pid));
+  });
+});
 document.getElementById("planets-body").addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-planet-build]")) return;
   const btn = ev.target.closest("[data-planets-id]");
   if (!btn || !planetsAccount) return;
   const nextId = btn.getAttribute("data-planets-id");
