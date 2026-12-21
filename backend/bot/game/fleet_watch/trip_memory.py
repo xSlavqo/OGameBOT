@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import PROJECT_DIR
 
-# OGameBOT/: …/fleet_watch/trip_memory.py → parents[4]
-PROJECT_DIR = Path(__file__).resolve().parents[4]
 TRIPS_PATH = PROJECT_DIR / "runtime" / "fleet_trips.json"
 
 # po zniknięciu z eventlisty — nie kasuj od razu

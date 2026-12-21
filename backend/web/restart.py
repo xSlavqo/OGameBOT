@@ -112,6 +112,8 @@ def _request_process_stop(
 
 def _python_for_reexec() -> str:
     python = sys.executable
+    if getattr(sys, "frozen", False):
+        return python
     if os.name == "nt":
         pyw = Path(python).with_name("pythonw.exe")
         if pyw.is_file():
@@ -119,7 +121,9 @@ def _python_for_reexec() -> str:
     return python
 
 
-def _main_script() -> Path:
+def _main_script() -> Path | None:
+    if getattr(sys, "frozen", False):
+        return None
     try:
         from backend.bot.core.state.settings import PROJECT_DIR
 
@@ -137,15 +141,20 @@ def reexec_current_process() -> None:
     """
     python = _python_for_reexec()
     main = _main_script()
-    cwd = str(main.parent)
+    from backend.bot.core.state.settings import PROJECT_DIR
+
+    cwd = str(PROJECT_DIR)
     # Bez --no-bot: Reset ma wrócić do normalnego startu (autostart z settings).
-    logger.info("reset: exec %s %s", python, main)
+    logger.info("reset: exec %s %s", python, main or "(exe)")
 
     if os.name == "nt":
         import subprocess
 
         # ping -n 3 ≈ ~2 s przerwy; DETACHED przeżyje śmierć rodzica.
-        cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}" "{main}"'
+        if main is None:
+            cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}"'
+        else:
+            cmdline = f'ping 127.0.0.1 -n 3 >nul & "{python}" "{main}"'
         flags = 0
         flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
         flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
@@ -162,4 +171,6 @@ def reexec_current_process() -> None:
         )
         os._exit(0)
 
+    if main is None:
+        os.execv(python, [python])
     os.execv(python, [python, str(main)])

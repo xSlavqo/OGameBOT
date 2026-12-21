@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -35,6 +36,8 @@ def apply_github_update() -> tuple[bool, str]:
     Pobierz ZIP → wypakuj do temp → podmień pliki projektu → usuń temp.
     Zwraca (ok, komunikat).
     """
+    if getattr(sys, "frozen", False):
+        return False, "Wersja EXE — przycisk Aktualizuj nie podmienia programu. Zbuduj nowy EXE."
     tmp = Path(tempfile.mkdtemp(prefix="ogamebot-update-"))
     zip_path = tmp / "main.zip"
     extract_dir = tmp / "src"

@@ -5,13 +5,12 @@ from __future__ import annotations
 import random
 import time
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
 
-PROJECT_DIR = Path(__file__).resolve().parents[4]
 STATE_PATH = PROJECT_DIR / "runtime" / "daily_summary.json"
 
 # losowe opóźnienie po północy (żeby nie strzelać co do sekundy)

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+from backend.bot.core.state.settings import BUNDLE_DIR
+
+FRONTEND_DIR = BUNDLE_DIR / "frontend"
 
 
 def create_app(runner: Any) -> FastAPI:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.bot.core.state.settings import PROJECT_DIR
+from backend.bot.core.state.settings import BUNDLE_DIR, PROJECT_DIR
 
 
 def read_version() -> str:
-    path = PROJECT_DIR / "VERSION"
+    path = BUNDLE_DIR / "VERSION"
+    if not path.is_file():
+        path = PROJECT_DIR / "VERSION"
     try:
         text = path.read_text(encoding="utf-8").strip()
     except OSError:
