@@ -11,7 +11,6 @@ Tray:  pythonw tray_launcher.py
 from __future__ import annotations
 
 import argparse
-import multiprocessing
 
 
 def main() -> None:
@@ -21,18 +20,7 @@ def main() -> None:
         action="store_true",
         help="tylko panel — bot startuje dopiero po przycisku Start",
     )
-    parser.add_argument(
-        "--tray",
-        action="store_true",
-        help="ikona w zasobniku (osobny proces)",
-    )
     args = parser.parse_args()
-
-    if args.tray:
-        from tray_launcher import main as tray_main
-
-        tray_main()
-        return
 
     from backend.web.server import run_web
 
@@ -41,5 +29,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()
     main()

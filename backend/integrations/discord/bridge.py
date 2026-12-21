@@ -6,7 +6,6 @@ import asyncio
 import logging
 import queue
 import shutil
-import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -14,21 +13,12 @@ from typing import Any
 import discord
 
 from backend.bot.core.state.json_io import load_file
-from backend.bot.core.state.settings import BUNDLE_DIR, PROJECT_DIR
 from backend.bot.log import logger
 from backend.bot.log.logger import is_user_facing
 
 _DIR = Path(__file__).resolve().parent
-_SOURCE_CONFIG = _DIR / "config.json"
-_LEGACY_PROJECT_CONFIG = PROJECT_DIR / "backend" / "integrations" / "discord" / "config.json"
-_CONFIG_PATH = (
-    PROJECT_DIR / "config" / "discord.json"
-    if getattr(sys, "frozen", False)
-    else _SOURCE_CONFIG
-)
-_EXAMPLE_PATH = BUNDLE_DIR / "backend" / "integrations" / "discord" / "config.example.json"
-if not _EXAMPLE_PATH.is_file():
-    _EXAMPLE_PATH = _DIR / "config.example.json"
+_CONFIG_PATH = _DIR / "config.json"
+_EXAMPLE_PATH = _DIR / "config.example.json"
 
 _DEFAULTS: dict[str, Any] = {
     "enabled": False,
@@ -66,10 +56,6 @@ _mail_queue: queue.Queue[_QueueItem] | None = None
 
 def _ensure_config() -> None:
     if _CONFIG_PATH.is_file():
-        return
-    _CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if _LEGACY_PROJECT_CONFIG.is_file() and _LEGACY_PROJECT_CONFIG != _CONFIG_PATH:
-        shutil.copyfile(_LEGACY_PROJECT_CONFIG, _CONFIG_PATH)
         return
     if _EXAMPLE_PATH.is_file():
         shutil.copyfile(_EXAMPLE_PATH, _CONFIG_PATH)
@@ -133,8 +119,8 @@ def start_discord_bot() -> bool:
 
     if not token or channel_id <= 0:
         logger.warning(
-            "discord: uzupełnij token i log_channel_id w %s",
-            _CONFIG_PATH,
+            "discord: uzupełnij token i log_channel_id w "
+            "backend/integrations/discord/config.json"
         )
         return False
 

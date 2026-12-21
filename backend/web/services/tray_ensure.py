@@ -17,11 +17,7 @@ from pathlib import Path
 _LOG = logging.getLogger("ogame.tray_ensure")
 
 MUTEX_NAME = "Local\\OGameTrayLauncher"
-ROOT_DIR = (
-    Path(sys.executable).resolve().parent
-    if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parents[3]
-)
+ROOT_DIR = Path(__file__).resolve().parents[3]
 LAUNCHER = ROOT_DIR / "tray_launcher.py"
 STATUS_URL = "http://127.0.0.1:8766/api/status"
 
@@ -49,23 +45,19 @@ def _pythonw_path() -> str:
 
 def spawn_tray() -> bool:
     """Odpal nowy proces tray (bez czekania)."""
-    if getattr(sys, "frozen", False):
-        command = [str(sys.executable), "--tray"]
-    else:
-        if not LAUNCHER.is_file():
-            _LOG.warning("tray_ensure: brak pliku %s", LAUNCHER)
-            return False
-        command = [_pythonw_path(), str(LAUNCHER)]
+    if not LAUNCHER.is_file():
+        _LOG.warning("tray_ensure: brak pliku %s", LAUNCHER)
+        return False
     try:
         subprocess.Popen(
-            command,
+            [_pythonw_path(), str(LAUNCHER)],
             cwd=str(ROOT_DIR),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
             close_fds=False,
         )
-        _LOG.info("tray_ensure: uruchomiono %s", command[-1])
+        _LOG.info("tray_ensure: uruchomiono %s", LAUNCHER.name)
         return True
     except Exception as exc:
         _LOG.warning("tray_ensure: start nieudany — %s", exc)

@@ -18,11 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from backend.web.services.tray_ensure import MUTEX_NAME
 
-ROOT_DIR = (
-    Path(sys.executable).resolve().parent
-    if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent
-)
+ROOT_DIR = Path(__file__).resolve().parent
 LOG_DIR = ROOT_DIR / "logs"
 LOG_FILE = LOG_DIR / "tray.log"
 PANEL_URL = "http://127.0.0.1:8766/"
@@ -274,10 +270,7 @@ class TrayLauncher:
             if proc is not None and proc.poll() is None:
                 _LOG.info("tray: proces juz istnieje (pid=%s)", proc.pid)
             else:
-                if getattr(sys, "frozen", False):
-                    command = [str(sys.executable)]
-                else:
-                    command = [_pythonw_path(), str(ROOT_DIR / "main_ogamebot.py")]
+                command = [_pythonw_path(), str(ROOT_DIR / "main_ogamebot.py")]
                 _LOG.info("tray: start procesu %s", command)
                 self._process = subprocess.Popen(
                     command,

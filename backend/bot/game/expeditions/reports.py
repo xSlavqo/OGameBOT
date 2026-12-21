@@ -9,12 +9,13 @@ from __future__ import annotations
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
-from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.expeditions.compose import SHIP_META
 
+PROJECT_DIR = Path(__file__).resolve().parents[4]
 REPORTS_PATH = PROJECT_DIR / "runtime" / "expo_reports.json"
 
 _RECENT_MAX = 2000

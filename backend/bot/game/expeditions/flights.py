@@ -10,10 +10,10 @@ from __future__ import annotations
 import secrets
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
-from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.expeditions.compose import SHIP_META
 
 # krótkie etykiety w panelu
@@ -37,6 +37,8 @@ _TIP_NAME_TO_ID.update(
     }
 )
 
+# …/expeditions/flights.py → parents[4] = root projektu
+PROJECT_DIR = Path(__file__).resolve().parents[4]
 FLIGHTS_PATH = PROJECT_DIR / "runtime" / "expo_flights.json"
 
 _RECENT_MAX = 100

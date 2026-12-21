@@ -6,29 +6,14 @@ Użycie: settings.lobby_url  /  settings.cdp_port = 9223
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Any
 
 from .json_io import load_file, save_file_atomic
 from .store import get_data, save_data
 
-
-def _is_frozen() -> bool:
-    return bool(getattr(sys, "frozen", False))
-
-
-def _source_root() -> Path:
-    # OGameBOT/: backend/bot/core/state/settings.py → parents[4]
-    return Path(__file__).resolve().parents[4]
-
-
-# Folder z EXE (config / runtime / logi). W źródłach = root repo.
-PROJECT_DIR = (
-    Path(sys.executable).resolve().parent if _is_frozen() else _source_root()
-)
-# Rozpakowany one-file (frontend, VERSION). W źródłach = root repo.
-BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", _source_root())) if _is_frozen() else _source_root()
+# OGameBOT/: backend/bot/core/state/settings.py → parents[4]
+PROJECT_DIR = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_DIR / "config"
 CONFIG_PATH = CONFIG_DIR / "settings.json"
 
