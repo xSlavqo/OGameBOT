@@ -1434,6 +1434,13 @@ dd.alert {
 .dispatch-row .pack {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  text-align: right;
+}
+
+.dispatch-row .pack .when {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
 }
 
 .settings-head {

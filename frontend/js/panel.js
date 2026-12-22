@@ -1537,6 +1537,17 @@ function fillDispatchHubSelect(planets) {
   fillPlanetMoonSelect("dispatch-hub-select", dispatchHubPlanetId, planets);
 }
 
+function fmtSendWhen(row) {
+  if (!row || row.is_hub) return "—";
+  const code = String(row.skip_code || row.skip || "");
+  if (code === "tam_w_locie" || code === "TAM w locie") return "po dolocie";
+  if (code === "autobudowa" || code === "brak_paczki" || code === "brak_huba") return "—";
+  const at = Number(row.send_at) || 0;
+  if (!at) return row.can_send ? "teraz" : "—";
+  if (at <= Date.now() / 1000 + 2) return "teraz";
+  return formatClock(at);
+}
+
 function dispatchWhy(row) {
   const code = String(row.skip_code || row.skip || "");
   const eta = Number(row.eta_s) || 0;
@@ -1557,7 +1568,8 @@ function dispatchWhy(row) {
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
     const who = String(row.pack_anchor || slot || "ostatni budynek z paczki").trim();
-    return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — następna paczka dojedzie pod koniec tej budowy`;
+    const when = fmtSendWhen(row);
+    return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — wysyłka ${when}`;
   }
   if (code === "brak_paczki" || code === "brak paczki") {
     return "paczka wychodzi 0 — po locie starczy na kolejne kroki z listy";
@@ -1567,12 +1579,13 @@ function dispatchWhy(row) {
   }
   if (row.can_send) {
     const q = remain > 0 && slot ? `${slot} jeszcze ${fmtDuration(remain)}` : "kolejka pusta";
+    const when = fmtSendWhen(row);
     if (row.self_paid) {
       const paid = String(row.self_paid_label || next).trim() || "pierwszy krok";
       const left = `${fmtNum(row.left_metal)} / ${fmtNum(row.left_crystal)} / ${fmtNum(row.left_deuterium)}`;
-      return `gotowa: ${q}, lot ${fmtDuration(eta)}; ${paid} planeta sama opłaci, dosył na kolejne (zostanie ${left})`;
+      return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}; ${paid} planeta sama opłaci, dosył na kolejne (zostanie ${left})`;
     }
-    return `gotowa: ${q}, lot ${fmtDuration(eta)}, na ${next} nie starczy (koszt ${nextCost}, po locie ${local})`;
+    return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}, na ${next} nie starczy (koszt ${nextCost}, po locie ${local})`;
   }
   return code || "—";
 }
@@ -1596,12 +1609,15 @@ function renderDispatchBoard(data) {
         const rank = row.is_hub ? "hub" : row.rank ? `#${row.rank}` : "—";
         const pack = `${fmtNum(row.metal)} / ${fmtNum(row.crystal)} / ${fmtNum(row.deuterium)}`;
         const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
+        const when = fmtSendWhen(row);
         return (
           `<div class="dispatch-row">` +
           `<span class="rank">${esc(rank)}</span>` +
           `<span>${esc(row.name || "?")} <span class="muted">${esc(coords)}</span>` +
           `<div class="skip">${esc(dispatchWhy(row))}</div></span>` +
-          `<span class="pack" title="ile wysłać M / K / D">${esc(pack)}</span>` +
+          `<span class="pack" title="ile wysłać M / K / D">` +
+          `<span class="when">${esc(when)}</span>` +
+          `${esc(pack)}</span>` +
           `</div>`
         );
       })
@@ -2415,6 +2431,8 @@ function cost6hTipHtml(pack) {
   if (pack.rank > 0) {
     meta.push(`ROI #${pack.rank}${pack.rank_total ? "/" + pack.rank_total : ""}`);
   }
+  const when = fmtSendWhen(pack);
+  if (when && when !== "—") meta.push("wysyłka " + when);
   if (pack.eta_s > 0) meta.push("lot " + fmtDuration(pack.eta_s));
   if (pack.hub_name) meta.push("z " + pack.hub_name);
   const lines = [];
@@ -2467,6 +2485,9 @@ function packFromDispatch(payload, planetName) {
     rank_total: Number(payload.rank_total) || 0,
     is_hub: !!payload.is_hub,
     eta_s: Number(payload.eta_s) || 0,
+    send_at: Number(payload.send_at) || 0,
+    skip_code: String(payload.skip_code || payload.skip || ""),
+    can_send: !!payload.can_send,
     hub_name: String(payload.hub_name || ""),
   };
 }
@@ -2501,8 +2522,10 @@ function allPlanetsCost6hPack() {
 function fmtDispatchLine(pack) {
   if (!pack) return "—";
   if (pack.is_hub) return "hub · nie bierze";
-  const roi = pack.rank > 0 ? `ROI #${pack.rank}` : "ROI";
-  return `${roi} · ${fmtCostTriple(pack.tot)}`;
+  const roi = pack.rank > 0 ? `#${pack.rank}` : "dosył";
+  const when = fmtSendWhen(pack);
+  const time = when && when !== "—" ? ` · ${when}` : "";
+  return `${roi}${time} · ${fmtCostTriple(pack.tot)}`;
 }
 
 function cost6hFactHtml(pack) {

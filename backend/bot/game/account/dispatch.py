@@ -661,31 +661,48 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "skip_code": skip_code,
         "skip": skip_code,
         "can_send": (not is_hub) and skip_code == "",
+        "send_at": _send_at(skip_code, remain_s, eta_s, is_hub),
     }
 
 
-def preview_all(account: Account) -> dict[str, dict[str, Any]]:
-    """planet_id → paczka dosyłu + ranking (1 = pierwsza dostanie z huba)."""
-    hub = find_hub(account)
-    rows = [_row_from_planet(planet, hub) for planet in account.planets.values()]
-    needy = [row for row in rows if not row["is_hub"]]
-    needy.sort(
-        key=lambda row: (
-            0 if row["wait_s"] is None else 1,
-            -float(row["wait_s"] or 0),
-            -int(row["metal"]) - int(row["crystal"]) - int(row["deuterium"]),
-            str(row["name"] or ""),
-        )
-    )
-    total = len(needy)
-    for i, row in enumerate(needy, start=1):
+def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
+    """Unix: kiedy ruszyć z huba, by dolecieć pod koniec kotwicy."""
+    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki"):
+        return 0.0
+    wait = max(0.0, float(remain_s or 0) - float(eta_s or 0))
+    return time.time() + wait
+
+
+def _queue_sort_key(row: dict[str, Any]) -> tuple:
+    at = float(row.get("send_at") or 0)
+    if row.get("is_hub"):
+        return (0, 0.0, str(row.get("name") or ""))
+    if at <= 0:
+        return (2, 9e15, str(row.get("name") or ""))
+    return (1, at, str(row.get("name") or ""))
+
+
+def _assign_queue_ranks(rows: list[dict[str, Any]]) -> None:
+    queue = [row for row in rows if not row.get("is_hub") and float(row.get("send_at") or 0) > 0]
+    queue.sort(key=lambda row: (float(row.get("send_at") or 0), str(row.get("name") or "")))
+    total = len(queue)
+    seen = {str(row.get("planet_id") or "") for row in queue}
+    for i, row in enumerate(queue, start=1):
         row["rank"] = i
         row["rank_total"] = total
-    if hub is not None:
-        for row in rows:
-            if row["is_hub"]:
-                row["rank"] = 0
-                row["rank_total"] = total
+    for row in rows:
+        pid = str(row.get("planet_id") or "")
+        if pid in seen:
+            continue
+        row["rank"] = 0
+        row["rank_total"] = total
+
+
+def preview_all(account: Account) -> dict[str, dict[str, Any]]:
+    """planet_id → paczka dosyłu + ranking (1 = najbliższa wysyłka)."""
+    hub = find_hub(account)
+    rows = [_row_from_planet(planet, hub) for planet in account.planets.values()]
+    _assign_queue_ranks(rows)
     return {str(row["planet_id"]): row for row in rows}
 
 
@@ -724,7 +741,8 @@ def dispatch_board(account: Account, trips: list | None = None) -> dict[str, Any
             row["skip"] = "tam_w_locie"
             row["can_send"] = False
         rows.append(row)
-    rows.sort(key=lambda r: (0 if r.get("is_hub") else 1, int(r.get("rank") or 99), str(r.get("name") or "")))
+    _assign_queue_ranks(rows)
+    rows.sort(key=_queue_sort_key)
     return {
         "ok": True,
         "enabled": bool(settings.dispatch_enabled),
