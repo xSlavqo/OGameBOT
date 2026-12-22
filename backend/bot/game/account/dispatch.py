@@ -493,6 +493,12 @@ def _covers(local: dict[str, int], cost: dict[str, int]) -> bool:
     return True
 
 
+def _dispatch_on(planet_id: str) -> bool:
+    """Ptaszek na karcie Dosył — bez niego ta planeta nie dostaje paczki."""
+    paused = settings.dispatch_paused_planets or []
+    return str(planet_id) not in {str(x) for x in paused}
+
+
 def _autobuild_on(planet_id: str) -> bool:
     """Dosył tylko gdy autobudowa globalnie i na tej planecie jest włączona."""
     if not bool(settings.autobuild_enabled):
@@ -591,6 +597,8 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         skip_code = "hub"
     elif hub is None:
         skip_code = "brak_huba"
+    elif not _dispatch_on(planet.id):
+        skip_code = "wylaczona"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
     elif remain_s > float(eta_s) + _ARRIVE_LEAD_S and remain_s > 0:
@@ -653,6 +661,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "hub_id": hub.id if hub is not None else "",
         "skip_code": skip_code,
         "skip": skip_code,
+        "dispatch_on": (not is_hub) and _dispatch_on(planet.id),
         "can_send": (not is_hub) and skip_code == "",
         "send_at": _send_at(skip_code, remain_s, eta_s, is_hub),
     }
@@ -660,7 +669,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
 
 def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
     """Unix: kiedy ruszyć z huba, by dolecieć kilka sekund przed końcem kolejki."""
-    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki"):
+    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki", "wylaczona"):
         return 0.0
     wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
     return time.time() + wait

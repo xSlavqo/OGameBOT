@@ -50,6 +50,8 @@ _DEFAULTS: dict[str, Any] = {
     # Dosył: hub (id planety albo księżyca z paska) + włącznik
     "dispatch_enabled": False,
     "dispatch_hub_id": "",
+    # Id planet: bez dosyłu (ptaszek na karcie Dosył).
+    "dispatch_paused_planets": [],
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
         "transporterSmall": "split",

@@ -1541,7 +1541,13 @@ function fmtSendWhen(row) {
   if (!row || row.is_hub) return "—";
   const code = String(row.skip_code || row.skip || "");
   if (code === "tam_w_locie" || code === "TAM w locie") return "po dolocie";
-  if (code === "autobudowa" || code === "brak_paczki" || code === "brak_huba") return "—";
+  if (
+    code === "autobudowa" ||
+    code === "brak_paczki" ||
+    code === "brak_huba" ||
+    code === "wylaczona"
+  )
+    return "—";
   const at = Number(row.send_at) || 0;
   if (!at) return row.can_send ? "teraz" : "—";
   if (at <= Date.now() / 1000 + 2) return "teraz";
@@ -1562,6 +1568,9 @@ function dispatchWhy(row) {
   }
   if (code === "brak_huba" || code === "brak huba") {
     return "najpierw wybierz hub z listy";
+  }
+  if (code === "wylaczona") {
+    return "bez ptaszka — dosył na tę planetę wyłączony";
   }
   if (code === "autobudowa" || code === "autobudowa wyłączona") {
     return "autobudowa wyłączona — dosył na tę planetę nie działa";
@@ -1610,8 +1619,13 @@ function renderDispatchBoard(data) {
         const pack = `${fmtNum(row.metal)} / ${fmtNum(row.crystal)} / ${fmtNum(row.deuterium)}`;
         const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
         const when = fmtSendWhen(row);
+        const on = row.is_hub ? true : planetDispatchOn(row.planet_id);
+        const tick = row.is_hub
+          ? `<span class="on"></span>`
+          : `<label class="on"><input type="checkbox" data-planet-dispatch="${esc(String(row.planet_id || ""))}"${on ? " checked" : ""} /></label>`;
         return (
-          `<div class="dispatch-row">` +
+          `<div class="dispatch-row${on ? "" : " is-off"}">` +
+          tick +
           `<span class="rank">${esc(rank)}</span>` +
           `<span>${esc(row.name || "?")} <span class="muted">${esc(coords)}</span>` +
           `<div class="skip">${esc(dispatchWhy(row))}</div></span>` +
@@ -1853,6 +1867,11 @@ function fillSettingsForm(values) {
   if ("autobuild_paused_planets" in v) {
     autobuildPausedIds = new Set(
       (Array.isArray(v.autobuild_paused_planets) ? v.autobuild_paused_planets : []).map(String)
+    );
+  }
+  if ("dispatch_paused_planets" in v) {
+    dispatchPausedIds = new Set(
+      (Array.isArray(v.dispatch_paused_planets) ? v.dispatch_paused_planets : []).map(String)
     );
   }
   setExpoEnabledUi(v.expedition_enabled !== false);
@@ -2219,9 +2238,15 @@ document.getElementById("planets-list").addEventListener("click", (ev) => {
 
 /** Id planet z wyłączonym klikaniem kolejki (plan i tak się liczy). */
 let autobuildPausedIds = new Set();
+/** Id planet bez dosyłu (ptaszek na karcie Dosył). */
+let dispatchPausedIds = new Set();
 
 function planetBuildOn(id) {
   return !autobuildPausedIds.has(String(id));
+}
+
+function planetDispatchOn(id) {
+  return !dispatchPausedIds.has(String(id || ""));
 }
 
 let planetsAccount = null;
@@ -2522,6 +2547,7 @@ function allPlanetsCost6hPack() {
 function fmtDispatchLine(pack) {
   if (!pack) return "—";
   if (pack.is_hub) return "hub · nie bierze";
+  if (String(pack.skip_code || "") === "wylaczona") return "wyłączony";
   const roi = pack.rank > 0 ? `#${pack.rank}` : "dosył";
   const when = fmtSendWhen(pack);
   const time = when && when !== "—" ? ` · ${when}` : "";
@@ -4940,6 +4966,16 @@ function renderPlanetObjectDetail(planetId) {
 
 document.addEventListener("change", (ev) => {
   const el = ev.target;
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-planet-dispatch")) {
+    const id = String(el.getAttribute("data-planet-dispatch") || "");
+    if (!id) return;
+    if (el.checked) dispatchPausedIds.delete(id);
+    else dispatchPausedIds.add(id);
+    patchSettings({ dispatch_paused_planets: Array.from(dispatchPausedIds) }).then(() => {
+      if (activeTab === "dispatch") refreshDispatch();
+    });
+    return;
+  }
   if (!(el instanceof HTMLInputElement) || !el.hasAttribute("data-planet-build")) return;
   const id = String(el.getAttribute("data-planet-build") || "");
   if (!id) return;

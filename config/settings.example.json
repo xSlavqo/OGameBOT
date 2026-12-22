@@ -19,6 +19,7 @@
   "expedition_home_planet_id": "",
   "dispatch_enabled": false,
   "dispatch_hub_id": "",
+  "dispatch_paused_planets": [],
   "expedition_ships": {
     "transporterSmall": "split",
     "transporterLarge": "split",

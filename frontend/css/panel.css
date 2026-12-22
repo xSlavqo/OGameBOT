@@ -1414,11 +1414,20 @@ dd.alert {
 
 .dispatch-row {
   display: grid;
-  grid-template-columns: 2.2rem 1fr auto;
+  grid-template-columns: 1.2rem 2.2rem 1fr auto;
   gap: 0.25rem 0.5rem;
   padding: 0.35rem 0;
   border-bottom: 1px solid #2a3144;
   font-size: 0.8rem;
+  align-items: start;
+}
+
+.dispatch-row.is-off {
+  opacity: 0.55;
+}
+
+.dispatch-row .on {
+  padding-top: 0.12rem;
 }
 
 .dispatch-row .rank {

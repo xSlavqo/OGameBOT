@@ -28,6 +28,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_home_planet_id",
     "dispatch_enabled",
     "dispatch_hub_id",
+    "dispatch_paused_planets",
     "expedition_ships",
     "expedition_speed_percent",
     "expedition_duration_h",
@@ -87,6 +88,9 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_home_planet_id": str(settings.expedition_home_planet_id or ""),
         "dispatch_enabled": bool(settings.dispatch_enabled),
         "dispatch_hub_id": str(settings.dispatch_hub_id or ""),
+        "dispatch_paused_planets": [
+            str(x) for x in (settings.dispatch_paused_planets or []) if str(x).strip()
+        ],
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
         "expedition_duration_h": int(settings.expedition_duration_h or 1),
@@ -166,6 +170,18 @@ def _apply_one(key: str, raw: Any) -> None:
             seen.add(pid)
             ids.append(pid)
         settings.autobuild_paused_planets = ids
+        return
+    if key == "dispatch_paused_planets":
+        ids: list[str] = []
+        seen: set[str] = set()
+        rows = raw if isinstance(raw, (list, tuple)) else []
+        for item in rows:
+            pid = str(item or "").strip()
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            ids.append(pid)
+        settings.dispatch_paused_planets = ids
         return
     if key == "expedition_scan_messages_now":
         settings.expedition_scan_messages_now = as_bool(raw, False)
