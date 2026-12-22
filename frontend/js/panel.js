@@ -1567,7 +1567,7 @@ function dispatchWhy(row) {
     return "autobudowa wyłączona — dosył na tę planetę nie działa";
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
-    const who = String(row.pack_anchor || slot || "ostatni budynek z paczki").trim();
+    const who = String(row.pack_anchor || slot || "ostatni budynek w kolejce").trim();
     const when = fmtSendWhen(row);
     return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — wysyłka ${when}`;
   }

@@ -5,7 +5,8 @@ Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
 Paczka z osi (magazyn + eko + saty), nie z samego ROI.
 Gdy planeta do lotu sama uzbiera na pierwszy krok — ten krok wypada z paczki.
 Zapas: 1 budynek albo do 2 h eko; ogon po pierwszym kliku ≤ 80% capu.
-Kolejny lot: dojechać chwilę przed końcem ostatniego budynku z poprzedniej paczki.
+Kolejny lot: dojechać kilka sekund przed końcem ostatniego budynku w kolejce gry
+(wtedy planeta czeka na surowce na kolejny klik).
 Saty: w paczce (koszt wysyłki), bez 2 h i bez korka magu. Słońce: tylko energia.
 Hub = dispatch_hub_id z paska (planeta albo księżyc).
 Paczka tylko na planetę z włączoną autobudową.
@@ -35,6 +36,8 @@ _STEP_GUARD = 80
 _SOLAR = 4
 _SAT = 212
 _LAST_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
+# Przylot chwilę przed zejściem ostatniego budynku z kolejki.
+_ARRIVE_LEAD_S = 8
 
 
 @dataclass
@@ -411,48 +414,38 @@ def remember_dispatch_pack(planet_id: str, orders: list[dict[str, Any]] | None) 
     save_file_atomic(_LAST_PATH, data)
 
 
-def _last_pack_orders(planet_id: str) -> list[dict[str, Any]]:
-    row = _load_last_packs().get(str(planet_id))
-    if not isinstance(row, dict):
-        return []
-    orders = row.get("orders") or []
-    return [dict(item) for item in orders if isinstance(item, dict)]
+def _queue_row_label(row: dict[str, Any]) -> str:
+    name = str(row.get("name") or "").strip()
+    to_level = int(row.get("to") or row.get("to_level") or 0)
+    if name and to_level:
+        return f"{name} {to_level}"
+    if name:
+        return name
+    return _item_name(int(row.get("id") or row.get("item_id") or 0), to_level)
 
 
-def _last_pack_remain(planet: Planet, pending: list[dict[str, Any]]) -> tuple[float, str]:
-    """Czas do końca ostatniego budynku eko z poprzedniego dosyłu."""
-    orders = _last_pack_orders(planet.id)
-    if not orders:
-        return _slot1_remain_s(planet), _slot1_label(planet)
-    target = orders[-1]
-    iid = int(target.get("item_id") or 0)
-    to_level = int(target.get("to_level") or 0)
-    label = str(target.get("label") or _item_name(iid, to_level))
-    if iid and planet.level(iid) >= to_level:
-        return _slot1_remain_s(planet), _slot1_label(planet)
-    slot = _slot1_row(planet)
-    if (
-        slot is not None
-        and int(slot.get("id") or 0) == iid
-        and int(slot.get("to") or 0) == to_level
-    ):
-        return _slot1_remain_s(planet), label
-    remain = _slot1_remain_s(planet)
-    for step in pending:
-        if _role(step) == "sat":
+def _queue_remain(planet: Planet) -> tuple[float, str]:
+    """Do zejścia ostatniego budynku w kolejce gry — potem czekanie na surowce."""
+    now = time.time()
+    last_end = 0.0
+    label = ""
+    for row in planet.build_queue or []:
+        if not row.get("paid"):
             continue
-        remain += max(1, int(step.get("seconds") or 0))
-        if int(step.get("item_id") or 0) == iid and int(step.get("to_level") or 0) == to_level:
-            return remain, label
-    extra = max(1, int(target.get("seconds") or 0))
-    return remain + extra, label
-
-
-def _slot1_remain_s(planet: Planet) -> float:
-    row = _slot1_row(planet)
-    if row is None:
-        return 0.0
-    return max(0.0, float(row.get("end") or 0) - time.time())
+        end = float(row.get("end") or 0)
+        if end <= now:
+            continue
+        last_end = max(last_end, end)
+        label = _queue_row_label(row)
+    clock = last_end if last_end > 0 else now
+    unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
+    for step in unpaid:
+        clock += max(1, int(step.get("seconds") or 0))
+        last_end = clock
+        label = str(step.get("label") or "") or _queue_row_label(step)
+    if last_end <= 0:
+        return 0.0, ""
+    return max(0.0, last_end - now), label
 
 
 def _slot1_label(planet: Planet) -> str:
@@ -582,7 +575,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
     if not steps:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
-    remain_s, remain_label = _last_pack_remain(planet, pending)
+    remain_s, remain_label = _queue_remain(planet)
     next_step = _next_build_step(planet, pending)
     if self_paid and steps:
         nxt = steps[0]
@@ -600,7 +593,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         skip_code = "brak_huba"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
-    elif remain_s > float(eta_s) and remain_s > 0:
+    elif remain_s > float(eta_s) + _ARRIVE_LEAD_S and remain_s > 0:
         skip_code = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
         skip_code = "brak_paczki"
@@ -666,10 +659,10 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
 
 
 def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
-    """Unix: kiedy ruszyć z huba, by dolecieć pod koniec kotwicy."""
+    """Unix: kiedy ruszyć z huba, by dolecieć kilka sekund przed końcem kolejki."""
     if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki"):
         return 0.0
-    wait = max(0.0, float(remain_s or 0) - float(eta_s or 0))
+    wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
     return time.time() + wait
 
 
