@@ -2,6 +2,7 @@
 Paczka dysponenta (kafel w panelu) — nie rusza osi 24 h.
 
 Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
+Paczka z osi (magazyn + eko + saty), nie z samego ROI.
 Gdy planeta do lotu sama uzbiera na pierwszy krok — ten krok wypada z paczki.
 Zawsze 2 budynki; dalej do 2 h roboty, stop na 80% magu po kliku 1.
 80% magu: tylko eko po kliku 1 (saty mogą przebić cap).
@@ -18,7 +19,7 @@ from typing import Any
 
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.model import Account, Planet
-from backend.bot.game.account.planner import _levels, _rates, roi_next_pack
+from backend.bot.game.account.planner import _levels, _rates, plan_orders, roi_next_pack
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
 from backend.bot.game.calc.data import BUILDINGS
@@ -284,6 +285,37 @@ def _peek_roi_pack(
     return [_normalize_step(dict(raw), levels, planet) for raw in pack or []]
 
 
+def _plan_pending_steps(planet: Planet) -> list[dict[str, Any]]:
+    """Kolejka klików z osi: magazyn przed eko, tak jak po dolocie."""
+    levels = _complete_paid(planet)
+    sats = int(planet.ships.get("212") or 0)
+    out: list[dict[str, Any]] = []
+    for raw in plan_orders(planet, time.time()):
+        if int(raw.get("item_id") or 0) <= 0:
+            continue
+        step = _normalize_step(dict(raw), levels, planet)
+        out.append(step)
+        sats = _apply_step(levels, sats, step)
+    if out:
+        return out
+    unpaid = _unpaid_after(planet, levels)
+    for step in unpaid:
+        out.append(step)
+        sats = _apply_step(levels, sats, step)
+    guard = 0
+    while guard < _STEP_GUARD:
+        guard += 1
+        more = _peek_roi_pack(planet, levels, sats)
+        if not more:
+            break
+        for step in more:
+            out.append(step)
+            sats = _apply_step(levels, sats, step)
+        if len(out) > 40:
+            break
+    return out
+
+
 def _local_at_eta(
     stock: dict[str, int],
     rates: dict[str, int],
@@ -366,28 +398,24 @@ def _slot1_label(planet: Planet) -> str:
     return _item_name(int(row.get("id") or 0), to_level)
 
 
-def _next_build_step(planet: Planet) -> dict[str, Any]:
-    levels = _complete_paid(planet)
-    unpaid = _unpaid_after(planet, levels)
-    if unpaid:
-        step = unpaid[0]
-        return {
-            "label": str(step.get("label") or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))),
-            "metal": int(step.get("metal") or 0),
-            "crystal": int(step.get("crystal") or 0),
-            "deuterium": int(step.get("deuterium") or 0),
-        }
-    sats = int(planet.ships.get("212") or 0)
-    pack = _peek_roi_pack(planet, levels, sats)
-    if pack:
-        step = pack[0]
-        return {
-            "label": str(step.get("label") or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))),
-            "metal": int(_cost(step)["metal"]),
-            "crystal": int(_cost(step)["crystal"]),
-            "deuterium": int(_cost(step)["deuterium"]),
-        }
-    return {"label": "", "metal": 0, "crystal": 0, "deuterium": 0}
+def _step_preview(step: dict[str, Any] | None) -> dict[str, Any]:
+    if step is None:
+        return {"label": "", "metal": 0, "crystal": 0, "deuterium": 0}
+    cost = _cost(step)
+    return {
+        "label": str(
+            step.get("label")
+            or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+        ),
+        "metal": int(cost["metal"]),
+        "crystal": int(cost["crystal"]),
+        "deuterium": int(cost["deuterium"]),
+    }
+
+
+def _next_build_step(planet: Planet, pending: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    rows = pending if pending is not None else _plan_pending_steps(planet)
+    return _step_preview(rows[0] if rows else None)
 
 
 def _next_build_cost(planet: Planet) -> dict[str, int]:
@@ -419,16 +447,10 @@ def _is_hub_planet(planet: Planet, hub: HubPlace | None) -> bool:
 
 def _first_pending_step(
     planet: Planet,
-    levels: dict[int, int],
-    sats: int,
+    pending: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    unpaid = _unpaid_after(planet, levels)
-    if unpaid:
-        return unpaid[0]
-    pack = _peek_roi_pack(planet, levels, sats)
-    if pack:
-        return pack[0]
-    return None
+    rows = pending if pending is not None else _plan_pending_steps(planet)
+    return rows[0] if rows else None
 
 
 def _has_cost(cost: dict[str, int]) -> bool:
@@ -440,16 +462,13 @@ def _sub_stock(local: dict[str, int], cost: dict[str, int]) -> dict[str, int]:
 
 
 def _pack_steps(
-    planet: Planet,
-    local: dict[str, int],
+    pending: list[dict[str, Any]],
     caps: dict[str, int],
     *,
     skip_first: bool = False,
 ) -> list[dict[str, Any]]:
-    del local
-    levels = _complete_paid(planet)
-    sats = int(planet.ships.get("212") or 0)
     picked: list[dict[str, Any]] = []
+    rest = pending[1:] if skip_first and pending else list(pending)
 
     def take(step: dict[str, Any]) -> bool:
         trial = picked + [step]
@@ -464,47 +483,11 @@ def _pack_steps(
     def done() -> bool:
         return _counted_n(picked) >= _MIN_BUILDINGS and _work_s(picked) >= _MIN_WORK_S
 
-    unpaid = _unpaid_after(planet, levels)
-    if skip_first:
-        first = _first_pending_step(planet, levels, sats)
-        if first is not None:
-            sats = _apply_step(levels, sats, first)
-            unpaid = _unpaid_after(planet, levels)
-
-    for step in unpaid:
+    for step in rest:
         if not take(step):
             return picked
-        sats = _apply_step(levels, sats, step)
         if done():
             return picked
-
-    guard = 0
-    while guard < _STEP_GUARD:
-        guard += 1
-        if done():
-            break
-        more = _peek_roi_pack(planet, levels, sats)
-        if not more:
-            break
-        snapshot = list(picked)
-        counted_before = _counted_n(picked)
-        stopped = False
-        added: list[dict[str, Any]] = []
-        for step in more:
-            if not take(step):
-                if _counted_n(picked) == counted_before:
-                    picked[:] = snapshot
-                stopped = True
-                break
-            added.append(step)
-            if done():
-                stopped = True
-                break
-        for step in added:
-            if step in picked:
-                sats = _apply_step(levels, sats, step)
-        if stopped:
-            break
     return picked
 
 
@@ -519,13 +502,12 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
     }
     eta_s = _flight_eta_s(hub, planet)
     local = _local_at_eta(stock, pot, caps, eta_s)
-    levels0 = _complete_paid(planet)
-    sats0 = int(planet.ships.get("212") or 0)
-    first = _first_pending_step(planet, levels0, sats0)
+    pending = _plan_pending_steps(planet)
+    first = _first_pending_step(planet, pending)
     first_cost = _cost(first) if first is not None else {key: 0 for key in _RES}
     self_paid = bool(first is not None and _has_cost(first_cost) and _covers(local, first_cost))
     local_send = _sub_stock(local, first_cost) if self_paid else dict(local)
-    steps = _pack_steps(planet, local_send, caps, skip_first=self_paid)
+    steps = _pack_steps(pending, caps, skip_first=self_paid)
     cost = _sum_cost(steps)
     send = _send_of(cost, local_send)
     wait = _wait_to_afford_s(stock, pot, cost if cost else {"metal": 1, "crystal": 0, "deuterium": 0})
@@ -533,7 +515,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
     remain_s = _slot1_remain_s(planet)
-    next_step = _next_build_step(planet)
+    next_step = _next_build_step(planet, pending)
     if self_paid and steps:
         nxt = steps[0]
         next_step = {
