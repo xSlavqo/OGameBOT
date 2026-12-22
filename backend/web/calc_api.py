@@ -11,6 +11,7 @@ from typing import Any
 
 from backend.bot.game.account.store import load_account
 from backend.bot.game.calc import Universe, flight, flight_params, ship_speed, unit_cost, unit_time_s, upgrade
+from backend.bot.game.calc.costs import level_cost
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, SHIP_DRIVES, UNITS
 
 _IRN = 123
@@ -85,6 +86,7 @@ def _defaults() -> dict[str, Any]:
     return {
         "player_class": params["player_class"],
         "speed_economy": float(account.economy_speed or 1) or 1,
+        "speed_research": float((account.universe or {}).get("research_speed") or account.economy_speed or 1) or 1,
         "fleet_speed_peaceful": uni.fleet_speed_peaceful,
         "fleet_speed_war": uni.fleet_speed_war,
         "fleet_speed_holding": uni.fleet_speed_holding,
@@ -134,10 +136,16 @@ def _flight_kwargs(p: dict[str, Any]) -> dict[str, Any]:
 
 def calc_meta() -> dict[str, Any]:
     account = load_account()
+    uni = account.universe if isinstance(account.universe, dict) else {}
     return {
         "updated_at": account.imported_at or account.exported_at or None,
         "bodies": _account_bodies(),
         "params": _defaults(),
+        "universe": {
+            "title": uni.get("title") or "",
+            "scanned_at": account.universe_scanned_at,
+            "rows": list(uni.get("rows") or []),
+        },
         "items": {
             "buildings": [{"id": i, "name": v[1]} for i, v in BUILDINGS.items()],
             "research": [{"id": i, "name": v[1]} for i, v in RESEARCH.items()],
@@ -170,6 +178,7 @@ def calc_build(body: dict[str, Any]) -> dict[str, Any]:
     item_id = _int(body.get("item_id"))
     p = _params(body)
     speed = p["speed_economy"] or 1
+    research_speed = p.get("speed_research") or speed
     place = next((b for b in _account_bodies() if b["id"] == str(body.get("body_id") or "")), None)
     base_fac = place["facilities"] if place else {"robotics": 0, "nanite": 0, "shipyard": 0, "lab": 0}
     given = body.get("facilities") or {}
@@ -197,13 +206,74 @@ def calc_build(body: dict[str, Any]) -> dict[str, Any]:
             from_level,
             to_level,
             lab=fac["lab"],
-            research_speed=speed,
+            research_speed=research_speed,
             discoverer=discoverer,
             technocrat=technocrat,
         )
         extra = (" · Odkrywca −25%" if discoverer else "") + (" · Technokrata −25%" if technocrat else "")
-        facilities = f"lab (z siecią) {fac['lab']} · ekonomia x{speed:g}{extra}"
+        facilities = f"lab (z siecią) {fac['lab']} · badania x{research_speed:g}{extra}"
     else:
         result = upgrade(item_id, from_level, to_level, robotics=fac["robotics"], nanite=fac["nanite"], speed=speed)
         facilities = f"roboty {fac['robotics']} · nanity {fac['nanite']} · ekonomia x{speed:g}"
     return {"ok": True, **result, "facilities": facilities}
+
+
+_RESEARCH_GROUPS = (
+    ("Podstawowe", (113, 120, 121, 114, 122)),
+    ("Napędy", (115, 117, 118)),
+    ("Zaawansowane", (106, 108, 124, 123, 199)),
+    ("Bojowe", (109, 110, 111)),
+)
+_RESEARCH_AHEAD = 5
+
+
+def research_board() -> dict[str, Any]:
+    """Wszystkie badania: poziom + 5 kolejnych (koszt poziomu i suma)."""
+    account = load_account()
+    groups = []
+    for title, ids in _RESEARCH_GROUPS:
+        items = []
+        for item_id in ids:
+            row = RESEARCH.get(item_id)
+            if not row:
+                continue
+            current = account.research(item_id)
+            steps = []
+            sum_m = sum_c = sum_d = sum_e = 0
+            for step in range(1, _RESEARCH_AHEAD + 1):
+                to_level = current + step
+                cost = level_cost(item_id, to_level)
+                sum_m += cost["metal"]
+                sum_c += cost["crystal"]
+                sum_d += cost["deuterium"]
+                sum_e += cost["energy"]
+                steps.append(
+                    {
+                        "step": step,
+                        "to": to_level,
+                        "metal": cost["metal"],
+                        "crystal": cost["crystal"],
+                        "deuterium": cost["deuterium"],
+                        "energy": cost["energy"],
+                        "sum_metal": sum_m,
+                        "sum_crystal": sum_c,
+                        "sum_deuterium": sum_d,
+                        "sum_energy": sum_e,
+                    }
+                )
+            items.append(
+                {
+                    "id": item_id,
+                    "name": row[1],
+                    "level": current,
+                    "steps": steps,
+                }
+            )
+        groups.append({"title": title, "items": items})
+    queue = [dict(row) for row in (account.research_queue or [])]
+    return {
+        "ok": True,
+        "scanned_at": account.research_scanned_at,
+        "queue": queue,
+        "groups": groups,
+    }

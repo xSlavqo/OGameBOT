@@ -1,0 +1,491 @@
+"""Wysyłka floty: scan JS/DOM + klik fleet1 → fleet2 → Wyślij."""
+
+from __future__ import annotations
+
+import random
+import time
+from typing import Any
+
+from backend.bot.browser.human.delays import human_delay
+from backend.bot.browser.input.click import human_click
+from backend.bot.browser.input.keyboard import press_shortcut, type_text
+from backend.bot.core.control import control
+from backend.bot.game.expeditions.compose import SHIP_META
+from backend.bot.log import logger
+
+_RES = ("metal", "crystal", "deuterium")
+_MT = 202
+_DT = 203
+
+_SCAN_EMPTY: dict[str, Any] = {
+    "shipsOnPlanet": [],
+    "shipsData": {},
+    "currentPlanet": None,
+    "originPlanetId": "",
+    "planets": [],
+    "expeditionCount": 0,
+    "maxExpeditionCount": 0,
+    "fleetCount": 0,
+    "maxFleetCount": 0,
+    "maxSystem": 499,
+    "maxGalaxy": 9,
+    "donutGalaxy": False,
+    "donutSystem": False,
+    "speedPeaceful": 1,
+    "metalOnPlanet": 0,
+    "crystalOnPlanet": 0,
+    "deuteriumOnPlanet": 0,
+    "slbox": [],
+    "events": [],
+    "maxresources": 0,
+    "storage": 0,
+    "duration": "",
+    "consumption": 0,
+}
+
+
+def scan_fleetdispatch(page) -> dict[str, Any]:
+    """Odczyt zmiennych JS i DOM ze strony Flota (fleet1/fleet2 + eventlista)."""
+    raw = page.evaluate(
+        """() => {
+            const num = (v) => {
+                const n = Number(v);
+                return Number.isFinite(n) ? n : 0;
+            };
+            const parseAmt = (sel) => {
+                const el = document.querySelector(sel);
+                if (!el) return 0;
+                const raw = el.getAttribute('data-raw');
+                const src = (raw != null && raw !== '') ? raw : (el.textContent || '');
+                const t = String(src).replace(/\\s/g, '').replace(/\\./g, '').replace(',', '.');
+                const v = Number(t);
+                return Number.isFinite(v) ? Math.floor(v) : 0;
+            };
+            const parseFuel = () => {
+                const el = document.querySelector('#consumption');
+                if (!el) return 0;
+                const t = String(el.textContent || '').replace(/\\s/g, '');
+                const m = t.match(/(\\d[\\d.]*)/);
+                if (!m) return 0;
+                const v = Number(String(m[1]).replace(/\\./g, ''));
+                return Number.isFinite(v) ? Math.floor(v) : 0;
+            };
+            const meta = (name) => {
+                const el = document.querySelector('head meta[name=\"' + name + '\"]');
+                return el ? String(el.getAttribute('content') || '').trim() : '';
+            };
+            const ships = (typeof shipsOnPlanet !== 'undefined' && Array.isArray(shipsOnPlanet))
+                ? shipsOnPlanet : [];
+            const data = (typeof shipsData !== 'undefined' && shipsData) ? shipsData : {};
+            const cur = (typeof currentPlanet !== 'undefined' && currentPlanet)
+                ? currentPlanet : null;
+            const own = (typeof planets !== 'undefined' && Array.isArray(planets))
+                ? planets : [];
+            const slbox = [];
+            document.querySelectorAll('#slbox option').forEach((opt) => {
+                const val = String(opt.value || '').trim();
+                if (!val || val === '-') return;
+                const parts = val.split('#');
+                if (parts.length < 4) return;
+                slbox.push({
+                    value: val,
+                    galaxy: num(parts[0]),
+                    system: num(parts[1]),
+                    position: num(parts[2]),
+                    type: num(parts[3]),
+                    name: parts.slice(4).join('#'),
+                });
+            });
+            const events = [];
+            document.querySelectorAll('#eventContent tr.eventFleet, tr.eventFleet').forEach((tr) => {
+                const originA = tr.querySelector('.coordsOrigin a');
+                const destA = tr.querySelector('.destCoords a');
+                events.push({
+                    mission_type: num(tr.getAttribute('data-mission-type')),
+                    return_flight: String(tr.getAttribute('data-return-flight') || '').toLowerCase() === 'true',
+                    arrival_time: num(tr.getAttribute('data-arrival-time')),
+                    origin_coords: originA ? String(originA.textContent || '').trim() : '',
+                    dest_coords: destA ? String(destA.textContent || '').trim() : '',
+                });
+            });
+            return {
+                shipsOnPlanet: ships,
+                shipsData: data,
+                currentPlanet: cur,
+                originPlanetId: meta('ogame-planet-id'),
+                planets: own,
+                expeditionCount: typeof expeditionCount !== 'undefined' ? expeditionCount : 0,
+                maxExpeditionCount: typeof maxExpeditionCount !== 'undefined' ? maxExpeditionCount : 0,
+                fleetCount: typeof fleetCount !== 'undefined' ? fleetCount : 0,
+                maxFleetCount: typeof maxFleetCount !== 'undefined' ? maxFleetCount : 0,
+                maxSystem: typeof MAX_SYSTEM !== 'undefined' ? MAX_SYSTEM : 499,
+                maxGalaxy: typeof MAX_GALAXY !== 'undefined' ? MAX_GALAXY : 9,
+                donutGalaxy: typeof DONUT_GALAXY !== 'undefined' ? !!DONUT_GALAXY : false,
+                donutSystem: typeof DONUT_SYSTEM !== 'undefined' ? !!DONUT_SYSTEM : false,
+                speedPeaceful: typeof SPEEDFAKTOR_FLEET_PEACEFUL !== 'undefined'
+                    ? SPEEDFAKTOR_FLEET_PEACEFUL : 1,
+                metalOnPlanet: typeof metalOnPlanet !== 'undefined' ? metalOnPlanet : 0,
+                crystalOnPlanet: typeof crystalOnPlanet !== 'undefined' ? crystalOnPlanet : 0,
+                deuteriumOnPlanet: typeof deuteriumOnPlanet !== 'undefined' ? deuteriumOnPlanet : 0,
+                slbox: slbox,
+                events: events,
+                maxresources: parseAmt('#maxresources'),
+                storage: parseAmt('#storage'),
+                duration: (document.querySelector('#duration') || {}).textContent || '',
+                consumption: parseFuel(),
+            };
+        }"""
+    )
+    if not isinstance(raw, dict):
+        return dict(_SCAN_EMPTY)
+    out = dict(_SCAN_EMPTY)
+    out.update(raw)
+    return out
+
+
+def pack_transports(
+    need: dict[str, int],
+    ships_on_planet: list | None,
+    ships_data: dict | None,
+) -> dict[int, int]:
+    """DT potem MT. Pusty dict gdy ładownia nie uniesie całej paczki — bez części."""
+    total = 0
+    for key in _RES:
+        total += max(0, int((need or {}).get(key) or 0))
+    if total <= 0:
+        return {}
+    stock = _stock_by_id(ships_on_planet)
+    cargo = ships_data if isinstance(ships_data, dict) else {}
+    left = total
+    picked: dict[int, int] = {}
+    for sid in (_DT, _MT):
+        have = int(stock.get(sid) or 0)
+        cap = _ship_cargo(cargo, sid)
+        if have <= 0 or cap <= 0:
+            continue
+        n = min(have, (left + cap - 1) // cap)
+        if n <= 0:
+            continue
+        picked[sid] = n
+        left -= n * cap
+        if left <= 0:
+            return picked
+    return {}
+
+
+def send_fleet(
+    page,
+    *,
+    origin_id: str | None,
+    ships: dict[int, int],
+    galaxy: int,
+    system: int,
+    position: int,
+    mission: int,
+    target_type: int = 1,
+    speed_percent: int = 100,
+    cargo: dict[str, int] | None = None,
+    expedition_hours: int | None = None,
+) -> None:
+    """Jedna flota. Po Wyślij gra wraca na fleet1."""
+    from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
+
+    oid = str(origin_id or "").strip()
+    if oid:
+        switch_home_planet(page, oid)
+        human_delay(0.6, 0.2)
+
+    _ensure_fleet1(page, open_fleet_page)
+    reset = page.locator("#resetall")
+    if reset.count() and reset.first.is_visible():
+        human_click(reset.first, dismiss=False, scroll=True)
+        human_delay(0.45, 0.15)
+
+    fill_ships(page, ships)
+    human_delay(0.6, 0.2)
+    click_continue_to_fleet2(page)
+
+    if not _pick_slbox(page, galaxy, system, position, target_type):
+        set_target_coords(page, galaxy, system, position)
+        set_target_type(page, target_type)
+    else:
+        human_delay(0.8, 0.25)
+
+    ensure_mission(page, int(mission))
+    set_speed_percent(page, speed_percent)
+
+    if cargo:
+        _fill_cargo(page, cargo)
+    if expedition_hours is not None:
+        set_expedition_hours(page, expedition_hours)
+    click_send_fleet(page)
+    _wait_fleet1(page)
+
+
+def fill_ships(page, composition: dict[int, int]) -> None:
+    """Wpisz ilości na fleet1."""
+    for ship_id, amount in composition.items():
+        meta = SHIP_META.get(int(ship_id))
+        if not meta or amount <= 0:
+            continue
+        name = meta["input"]
+        sel = f"#shipsChosen input[name='{name}'], input[name='{name}']"
+        _fill_input(page, sel, str(int(amount)))
+
+
+def click_continue_to_fleet2(page) -> None:
+    btn = page.locator("#continueToFleet2.on, #continueToFleet2").first
+    human_click(btn, dismiss=False, scroll=True)
+    human_delay(1.2, 0.4)
+    page.wait_for_selector("#fleet2", timeout=12000)
+
+
+def set_target_coords(page, galaxy: int, system: int, position: int = 16) -> None:
+    """Wpisz tylko te pola G/S/pos, które nie mają już dobrej wartości."""
+    want = {
+        "#galaxy": str(int(galaxy)),
+        "#system": str(int(system)),
+        "#position": str(int(position)),
+    }
+    changed = False
+    for sel, value in want.items():
+        current = _input_value(page, sel)
+        if current == value:
+            continue
+        _fill_input(page, sel, value)
+        changed = True
+    if changed:
+        human_delay(1.0, 0.35)
+    else:
+        human_delay(0.35, 0.12)
+
+
+def set_target_type(page, target_type: int) -> None:
+    """Planeta / księżyc / pole zniszczeń na celu."""
+    kind = int(target_type or 1)
+    if kind == 3:
+        sel, on_cls = "#mbutton", "moon_selected"
+    elif kind == 2:
+        sel, on_cls = "#dbutton", "debris_selected"
+    else:
+        sel, on_cls = "#pbutton", "planet_selected"
+    loc = page.locator(sel)
+    if loc.count() == 0:
+        return
+    cls = loc.first.get_attribute("class") or ""
+    if on_cls in cls:
+        return
+    human_click(loc.first, dismiss=False, scroll=True)
+    human_delay(0.8, 0.25)
+
+
+def ensure_mission(page, mission: int) -> None:
+    """Czekaj aż misja jest dostępna (AJAX checkTarget), potem klik gdy nie selected."""
+    mid = int(mission)
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        btn = page.locator(f"#button{mid}")
+        if btn.count() and "on" in (btn.first.get_attribute("class") or ""):
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError(f"misja {mid} niedostępna (#button{mid})")
+
+    link = page.locator(f"#missionButton{mid}").first
+    cls = link.get_attribute("class") or ""
+    if "selected" not in cls:
+        human_click(link, dismiss=False, scroll=True)
+        human_delay(0.7, 0.25)
+
+
+def ensure_mission_expedition(page) -> None:
+    """Upewnij się, że misja 15 jest selected."""
+    ensure_mission(page, 15)
+
+
+def set_speed_percent(page, percent: int) -> None:
+    """Klik paska prędkości (10…100 → data-step 1…10)."""
+    pct = max(10, min(100, (int(percent) // 10) * 10))
+    step = pct // 10
+    current = page.evaluate(
+        """() => {
+            const el = document.querySelector('#speedPercentage');
+            if (!el) return null;
+            const v = el.getAttribute('value');
+            return v == null ? null : Number(v);
+        }"""
+    )
+    if current is not None and int(current) == step:
+        return
+    loc = page.locator(f"#speedPercentage .step[data-step='{step}']").first
+    if loc.count() == 0:
+        logger.debug("flota: brak stepu prędkości %s", step)
+        return
+    human_click(loc, dismiss=False, scroll=True)
+    human_delay(0.55, 0.2)
+
+
+def set_expedition_hours(page, hours: int) -> None:
+    """Dropdown długości ekspo (1–4 h) — custom OGame dropdown."""
+    h = max(1, min(4, int(hours)))
+    page.evaluate(
+        """(hours) => {
+            const sel = document.querySelector('#expeditiontime');
+            if (sel) {
+                sel.value = String(hours);
+                sel.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+        }""",
+        h,
+    )
+    drop = page.locator(
+        "#expeditiontimeline .dropdown.currentlySelected a, "
+        "#expeditiontimeline span.dropdown.currentlySelected"
+    ).first
+    if drop.count() == 0:
+        human_delay(0.3, 0.1)
+        return
+    current_txt = (drop.inner_text() or "").strip()
+    if current_txt == str(h):
+        return
+    human_click(drop, dismiss=False, scroll=True)
+    human_delay(0.45, 0.15)
+    opt = page.locator(
+        f".dropdownList a[data-value='{h}'], "
+        f"ul.dropdownList a[data-value='{h}'], "
+        f"a[rel][data-value='{h}']"
+    ).first
+    if opt.count() == 0:
+        opt = page.locator(f"a[data-value='{h}']").filter(has_text=str(h)).first
+    if opt.count() == 0:
+        logger.debug("flota: nie znalazłem opcji długości %sh", h)
+        return
+    human_click(opt, dismiss=False, scroll=False)
+    human_delay(0.5, 0.18)
+
+
+def click_send_fleet(page) -> None:
+    btn = page.locator("#sendFleet.on, #sendFleet").first
+    cls = btn.get_attribute("class") or ""
+    if "on" not in cls:
+        raise RuntimeError("#sendFleet nie jest aktywny")
+    human_click(btn, dismiss=False, scroll=True)
+    human_delay(1.5, 0.5)
+
+
+def _ensure_fleet1(page, open_fleet_page) -> None:
+    fleet1 = page.locator("#fleet1")
+    if fleet1.count() and fleet1.first.is_visible():
+        return
+    back = page.locator("#backToFleet1")
+    if back.count() and back.first.is_visible():
+        human_click(back.first, dismiss=False, scroll=True)
+        human_delay(1.0, 0.35)
+        return
+    open_fleet_page(page)
+
+
+def _wait_fleet1(page) -> None:
+    try:
+        page.wait_for_selector("#fleet1", timeout=15000)
+    except Exception:
+        pass
+    human_delay(0.6, 0.2)
+
+
+def _pick_slbox(page, galaxy: int, system: int, position: int, target_type: int) -> bool:
+    """Własna planeta/księżyc z Pomocnych linków. False = wpis ręczny."""
+    prefix = f"{int(galaxy)}#{int(system)}#{int(position)}#{int(target_type)}#"
+    scan = scan_fleetdispatch(page)
+    match = None
+    for row in scan.get("slbox") or []:
+        val = str(row.get("value") or "")
+        if val.startswith(prefix):
+            match = val
+            break
+    if not match:
+        return False
+    drop = page.locator(
+        "#shortcuts span.dropdown.currentlySelected.planets, "
+        "#slbox + span.dropdown"
+    ).first
+    if drop.count() == 0:
+        return False
+    human_click(drop, dismiss=False, scroll=True)
+    human_delay(0.45, 0.15)
+    opt = page.locator(
+        f".dropdownList a[data-value='{match}'], "
+        f"ul.dropdownList a[data-value='{match}'], "
+        f"a[data-value='{match}']"
+    ).first
+    if opt.count() == 0:
+        logger.debug("flota: brak opcji slbox %s", match)
+        return False
+    human_click(opt, dismiss=False, scroll=False)
+    human_delay(1.0, 0.3)
+    return True
+
+
+def _fill_cargo(page, cargo: dict[str, int]) -> None:
+    """Ładunek M/K/D. Deuter zostawia zapas na paliwo z #consumption."""
+    scan = scan_fleetdispatch(page)
+    fuel = int(scan.get("consumption") or 0)
+    stock_d = int(scan.get("deuteriumOnPlanet") or 0)
+    want = {key: max(0, int(cargo.get(key) or 0)) for key in _RES}
+    max_d = max(0, stock_d - fuel)
+    if want["deuterium"] > max_d:
+        raise RuntimeError("za mało deuteru na ładunek + paliwo")
+    room = int(scan.get("maxresources") or 0)
+    total = want["metal"] + want["crystal"] + want["deuterium"]
+    if room > 0 and total > room:
+        raise RuntimeError("ładunek większy niż ładownia")
+    _fill_input(page, "#metal", str(want["metal"]))
+    _fill_input(page, "#crystal", str(want["crystal"]))
+    _fill_input(page, "#deuterium", str(want["deuterium"]))
+
+
+def _fill_input(page, selector: str, value: str) -> None:
+    loc = page.locator(selector).first
+    human_click(loc, dismiss=False, scroll=True)
+    human_delay(0.25, 0.1)
+    press_shortcut(page, "Control", "a")
+    time.sleep(random.uniform(0.05, 0.12))
+    type_text(page, str(value))
+    loc.evaluate("el => el.dispatchEvent(new Event('change', {bubbles: true}))")
+    human_delay(0.35, 0.12)
+
+
+def _input_value(page, selector: str) -> str:
+    loc = page.locator(selector).first
+    if loc.count() == 0:
+        return ""
+    try:
+        return str(loc.input_value() or "").strip()
+    except Exception:
+        return ""
+
+
+def _stock_by_id(ships_on_planet: list | None) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for row in ships_on_planet or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            sid = int(row.get("id") or 0)
+            n = int(row.get("number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid:
+            out[sid] = n
+    return out
+
+
+def _ship_cargo(ships_data: dict, ship_id: int) -> int:
+    row = ships_data.get(str(ship_id)) or ships_data.get(ship_id) or {}
+    if not isinstance(row, dict):
+        return 0
+    try:
+        return max(0, int(row.get("baseCargoCapacity") or 0))
+    except (TypeError, ValueError):
+        return 0

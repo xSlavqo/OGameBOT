@@ -16,6 +16,8 @@
   "expedition_resend_min_m": 1.0,
   "expedition_resend_max_m": 2.0,
   "expedition_home_planet_id": "",
+  "dispatch_enabled": false,
+  "dispatch_hub_id": "",
   "expedition_ships": {
     "transporterSmall": "split",
     "transporterLarge": "split",

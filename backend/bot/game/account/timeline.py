@@ -8,8 +8,8 @@ from typing import Any
 from backend.bot.game.account.model import Account, Planet
 
 _RES = ("metal", "crystal", "deuterium")
-# Bez znanego sufitu oś idzie tyle, ile wykres (max 2 dni) — nie w nieskończoność.
-_OPEN_HORIZON_S = 48 * 3600
+# Oś i planer: 24 h (bez limitu liczby budynków — tnie czas).
+_OPEN_HORIZON_S = 24 * 3600
 
 
 def _potential(planet: Planet) -> dict[str, int]:
@@ -142,7 +142,7 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
 
 
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
-    """Oś jednej planety: każdy surowiec do swojego capu (albo 48 h, gdy sufit nieznany)."""
+    """Oś jednej planety: każdy surowiec do swojego capu (albo 24 h, gdy sufit nieznany)."""
     moment = time.time() if now is None else float(now)
     potential = _potential(planet)
     storage = {

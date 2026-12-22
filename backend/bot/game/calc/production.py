@@ -154,11 +154,25 @@ def base_per_hour(mine_id: int, speed: float) -> float:
     return _BASE_PER_HOUR.get(mine_id, 0) * speed
 
 
+# Magazyn metalu / kryształu / zbiornik deuteru — ten sam wzór pojemności.
+STORAGE_BUILDING_IDS = (22, 23, 24)
+
+
 def storage_capacity(level: int) -> int:
     """Pojemność magazynu na poziomie (wzór gry, bez premii). Poziom 0 → 10 000."""
     if level <= 0:
         return 10_000
     return _floor(2.5 * math.exp(20 * level / 33)) * 5000
+
+
+def storage_upgrade_caps(item_id: int, from_level: int, to_level: int) -> dict[str, int] | None:
+    """Pojemność przed i po rozbudowie magazynu; inny budynek → None."""
+    if int(item_id) not in STORAGE_BUILDING_IDS:
+        return None
+    return {
+        "capacity_from": storage_capacity(from_level),
+        "capacity_to": storage_capacity(to_level),
+    }
 
 
 _PLASMA_PER_LEVEL = {1: 0.01, 2: 0.0066, 3: 0.0033}

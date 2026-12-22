@@ -280,6 +280,36 @@ def divide_fleets(
     return fleets
 
 
+def split_expo_keep_dispatch(
+    *,
+    expo_slots: int,
+    stock: dict[int, int],
+    ship_modes: dict[str, str] | None,
+) -> tuple[list[dict[int, int]], dict[int, int]]:
+    """
+    Ten sam hub co ekspo: dziel na sloty ekspo + 1.
+    Ekspo bierze swoje części, reszta stocku zostaje dla dosyłu.
+    """
+    slots = max(0, int(expo_slots))
+    if slots <= 0:
+        return [], dict(stock)
+    parts = divide_fleets(
+        free_slots=slots + 1,
+        stock=stock,
+        ship_modes=ship_modes,
+    )
+    expo = parts[:slots]
+    used: dict[int, int] = {}
+    for fleet in expo:
+        for sid, n in fleet.items():
+            used[int(sid)] = int(used.get(int(sid)) or 0) + int(n or 0)
+    leftover = {
+        int(sid): max(0, int(have or 0) - int(used.get(int(sid)) or 0))
+        for sid, have in stock.items()
+    }
+    return expo, leftover
+
+
 def own_expedition_trips(trips: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Własne trasy ekspo jeszcze w locie (bez phase=done / 0sek.)."""
     out: list[dict[str, Any]] = []

@@ -19,6 +19,7 @@ from backend.bot.game.expeditions.compose import (
     own_expedition_trips_any,
     plan_wave_systems,
     resolve_ship_modes,
+    split_expo_keep_dispatch,
     stock_by_id,
 )
 from backend.bot.game.expeditions.ui import (
@@ -89,6 +90,16 @@ def get_expedition_timer() -> dict[str, Any]:
     if own > 0:
         return {"phase": "flying", "next_at": None}
     return {"phase": "idle", "next_at": None}
+
+
+def expeditions_busy() -> bool:
+    """Fala wysyłki albo skan raportów — nie wchodź wtedy w Badania."""
+    return bool(_wave_busy or _reports_scan_busy)
+
+
+def expedition_fill_remaining() -> bool:
+    """True gdy fala urwała się i bot dokończy wolne sloty ekspo."""
+    return bool(_fill_remaining)
 
 
 def tick_expeditions(context) -> None:
@@ -251,6 +262,16 @@ def tick_expeditions(context) -> None:
         return
     if not is_game_url(url):
         return
+
+    if bool(settings.dispatch_enabled):
+        try:
+            from backend.bot.game.fleet.tick import dispatch_before_wave
+
+            dispatch_before_wave(context)
+        except StopRequested:
+            raise
+        except Exception as exc:
+            logger.error("dosył przed falą: %s", exc)
 
     _wave_busy = True
     _wake_ready_at = None
@@ -580,11 +601,27 @@ def _run_wave(page) -> tuple[int, int]:
     if ship_modes.get("transporterSmall") == "off" and ship_modes.get("transporterLarge") == "off":
         logger.notify("Ekspo: włącz MT lub DT (×1 albo równo)")
         return 0, 0
-    fleets = divide_fleets(
-        free_slots=free,
-        stock=stock,
-        ship_modes=ship_modes,
-    )
+    from backend.bot.game.fleet.tick import same_dispatch_expo_hub
+
+    if same_dispatch_expo_hub():
+        fleets, leftover = split_expo_keep_dispatch(
+            expo_slots=free,
+            stock=stock,
+            ship_modes=ship_modes,
+        )
+        logger.debug(
+            "ekspo+dosył podział: free=%s expo=%s dosył MT/DT=%s/%s",
+            free,
+            len(fleets),
+            leftover.get(202) or 0,
+            leftover.get(203) or 0,
+        )
+    else:
+        fleets = divide_fleets(
+            free_slots=free,
+            stock=stock,
+            ship_modes=ship_modes,
+        )
     if not fleets:
         logger.notify("Ekspo: za mało dozwolonych transporterów na planecie")
         return 0, 0

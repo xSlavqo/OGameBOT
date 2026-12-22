@@ -1,8 +1,9 @@
 """Planeta i konto trzymają dane do kalkulatora.
 
-Kupka na planecie — jeden stan, dwa wpisy:
+Kupka na planecie — jeden stan:
   1) sync paska → `snap_stocks` (kupka + pojemność magazynu + energia),
-  2) między syncami → `catch_up` dokłada z hourly ze wzoru (ułamki w resource_frac).
+  2) między syncami → `catch_up` dokłada z hourly ze wzoru (ułamki w resource_frac),
+  3) po dolocie floty → dolicz ładunek, dopóki pasek nie nadpisze.
 
 Tempo /h zawsze z kalkulatora (poziomy eko + energia). Pasek nie nadpisuje prędkości.
 Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
@@ -11,6 +12,8 @@ Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
 from __future__ import annotations
 
 from typing import Any
+
+from backend.bot.log import logger
 
 from backend.bot.game.calc.costs import upgrade
 from backend.bot.game.calc.production import (
@@ -154,6 +157,10 @@ class Planet:
         self.build_queue = _queue_rows(raw.get("build_queue"))
         self.ship_queue = _ship_queue_rows(raw.get("ship_queue"))
         self.resources_at = _float(raw.get("resources_at"))
+        # Ostatni sync paska tej planety — dolot sprzed tej chwili już siedzi w kupce.
+        self.bar_at = _float(raw.get("bar_at"))
+        keys = raw.get("landed_keys") or []
+        self.landed_keys = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
         # Ostatni skan zakładki Surowce (poziomy + aktywna budowa).
         self.supplies_at = _float(raw.get("supplies_at"))
         # Osobne flagi onboardingu: surowce i stacja zeskanowane choć raz.
@@ -555,6 +562,8 @@ class Planet:
             "frozen_queue": self.frozen_queue_cost(),
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,
+            "bar_at": self.bar_at,
+            "landed_keys": list(self.landed_keys),
             "supplies_at": self.supplies_at,
             "supplies_scanned": bool(self.supplies_scanned),
             "facilities_scanned": bool(self.facilities_scanned),
@@ -574,6 +583,10 @@ class Account:
         self.alliance_trader = False
         self.officers = {name: False for name in _OFFICERS}
         self.researches: dict[str, int] = {}
+        self.research_queue: list[dict[str, Any]] = []
+        self.research_scanned_at = 0.0
+        self.universe: dict[str, Any] = {}
+        self.universe_scanned_at = 0.0
         self.economy_speed = 1.0
         self.planets: dict[str, Planet] = {}
         # Planety zniknięte z paska w grze — pełny zapis, przywracane gdy wrócą.
@@ -595,6 +608,9 @@ class Account:
     def research(self, item_id: int) -> int:
         return _int(self.researches.get(str(item_id)))
 
+    def set_research(self, item_id: int, level: int) -> None:
+        self.researches[str(int(item_id))] = max(0, int(level))
+
     def planet(self, planet_id: str) -> Planet | None:
         return self.planets.get(str(planet_id))
 
@@ -606,6 +622,10 @@ class Account:
             "alliance_trader": self.alliance_trader,
             "officers": dict(self.officers),
             "researches": dict(self.researches),
+            "research_queue": [dict(row) for row in self.research_queue],
+            "research_scanned_at": self.research_scanned_at,
+            "universe": dict(self.universe or {}),
+            "universe_scanned_at": self.universe_scanned_at,
             "economy_speed": self.economy_speed,
             "exported_at": self.exported_at,
             "imported_at": self.imported_at,
@@ -628,6 +648,11 @@ class Account:
         officers = raw.get("officers") or {}
         account.officers = {name: bool(officers.get(name)) for name in _OFFICERS}
         account.researches = {str(key): _int(value) for key, value in (raw.get("researches") or {}).items()}
+        account.research_queue = _queue_rows(raw.get("research_queue"))
+        account.research_scanned_at = _float(raw.get("research_scanned_at"))
+        uni_raw = raw.get("universe")
+        account.universe = dict(uni_raw) if isinstance(uni_raw, dict) else {}
+        account.universe_scanned_at = _float(raw.get("universe_scanned_at"))
         account.economy_speed = _float(raw.get("economy_speed"), 1.0) or 1.0
         account.exported_at = str(raw.get("exported_at") or "")
         account.imported_at = str(raw.get("imported_at") or "")
@@ -645,8 +670,7 @@ class Account:
         return account
 
     def advance(self, now: float) -> None:
-        """Pierwszy raz tylko stawia godzinę. Potem dociąga surowce i skończone budowy."""
-        last = self.resources_at
+        """Pierwszy raz tylko stawia godzinę. Potem dociąga surowce i skończone budowy/badania."""
         if now <= 0:
             return
         for planet in self.planets.values():
@@ -656,7 +680,37 @@ class Account:
                 continue
             if now > last:
                 planet.catch_up(last, now)
+        self._complete_research(now)
         self.resources_at = now
+
+    def _complete_research(self, now: float) -> None:
+        """Badanie wspólne dla konta: po end z gry dopisz poziom."""
+        if not self.research_queue:
+            return
+        kept: list[dict[str, Any]] = []
+        changed = False
+        for row in self.research_queue:
+            end = float(row.get("end") or 0)
+            item_id = int(row.get("id") or 0)
+            to_level = int(row.get("to") or 0)
+            paid = bool(row.get("paid"))
+            if paid and item_id and to_level and end > 0 and end <= now:
+                current = self.research(item_id)
+                if to_level > current:
+                    self.set_research(item_id, to_level)
+                    changed = True
+                    logger.info(
+                        "Badanie gotowe: %s %s → %s",
+                        row.get("name") or item_id,
+                        current,
+                        to_level,
+                    )
+                continue
+            kept.append(row)
+        self.research_queue = kept
+        if changed:
+            for planet in self.planets.values():
+                planet.recalc()
 
 
 def _queue_rows(raw: Any) -> list[dict[str, Any]]:

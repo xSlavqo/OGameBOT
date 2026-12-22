@@ -10,6 +10,7 @@ from backend.bot.game.calc.costs import (
     upgrade,
 )
 from backend.bot.game.calc.flight import Universe, distance, flight, ship_speed
+from backend.bot.game.calc.production import storage_capacity, storage_upgrade_caps
 from backend.bot.game.calc.sim import Clock
 from backend.bot.game.calc.roi import (
     best_scheme,
@@ -44,7 +45,9 @@ __all__ = [
     "sats_beat_solar",
     "scheme_from_planet",
     "ship_speed",
+    "storage_capacity",
     "storage_needed",
+    "storage_upgrade_caps",
     "unit_cost",
     "unit_time_s",
     "upgrade",

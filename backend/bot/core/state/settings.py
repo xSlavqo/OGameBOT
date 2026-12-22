@@ -45,6 +45,9 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_resend_min_m": 1.0,
     "expedition_resend_max_m": 2.0,
     "expedition_home_planet_id": "",
+    # Dosył: hub (id planety albo księżyca z paska) + włącznik
+    "dispatch_enabled": False,
+    "dispatch_hub_id": "",
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
         "transporterSmall": "split",
@@ -71,6 +74,10 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_between_max_s": 2.0,
     # jednorazowy skan skrzynki ekspo (test / dogonienie historii) — po skanie bot wyłącza
     "expedition_scan_messages_now": False,
+    # jednorazowy skan zakładki Badania — po skanie bot wyłącza
+    "research_scan_now": False,
+    # jednorazowy skan overlay Ustawienia serwera — po skanie bot wyłącza
+    "universe_scan_now": False,
     # Eventbox: cykliczne getAjaxEventbox (minuty)
     "eventbox_interval_min_m": 10.0,
     "eventbox_interval_max_m": 15.0,

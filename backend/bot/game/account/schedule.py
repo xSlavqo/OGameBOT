@@ -35,7 +35,7 @@ from backend.bot.game.account.timeline import (
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
 from backend.bot.game.account.planner import blocker_for, plan_orders, roi_next_pack
-from backend.bot.game.calc.production import energy_production_factor, satellite_energy
+from backend.bot.game.calc.production import energy_production_factor, satellite_energy, storage_upgrade_caps
 from backend.bot.game.calc.roi import scheme_from_planet
 
 _QUEUE_MAX = 5
@@ -43,7 +43,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v21_natural_mag_95"
+_SCHED_LOGIC = "build_seq_v22_horizon_24h"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -644,7 +644,7 @@ def _simulate_orders(
                 active, levels, sats, planet, points, events,
             )
 
-    # Po kolejce: każdy surowiec do swojego capu. Bez znanego sufitu — do 48 h.
+    # Po kolejce: każdy surowiec do swojego capu. Bez znanego sufitu — do 24 h.
     eff = _effective(stock, storage, potential)
     horizon = moment + _OPEN_HORIZON_S
     guard = 0
@@ -1095,6 +1095,9 @@ def _schedule_fresh(
             "idle_to": float(start_at),
             "wait_for": wait_for if start_at > earliest + 30 else None,
         }
+        caps = storage_upgrade_caps(item_id, int(order["from_level"]), to_level)
+        if caps:
+            order.update(caps)
         orders.append(order)
         active.append({
             "item_id": item_id,

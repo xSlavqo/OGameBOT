@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, UNITS
+from backend.bot.game.calc.production import storage_upgrade_caps
 
 _RESOURCES = ("metal", "crystal", "deuterium")
 _MOON_ONLY = {41, 42, 43}  # na księżycu nie ma nanitów
@@ -94,11 +95,15 @@ def upgrade(item_id: int, from_level: int, to_level: int, **facilities) -> dict[
     if to_level <= from_level:
         return {**total, "energy": 0, "seconds": 0}
     time_fn = research_time_s if item_id in RESEARCH else building_time_s
-    return {
+    out = {
         **total,
         "energy": level_cost(item_id, to_level)["energy"],
         "seconds": time_fn(item_id, from_level, to_level, **facilities),
     }
+    caps = storage_upgrade_caps(item_id, from_level, to_level)
+    if caps:
+        out.update(caps)
+    return out
 
 
 def unit_cost(item_id: int, quantity: int = 1) -> dict[str, int]:

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs33" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs52" />
 </head>
 <body>
   <div class="layout">
@@ -48,11 +48,19 @@
           <span class="side-task-label">Ekspedycje</span>
           <input type="checkbox" data-setting="expedition_enabled" checked />
         </label>
+        <label class="side-task" title="Wysyłka paczek surowców z wybranego huba">
+          <span class="side-task-label">Dosył</span>
+          <input type="checkbox" data-setting="dispatch_enabled" />
+        </label>
         <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
           <span class="side-task-label">Autobudowa</span>
           <input type="checkbox" data-setting="autobuild_enabled" />
         </label>
       </section>
+
+      <button type="button" id="research-scan-now-side" class="btn research-scan-btn btn-side-scan" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
+        Skan badań
+      </button>
 
       <div class="side-reset-row">
         <button type="button" id="btn-reset" class="btn btn-reset-side" title="Restart panelu">Reset</button>
@@ -65,7 +73,9 @@
         <button type="button" class="chrome-tab is-active" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="true" aria-controls="pane-fleets">Floty</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-charts" data-tab="charts" aria-selected="false" aria-controls="pane-charts">Wykresy</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">Planety</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-research" data-tab="research" aria-selected="false" aria-controls="pane-research">Badania</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-expo" data-tab="expo" aria-selected="false" aria-controls="pane-expo">Ekspedycje</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-dispatch" data-tab="dispatch" aria-selected="false" aria-controls="pane-dispatch">Dosył</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-calc" data-tab="calc" aria-selected="false" aria-controls="pane-calc">Kalkulator</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-stats" data-tab="stats" aria-selected="false" aria-controls="pane-stats">Statystyki</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="pane-logs">Logi</button>
@@ -109,6 +119,9 @@
             <button type="button" id="planets-bar-sync" class="btn calc-btn planets-sync-btn" title="Następny odczyt paska za 2 s">
               Zsynchronizuj teraz
             </button>
+            <button type="button" id="research-scan-now-charts" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
+              Skan badań
+            </button>
             <span id="planets-bar-eta" class="muted planets-bar-eta" title="Do kolejnego odczytu paska surowców">pasek: —</span>
           </header>
           <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce: pasek gry; poziomy z Origin / skanu.</p>
@@ -120,6 +133,9 @@
         <section id="pane-planets" class="tab-pane planets-objects-panel" role="tabpanel" aria-labelledby="tab-planets" data-tab="planets" hidden>
           <header class="settings-head pane-head">
             <h2>Planety</h2>
+            <button type="button" id="research-scan-now" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
+              Skan badań
+            </button>
             <div class="planets-meta">
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
@@ -132,6 +148,25 @@
             </div>
             <div id="planet-object-detail" class="planet-object-detail">
               <p class="fleets-empty">Wybierz planetę</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-research" class="tab-pane research-panel" role="tabpanel" aria-labelledby="tab-research" data-tab="research" hidden>
+          <header class="settings-head pane-head">
+            <h2>Badania</h2>
+            <button type="button" id="research-scan-now-tab" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
+              Skan badań
+            </button>
+            <span id="research-queue-note" class="muted planets-bar-eta">lab wolny</span>
+          </header>
+          <p class="hint">Wybierz planetę. Zielony = starczy na 1 poziom, złoty = starczy na 5 naraz (kupka tej planety).</p>
+          <div class="research-layout">
+            <div id="research-planet-list" class="planets-list planets-list-wide" aria-label="Planeta do badań">
+              <p class="fleets-empty">Brak planet</p>
+            </div>
+            <div id="research-board" class="research-board">
+              <p class="fleets-empty">Brak danych — wgraj Origin albo zrób skan badań.</p>
             </div>
           </div>
         </section>
@@ -208,6 +243,26 @@
           </section>
         </section>
 
+        <section id="pane-dispatch" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
+          <header class="settings-head pane-head">
+            <h2>Dosył</h2>
+            <label class="expo-enabled-wrap">
+              <input type="checkbox" data-setting="dispatch_enabled" />
+              włączone
+            </label>
+          </header>
+          <section class="expo-settings" aria-label="Dosył">
+            <label class="expo-home-select-wrap">
+              Hub (planeta albo księżyc)
+              <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
+                <option value="">— wybierz —</option>
+              </select>
+            </label>
+            <p class="hint">Kolumna z prawej = ile wysłać M / K / D. Dosył gdy budowa krótsza niż lot. Gdy planeta sama uzbiera na pierwszy krok, paczka idzie na kolejne 2 budynki / do 2 h. Max 1 lot TAM; powrót nie blokuje.</p>
+            <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
+          </section>
+        </section>
+
         <section id="pane-calc" class="tab-pane calc-panel" role="tabpanel" aria-labelledby="tab-calc" data-tab="calc" hidden>
           <header class="settings-head pane-head">
             <h2 id="calc-title">Kalkulator</h2>
@@ -232,6 +287,7 @@
               </div>
               <div class="calc-form">
                 <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
+                <label>Badania x <input type="number" min="1" step="1" data-param="speed_research" /></label>
                 <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
                 <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
                 <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
@@ -252,9 +308,11 @@
                 <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
               </div>
             </details>
-            <div class="stats-tabs" role="tablist">
-              <button type="button" class="calc-tab active" data-calc-tab="flight" role="tab" aria-selected="true">Lot floty</button>
-              <button type="button" class="calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+            <div class="chrome-tabs chrome-subtabs" role="tablist" aria-label="Kalkulator">
+              <button type="button" class="chrome-tab calc-tab is-active" data-calc-tab="flight" role="tab" aria-selected="true">Flota</button>
+              <button type="button" class="chrome-tab calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+              <button type="button" class="chrome-tab calc-tab" data-calc-tab="research" role="tab" aria-selected="false">Badania</button>
+              <button type="button" class="chrome-tab calc-tab" data-calc-tab="universe" role="tab" aria-selected="false">Serwer</button>
             </div>
 
             <div class="calc-pane stats-body" data-calc-pane="flight">
@@ -304,18 +362,29 @@
                 <label class="calc-qty" hidden>Ilość
                   <input id="calc-qty" type="number" min="1" value="1" />
                 </label>
-                <label class="calc-check">
+                <label class="calc-check calc-fac-research">
                   <input id="calc-technocrat" type="checkbox" /> Technokrata
                 </label>
               </div>
               <div class="calc-form">
-                <label>Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
-                <label>Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
-                <label>Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
-                <label title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
+                <label class="calc-fac-build">Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
+                <label class="calc-fac-build">Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
+                <label class="calc-fac-build">Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
+                <label class="calc-fac-research" title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
                 <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
               </div>
               <div id="calc-build-result" class="calc-result"></div>
+            </div>
+
+            <div class="calc-pane stats-body" data-calc-pane="universe" hidden>
+              <div class="uni-scan-row">
+                <button type="button" id="universe-scan-now" class="btn calc-btn planets-sync-btn universe-scan-btn" title="W wolnej chwili: otwórz overlay Ustawienia serwera, odczytaj i zamknij">
+                  Skan ustawień serwera
+                </button>
+                <span id="universe-scan-meta" class="muted">jeszcze nie skanowano</span>
+              </div>
+              <p id="universe-scan-title" class="uni-title" hidden></p>
+              <div id="universe-scan-rows" class="research-grid uni-grid"></div>
             </div>
           </div>
         </section>
@@ -335,9 +404,9 @@
               </select>
             </label>
           </header>
-          <div class="stats-tabs" role="tablist">
-            <button type="button" class="stats-tab active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
-            <button type="button" class="stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
+          <div class="chrome-tabs chrome-subtabs" role="tablist" aria-label="Statystyki">
+            <button type="button" class="chrome-tab stats-tab is-active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
+            <button type="button" class="chrome-tab stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
           </div>
           <div id="stats-summary" class="stats-pane" data-stats-pane="summary">
             <div id="stats-summary-body" class="stats-body">
@@ -416,6 +485,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs38"></script>
+  <script src="/js/panel.js?v=tabs52"></script>
 </body>
 </html>

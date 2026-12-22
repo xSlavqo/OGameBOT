@@ -49,6 +49,8 @@ def save_account_keep_stocks(account: Account) -> None:
         planet.energy_left = saved.energy_left
         if saved.storage_seen:
             planet.storage_seen = dict(saved.storage_seen)
+        planet.bar_at = float(saved.bar_at or 0)
+        planet.landed_keys = list(saved.landed_keys or [])
         planet.recalc()
     save_account(account)
 
@@ -148,6 +150,7 @@ def correct_planet_stocks(
         )
 
     planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
+    planet.bar_at = moment
     if storage_metal or storage_crystal or storage_deuterium:
         logger.info(
             "Pasek sync %s: mag. M=%s K=%s D=%s",
@@ -222,6 +225,64 @@ def tick_solo_resource_bar(context) -> dict[str, Any]:
     return tick_resource_bar(context)
 
 
+def _planet_by_coords(account: Account, coords: str) -> Planet | None:
+    g, s, p = _coords_parts(coords)
+    if not (g and s and p):
+        return None
+    for planet in account.planets.values():
+        if (int(planet.galaxy), int(planet.system), int(planet.position)) == (g, s, p):
+            return planet
+    return None
+
+
+def apply_landed_cargo(account: Account | None = None, now: float | None = None) -> Account:
+    """Po dolocie dopisz ładunek do kupki. Pasek po dolocie już go ma — wtedy tylko zapamiętaj klucz."""
+    from backend.bot.game.fleet_watch.store import get_live_snapshot, landed_deliveries
+
+    get_live_snapshot()
+    own = account is None
+    if own:
+        account = load_account()
+    moment = time.time() if now is None else float(now)
+    changed = False
+    for drop in landed_deliveries():
+        at = float(drop.get("at") or 0)
+        if at <= 0 or at > moment:
+            continue
+        planet = _planet_by_coords(account, str(drop.get("coords") or ""))
+        if planet is None:
+            continue
+        key = str(drop.get("key") or "").strip()
+        if not key or key in planet.landed_keys:
+            continue
+        planet.landed_keys.append(key)
+        planet.landed_keys = planet.landed_keys[-30:]
+        changed = True
+        if float(planet.bar_at or 0) >= at:
+            continue
+        if planet.resources_at > 0 and moment > planet.resources_at:
+            planet.catch_up(planet.resources_at, moment)
+        add_m = int(drop.get("metal") or 0)
+        add_c = int(drop.get("crystal") or 0)
+        add_d = int(drop.get("deuterium") or 0)
+        planet.metal = int(planet.metal) + add_m
+        planet.crystal = int(planet.crystal) + add_c
+        planet.deuterium = int(planet.deuterium) + add_d
+        logger.info(
+            "Dolot %s: +M %s +K %s +D %s → M=%s K=%s D=%s",
+            planet.name or planet.id,
+            add_m,
+            add_c,
+            add_d,
+            planet.metal,
+            planet.crystal,
+            planet.deuterium,
+        )
+    if changed:
+        save_account(account)
+    return account
+
+
 def tick_account(now: float | None = None) -> Account:
     """Co obieg: dociąg surowców/kolejki lokalnie z obiektów konta."""
     account = load_account()
@@ -230,7 +291,7 @@ def tick_account(now: float | None = None) -> Account:
     moment = time.time() if now is None else now
     account.advance(moment)
     save_account(account)
-    return account
+    return apply_landed_cargo(account, moment)
 
 
 def import_origin_export(export: dict[str, Any]) -> Account:
@@ -246,6 +307,10 @@ def import_origin_export(export: dict[str, Any]) -> Account:
     account.imported_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if not account.exported_at:
         account.exported_at = account.imported_at
+    imported_at = time.time()
+    for planet in account.planets.values():
+        planet.bar_at = imported_at
+        planet.landed_keys = []
     save_account(account)
     return account
 
@@ -310,6 +375,9 @@ def sync_planets_from_watch() -> Account:
     seen: set[str] = set()
 
     for row in rows:
+        # Księżyc jest na pasku (ekspo), nie jako obiekt konta — bez budowy.
+        if row.get("is_moon"):
+            continue
         pid = str(row.get("planet_id") or "").strip()
         if not pid:
             continue

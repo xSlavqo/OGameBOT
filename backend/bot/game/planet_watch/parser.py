@@ -22,6 +22,7 @@ def parse_planets_from_page(page) -> dict[str, Any]:
             );
             const planets = nodes.map((el, index) => {
                 const link = el.querySelector('a.planetlink');
+                const moonLink = el.querySelector('a.moonlink');
                 const img = el.querySelector('img.planetPic, img');
                 const nameEl = el.querySelector('.planet-name');
                 const coordsEl = el.querySelector('.planet-koords');
@@ -33,6 +34,9 @@ def parse_planets_from_page(page) -> dict[str, Any]:
                     ? (link.getAttribute('data-tooltip-title') || '')
                     : '';
                 const building = el.querySelector('.constructionIcon');
+                const moonImg = moonLink
+                    ? moonLink.querySelector('img')
+                    : null;
                 return {
                     index,
                     dom_id: idAttr,
@@ -47,6 +51,20 @@ def parse_planets_from_page(page) -> dict[str, Any]:
                         ? (building.getAttribute('data-tooltip-title') || true)
                         : null,
                     tip,
+                    moon: moonLink ? {
+                        href: moonLink.getAttribute('href')
+                            || moonLink.getAttribute('data-link')
+                            || '',
+                        img: moonImg
+                            ? (moonImg.getAttribute('src')
+                                || moonImg.getAttribute('data-default-src')
+                                || '')
+                            : '',
+                        tip: moonLink.getAttribute('data-tooltip-title') || '',
+                        active: moonLink.classList.contains('active'),
+                        highlight: el.classList.contains('hightlightMoon')
+                            || el.classList.contains('highlightMoon'),
+                    } : null,
                 };
             });
             return { limit_text: limitText, planets };
@@ -65,17 +83,38 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
             continue
         coords = _norm_coords(item.get("coords"))
         planet_id = _planet_id(str(item.get("dom_id") or ""), str(item.get("href") or ""))
+        name = _clean(item.get("name"))
+        moon_row = None
+        moon = item.get("moon")
+        if isinstance(moon, dict):
+            moon_href = str(moon.get("href") or "").strip()
+            moon_id = _id_from_href(moon_href)
+            if moon_id:
+                moon_row = {
+                    "planet_id": moon_id,
+                    "name": name,
+                    "coords": coords,
+                    "img": str(moon.get("img") or "").strip(),
+                    "href": moon_href,
+                    "active": bool(moon.get("active")),
+                    "highlight": bool(moon.get("highlight")),
+                    "is_moon": True,
+                    "parent_id": planet_id,
+                }
         planets.append(
             {
-                "index": int(item.get("index") or 0),
+                "index": len(planets),
                 "planet_id": planet_id,
-                "name": _clean(item.get("name")),
+                "name": name,
                 "coords": coords,
                 "img": str(item.get("img") or "").strip(),
                 "href": str(item.get("href") or "").strip(),
                 "active": bool(item.get("active")),
                 "highlight": bool(item.get("highlight")),
                 "building": item.get("building"),
+                "is_moon": False,
+                "parent_id": "",
+                "moon": moon_row,
             }
         )
     if used <= 0:
@@ -104,6 +143,10 @@ def _planet_id(dom_id: str, href: str) -> str:
     m = re.search(r"planet-(\d+)", dom_id)
     if m:
         return m.group(1)
+    return _id_from_href(href)
+
+
+def _id_from_href(href: str) -> str:
     m = _CP_RE.search(href)
     return m.group(1) if m else ""
 

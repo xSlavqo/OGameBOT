@@ -319,6 +319,29 @@ def incoming_transports(coords: str, after: float = 0) -> list[dict[str, Any]]:
     return out
 
 
+def landed_deliveries() -> list[dict[str, Any]]:
+    """Ładunki, które już doleciały, a planeta mogła jeszcze nie dostać skanu paska."""
+    with _lock:
+        fleets = list(_landed_transports)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for fleet in fleets:
+        row = _resource_drop(fleet)
+        if row is None:
+            continue
+        key = _fleet_key(fleet) or (
+            f"{int(row['at'])}|{row['coords']}|{row['metal']}|{row['crystal']}|{row['deuterium']}"
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        item = dict(row)
+        item["key"] = key
+        out.append(item)
+    out.sort(key=lambda row: row["at"])
+    return out
+
+
 def incoming_cargo_by_coords(now: int | None = None) -> dict[str, dict[str, int]]:
     """
     Surowce w drodze do planety: suma cargo flot jeszcze w locie,

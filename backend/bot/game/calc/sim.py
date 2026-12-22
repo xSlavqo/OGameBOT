@@ -2,7 +2,7 @@
 Zegar kupki: sekunda po sekundzie.
 
 Produkcja /h → reszta 3600, po godzinie dokładnie tyle sztuk.
-Dolot floty w tej sekundzie = skok w górę. Potem cap.
+Cap tnie tylko kopalnie. Dolot i kupka ponad magazyn zostają (jak w grze).
 """
 
 from __future__ import annotations
@@ -83,23 +83,32 @@ class Clock:
         return incoming
 
     def tick(self) -> list[str]:
-        """+1 s: produkcja + dolot tej sekundy, potem cap."""
+        """+1 s: kopalnie do capu, potem dolot (może iść ponad)."""
         t_prev = self.t
         self.t = t_prev + 1.0
         incoming = self._land(t_prev)
         hits: list[str] = []
         for key in _RES:
+            have = int(self.stock[key])
+            land = int(incoming[key])
+            cap = int(self.caps[key] or 0)
+            full = cap > 0 and have >= cap
+            if full:
+                self.stock[key] = have + land
+                hits.append(key)
+                continue
             self.acc[key] += int(self.rates[key])
             gain = self.acc[key] // _HOUR
             self.acc[key] %= _HOUR
-            raw = int(self.stock[key]) + int(gain) + int(incoming[key])
-            cap = int(self.caps[key] or 0)
-            if cap > 0:
-                if raw >= cap:
-                    hits.append(key)
-                self.stock[key] = cap if raw > cap else raw
-            else:
-                self.stock[key] = raw
+            produced = have + gain
+            if cap > 0 and produced > cap:
+                produced = cap
+            if cap > 0 and produced >= cap:
+                hits.append(key)
+            raw = produced + land
+            if cap > 0 and raw >= cap and key not in hits:
+                hits.append(key)
+            self.stock[key] = raw
         self.hit_caps = hits
         return hits
 
@@ -155,3 +164,23 @@ def check_hour_remainder() -> None:
     assert clock.stock["metal"] == 10
     clock.tick()
     assert clock.stock["metal"] == 60, clock.stock
+    over = Clock(
+        {"metal": 300, "crystal": 0, "deuterium": 0},
+        {"metal": 3600, "crystal": 0, "deuterium": 0},
+        {"metal": 150, "crystal": 0, "deuterium": 0},
+        t=0.0,
+    )
+    over.run(100)
+    assert over.stock["metal"] == 300, over.stock
+    over.drop({"metal": 200, "crystal": 0, "deuterium": 0})
+    over.run(100)
+    assert over.stock["metal"] == 150, over.stock
+    dump = Clock(
+        {"metal": 90, "crystal": 0, "deuterium": 0},
+        {"metal": 0, "crystal": 0, "deuterium": 0},
+        {"metal": 100, "crystal": 0, "deuterium": 0},
+        [{"at": 1.0, "metal": 50, "crystal": 0, "deuterium": 0}],
+        t=0.0,
+    )
+    dump.tick()
+    assert dump.stock["metal"] == 140, dump.stock

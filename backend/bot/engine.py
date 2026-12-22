@@ -105,6 +105,12 @@ def _loop_until_stop(context) -> None:
             logger.debug("temperatura — %s", exc)
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
         context = _safe_tick(context, "eventbox", tick_eventbox)
+        try:
+            from backend.bot.game.account.store import apply_landed_cargo
+
+            apply_landed_cargo()
+        except Exception as exc:
+            logger.debug("dolot cargo — %s", exc)
         context = _safe_tick(context, "planet_watch", tick_planet_watch)
         try:
             from backend.bot.game.account.store import sync_planets_from_watch
@@ -138,7 +144,22 @@ def _loop_until_stop(context) -> None:
             tick_autobuild(context)
         except Exception as exc:
             logger.debug("autobuild — %s", exc)
+        try:
+            from backend.bot.game.account.research import tick_research_scan
+
+            tick_research_scan(context)
+        except Exception as exc:
+            logger.debug("skan badań — %s", exc)
+        try:
+            from backend.bot.game.account.universe import tick_universe_scan
+
+            tick_universe_scan(context)
+        except Exception as exc:
+            logger.debug("skan serwera — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
+        from backend.bot.game.fleet.tick import tick_dispatch
+
+        context = _safe_tick(context, "dispatch", tick_dispatch)
 
         try:
             context = _tick_session_health(context)

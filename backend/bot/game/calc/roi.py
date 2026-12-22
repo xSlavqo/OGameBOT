@@ -598,7 +598,7 @@ def _storage_step(
 ) -> dict[str, Any]:
     from_level = int(state.get(item_id, 0))
     info = upgrade(item_id, from_level, from_level + 1, robotics=robotics, nanite=nanite, speed=speed)
-    return {
+    row = {
         "item_id": item_id,
         "kind": "building",
         "from_level": from_level,
@@ -612,6 +612,10 @@ def _storage_step(
         "_storage_inject": True,
         "why": why,
     }
+    if "capacity_from" in info:
+        row["capacity_from"] = int(info["capacity_from"])
+        row["capacity_to"] = int(info["capacity_to"])
+    return row
 
 
 def _apply_step_to_stock(

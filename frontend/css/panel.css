@@ -220,6 +220,31 @@ body {
   flex: 0 0 auto;
 }
 
+.btn.btn-side-scan {
+  flex: 0 0 auto;
+  width: 100%;
+  margin-top: 0.15rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid #3a455c;
+  border-radius: 8px;
+  background: #242a3a;
+  color: #c5d4e8;
+  font-size: 0.78rem;
+  font-weight: 650;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.btn.btn-side-scan:hover {
+  background: #2e364a;
+  border-color: #4a5670;
+  color: #e8eaf0;
+}
+
+.btn.btn-side-scan:disabled {
+  opacity: 0.65;
+  color: #9aa3b5;
+}
+
 .side-reset-row {
   display: flex;
   justify-content: center;
@@ -303,6 +328,12 @@ body {
   border-color: #2a3144;
   border-bottom-color: transparent;
   box-shadow: 0 1px 0 var(--card);
+}
+
+.chrome-subtabs {
+  flex: 0 0 auto;
+  margin: 0 0 0.55rem;
+  border-radius: 10px 10px 0 0;
 }
 
 .tab-panes {
@@ -727,6 +758,53 @@ dd.alert {
   font-variant-numeric: tabular-nums;
 }
 
+.planet-facts .has-tip {
+  cursor: help;
+}
+
+.cost6h-float-tip {
+  position: fixed;
+  z-index: 80;
+  min-width: 22rem;
+  max-width: min(36rem, 90vw);
+  max-height: min(16rem, 50vh);
+  overflow: auto;
+  padding: 0.45rem 0.55rem;
+  background: rgba(12, 16, 26, 0.96);
+  border: 1px solid #3d5478;
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  pointer-events: none;
+}
+
+.cost6h-float-tip .fact-tip-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) auto auto;
+  gap: 0.35rem 0.7rem;
+  align-items: baseline;
+  padding: 0.08rem 0;
+}
+
+.cost6h-float-tip .fact-tip-row.is-sum {
+  margin-top: 0.25rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid #2a3548;
+  font-weight: 600;
+}
+
+.cost6h-float-tip .fact-tip-dur,
+.cost6h-float-tip .fact-tip-cost {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cost6h-float-tip .fact-tip-empty {
+  color: var(--muted);
+}
+
 .planet-detail h4 {
   margin: 0 0 0.25rem;
   font-size: 0.8rem;
@@ -1060,6 +1138,158 @@ dd.alert {
   flex: 0 0 auto;
 }
 
+.research-scan-btn:disabled {
+  opacity: 0.65;
+}
+
+.research-panel .pane-head h2 {
+  margin-right: 0.2rem;
+}
+
+.research-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 0.75rem;
+  overflow: hidden;
+}
+
+.research-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.research-group h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.research-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 0.55rem;
+}
+
+.research-card {
+  background: #161b27;
+  border: 1px solid #2a3144;
+  border-radius: 10px;
+  padding: 0.55rem 0.65rem 0.5rem;
+}
+
+.research-card.is-active {
+  border-color: #3d7ea6;
+  box-shadow: 0 0 0 1px rgba(61, 126, 166, 0.35);
+}
+
+.research-card.can-start {
+  border-color: #3d8f6a;
+  box-shadow: 0 0 0 1px rgba(61, 143, 106, 0.35);
+}
+
+.research-card.is-active.can-start {
+  border-color: #3d7ea6;
+  box-shadow:
+    0 0 0 1px rgba(61, 126, 166, 0.35),
+    inset 0 0 0 1px rgba(61, 143, 106, 0.45);
+}
+
+.research-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.research-card-name {
+  font-weight: 650;
+  font-size: 0.88rem;
+}
+
+.research-card-lvl {
+  font-variant-numeric: tabular-nums;
+  color: #9ec4e0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.research-steps {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.research-steps th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 0.12rem 0.25rem 0.2rem 0;
+  border-bottom: 1px solid #2a3144;
+}
+
+.research-steps td {
+  padding: 0.18rem 0.3rem 0.18rem 0;
+  vertical-align: top;
+}
+
+.research-steps tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.research-steps tr.can-pay td {
+  background: rgba(61, 143, 106, 0.28);
+}
+
+.research-steps tr.can-pay-five td {
+  background: rgba(212, 181, 106, 0.28);
+}
+
+.research-planet-res {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#research-planet-list .planet-card {
+  grid-template-columns: 1fr;
+}
+
+.research-steps .col-step {
+  width: 2.2rem;
+  color: var(--muted);
+}
+
+.research-steps .col-to {
+  width: 2.4rem;
+  font-weight: 650;
+}
+
+.research-cost {
+  display: block;
+  line-height: 1.25;
+}
+
+.research-cost .sum {
+  display: block;
+  color: var(--muted);
+}
+
+.research-cost .e {
+  color: #d4b56a;
+}
+
 .planets-bar-eta {
   flex: 0 0 auto;
   font-size: 0.75rem;
@@ -1176,6 +1406,34 @@ dd.alert {
 .tab-pane.logs-panel,
 .tab-pane.expo-panel {
   background: transparent;
+}
+
+.dispatch-board {
+  margin-top: 0.5rem;
+}
+
+.dispatch-row {
+  display: grid;
+  grid-template-columns: 2.2rem 1fr auto;
+  gap: 0.25rem 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid #2a3144;
+  font-size: 0.8rem;
+}
+
+.dispatch-row .rank {
+  color: var(--muted);
+}
+
+.dispatch-row .skip {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+.dispatch-row .pack {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .settings-head {
@@ -1390,6 +1648,24 @@ dd.alert {
   align-items: center;
   font-size: 0.72rem;
   color: var(--muted);
+  padding: 0.22rem 0.4rem;
+  border-radius: 6px;
+}
+
+.expo-ships-block .expo-ship-row:nth-of-type(odd) {
+  background: #1a2233;
+}
+
+.expo-ships-block .expo-ship-row:nth-of-type(even) {
+  background: #121826;
+}
+
+.expo-ships-block.is-on .expo-ship-row:nth-of-type(odd) {
+  background: #1a2a24;
+}
+
+.expo-ships-block.is-on .expo-ship-row:nth-of-type(even) {
+  background: #14201c;
 }
 
 .expo-ship-row .label {
@@ -1977,36 +2253,8 @@ dd.alert {
   font-size: 1.2rem;
 }
 
-.stats-panel .stats-tabs {
-  display: inline-flex;
-  gap: 0.2rem;
-  margin: 0 0 0.9rem;
-  padding: 0.22rem;
-  border-radius: 12px;
-  background: rgba(10, 14, 22, 0.55);
-  border: 1px solid #2a3548;
-}
-
-.stats-panel .stats-tab,
-.stats-panel .calc-tab {
-  appearance: none;
-  -webkit-appearance: none;
-  border: 0;
-  background: transparent;
-  color: #9aa8bc;
-  border-radius: 9px;
-  padding: 0.48rem 1.05rem;
-  font-size: 0.88rem;
-  font-weight: 650;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.stats-panel .stats-tab.active,
-.stats-panel .calc-tab.active {
-  color: #fff;
-  background: linear-gradient(180deg, #3f89b4 0%, #2f6f94 100%);
-  box-shadow: 0 6px 16px rgba(47, 111, 148, 0.35);
+.stats-panel .chrome-subtabs {
+  margin-bottom: 0.7rem;
 }
 
 .stats-panel .stats-period-wrap {
@@ -2038,6 +2286,27 @@ dd.alert {
 
 .calc-pane {
   overflow: auto;
+}
+
+.uni-scan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.uni-title {
+  margin: 0 0 0.65rem;
+  font-weight: 650;
+}
+
+.uni-grid .research-card-lvl.is-on {
+  color: #7dcea0;
+}
+
+.uni-grid .research-card-lvl.is-off {
+  color: var(--muted);
 }
 
 .calc-params {
@@ -2622,6 +2891,12 @@ dd.alert {
   opacity: 0.72;
 }
 
+.planet-card .planet-art {
+  position: relative;
+  width: 36px;
+  height: 36px;
+}
+
 .planet-card img {
   width: 36px;
   height: 36px;
@@ -2635,6 +2910,23 @@ dd.alert {
   height: 36px;
   border-radius: 50%;
   background: #2a3144;
+}
+
+.planet-card .moon-pic {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #0e121c;
+  border: 1px solid #2a3144;
+  display: block;
+}
+
+.planet-card .moon-pic.is-active {
+  border-color: #7eb6d9;
+  box-shadow: 0 0 0 1px rgba(126, 182, 217, 0.45);
 }
 
 .planet-info {

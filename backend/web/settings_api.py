@@ -25,6 +25,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_resend_min_m",
     "expedition_resend_max_m",
     "expedition_home_planet_id",
+    "dispatch_enabled",
+    "dispatch_hub_id",
     "expedition_ships",
     "expedition_speed_percent",
     "expedition_duration_h",
@@ -34,6 +36,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_between_min_s",
     "expedition_between_max_s",
     "expedition_scan_messages_now",
+    "research_scan_now",
+    "universe_scan_now",
     "eventbox_interval_min_m",
     "eventbox_interval_max_m",
     "eventbox_alert_min_m",
@@ -73,6 +77,8 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_resend_min_m": float(settings.expedition_resend_min_m or 1),
         "expedition_resend_max_m": float(settings.expedition_resend_max_m or 2),
         "expedition_home_planet_id": str(settings.expedition_home_planet_id or ""),
+        "dispatch_enabled": bool(settings.dispatch_enabled),
+        "dispatch_hub_id": str(settings.dispatch_hub_id or ""),
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
         "expedition_duration_h": int(settings.expedition_duration_h or 1),
@@ -82,6 +88,8 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
         "expedition_scan_messages_now": bool(settings.expedition_scan_messages_now),
+        "research_scan_now": bool(settings.research_scan_now),
+        "universe_scan_now": bool(settings.universe_scan_now),
         "eventbox_interval_min_m": float(settings.eventbox_interval_min_m or 10),
         "eventbox_interval_max_m": float(settings.eventbox_interval_max_m or 15),
         "eventbox_alert_min_m": float(settings.eventbox_alert_min_m or 1),
@@ -128,6 +136,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "expedition_enabled":
         settings.expedition_enabled = as_bool(raw, True)
         return
+    if key == "dispatch_enabled":
+        settings.dispatch_enabled = as_bool(raw, False)
+        return
     if key == "autobuild_enabled":
         settings.autobuild_enabled = as_bool(raw, False)
         return
@@ -145,6 +156,12 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "expedition_scan_messages_now":
         settings.expedition_scan_messages_now = as_bool(raw, False)
+        return
+    if key == "research_scan_now":
+        settings.research_scan_now = as_bool(raw, False)
+        return
+    if key == "universe_scan_now":
+        settings.universe_scan_now = as_bool(raw, False)
         return
     if key == "bot_autostart_on_gui_launch":
         settings.bot_autostart_on_gui_launch = as_bool(raw, True)
@@ -196,6 +213,7 @@ def _apply_one(key: str, raw: Any) -> None:
         "preferred_player",
         "universe_host",
         "expedition_home_planet_id",
+        "dispatch_hub_id",
     ):
         setattr(settings, key, str(raw if raw is not None else ""))
         return

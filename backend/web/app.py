@@ -146,25 +146,27 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account")
     def account_view() -> dict[str, Any]:
         """Obiekty planet: poziomy, surowce, kolejka, data importu."""
-        from backend.bot.game.account.store import load_account
+        from backend.bot.game.account.store import apply_landed_cargo
 
-        return load_account().to_dict()
+        return apply_landed_cargo().to_dict()
 
     @app.get("/api/account/timeline")
     def account_timeline() -> dict[str, Any]:
         """Oś surowców: per planeta + razem (produkcja, magazyn, piki flot)."""
-        from backend.bot.game.account.store import load_account
+        from backend.bot.game.account.store import apply_landed_cargo
         from backend.bot.game.account.timeline import project_account
 
-        return project_account(load_account())
+        return project_account(apply_landed_cargo())
 
     @app.get("/api/account/schedule")
     def account_schedule(limit: int = 10) -> dict[str, Any]:
-        """Planeta → ROI schemat → oś z kolejką ≤5 (markery budów). Bez klikania."""
+        """Planeta → ROI + oś 24 h (bez limitu liczby budynków). Bez klikania."""
+        from backend.bot.game.account.dispatch import preview_all
         from backend.bot.game.account.schedule import request_and_schedule
-        from backend.bot.game.account.store import load_account
+        from backend.bot.game.account.store import apply_landed_cargo
 
-        account = load_account()
+        account = apply_landed_cargo()
+        dispatch = preview_all(account)
         planets: dict[str, Any] = {}
         for planet in account.planets.values():
             if planet.temperature_max is None:
@@ -173,10 +175,23 @@ def create_app(runner: Any) -> FastAPI:
                     "name": planet.name,
                     "ok": False,
                     "message": "brak temperature_max",
+                    "dispatch": dispatch.get(planet.id),
                 }
                 continue
-            planets[planet.id] = request_and_schedule(planet, limit=max(1, min(50, int(limit))))
+            row = request_and_schedule(planet, limit=max(1, int(limit)))
+            row["dispatch"] = dispatch.get(planet.id)
+            planets[planet.id] = row
         return {"planets": planets, "queue_max": 5}
+
+    @app.get("/api/account/dispatch")
+    def account_dispatch() -> dict[str, Any]:
+        """Karta Dosył: hub, ranking, paczki i powód skip."""
+        from backend.bot.game.account.dispatch import dispatch_board
+        from backend.bot.game.account.store import apply_landed_cargo
+        from backend.bot.game.fleet_watch import get_live_snapshot
+
+        trips = (get_live_snapshot() or {}).get("trips") or []
+        return dispatch_board(apply_landed_cargo(), trips)
 
     @app.post("/api/account/bar-sync-now")
     def account_bar_sync_now() -> dict[str, Any]:
@@ -184,6 +199,20 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.game.account.store import request_bar_sync_soon
 
         return request_bar_sync_soon(2.0)
+
+    @app.post("/api/account/research-scan-now")
+    def account_research_scan_now() -> dict[str, Any]:
+        """W następnej wolnej chwili: wejście w Badania i skan poziomów + kolejki."""
+        from backend.bot.game.account.research import request_research_scan
+
+        return request_research_scan()
+
+    @app.post("/api/account/universe-scan-now")
+    def account_universe_scan_now() -> dict[str, Any]:
+        """W następnej wolnej chwili: overlay Ustawienia serwera → skan → zamknięcie."""
+        from backend.bot.game.account.universe import request_universe_scan
+
+        return request_universe_scan()
 
     @app.post("/api/account/import")
     async def account_import(request: Request) -> dict[str, Any]:
@@ -203,6 +232,13 @@ def create_app(runner: Any) -> FastAPI:
             "exported_at": account.exported_at,
             "temperature_missing": missing,
         }
+
+    @app.get("/api/account/research")
+    def account_research() -> dict[str, Any]:
+        """Badania konta: poziomy + koszt 5 kolejnych poziomów (ten poziom i suma)."""
+        from backend.web.calc_api import research_board
+
+        return research_board()
 
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:

@@ -5,6 +5,7 @@ from backend.bot.game.fleet_watch.store import (
     get_live_snapshot,
     incoming_cargo_by_coords,
     incoming_transports,
+    landed_deliveries,
     save_fleet_slots,
 )
 from backend.bot.game.fleet_watch.trip_memory import sync_from_fleets
@@ -15,6 +16,7 @@ __all__ = [
     "get_live_snapshot",
     "incoming_cargo_by_coords",
     "incoming_transports",
+    "landed_deliveries",
     "refresh_eventlist_now",
     "save_fleet_slots",
     "sync_from_fleets",

@@ -12,6 +12,7 @@ from typing import Any
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
+from backend.bot.game.calc.production import storage_upgrade_caps
 from backend.bot.game.calc.data import UNITS
 from backend.bot.game.calc.roi import (
     _overflow_res_in_window,
@@ -23,6 +24,8 @@ from backend.bot.game.calc.sim import Clock
 _STORAGE = {"metal": 22, "crystal": 23, "deuterium": 24}
 _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
 _GUARD = 400
+# Hamulec pętli pakietów — horyzont i tak 24 h; to tylko anty-hang.
+_PACK_GUARD = 5000
 
 
 def _levels(planet: Planet) -> dict[int, int]:
@@ -164,7 +167,7 @@ def _mag_step(levels: dict[int, int], item_id: int, speed: float, why: str) -> d
         nanite=int(levels.get(15, 0)),
         speed=float(speed) or 1.0,
     )
-    return {
+    row = {
         "item_id": item_id,
         "kind": "building",
         "from_level": from_level,
@@ -176,6 +179,10 @@ def _mag_step(levels: dict[int, int], item_id: int, speed: float, why: str) -> d
         "seconds": max(1, int(info["seconds"])),
         "why": why,
     }
+    if "capacity_from" in info:
+        row["capacity_from"] = int(info["capacity_from"])
+        row["capacity_to"] = int(info["capacity_to"])
+    return row
 
 
 def _order(
@@ -190,7 +197,7 @@ def _order(
     complete_at = start_at + duration
     if wait_for and start_at <= earliest + 30:
         wait_for = None
-    return {
+    row = {
         "item_id": int(step.get("item_id") or 0),
         "kind": str(step.get("kind") or "building"),
         "from_level": int(step.get("from_level") or 0),
@@ -211,6 +218,14 @@ def _order(
         "wait_for": wait_for,
         "name": str(step.get("name") or ""),
     }
+    caps = storage_upgrade_caps(
+        int(row["item_id"]),
+        int(row["from_level"]),
+        int(row["to_level"]),
+    )
+    if caps:
+        row.update(caps)
+    return row
 
 
 class _Sim:
@@ -226,6 +241,7 @@ class _Sim:
         self.pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
         self.building_free = moment
         self.ship_free = moment
+        self.unlimited = False
         pot = _potential(planet)
         caps = {
             "metal": int(planet.storage.get("metal") or 0),
@@ -329,7 +345,7 @@ def _natural_overflow_key(
         have = int(clock.stock.get(key) or 0)
         stock[key] = have
         rates[key] = int(clock.rates.get(key) or 0)
-        # Nad capem = flota, nie naturalne zapełnienie (zegar i tak zetnie do capu).
+        # Nad capem = dolot / stara kupka, nie naturalne zapełnienie — mag nie z tego.
         over = key in skip or (cap > 0 and have > cap)
         caps[key] = 0 if over else cap
     wait = _wait_to_afford_s(stock, rates, cost)
@@ -363,7 +379,7 @@ def _wait_afford(
     """
     Tick aż stać na koszt.
     Mag tylko gdy brakuje surowca, który stoi na capie (miejsce na produkcję).
-    Nie tyka 48 h, gdy kupka nie urośnie.
+    Nie tyka 24 h, gdy kupka nie urośnie.
     """
     guard = 0
     while guard < 500_000:
@@ -430,8 +446,12 @@ def _run_locked_building(sim: _Sim, step: dict[str, Any]) -> bool:
         return False
     earliest = sim.clock.t
     cost = _cost(step)
-    blocker = _blocker(sim.clock, cost)
-    _wait_afford(sim, cost, locked=True)
+    blocker = None
+    if sim.unlimited:
+        _grant(sim, cost)
+    else:
+        blocker = _blocker(sim.clock, cost)
+        _wait_afford(sim, cost, locked=True)
     if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
         return False
     order = _start_step(sim, step, earliest, wait_for=blocker)
@@ -463,8 +483,18 @@ def _run_locked_sats(sim: _Sim) -> None:
     # pending_sats już wliczone z kolejki; apply_due doda sats po complete
 
 
+def _grant(sim: _Sim, cost: dict[str, int]) -> None:
+    """Dosył: brakujące sztuki od razu na kupce (bez czekania)."""
+    if not sim.unlimited:
+        return
+    for key in _RES:
+        need = int(cost.get(key) or 0)
+        if int(sim.clock.stock[key]) < need:
+            sim.clock.stock[key] = need
+
+
 def _try_mag(sim: _Sim, res: str, why: str | None = None) -> bool:
-    """Mag z bieżącej kupki. Bez zbierania 48 h i bez mag-na-mag."""
+    """Mag z bieżącej kupki. Bez zbierania 24 h i bez mag-na-mag."""
     item_id = _STORAGE[res]
     step = _mag_step(
         sim.levels,
@@ -475,7 +505,9 @@ def _try_mag(sim: _Sim, res: str, why: str | None = None) -> bool:
     if not _wait_slot(sim, ship=False):
         return False
     earliest = sim.clock.t
-    if not _afford(sim.clock, _cost(step)):
+    cost = _cost(step)
+    _grant(sim, cost)
+    if not _afford(sim.clock, cost):
         return False
     order = _start_step(sim, step, earliest)
     sim.tick_until(float(order["complete_at"]))
@@ -543,11 +575,15 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                 why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
             ):
                 continue
-            blocker = _blocker(sim.clock, need)
-            hit = _wait_afford(sim, need, locked=False)
-            if hit:
-                if _try_mag(sim, hit):
-                    continue
+            blocker = None
+            if sim.unlimited:
+                _grant(sim, need)
+            else:
+                blocker = _blocker(sim.clock, need)
+                hit = _wait_afford(sim, need, locked=False)
+                if hit:
+                    if _try_mag(sim, hit):
+                        continue
             if not _afford(sim.clock, need):
                 return False
             if pair_sats and sat_step is not None:
@@ -585,11 +621,15 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                 why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
             ):
                 continue
-            blocker = _blocker(sim.clock, need)
-            hit = _wait_afford(sim, need, locked=False)
-            if hit:
-                if _try_mag(sim, hit):
-                    continue
+            blocker = None
+            if sim.unlimited:
+                _grant(sim, need)
+            else:
+                blocker = _blocker(sim.clock, need)
+                hit = _wait_afford(sim, need, locked=False)
+                if hit:
+                    if _try_mag(sim, hit):
+                        continue
             if not _afford(sim.clock, need):
                 return False
             _start_step(sim, sat_step, earliest, wait_for=blocker)
@@ -598,9 +638,9 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
     return True
 
 
-def plan_orders(planet: Planet, moment: float, *, limit: int = 10) -> list[dict[str, Any]]:
-    """Zlecenia na oś (bez paid — te dokłada schedule)."""
+def _seed_sim(planet: Planet, moment: float, *, unlimited: bool = False) -> _Sim:
     sim = _Sim(planet, moment)
+    sim.unlimited = bool(unlimited)
     _run_locked_sats(sim)
 
     paid = [
@@ -625,16 +665,54 @@ def plan_orders(planet: Planet, moment: float, *, limit: int = 10) -> list[dict[
     unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
     for step in unpaid:
         if not _run_locked_building(sim, step):
-            # Slot z gry nie wszedł — ROI i tak z kupki, bez spalenia horyzontu.
             break
+    return sim
 
-    eco = 0
-    while eco < max(1, int(limit)) and sim.clock.t < sim.horizon:
+
+def _building_work_s(orders: list[dict[str, Any]]) -> float:
+    total = 0.0
+    for order in orders:
+        if order.get("paid"):
+            continue
+        if str(order.get("kind") or "building") == "ship":
+            continue
+        if int(order.get("item_id") or 0) == 212:
+            continue
+        total += float(order.get("seconds") or 0)
+    return total
+
+
+def plan_orders(planet: Planet, moment: float, *, limit: int | None = None) -> list[dict[str, Any]]:
+    """Zlecenia na oś do 24 h. `limit` nieużywany (zostaje pod stare wywołania)."""
+    del limit
+    sim = _seed_sim(planet, moment, unlimited=False)
+    packs = 0
+    while packs < _PACK_GUARD and sim.clock.t < sim.horizon:
         pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
         if not pack:
             break
         if not _plan_pack(sim, pack):
             break
-        eco += 1
+        packs += 1
+    return sim.orders
 
+
+def plan_build_window(
+    planet: Planet,
+    moment: float,
+    window_s: float = 6 * 3600,
+) -> list[dict[str, Any]]:
+    """Budowy pod rząd (slot tylko), aż suma czasów ≥ okno. Surowce jakby były."""
+    sim = _seed_sim(planet, moment, unlimited=True)
+    packs = 0
+    need = max(1.0, float(window_s))
+    while packs < _PACK_GUARD and sim.clock.t < sim.horizon:
+        if _building_work_s(sim.orders) >= need:
+            break
+        pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
+        if not pack:
+            break
+        if not _plan_pack(sim, pack):
+            break
+        packs += 1
     return sim.orders
