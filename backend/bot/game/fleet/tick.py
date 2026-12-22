@@ -15,6 +15,7 @@ from backend.bot.game.account.dispatch import (
     find_hub,
     outbound_transport_dests,
     preview_all,
+    remember_dispatch_pack,
 )
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
 from backend.bot.game.fleet.send import pack_transports, scan_fleetdispatch, send_fleet
@@ -267,6 +268,7 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]], *, before_wave:
             break
 
         sent += 1
+        remember_dispatch_pack(str(row.get("planet_id") or ""), row.get("orders"))
         if ship_cap is not None:
             for sid, n in ships.items():
                 ship_cap[int(sid)] = max(0, int(ship_cap.get(int(sid)) or 0) - int(n or 0))

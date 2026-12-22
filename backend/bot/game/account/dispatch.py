@@ -4,8 +4,8 @@ Paczka dysponenta (kafel w panelu) — nie rusza osi 24 h.
 Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
 Paczka z osi (magazyn + eko + saty), nie z samego ROI.
 Gdy planeta do lotu sama uzbiera na pierwszy krok — ten krok wypada z paczki.
-Zawsze 2 budynki; dalej do 2 h roboty, stop na 80% magu po kliku 1.
-80% magu: tylko eko po kliku 1 (saty mogą przebić cap).
+Zapas: 1 budynek albo do 2 h eko; ogon po pierwszym kliku ≤ 80% capu.
+Kolejny lot: dojechać chwilę przed końcem ostatniego budynku z poprzedniej paczki.
 Saty: w paczce (koszt wysyłki), bez 2 h i bez korka magu. Słońce: tylko energia.
 Hub = dispatch_hub_id z paska (planeta albo księżyc).
 Paczka tylko na planetę z włączoną autobudową.
@@ -17,7 +17,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from backend.bot.core.state.settings import settings
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import PROJECT_DIR, settings
 from backend.bot.game.account.model import Account, Planet
 from backend.bot.game.account.planner import _levels, _rates, plan_orders, roi_next_pack
 from backend.bot.game.calc.account import flight_params
@@ -33,6 +34,7 @@ _MAG_FILL = 0.80
 _STEP_GUARD = 80
 _SOLAR = 4
 _SAT = 212
+_LAST_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
 
 
 @dataclass
@@ -378,6 +380,74 @@ def _slot1_row(planet: Planet) -> dict[str, Any] | None:
     return None
 
 
+def _load_last_packs() -> dict[str, Any]:
+    raw = load_file(_LAST_PATH)
+    return raw if isinstance(raw, dict) else {}
+
+
+def remember_dispatch_pack(planet_id: str, orders: list[dict[str, Any]] | None) -> None:
+    """Zapamiętaj eko z wysłanej paczki — kotwica kolejnego lotu."""
+    pid = str(planet_id or "").strip()
+    if not pid:
+        return
+    eco: list[dict[str, Any]] = []
+    for row in orders or []:
+        if _role(row) == "sat":
+            continue
+        iid = int(row.get("item_id") or 0)
+        to_level = int(row.get("to_level") or 0)
+        if not iid:
+            continue
+        eco.append(
+            {
+                "item_id": iid,
+                "to_level": to_level,
+                "seconds": int(row.get("seconds") or 0),
+                "label": str(row.get("label") or _item_name(iid, to_level)),
+            }
+        )
+    data = _load_last_packs()
+    data[pid] = {"orders": eco, "sent_at": time.time()}
+    save_file_atomic(_LAST_PATH, data)
+
+
+def _last_pack_orders(planet_id: str) -> list[dict[str, Any]]:
+    row = _load_last_packs().get(str(planet_id))
+    if not isinstance(row, dict):
+        return []
+    orders = row.get("orders") or []
+    return [dict(item) for item in orders if isinstance(item, dict)]
+
+
+def _last_pack_remain(planet: Planet, pending: list[dict[str, Any]]) -> tuple[float, str]:
+    """Czas do końca ostatniego budynku eko z poprzedniego dosyłu."""
+    orders = _last_pack_orders(planet.id)
+    if not orders:
+        return _slot1_remain_s(planet), _slot1_label(planet)
+    target = orders[-1]
+    iid = int(target.get("item_id") or 0)
+    to_level = int(target.get("to_level") or 0)
+    label = str(target.get("label") or _item_name(iid, to_level))
+    if iid and planet.level(iid) >= to_level:
+        return _slot1_remain_s(planet), _slot1_label(planet)
+    slot = _slot1_row(planet)
+    if (
+        slot is not None
+        and int(slot.get("id") or 0) == iid
+        and int(slot.get("to") or 0) == to_level
+    ):
+        return _slot1_remain_s(planet), label
+    remain = _slot1_remain_s(planet)
+    for step in pending:
+        if _role(step) == "sat":
+            continue
+        remain += max(1, int(step.get("seconds") or 0))
+        if int(step.get("item_id") or 0) == iid and int(step.get("to_level") or 0) == to_level:
+            return remain, label
+    extra = max(1, int(target.get("seconds") or 0))
+    return remain + extra, label
+
+
 def _slot1_remain_s(planet: Planet) -> float:
     row = _slot1_row(planet)
     if row is None:
@@ -472,10 +542,8 @@ def _pack_steps(
 
     def take(step: dict[str, Any]) -> bool:
         trial = picked + [step]
-        if _counted_n(trial) <= _MIN_BUILDINGS:
-            picked.append(step)
-            return True
-        if _over_mag(_eco_after_first(trial), caps):
+        # Pierwszy budynek zawsze (klikalny po dolocie). Ogon ≤ 80% capu.
+        if _counted_n(trial) >= 2 and _over_mag(_eco_after_first(trial), caps):
             return False
         picked.append(step)
         return True
@@ -514,7 +582,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
     if not steps:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
-    remain_s = _slot1_remain_s(planet)
+    remain_s, remain_label = _last_pack_remain(planet, pending)
     next_step = _next_build_step(planet, pending)
     if self_paid and steps:
         nxt = steps[0]
@@ -532,7 +600,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         skip_code = "brak_huba"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
-    elif remain_s >= float(eta_s) and remain_s > 0:
+    elif remain_s > float(eta_s) and remain_s > 0:
         skip_code = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
         skip_code = "brak_paczki"
@@ -559,7 +627,8 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "is_hub": is_hub,
         "eta_s": 0 if is_hub else eta_s,
         "remain_s": remain_s,
-        "slot1_label": _slot1_label(planet),
+        "slot1_label": remain_label or _slot1_label(planet),
+        "pack_anchor": remain_label,
         "next_label": str(next_step.get("label") or ""),
         "next_metal": next_cost["metal"],
         "next_crystal": next_cost["crystal"],

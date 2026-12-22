@@ -1556,8 +1556,8 @@ function dispatchWhy(row) {
     return "autobudowa wyłączona — dosył na tę planetę nie działa";
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
-    const who = slot ? slot : "aktualna budowa";
-    return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — wyśle gdy budowa będzie krótsza niż lot`;
+    const who = String(row.pack_anchor || slot || "ostatni budynek z paczki").trim();
+    return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — następna paczka dojedzie pod koniec tej budowy`;
   }
   if (code === "brak_paczki" || code === "brak paczki") {
     return "paczka wychodzi 0 — po locie starczy na kolejne kroki z listy";
