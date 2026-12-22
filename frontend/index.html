@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs52" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs53" />
 </head>
 <body>
   <div class="layout">
@@ -136,6 +136,11 @@
             <button type="button" id="research-scan-now" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
               Skan badań
             </button>
+            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
+              Nanity gdy eko &gt;
+              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+              min
+            </label>
             <div class="planets-meta">
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
@@ -436,6 +441,15 @@
           <p class="hint settings-hint">Zmiana pola zapisuje się od razu — bez przycisku Zapisz.</p>
           <div id="settings-overlay" class="settings-inline">
             <div class="settings-groups">
+              <section class="settings-group" data-group="sim">
+                <h3>Symulacja ROI</h3>
+                <div class="settings-grid">
+                  <label class="span-2">Nanity gdy następna eko dłuższa niż (min)
+                    <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+                  </label>
+                </div>
+                <p class="hint">Czas samej kopalni. Domyślnie 300. 0 = tylko test spłaty.</p>
+              </section>
               <section class="settings-group" data-group="account">
                 <h3>Konto i uniwersum</h3>
                 <div class="settings-grid">
@@ -485,6 +499,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs52"></script>
+  <script src="/js/panel.js?v=tabs53"></script>
 </body>
 </html>

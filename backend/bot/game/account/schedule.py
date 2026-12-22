@@ -34,7 +34,7 @@ from backend.bot.game.account.timeline import (
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
-from backend.bot.game.account.planner import blocker_for, plan_orders, roi_next_pack
+from backend.bot.game.account.planner import _nanite_eco_min_m, blocker_for, plan_orders, roi_next_pack
 from backend.bot.game.calc.production import energy_production_factor, satellite_energy, storage_upgrade_caps
 from backend.bot.game.calc.roi import scheme_from_planet
 
@@ -43,7 +43,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v22_horizon_24h"
+_SCHED_LOGIC = "build_seq_v23_nanite_eco_min"
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -261,6 +261,7 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(account.research(122)),
             str(account.research(113)),
             str(account.research(108)),
+            str(_nanite_eco_min_m()),
             str(account.officer("geologist")),
             str(account.commanding_staff),
             str(account.player_class),

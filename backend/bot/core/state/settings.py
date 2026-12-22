@@ -39,6 +39,8 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_enabled": True,
     # Autobudowa (ROI + kliknięcie zielonych strzałek / satelit)
     "autobuild_enabled": False,
+    # ROI: nanity twardo, gdy czas następnej kopalni > N minut (0 = tylko spłata)
+    "roi_nanite_eco_min_m": 300,
     # Id planet: plan się liczy, bot nie dodaje do kolejki.
     "autobuild_paused_planets": [],
     "expedition_slots_limit": 1,

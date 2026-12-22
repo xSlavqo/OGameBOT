@@ -18,6 +18,7 @@ from backend.bot.game.calc.roi import (
     _overflow_res_in_window,
     _wait_to_afford_s,
     best_scheme,
+    clamp_nanite_eco_min_m,
 )
 from backend.bot.game.calc.sim import Clock
 
@@ -26,6 +27,12 @@ _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
 _GUARD = 400
 # Hamulec pętli pakietów — horyzont i tak 24 h; to tylko anty-hang.
 _PACK_GUARD = 5000
+
+
+def _nanite_eco_min_m() -> int:
+    from backend.bot.core.state.settings import settings
+
+    return clamp_nanite_eco_min_m(settings.roi_nanite_eco_min_m)
 
 
 def _levels(planet: Planet) -> dict[int, int]:
@@ -92,6 +99,7 @@ def _roi_kw(planet: Planet) -> dict[str, Any]:
             float(planet.lifeform.get("deuterium") or 0),
         ),
         computer_tech=account.research(108),
+        nanite_eco_min_m=_nanite_eco_min_m(),
         # Pełny pierwszy pakiet (energia + kopalnia); nie ucinamy limitem 1.
         limit=10,
     )

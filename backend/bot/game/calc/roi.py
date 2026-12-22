@@ -2,7 +2,8 @@
 ROI eko — sam schemat z poziomów (bez kupki / osi / kolejki).
 
 Kopalnie: cel produkcji 3:2:1 (M:K:D w jednostkach /h) — największa dziura.
-Roboty: cel min(10, max kopalń − 10), doganianie pod rząd. Nanity ze spłaty.
+Roboty: cel min(10, max kopalń − 10), doganianie pod rząd.
+Nanity: spłata albo twardo, gdy czas następnej kopalni > próg (minuty, konto).
 hours (metal_eq) tylko w opisie i przy remisie dziury.
 metal_eq: handel 3:2:1 → M + 1,5·K + 3·D (koszt / energia / fabryki).
 Planeta woła best_scheme(...); fuzja pomijana.
@@ -42,6 +43,8 @@ _ROBOTS_FOR_NANITES = 10
 _COMPUTER_FOR_NANITES = 10
 # Cel robotów: max(kopalń) − 10, nie powyżej 10. Min. 2 daje etap stoczni.
 _SCHEME_LIMIT = 10
+# Nanity twardo, gdy czas następnej kopalni (s) > ten próg (min). 0 = tylko spłata.
+_NANITE_ECO_MIN_DEFAULT = 300
 _RES = ("metal", "crystal", "deuterium")
 # Cel eko w jednostkach /h: metal : kryształ : deuter = 3 : 2 : 1.
 _RATIO_SHARE = (0.5, 1.0 / 3.0, 1.0 / 6.0)
@@ -824,6 +827,25 @@ def _pack_seconds(row: dict[str, Any] | None) -> float:
     return float(sum(int(step.get("seconds") or 0) for step in (row.get("steps") or [])))
 
 
+def clamp_nanite_eco_min_m(value: Any, default: int = _NANITE_ECO_MIN_DEFAULT) -> int:
+    """Próg w minutach: 0…7 dni. 0 = wyłącz twardą regułę."""
+    try:
+        minutes = int(float(value))
+    except (TypeError, ValueError):
+        minutes = int(default)
+    return max(0, min(7 * 24 * 60, minutes))
+
+
+def _eco_building_seconds(mine: dict[str, Any] | None) -> int:
+    """Czas samej kopalni w pakiecie (bez satelit)."""
+    if not mine:
+        return 0
+    for step in mine.get("steps") or []:
+        if int(step.get("item_id") or 0) in _MINES:
+            return int(step.get("seconds") or 0)
+    return int(_pack_seconds(mine))
+
+
 def _best_mine_roi(
     levels: dict[int, int],
     *,
@@ -1022,10 +1044,41 @@ def _robots_catchup(
     }
 
 
+def _nanite_hard_candidate(
+    levels: dict[int, int],
+    *,
+    speed: float,
+    minutes: int,
+    eco_s: int,
+) -> dict[str, Any] | None:
+    """+1 nanitów bez testu spłaty (próg czasu eko)."""
+    from_level = int(levels.get(_NANITES, 0) or 0)
+    fac = _building_step(
+        _NANITES,
+        from_level,
+        from_level + 1,
+        robotics=int(levels.get(_ROBOTS, 0) or 0),
+        nanite=from_level,
+        speed=speed,
+    )
+    eco_min = max(1, int(eco_s) // 60)
+    fac["why"] = (
+        f"fabryka nanitów {from_level + 1} — eko {eco_min} min > {int(minutes)} min"
+    )
+    return {
+        "item_id": _NANITES,
+        "cost_eq": fac["cost_eq"],
+        "gain_eq_per_h": 0.0,
+        "hours": float("inf"),
+        "steps": [fac],
+    }
+
+
 def _pick_speed_facility(
     levels: dict[int, int],
     *,
     computer_tech: int,
+    nanite_eco_min_m: int = _NANITE_ECO_MIN_DEFAULT,
     sats: int,
     speed: float,
     tmax: int,
@@ -1041,7 +1094,7 @@ def _pick_speed_facility(
     item_boosts: tuple[float, float, float],
     lifeform: tuple[float, float, float],
 ) -> dict[str, Any] | None:
-    """+1 nanitów, gdy test opłacalności przechodzi. Roboty: cel max eko − 10."""
+    """+1 nanitów: twardo gdy eko > próg min, inaczej test spłaty."""
     robots_lvl = int(levels.get(_ROBOTS, 0))
     if robots_lvl < _ROBOTS_FOR_NANITES or int(computer_tech) < _COMPUTER_FOR_NANITES:
         return None
@@ -1064,6 +1117,12 @@ def _pick_speed_facility(
     )
     if mine is None:
         return None
+    threshold_m = clamp_nanite_eco_min_m(nanite_eco_min_m)
+    eco_s = _eco_building_seconds(mine)
+    if threshold_m > 0 and eco_s > threshold_m * 60:
+        return _nanite_hard_candidate(
+            levels, speed=speed, minutes=threshold_m, eco_s=eco_s
+        )
     return _facility_speed_candidate(
         levels,
         _NANITES,
@@ -1103,6 +1162,7 @@ def best_scheme(
     item_boosts: tuple[float, float, float] = (0.0, 0.0, 0.0),
     lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
     computer_tech: int = 0,
+    nanite_eco_min_m: int = _NANITE_ECO_MIN_DEFAULT,
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """
@@ -1225,7 +1285,7 @@ def best_scheme(
             state[item_id] = from_level + 1
             continue
 
-        # Przed kopalnią: dogoń roboty (max eko − 10), potem nanity ze spłaty.
+        # Przed kopalnią: dogoń roboty (max eko − 10), potem nanity (próg / spłata).
         if stage >= 3:
             catch = _robots_catchup(state, speed=speed)
             if catch is not None:
@@ -1248,6 +1308,7 @@ def best_scheme(
             fac = _pick_speed_facility(
                 state,
                 computer_tech=computer_tech,
+                nanite_eco_min_m=nanite_eco_min_m,
                 sats=sats_n,
                 speed=speed,
                 tmax=tmax,
@@ -1383,6 +1444,8 @@ def scheme_from_planet(
     tmax = int(planet.temperature_max or 0)
     owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)
     pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
+    from backend.bot.core.state.settings import settings as bot_settings
+
     scheme = best_scheme(
         planet.buildings,
         # Satelity w stoczni = już zamówione → ROI nie dokłada drugi raz.
@@ -1409,6 +1472,7 @@ def scheme_from_planet(
             float(planet.lifeform.get("deuterium") or 0),
         ),
         computer_tech=account.research(108),
+        nanite_eco_min_m=clamp_nanite_eco_min_m(bot_settings.roi_nanite_eco_min_m),
         limit=limit,
     )
     # Oś buduje planer (zegar). Magazyny z ROI nie sterują schedule.
