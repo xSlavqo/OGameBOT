@@ -55,38 +55,12 @@ def save_account_keep_stocks(account: Account) -> None:
     save_account(account)
 
 
-# Sync paska: pierwszy od razu, potem losowo 2–5 min (po ludzku).
-BAR_GAP_MIN_S = 2 * 60.0
-BAR_GAP_MAX_S = 5 * 60.0
+# Sync paska: aktywna planeta w grze, co 5 s.
+BAR_GAP_S = 5.0
 _next_bar_at = 0.0
 
 # Poniżej tego (szt. surowca) różnica obiekt↔pasek traktowana jako szum.
 _BAR_DRIFT_MIN = 50
-
-
-def _roll_bar_gap_s() -> float:
-    import random
-
-    return float(random.uniform(BAR_GAP_MIN_S, BAR_GAP_MAX_S))
-
-
-def request_bar_sync_soon(delay_s: float = 2.0) -> dict[str, Any]:
-    """WWW: kolejny odczyt paska za delay_s (domyślnie 2 s)."""
-    global _next_bar_at
-    delay = max(0.5, float(delay_s))
-    now = time.time()
-    _next_bar_at = now + delay
-    account = load_account()
-    account.bar_synced_at = now
-    account.bar_interval_s = int(round(delay))
-    save_account(account)
-    logger.info("Pasek: sync za %.0f s (przycisk WWW)", delay)
-    return {
-        "ok": True,
-        "in_s": delay,
-        "bar_synced_at": now,
-        "bar_interval_s": int(round(delay)),
-    }
 
 
 def correct_planet_stocks(
@@ -174,8 +148,8 @@ def correct_planet_stocks(
 
 def tick_resource_bar(context) -> dict[str, Any]:
     """
-    Aktywna planeta → top bar → kupka.
-    Start od razu; kolejne co losowe 2–5 min.
+    Aktywna planeta w grze → top bar → kupka.
+    Start od razu; kolejne co 5 s.
     """
     global _next_bar_at
     from backend.bot.browser.chrome import find_game_page, is_game_url
@@ -200,7 +174,7 @@ def tick_resource_bar(context) -> dict[str, Any]:
     fallback = ""
     if len(account.planets) == 1:
         fallback = str(next(iter(account.planets.values())).id)
-    next_gap = _roll_bar_gap_s()
+    next_gap = float(BAR_GAP_S)
     ok = apply_resource_bar_correction(
         data, fallback_planet_id=fallback, page=page, next_gap_s=next_gap
     )
@@ -210,7 +184,7 @@ def tick_resource_bar(context) -> dict[str, Any]:
 
     _next_bar_at = now + next_gap
     pid = str((data or {}).get("id") or fallback)
-    logger.info("Pasek sync: następny za ~%.0f min", next_gap / 60.0)
+    logger.info("Pasek sync: następny za %.0f s", next_gap)
     return {
         "ok": True,
         "reason": "corrected",

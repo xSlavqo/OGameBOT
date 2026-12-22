@@ -1068,7 +1068,7 @@ function fillCalcItems() {
 function renderCalcForms() {
   document.getElementById("calc-account").textContent = calcMeta.updated_at
     ? `dane z konta: ${formatReportDate(calcMeta.updated_at)}`
-    : "brak danych konta — wgraj Origin w menu Planety (albo wpisz parametry ręcznie)";
+    : "brak danych konta — uruchom bota (skan) albo wpisz parametry ręcznie";
 
   const options = (calcMeta.bodies || [])
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} [${esc(b.coords)}]${b.moon ? " (k)" : ""}</option>`)
@@ -4450,35 +4450,15 @@ function softPatchPlanetsMenu(planets, selected, isGlobal) {
   return true;
 }
 
-function patchPlanetsBarEta() {
-  const el = document.getElementById("planets-bar-eta");
-  if (!el) return;
-  const data = planetsAccount || {};
-  const synced = Number(data.bar_synced_at) || 0;
-  const gap = Math.max(1, Number(data.bar_interval_s) || 30);
-  if (!synced) {
-    el.textContent = "pasek: —";
-    return;
-  }
-  const left = Math.max(0, Math.ceil(synced + gap - Date.now() / 1000));
-  el.textContent = left > 0 ? `pasek: ${left}s` : "pasek: …";
-  el.title = "Do kolejnego odczytu top bara aktywnej planety";
-}
-
 function renderPlanetsMenu(data, opts = {}) {
   const soft = !!opts.soft;
   planetsAccount = data || {};
   const body = document.getElementById("planets-body");
-  const dateEl = document.getElementById("planets-import-date");
-  if (dateEl) {
-    dateEl.textContent = "dane: " + formatImportDate(data.imported_at || data.exported_at);
-  }
-  patchPlanetsBarEta();
   const planets = Object.values(data.planets || {});
   if (!planets.length) {
     disposePlanetsChart();
     planetsRenderedFor = "";
-    body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota (pasek) albo wgraj Origin.</p>';
+    body.innerHTML = '<p class="fleets-empty">Brak planet — uruchom bota.</p>';
     return;
   }
   if (planets.length === 1) {
@@ -4639,7 +4619,6 @@ function softDriftPlanetsTick() {
   const now = Date.now() / 1000;
   if (!planetsDriftAt) {
     planetsDriftAt = now;
-    patchPlanetsBarEta();
     return;
   }
   const dt = now - planetsDriftAt;
@@ -4680,7 +4659,6 @@ function softDriftPlanetsTick() {
     }
     patchBuildPlanCountdowns();
   }
-  if (isChartsTab()) patchPlanetsBarEta();
   if (isPlanetsTab()) patchPlanetObjectFacts();
 }
 
@@ -4860,7 +4838,7 @@ function renderPlanetObjectDetail(planetId) {
   );
   if (!planet) {
     box.innerHTML =
-      '<p class="fleets-empty">Brak danych obiektu — wgraj Origin lub odczekaj sync.</p>';
+      '<p class="fleets-empty">Brak danych obiektu — odczekaj skan / pasek.</p>';
     return;
   }
   const coords = [planet.galaxy, planet.system, planet.position].join(":");
@@ -4930,7 +4908,7 @@ function renderPlanetObjectDetail(planetId) {
     `<p class="hint object-section-hint">Wspólne dla konta — pełna lista i koszty w zakładce Badania.</p>` +
     researchQueueHtml(planetsAccount) +
     `<h4>Budynki</h4>` +
-    `<p class="hint object-section-hint">Poziomy z obiektu planety (Origin / skan).</p>` +
+    `<p class="hint object-section-hint">Poziomy z obiektu planety (skan).</p>` +
     objectLevelRows(planet.buildings, true) +
     `<h4>Statki i obrona</h4>` +
     objectLevelRows(planet.ships, false) +
@@ -5101,7 +5079,7 @@ function renderResearchBoard(data) {
   const planet = pickResearchPlanet();
   const stock = researchStock(planet);
   if (!groups.length) {
-    box.innerHTML = '<p class="fleets-empty">Brak danych — wgraj Origin albo zrób skan badań.</p>';
+    box.innerHTML = '<p class="fleets-empty">Brak danych — zrób skan badań.</p>';
     return;
   }
   box.innerHTML = groups
@@ -5256,48 +5234,6 @@ document.getElementById("research-planet-list").addEventListener("click", (ev) =
   researchPlanetId = pid;
   if (researchBoardData) renderResearchBoard(researchBoardData);
   else renderResearchPlanetList();
-});
-
-document.getElementById("planets-bar-sync").addEventListener("click", async () => {
-  try {
-    const res = await (
-      await fetch("/api/account/bar-sync-now", { method: "POST", cache: "no-store" })
-    ).json();
-    if (!res.ok) return;
-    if (!planetsAccount) planetsAccount = {};
-    planetsAccount.bar_synced_at = res.bar_synced_at;
-    planetsAccount.bar_interval_s = res.bar_interval_s;
-    patchPlanetsBarEta();
-  } catch (_) {}
-});
-document.getElementById("planets-import-file").addEventListener("change", async (ev) => {
-  const file = ev.target.files && ev.target.files[0];
-  ev.target.value = "";
-  if (!file) return;
-  let body;
-  try {
-    body = JSON.parse(await file.text());
-  } catch (_) {
-    alert("To nie jest poprawny JSON Origin.");
-    return;
-  }
-  try {
-    const res = await (
-      await fetch("/api/account/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-    ).json();
-    if (!res.ok) {
-      alert(res.message || "Import nieudany");
-      return;
-    }
-    await refreshPlanetsData();
-    renderPlanetsMenu(planetsAccount);
-  } catch (_) {
-    alert("Błąd importu");
-  }
 });
 
 bindSettingsAutosave();

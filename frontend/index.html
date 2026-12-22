@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs54" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs56" />
 </head>
 <body>
   <div class="layout">
@@ -111,22 +111,15 @@
         <section id="pane-charts" class="tab-pane planets-panel" role="tabpanel" aria-labelledby="tab-charts" data-tab="charts" hidden>
           <header class="settings-head pane-head">
             <h2 id="planets-title">Wykresy</h2>
-            <span id="planets-import-date" class="muted planets-import-date" title="Data wgrania Origin">—</span>
-            <label class="btn calc-btn planets-import-btn">
-              Wgraj Origin
-              <input type="file" id="planets-import-file" accept="application/json,.json" hidden />
+            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
+              Nanity gdy eko &gt;
+              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+              min
             </label>
-            <button type="button" id="planets-bar-sync" class="btn calc-btn planets-sync-btn" title="Następny odczyt paska za 2 s">
-              Zsynchronizuj teraz
-            </button>
-            <button type="button" id="research-scan-now-charts" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
-              Skan badań
-            </button>
-            <span id="planets-bar-eta" class="muted planets-bar-eta" title="Do kolejnego odczytu paska surowców">pasek: —</span>
           </header>
-          <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce: pasek gry; poziomy z Origin / skanu.</p>
+          <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce z paska aktywnej planety (co 5 s).</p>
           <div id="planets-body" class="stats-body planets-body">
-            <p class="fleets-empty">Brak planet — uruchom bota albo wgraj Origin.</p>
+            <p class="fleets-empty">Brak planet — uruchom bota.</p>
           </div>
         </section>
 
@@ -136,17 +129,12 @@
             <button type="button" id="research-scan-now" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
               Skan badań
             </button>
-            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
-              Nanity gdy eko &gt;
-              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-              min
-            </label>
             <div class="planets-meta">
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
             </div>
           </header>
-          <p class="hint">Obiekty z paska (+ Origin). Kliknij planetę, by zobaczyć dane z obiektu.</p>
+          <p class="hint">Obiekty z paska. Kliknij planetę, by zobaczyć dane z obiektu.</p>
           <div class="planets-objects-layout">
             <div id="planets-list" class="planets-list planets-list-wide" aria-label="Lista planet">
               <p class="fleets-empty">Brak planet</p>
@@ -171,7 +159,7 @@
               <p class="fleets-empty">Brak planet</p>
             </div>
             <div id="research-board" class="research-board">
-              <p class="fleets-empty">Brak danych — wgraj Origin albo zrób skan badań.</p>
+              <p class="fleets-empty">Brak danych — zrób skan badań.</p>
             </div>
           </div>
         </section>
@@ -499,6 +487,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs54"></script>
+  <script src="/js/panel.js?v=tabs56"></script>
 </body>
 </html>

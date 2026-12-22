@@ -193,13 +193,6 @@ def create_app(runner: Any) -> FastAPI:
         trips = (get_live_snapshot() or {}).get("trips") or []
         return dispatch_board(apply_landed_cargo(), trips)
 
-    @app.post("/api/account/bar-sync-now")
-    def account_bar_sync_now() -> dict[str, Any]:
-        """Ustawia odczyt paska na za 2 s (łatwiej łapać sync przy zmianach)."""
-        from backend.bot.game.account.store import request_bar_sync_soon
-
-        return request_bar_sync_soon(2.0)
-
     @app.post("/api/account/research-scan-now")
     def account_research_scan_now() -> dict[str, Any]:
         """W następnej wolnej chwili: wejście w Badania i skan poziomów + kolejki."""
@@ -213,25 +206,6 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.game.account.universe import request_universe_scan
 
         return request_universe_scan()
-
-    @app.post("/api/account/import")
-    async def account_import(request: Request) -> dict[str, Any]:
-        """Wgrywa JSON Origin → obiekty planet (surowce z importu)."""
-        from backend.bot.game.account.store import import_origin_export
-
-        body = await request.json()
-        if not isinstance(body, dict) or not isinstance(body.get("planets"), dict):
-            return {"ok": False, "message": "To nie jest eksport konta (brak planets)."}
-        account = import_origin_export(body)
-        missing = [p.name for p in account.planets.values() if p.temperature_max is None]
-        return {
-            "ok": True,
-            "planets": len(account.planets),
-            "economy_speed": account.economy_speed,
-            "imported_at": account.imported_at,
-            "exported_at": account.exported_at,
-            "temperature_missing": missing,
-        }
 
     @app.get("/api/account/research")
     def account_research() -> dict[str, Any]:
