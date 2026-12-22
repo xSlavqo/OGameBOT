@@ -493,8 +493,8 @@ def _grant(sim: _Sim, cost: dict[str, int]) -> None:
             sim.clock.stock[key] = need
 
 
-def _try_mag(sim: _Sim, res: str, why: str | None = None) -> bool:
-    """Mag z bieżącej kupki. Bez zbierania 24 h i bez mag-na-mag."""
+def _try_mag(sim: _Sim, res: str, why: str | None = None, *, wait: bool = False) -> bool:
+    """Mag z kupki. wait=True: zbierz na koszt magazynu. Bez mag-na-mag."""
     item_id = _STORAGE[res]
     step = _mag_step(
         sim.levels,
@@ -506,10 +506,19 @@ def _try_mag(sim: _Sim, res: str, why: str | None = None) -> bool:
         return False
     earliest = sim.clock.t
     cost = _cost(step)
-    _grant(sim, cost)
-    if not _afford(sim.clock, cost):
+    # Koszt magazynu ponad własny cap — bez drugiego magazynu pod spodem.
+    if _over_cap_key(sim.clock, cost):
         return False
-    order = _start_step(sim, step, earliest)
+    _grant(sim, cost)
+    blocker = None
+    if wait and not sim.unlimited:
+        blocker = _blocker(sim.clock, cost)
+        hit = _wait_afford(sim, cost, locked=False)
+        if hit:
+            return False
+    if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
+        return False
+    order = _start_step(sim, step, earliest, wait_for=blocker)
     sim.tick_until(float(order["complete_at"]))
     return True
 
@@ -561,7 +570,8 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                 need = {key: need[key] + sc[key] for key in _RES}
             tight = _over_cap_key(sim.clock, need)
             if tight:
-                if _try_mag(sim, tight):
+                # Koszt > cap: magazyn jest konieczny — wolno zebrać na jego koszt.
+                if _try_mag(sim, tight, wait=True):
                     continue
                 if not _afford(sim.clock, need):
                     return False
@@ -607,7 +617,7 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             need = _cost(sat_step)
             tight = _over_cap_key(sim.clock, need)
             if tight:
-                if _try_mag(sim, tight):
+                if _try_mag(sim, tight, wait=True):
                     continue
                 if not _afford(sim.clock, need):
                     return False
