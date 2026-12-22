@@ -519,7 +519,7 @@ def tick_planet_sim(context) -> dict[str, Any]:
         _onboard_until = time.time() + 8.0
         return result
 
-    # Symulacja w pamięci — oś/ROI dla każdej pełnej planety (cache w schedule).
+    # Oś/ROI: pełny plan_orders tylko przy zmianie stanu (schedule._ALWAYS_RESIMULATE).
     n = 0
     for row in planets:
         if row.temperature_max is None:

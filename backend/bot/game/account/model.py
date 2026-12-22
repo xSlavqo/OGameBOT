@@ -515,6 +515,27 @@ class Planet:
     def advance_account_clock(self, t0: float, t1: float) -> None:
         self.catch_up(t0, t1)
 
+    def _queue_for_panel(self) -> list[dict[str, Any]]:
+        """Kolejka do WWW: unpaid mają koszt (płatność przy starcie)."""
+        unpaid: dict[tuple[int, int], dict[str, Any]] = {}
+        for step in self.unpaid_build_steps():
+            key = (int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+            unpaid[key] = step
+        out: list[dict[str, Any]] = []
+        for row in self.build_queue:
+            item = dict(row)
+            if item.get("paid"):
+                out.append(item)
+                continue
+            step = unpaid.get((int(item.get("id") or 0), int(item.get("to") or 0)))
+            if step:
+                item["metal"] = int(step.get("metal") or 0)
+                item["crystal"] = int(step.get("crystal") or 0)
+                item["deuterium"] = int(step.get("deuterium") or 0)
+                item["seconds"] = int(step.get("seconds") or 0)
+            out.append(item)
+        return out
+
     def building_cost(self, item_id: int, to_level: int | None = None) -> dict[str, int]:
         """Koszt i czas jednego następnego poziomu (albo wskazanego)."""
         current = self.level(item_id)
@@ -558,7 +579,7 @@ class Planet:
             "energy_calc": self.energy,
             "storage": dict(self.storage),
             "storage_seen": dict(self.storage_seen) if self.storage_seen else None,
-            "build_queue": [dict(row) for row in self.build_queue],
+            "build_queue": self._queue_for_panel(),
             "frozen_queue": self.frozen_queue_cost(),
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,

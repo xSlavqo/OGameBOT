@@ -10,12 +10,17 @@ Satelity wyrównane do startu powiązanej kopalni (jedna paczka na wizytę).
 Stabilność osi: bez execute godzina startu z symulacji jest zamrożona (anchor +
 rel). Odświeżenie tylko przelicza odliczanie (start − teraz). Nowy szablon przy
 zmianie poziomów / kolejki albo gdy żywa kupka pozwala zacząć ≥30 s wcześniej.
+
+Pełny plan_orders (zegar 1 s × 24 h) tylko przy zmianie fingerprintu albo starcie
+≥30 s wcześniej. Cache: RAM + runtime/schedule_cache.json (przeżywa reset).
+Stare „licz zawsze”: _ALWAYS_RESIMULATE = True — patrz komentarz przy fladze.
 """
 
 from __future__ import annotations
 
 import copy
 import math
+import threading
 import time
 from typing import Any
 
@@ -36,6 +41,8 @@ from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
 from backend.bot.game.account.planner import _nanite_eco_min_m, blocker_for, plan_orders, roi_next_pack
 from backend.bot.game.calc.production import energy_production_factor, satellite_energy, storage_upgrade_caps
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.calc.roi import scheme_from_planet
 
 _QUEUE_MAX = 5
@@ -45,11 +52,179 @@ _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
 _SCHED_LOGIC = "build_seq_v23_nanite_eco_min"
 
+# --- revert: przeliczanie planu / symulacji ---
+# DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
+# na każdej planecie: co tick bota + co 5 s z panelu (/api/account/schedule).
+# To blokowało wykresy po resecie. Cache dryfu był tylko w RAM i i tak najpierw
+# leciała pełna symulacja.
+# Żeby wrócić do tamtego (gdy plan „nie łapie” zmian stanu):
+#   _ALWAYS_RESIMULATE = True
+# Wtedy znowu: fresh = plan_orders(...) przy każdym request_and_schedule.
+# Nie ruszaj _apply_drift / fingerprintu — to ta sama lista powodów do nowego szablonu.
+_ALWAYS_RESIMULATE = False
+_CACHE_PATH = PROJECT_DIR / "runtime" / "schedule_cache.json"
+
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
 # Plan bez execute: (fingerprint, anchor_now, szablon z rel_start/duration).
 # Absolutne start_at = anchor + rel_start — godzina na osi stoi, maleje tylko odliczanie.
 _plan_drift: dict[str, tuple[str, float, list[dict[str, Any]]]] = {}
+_plan_lock = threading.Lock()
+_disk_loaded = False
+
+
+def _ensure_plan_cache() -> None:
+    """Raz na proces: dryf + ROI z dysku (po resecie panelu)."""
+    global _disk_loaded
+    with _plan_lock:
+        if _disk_loaded:
+            return
+        _disk_loaded = True
+        raw = load_file(_CACHE_PATH)
+        if str(raw.get("logic") or "") != _SCHED_LOGIC:
+            return
+        planets = raw.get("planets")
+        if not isinstance(planets, dict):
+            return
+        for pid, row in planets.items():
+            if not isinstance(row, dict):
+                continue
+            finger = str(row.get("finger") or "")
+            template = row.get("template")
+            if not finger or not isinstance(template, list):
+                continue
+            try:
+                anchor = float(row.get("anchor") or 0)
+            except (TypeError, ValueError):
+                continue
+            key = str(pid)
+            _plan_drift[key] = (finger, anchor, [dict(item) for item in template if isinstance(item, dict)])
+            scheme = row.get("scheme")
+            if isinstance(scheme, dict):
+                _scheme_cache[key] = (finger, scheme)
+
+
+def _persist_plan_cache() -> None:
+    """Zapis szablonu — tylko po pełnym plan_orders, nie przy suchym odliczaniu."""
+    planets: dict[str, Any] = {}
+    with _plan_lock:
+        for pid, (finger, anchor, template) in _plan_drift.items():
+            row: dict[str, Any] = {
+                "finger": finger,
+                "anchor": anchor,
+                "template": template,
+            }
+            hit = _scheme_cache.get(pid)
+            if hit and hit[0] == finger:
+                row["scheme"] = hit[1]
+            planets[pid] = row
+    save_file_atomic(_CACHE_PATH, {"logic": _SCHED_LOGIC, "planets": planets})
+
+
+def _paid_slot_free_at(planet: Planet, moment: float, *, ship: bool) -> float:
+    """Wolny slot budynku albo stoczni z kolejki gry."""
+    free = float(moment)
+    if ship:
+        for row in getattr(planet, "ship_queue", None) or []:
+            end = float(row.get("end") or 0)
+            if end > free:
+                free = end
+        return free
+    for row in planet.build_queue or []:
+        if not row.get("paid"):
+            continue
+        end = float(row.get("end") or 0)
+        if end > free:
+            free = end
+    return free
+
+
+def _stock_allows_early_start(
+    planet: Planet,
+    moment: float,
+    hit: tuple[str, float, list[dict[str, Any]]],
+) -> bool:
+    """Kupka / dolot: pierwszy krok ≥30 s wcześniej niż zamrożona godzina."""
+    _finger, anchor, template = hit
+    if not template:
+        return False
+    first = template[0]
+    frozen_start = float(anchor) + float(first.get("rel_start") or 0)
+    cost = {key: int(first.get(key) or 0) for key in _RES}
+    if all(value <= 0 for value in cost.values()):
+        return False
+    stock = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+    storage = {
+        "metal": int(planet.storage.get("metal") or 0),
+        "crystal": int(planet.storage.get("crystal") or 0),
+        "deuterium": int(planet.storage.get("deuterium") or 0),
+    }
+    afford_at, _ = when_afford(
+        stock,
+        storage,
+        _potential(planet),
+        cost,
+        moment,
+        _planet_drops(planet, moment),
+    )
+    if afford_at is None:
+        return False
+    ship = str(first.get("kind") or "") == "ship" or int(first.get("item_id") or 0) == 212
+    slot = _paid_slot_free_at(planet, moment, ship=ship)
+    candidate = max(float(afford_at), float(slot))
+    return candidate + 30 < frozen_start
+
+
+def _can_reuse_plan(planet: Planet, finger: str, moment: float) -> bool:
+    """True = pomiń plan_orders; szablon z cache. False = pełna symulacja."""
+    if _ALWAYS_RESIMULATE:
+        return False
+    _ensure_plan_cache()
+    with _plan_lock:
+        hit = _plan_drift.get(str(planet.id))
+    if hit is None or hit[0] != finger:
+        return False
+    if _stock_allows_early_start(planet, moment, hit):
+        return False
+    return True
+
+
+def _materialize_template(
+    anchor: float,
+    template: list[dict[str, Any]],
+    moment: float,
+) -> list[dict[str, Any]]:
+    """Absolutne start_at = anchor + rel_start (godzina stoi)."""
+    orders: list[dict[str, Any]] = []
+    for row in template:
+        start_at = float(anchor) + float(row["rel_start"])
+        duration = float(row["duration"])
+        order = {
+            key: value
+            for key, value in row.items()
+            if key not in (
+                "rel_start",
+                "duration",
+                "start_h",
+                "complete_h",
+                "rel_idle_from",
+                "rel_idle_to",
+                "idle_from",
+                "idle_to",
+            )
+        }
+        order["start_at"] = start_at
+        order["complete_at"] = start_at + duration
+        order["seconds"] = int(row.get("seconds") or max(1, round(duration)))
+        if row.get("rel_idle_from") is not None and row.get("rel_idle_to") is not None:
+            order["idle_from"] = float(anchor) + float(row["rel_idle_from"])
+            order["idle_to"] = float(anchor) + float(row["rel_idle_to"])
+        orders.append(order)
+    return _stamp_relative(orders, moment)
 
 
 def when_afford(
@@ -277,13 +452,16 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
 
 def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
     """Cache ROI bez magazynów — mag dokłada planer (zegar)."""
+    _ensure_plan_cache()
     key = str(planet.id)
     finger = _scheme_fingerprint(planet, limit)
-    hit = _scheme_cache.get(key)
-    if hit and hit[0] == finger:
-        return hit[1]
+    with _plan_lock:
+        hit = _scheme_cache.get(key)
+        if hit and hit[0] == finger:
+            return hit[1]
     bare = scheme_from_planet(planet, limit=limit, enrich_storage=False)
-    _scheme_cache[key] = (finger, bare)
+    with _plan_lock:
+        _scheme_cache[key] = (finger, bare)
     return bare
 
 
@@ -353,61 +531,36 @@ def _apply_drift(
     Odświeżenie tylko aktualizuje start_h = (start − teraz) — odliczanie maleje.
     Zmiana poziomów / kolejki → nowy szablon. Żywa kupka ≥30 s wcześniej → reset.
     """
-    hit = _plan_drift.get(planet_id)
     fresh_keys = [_order_key(o) for o in fresh]
-    if hit is None or hit[0] != finger:
-        _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
-        return _stamp_relative(fresh, moment)
-
-    _finger, anchor, template = hit
-    template_keys = [_order_key(o) for o in template]
-    # Inna sekwencja (inne budynki) → nowy szablon.
-    # STOP uciął ogon przy tym samym prefixie — zostaw dłuższy zamrożony plan
-    # (inaczej lista miga co 5 s STOP ↔ M20).
-    if template_keys != fresh_keys:
-        fresh_is_prefix = (
-            len(fresh_keys) < len(template_keys)
-            and template_keys[: len(fresh_keys)] == fresh_keys
-        )
-        if not fresh_is_prefix:
+    with _plan_lock:
+        hit = _plan_drift.get(planet_id)
+        if hit is None or hit[0] != finger:
             _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
             return _stamp_relative(fresh, moment)
 
-    # Kupka skoczyła (pasek) — świeży plan startuje wcześniej niż zamrożona godzina.
-    if fresh and template:
-        fresh_start = float(fresh[0].get("start_at") or moment)
-        frozen_start = float(anchor) + float(template[0].get("rel_start") or 0)
-        if fresh_start + 30 < frozen_start:
-            _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
-            return _stamp_relative(fresh, moment)
-
-    orders: list[dict[str, Any]] = []
-    for row in template:
-        # Zamrożona godzina zegarowa z chwili pierwszego wyliczenia.
-        start_at = float(anchor) + float(row["rel_start"])
-        duration = float(row["duration"])
-        order = {
-            key: value
-            for key, value in row.items()
-            if key not in (
-                "rel_start",
-                "duration",
-                "start_h",
-                "complete_h",
-                "rel_idle_from",
-                "rel_idle_to",
-                "idle_from",
-                "idle_to",
+        _finger, anchor, template = hit
+        template_keys = [_order_key(o) for o in template]
+        # Inna sekwencja (inne budynki) → nowy szablon.
+        # STOP uciął ogon przy tym samym prefixie — zostaw dłuższy zamrożony plan
+        # (inaczej lista miga co 5 s STOP ↔ M20).
+        if template_keys != fresh_keys:
+            fresh_is_prefix = (
+                len(fresh_keys) < len(template_keys)
+                and template_keys[: len(fresh_keys)] == fresh_keys
             )
-        }
-        order["start_at"] = start_at
-        order["complete_at"] = start_at + duration
-        order["seconds"] = int(row.get("seconds") or max(1, round(duration)))
-        if row.get("rel_idle_from") is not None and row.get("rel_idle_to") is not None:
-            order["idle_from"] = float(anchor) + float(row["rel_idle_from"])
-            order["idle_to"] = float(anchor) + float(row["rel_idle_to"])
-        orders.append(order)
-    return _stamp_relative(orders, moment)
+            if not fresh_is_prefix:
+                _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
+                return _stamp_relative(fresh, moment)
+
+        # Kupka skoczyła (pasek) — świeży plan startuje wcześniej niż zamrożona godzina.
+        if fresh and template:
+            fresh_start = float(fresh[0].get("start_at") or moment)
+            frozen_start = float(anchor) + float(template[0].get("rel_start") or 0)
+            if fresh_start + 30 < frozen_start:
+                _plan_drift[planet_id] = (finger, moment, _template_from_fresh(fresh, moment))
+                return _stamp_relative(fresh, moment)
+
+    return _materialize_template(anchor, template, moment)
 
 
 def _advance(
@@ -1273,6 +1426,7 @@ def schedule_scheme(
 ) -> dict[str, Any]:
     """Układ zaleceń ROI na osi: kolejka ≤5, lock ogona po przerwie ≥ _GAP_SEC."""
     moment = time.time() if now is None else float(now)
+    _ensure_plan_cache()
     finger = _scheme_fingerprint(planet, limit)
     if scheme is None:
         scheme = _cached_scheme(planet, limit)
@@ -1280,9 +1434,22 @@ def schedule_scheme(
     # Planer: zegar 1 s + ROI. Bez STOP od „brak metalu”.
     if scheme is None:
         scheme = _cached_scheme(planet, limit)
-    fresh = plan_orders(planet, moment, limit=limit)
     stop = None
-    orders = _apply_drift(str(planet.id), finger, moment, fresh)
+    # DAWNEJ zawsze:
+    #   fresh = plan_orders(planet, moment, limit=limit)
+    #   orders = _apply_drift(str(planet.id), finger, moment, fresh)
+    # Wróć: _ALWAYS_RESIMULATE = True (góra pliku).
+    reuse = _can_reuse_plan(planet, finger, moment)
+    hit = None
+    if reuse:
+        with _plan_lock:
+            hit = _plan_drift.get(str(planet.id))
+    if hit is not None and hit[0] == finger:
+        orders = _materialize_template(hit[1], hit[2], moment)
+    else:
+        fresh = plan_orders(planet, moment, limit=limit)
+        orders = _apply_drift(str(planet.id), finger, moment, fresh)
+        _persist_plan_cache()
     painted = _simulate_orders(planet, moment, orders)
     # Paid z gry poza dryfem — sztywne czasy z DOM.
     # Nowe kroki: start 5 s po realnym czasie surowców.
@@ -1353,17 +1520,20 @@ def request_and_schedule(
     # Kupka na „teraz”.
     if planet.resources_at > 0 and moment > planet.resources_at:
         planet.catch_up(planet.resources_at, moment)
+    _ensure_plan_cache()
+    finger = _scheme_fingerprint(planet, limit)
     scheme = _cached_scheme(planet, limit)
-    # Pierwszy pakiet ROI do podglądu; oś i tak składa planer od nowa po każdym complete.
-    pack = roi_next_pack(
-        planet,
-        _levels_from_planet(planet),
-        int(planet.ships.get("212") or 0),
-        int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0,
-    )
-    if pack:
-        scheme = dict(scheme)
-        scheme["next_pack"] = pack
+    # next_pack tylko gdy i tak idzie pełna symulacja (inaczej best_scheme na darmo).
+    if not _can_reuse_plan(planet, finger, moment):
+        pack = roi_next_pack(
+            planet,
+            _levels_from_planet(planet),
+            int(planet.ships.get("212") or 0),
+            int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0,
+        )
+        if pack:
+            scheme = dict(scheme)
+            scheme["next_pack"] = pack
     return schedule_scheme(planet, scheme, now=moment, limit=limit)
 
 

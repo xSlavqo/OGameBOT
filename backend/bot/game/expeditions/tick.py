@@ -263,15 +263,7 @@ def tick_expeditions(context) -> None:
     if not is_game_url(url):
         return
 
-    if bool(settings.dispatch_enabled):
-        try:
-            from backend.bot.game.fleet.tick import dispatch_before_wave
-
-            dispatch_before_wave(context)
-        except StopRequested:
-            raise
-        except Exception as exc:
-            logger.error("dosył przed falą: %s", exc)
+    # Dosył dopiero gdy wszystkie ekspo lecą (tick_dispatch). Nie przed falą.
 
     _wave_busy = True
     _wake_ready_at = None

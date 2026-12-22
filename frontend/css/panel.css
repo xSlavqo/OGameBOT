@@ -1106,12 +1106,40 @@ dd.alert {
 .planet-queue-slot {
   display: flex;
   gap: 0.55rem;
-  align-items: baseline;
+  align-items: flex-start;
   padding: 0.4rem 0.65rem;
   border-radius: 8px;
   border: 1px solid #2a3548;
   background: rgba(10, 14, 22, 0.45);
   font-size: 0.84rem;
+}
+
+.planet-queue-slot .slot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.planet-queue-slot .slot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  font-size: 0.78rem;
+  color: #9aa3b5;
+  font-variant-numeric: tabular-nums;
+}
+
+.planet-queue-slot .slot-end {
+  color: #c5cddc;
+}
+
+.planet-queue-slot .slot-cost {
+  color: #c9b896;
+}
+
+.planet-queue-slot .slot-left {
+  color: #8fbfa0;
 }
 
 .planet-queue-slot.is-empty {

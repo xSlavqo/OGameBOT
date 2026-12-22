@@ -160,7 +160,7 @@ def create_app(runner: Any) -> FastAPI:
 
     @app.get("/api/account/schedule")
     def account_schedule(limit: int = 10) -> dict[str, Any]:
-        """Planeta → ROI + oś 24 h (bez limitu liczby budynków). Bez klikania."""
+        """Planeta → ROI + oś 24 h. Pełna symulacja tylko przy zmianie stanu (schedule cache)."""
         from backend.bot.game.account.dispatch import preview_all
         from backend.bot.game.account.schedule import request_and_schedule
         from backend.bot.game.account.store import apply_landed_cargo

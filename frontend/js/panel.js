@@ -2055,7 +2055,7 @@ window.addEventListener("resize", () => {
 async function ensurePlanetsObjectTab() {
   if (!planetsAccount) {
     try {
-      await refreshPlanetsData({ withSchedule: false });
+      await refreshPlanetsData({ withSchedule: true });
     } catch (_) {}
   }
   if (planetsAccount) renderPlanetObjectDetail(planetsObjectsSelectedId);
@@ -2373,22 +2373,98 @@ function frozenQueueHint(planet) {
   );
 }
 
+function queueOrderForSlot(planet, row) {
+  const series =
+    planetsTimeline && planetsTimeline.planets && planetsTimeline.planets[String(planet.id)];
+  const orders = (series && series.orders) || [];
+  const id = Number(row.id);
+  const to = Number(row.to);
+  return orders.find(
+    (o) =>
+      Number(o.item_id) === id &&
+      Number(o.to_level) === to &&
+      String(o.kind || "building") !== "ship" &&
+      Number(o.item_id) !== 212
+  );
+}
+
+function stockAfterQueueStart(planet, order, startAt) {
+  const series =
+    planetsTimeline && planetsTimeline.planets && planetsTimeline.planets[String(planet.id)];
+  const pts = (series && series.points) || [];
+  const t = Number(startAt) || 0;
+  let last = null;
+  for (const p of pts) {
+    if (Number(p.t) <= t + 1) last = p;
+    else break;
+  }
+  if (!last) return null;
+  return {
+    metal: Number(last.metal) || 0,
+    crystal: Number(last.crystal) || 0,
+    deuterium: Number(last.deuterium) || 0,
+  };
+}
+
+function resTriple(m, c, d) {
+  return `${fmtNum(m)} M / ${fmtNum(c)} K / ${fmtNum(d)} D`;
+}
+
 function queueSlotsHtml(planet) {
   const rows = Array.isArray(planet.build_queue) ? planet.build_queue.slice(0, 5) : [];
   const slots = [];
+  let walk = {
+    metal: Number((planet.resources || {}).metal) || 0,
+    crystal: Number((planet.resources || {}).crystal) || 0,
+    deuterium: Number((planet.resources || {}).deuterium) || 0,
+  };
   for (let i = 0; i < 5; i++) {
     const row = rows[i];
     if (!row) {
-      slots.push(`<li class="planet-queue-slot is-empty"><span class="slot-n">${i + 1}</span><span class="slot-body">wolny</span></li>`);
+      slots.push(
+        `<li class="planet-queue-slot is-empty"><span class="slot-n">${i + 1}</span>` +
+          `<span class="slot-body">wolny</span></li>`
+      );
       continue;
     }
     const name = row.name || ("#" + (row.id || "?"));
     const to = row.to != null ? " → " + row.to : "";
     const tag = row.paid ? "gra" : "plan";
+    const order = queueOrderForSlot(planet, row);
+    const startAt = Number(row.start) || Number(order && order.start_at) || 0;
+    const endAt = Number(row.end) || Number(order && order.complete_at) || 0;
+    const cost = {
+      metal: Number(row.metal != null ? row.metal : order && order.metal) || 0,
+      crystal: Number(row.crystal != null ? row.crystal : order && order.crystal) || 0,
+      deuterium: Number(row.deuterium != null ? row.deuterium : order && order.deuterium) || 0,
+    };
+    const meta = [];
+    if (endAt > 0) {
+      meta.push(`<span class="slot-end">koniec ${escText(planClock(endAt))}</span>`);
+    }
+    if (!row.paid && cost.metal + cost.crystal + cost.deuterium > 0) {
+      meta.push(`<span class="slot-cost">koszt ${escText(resTriple(cost.metal, cost.crystal, cost.deuterium))}</span>`);
+      const fromAxis = startAt > 0 ? stockAfterQueueStart(planet, order, startAt) : null;
+      const left = fromAxis || {
+        metal: Math.max(0, walk.metal - cost.metal),
+        crystal: Math.max(0, walk.crystal - cost.crystal),
+        deuterium: Math.max(0, walk.deuterium - cost.deuterium),
+      };
+      meta.push(
+        `<span class="slot-left">zostanie ${escText(resTriple(left.metal, left.crystal, left.deuterium))}</span>`
+      );
+      walk = {
+        metal: left.metal,
+        crystal: left.crystal,
+        deuterium: left.deuterium,
+      };
+    }
     slots.push(
       `<li class="planet-queue-slot${row.paid ? " is-paid" : " is-plan"}"><span class="slot-n">${i + 1}</span>` +
         `<span class="slot-body"><b>${escText(name)}</b>${escText(to)}` +
-        ` <span class="muted">(${tag})</span></span></li>`
+        ` <span class="muted">(${tag})</span>` +
+        (meta.length ? `<span class="slot-meta">${meta.join("")}</span>` : "") +
+        `</span></li>`
     );
   }
   return `<ol class="planet-queue">${slots.join("")}</ol>`;
@@ -4950,7 +5026,7 @@ function renderPlanetObjectDetail(planetId) {
     `<span class="s">przy pełnej energii (wzór z poziomów)</span></div>` +
     `</div>` +
     `<h4>Kolejka budowy</h4>` +
-    `<p class="hint object-section-hint">Slot 1 = opłacony w grze; 2–5 = zaplanowane bez kosztu do startu.</p>` +
+    `<p class="hint object-section-hint">Slot 1 = opłacony w grze; 2–5 = koszt przy starcie. Koniec = godzina ukończenia; zostanie = kupka po zapłacie.</p>` +
     frozenQueueHint(planet) +
     queueSlotsHtml(planet) +
     `<h4>Badania</h4>` +
