@@ -24,12 +24,26 @@ from backend.bot.game.account.dispatch import (
 )
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
 from backend.bot.game.fleet.send import pack_transports, scan_fleetdispatch, send_fleet
-from backend.bot.game.fleet_watch import get_live_snapshot, refresh_eventlist_now
+from backend.bot.game.fleet_watch import (
+    get_live_snapshot,
+    refresh_eventlist_now,
+    save_fleet_slots,
+)
 from backend.bot.log import logger
 
 _RES = ("metal", "crystal", "deuterium")
 _next_at = 0.0
 _busy = False
+_skip_log_at = 0.0
+
+
+def _log_skip(reason: str, *args: object) -> None:
+    global _skip_log_at
+    now = time.time()
+    if now < _skip_log_at:
+        return
+    _skip_log_at = now + 20.0
+    logger.debug("dosył: " + reason, *args)
 
 
 def same_dispatch_expo_hub() -> bool:
@@ -41,23 +55,38 @@ def same_dispatch_expo_hub() -> bool:
     return bool(hub) and hub == home
 
 
-def _all_expos_in_flight() -> bool:
-    """True gdy max slotów ekspo zajętych i jeszcze lecą (eta > 0)."""
+def _eventlist_expo_used(trips: list | None) -> int:
+    """Własne ekspo z eventlisty (slot zajęty, bez phase=done)."""
+    n = 0
+    for trip in trips or []:
+        if not trip.get("is_own", True):
+            continue
+        if int(trip.get("mission_type") or 0) != 15:
+            continue
+        if str(trip.get("phase") or "") == "done":
+            continue
+        n += 1
+    return n
+
+
+def _all_expos_in_flight() -> tuple[bool, str]:
+    """Pełna fala: ekspo na eventliście >= max slotów z gry."""
     try:
         from backend.bot.game.expeditions import expeditions_busy
-        from backend.bot.game.expeditions.compose import own_expedition_count
         from backend.bot.game.expeditions.tick import expedition_fill_remaining
 
         if expeditions_busy() or expedition_fill_remaining():
-            return False
+            return False, "ekspo jeszcze wysyła falę"
         snap = get_live_snapshot()
         expo_max = int((snap.get("counts") or {}).get("expedition_max") or 0)
+        used = _eventlist_expo_used(snap.get("trips") or [])
         if expo_max <= 0:
-            return False
-        own = own_expedition_count(snap.get("trips") or [])
-        return own >= expo_max
-    except Exception:
-        return False
+            return False, "brak max slotów ekspo"
+        if used < expo_max:
+            return False, f"ekspo eventlista {used}/{expo_max}"
+        return True, ""
+    except Exception as exc:
+        return False, f"ekspo warunek: {exc}"
 
 
 def tick_dispatch(context) -> None:
@@ -84,14 +113,18 @@ def _run_dispatch(context) -> None:
     if now < _next_at:
         return
 
-    if bool(settings.expedition_enabled) and not _all_expos_in_flight():
-        return
+    if bool(settings.expedition_enabled):
+        full, why = _all_expos_in_flight()
+        if not full:
+            _log_skip(why)
+            return
 
     from backend.bot.game.account.store import apply_landed_cargo
 
     account = apply_landed_cargo()
     hub = find_hub(account)
     if hub is None:
+        _log_skip("brak huba (księżyc nie w pasku)")
         return
 
     snap = get_live_snapshot()
@@ -107,6 +140,7 @@ def _run_dispatch(context) -> None:
         todo.append(row)
     todo.sort(key=lambda r: int(r.get("rank") or 99))
     if not todo:
+        _log_skip("brak paczki do wysłania")
         _next_at = now + random.uniform(18.0, 28.0)
         return
 
@@ -150,6 +184,10 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
         control.raise_if_soft_stop()
 
         scan = scan_fleetdispatch(page)
+        save_fleet_slots(
+            fleet_max=int(scan.get("maxFleetCount") or 0),
+            expedition_max=int(scan.get("maxExpeditionCount") or 0),
+        )
         used = int(scan.get("fleetCount") or 0)
         maximum = int(scan.get("maxFleetCount") or 0)
         if maximum > 0:

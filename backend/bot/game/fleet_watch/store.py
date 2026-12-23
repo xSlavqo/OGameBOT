@@ -10,7 +10,13 @@ from __future__ import annotations
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
+
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+
+_PROJECT = Path(__file__).resolve().parents[4]
+_SLOTS_PATH = _PROJECT / "runtime" / "fleet_slots.json"
 
 _lock = threading.RLock()
 # Dolot już zszedł z eventlisty, a planeta jeszcze nie była odczytana.
@@ -25,17 +31,28 @@ _slots: dict[str, int] = {
     "fleet_max": 0,
     "expedition_max": 0,
 }
-# ostatnie liczniki z fetchEventBox
-_eventbox: dict[str, Any] = {
-    "hostile": 0,
-    "neutral": 0,
-    "friendly": 0,
-    "updated_at": 0.0,
-}
+_slots_loaded = False
+
+
+def _load_slots_file() -> None:
+    global _slots_loaded
+    if _slots_loaded:
+        return
+    _slots_loaded = True
+    raw = load_file(_SLOTS_PATH)
+    if not isinstance(raw, dict):
+        return
+    fm = int(raw.get("fleet_max") or 0)
+    em = int(raw.get("expedition_max") or 0)
+    if fm > 0:
+        _slots["fleet_max"] = fm
+    if em > 0:
+        _slots["expedition_max"] = em
 
 
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
     """Zapamiętaj max slotów floty / ekspo po skanie fleetdispatch."""
+    _load_slots_file()
     with _lock:
         fm = int(fleet_max or 0)
         em = int(expedition_max or 0)
@@ -43,6 +60,21 @@ def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
             _slots["fleet_max"] = fm
         if em > 0:
             _slots["expedition_max"] = em
+        data = {
+            "fleet_max": int(_slots["fleet_max"] or 0),
+            "expedition_max": int(_slots["expedition_max"] or 0),
+        }
+    if data["fleet_max"] or data["expedition_max"]:
+        save_file_atomic(_SLOTS_PATH, data)
+
+
+# ostatnie liczniki z fetchEventBox
+_eventbox: dict[str, Any] = {
+    "hostile": 0,
+    "neutral": 0,
+    "friendly": 0,
+    "updated_at": 0.0,
+}
 
 
 def save_eventbox_counters(counters: dict[str, Any]) -> None:
@@ -458,6 +490,7 @@ def get_live_snapshot() -> dict[str, Any]:
     expedition_used = sum(
         1 for t in own_active if int(t.get("mission_type") or 0) == 15
     )
+    _load_slots_file()
     with _lock:
         fleet_max = int(_slots.get("fleet_max") or 0)
         expedition_max = int(_slots.get("expedition_max") or 0)
