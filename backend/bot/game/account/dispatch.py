@@ -5,7 +5,7 @@ Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
 Paczka z osi (magazyn + eko + saty), nie z samego ROI.
 Okno: dokładaj eko aż czas budowy ≥ lot (+ pauza resend ekspo).
 Ogon po pierwszym kliku ≤ 80% capu.
-Kolejny lot: dojechać kilka sekund przed końcem ostatniego budynku w kolejce gry.
+Kolejny lot: dojechać 60 s przed końcem ostatniego budynku w kolejce gry.
 Saty i słońce: koszt w paczce (bez czasu i bez korka magu).
 Pierwszy klik = energia + pierwsza kopalnia — razem.
 Sama opłaci: odejmuje kupkę, nie kasuje lotu (chyba że starczy na całe okno).
@@ -35,8 +35,8 @@ _STEP_GUARD = 80
 _SOLAR = 4
 _SAT = 212
 _LAST_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
-# Przylot chwilę przed zejściem ostatniego budynku z kolejki.
-_ARRIVE_LEAD_S = 8
+# Przylot minutę przed zejściem ostatniego budynku z kolejki.
+_ARRIVE_LEAD_S = 60
 
 
 @dataclass
@@ -649,7 +649,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
 
 
 def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
-    """Unix: kiedy ruszyć z huba, by dolecieć kilka sekund przed końcem kolejki."""
+    """Unix: kiedy ruszyć z huba, by dolecieć 60 s przed końcem kolejki."""
     if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki", "wylaczona"):
         return 0.0
     wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
