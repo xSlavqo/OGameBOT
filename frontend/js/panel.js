@@ -1581,7 +1581,7 @@ function dispatchWhy(row) {
     return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — wysyłka ${when}`;
   }
   if (code === "brak_paczki" || code === "brak paczki") {
-    return "paczka wychodzi 0 — po locie starczy na kolejne kroki z listy";
+    return "paczka wychodzi 0 — po locie starczy na okno do następnego dolotu";
   }
   if (code === "tam_w_locie" || code === "TAM w locie") {
     return `transport TAM już leci na [${row.galaxy}:${row.system}:${row.position}] — następna paczka po dostawie`;
@@ -1589,12 +1589,14 @@ function dispatchWhy(row) {
   if (row.can_send) {
     const q = remain > 0 && slot ? `${slot} jeszcze ${fmtDuration(remain)}` : "kolejka pusta";
     const when = fmtSendWhen(row);
+    const gap = Number(row.gap_s) || eta;
+    const gapTxt = gap > 0 ? `, okno ${fmtDuration(gap)}` : "";
     if (row.self_paid) {
       const paid = String(row.self_paid_label || next).trim() || "pierwszy krok";
       const left = `${fmtNum(row.left_metal)} / ${fmtNum(row.left_crystal)} / ${fmtNum(row.left_deuterium)}`;
-      return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}; ${paid} planeta sama opłaci, dosył na kolejne (zostanie ${left})`;
+      return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}${gapTxt}; ${paid} planeta sama opłaci, dosył uzupełnia okno (zostanie ${left})`;
     }
-    return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}, na ${next} nie starczy (koszt ${nextCost}, po locie ${local})`;
+    return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}${gapTxt}, na ${next} nie starczy (koszt ${nextCost}, po locie ${local})`;
   }
   return code || "—";
 }
@@ -2535,6 +2537,7 @@ function cost6hTipHtml(pack) {
   const when = fmtSendWhen(pack);
   if (when && when !== "—") meta.push("wysyłka " + when);
   if (pack.eta_s > 0) meta.push("lot " + fmtDuration(pack.eta_s));
+  if (pack.gap_s > 0) meta.push("okno " + fmtDuration(pack.gap_s));
   if (pack.hub_name) meta.push("z " + pack.hub_name);
   const lines = [];
   if (meta.length) {
@@ -2586,6 +2589,7 @@ function packFromDispatch(payload, planetName) {
     rank_total: Number(payload.rank_total) || 0,
     is_hub: !!payload.is_hub,
     eta_s: Number(payload.eta_s) || 0,
+    gap_s: Number(payload.gap_s) || 0,
     send_at: Number(payload.send_at) || 0,
     skip_code: String(payload.skip_code || payload.skip || ""),
     can_send: !!payload.can_send,

@@ -3,11 +3,12 @@ Paczka dysponenta (kafel w panelu) — nie rusza osi 24 h.
 
 Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
 Paczka z osi (magazyn + eko + saty), nie z samego ROI.
-Gdy planeta do lotu sama uzbiera na pierwszy krok — ten krok wypada z paczki.
-Zapas: 1 budynek albo do 2 h eko; ogon po pierwszym kliku ≤ 80% capu.
-Kolejny lot: dojechać kilka sekund przed końcem ostatniego budynku w kolejce gry
-(wtedy planeta czeka na surowce na kolejny klik).
-Saty: w paczce (koszt wysyłki), bez 2 h i bez korka magu. Słońce: tylko energia.
+Okno: dokładaj eko aż czas budowy ≥ lot (+ pauza resend ekspo).
+Ogon po pierwszym kliku ≤ 80% capu.
+Kolejny lot: dojechać kilka sekund przed końcem ostatniego budynku w kolejce gry.
+Saty i słońce: koszt w paczce (bez czasu i bez korka magu).
+Pierwszy klik = energia + pierwsza kopalnia — razem.
+Sama opłaci: odejmuje kupkę, nie kasuje lotu (chyba że starczy na całe okno).
 Hub = dispatch_hub_id z paska (planeta albo księżyc).
 Paczka tylko na planetę z włączoną autobudową.
 """
@@ -21,7 +22,7 @@ from typing import Any
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR, settings
 from backend.bot.game.account.model import Account, Planet
-from backend.bot.game.account.planner import _levels, _rates, plan_orders, roi_next_pack
+from backend.bot.game.account.planner import plan_orders, roi_next_pack
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
 from backend.bot.game.calc.data import BUILDINGS
@@ -29,8 +30,6 @@ from backend.bot.game.calc.flight import flight
 from backend.bot.game.calc.roi import _wait_to_afford_s
 
 _RES = ("metal", "crystal", "deuterium")
-_MIN_BUILDINGS = 2
-_MIN_WORK_S = 2 * 3600
 _MAG_FILL = 0.80
 _STEP_GUARD = 80
 _SOLAR = 4
@@ -132,10 +131,30 @@ def _is_building(step: dict[str, Any]) -> bool:
     return _role(step) != "sat"
 
 
+def _is_energy(step: dict[str, Any]) -> bool:
+    return _role(step) in ("sat", "solar")
+
+
 def _cost(step: dict[str, Any]) -> dict[str, int]:
-    if _role(step) == "solar":
-        return {key: 0 for key in _RES}
     return {key: int(step.get(key) or 0) for key in _RES}
+
+
+def _energy_prefix(pending: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    i = 0
+    while i < len(pending) and _is_energy(pending[i]):
+        i += 1
+    return pending[:i], pending[i:]
+
+
+def _click_label(steps: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for step in steps:
+        label = str(step.get("label") or "").strip()
+        if not label:
+            label = _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+        if label:
+            parts.append(label)
+    return " + ".join(parts)
 
 
 def _sum_cost(steps: list[dict[str, Any]]) -> dict[str, int]:
@@ -160,7 +179,7 @@ def _work_s(steps: list[dict[str, Any]]) -> int:
 
 
 def _eco_after_first(steps: list[dict[str, Any]]) -> dict[str, int]:
-    """Zostaje po kliku 1 — tylko eko (saty mogą przebić mag, słońce 0)."""
+    """Zostaje po kliku 1 — tylko eko (saty/słońce nie korkują magu)."""
     out = {key: 0 for key in _RES}
     seen_eco = 0
     for step in steps:
@@ -175,53 +194,19 @@ def _eco_after_first(steps: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _complete_paid(planet: Planet) -> dict[int, int]:
-    levels = _levels(planet)
-    for row in planet.build_queue or []:
-        if not row.get("paid"):
-            continue
-        item_id = int(row.get("id") or 0)
-        to_level = int(row.get("to") or 0)
-        if item_id and to_level:
-            levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
-    return levels
+    return planet.levels_after_paid_queue()
 
 
-def _unpaid_after(planet: Planet, levels: dict[int, int]) -> list[dict[str, Any]]:
-    speed = float(planet.account.economy_speed) if planet.account else 1.0
-    state = dict(levels)
+def _unpaid_after(planet: Planet, levels: dict[int, int] | None = None) -> list[dict[str, Any]]:
+    del levels
     steps: list[dict[str, Any]] = []
-    for row in planet.build_queue or []:
-        if row.get("paid"):
-            continue
-        item_id = int(row.get("id") or 0)
-        to_level = int(row.get("to") or 0)
-        if not item_id or not to_level:
-            continue
-        from_level = max(int(state.get(item_id, 0)), to_level - 1)
-        if to_level <= from_level:
-            continue
-        info = upgrade(
-            item_id,
-            from_level,
-            to_level,
-            robotics=int(state.get(14, 0)),
-            nanite=int(state.get(15, 0)),
-            speed=speed,
+    for step in planet.unpaid_build_steps():
+        row = dict(step)
+        row["label"] = str(row.get("name") or "") or _item_name(
+            int(row.get("item_id") or 0),
+            int(row.get("to_level") or 0),
         )
-        steps.append(
-            {
-                "item_id": item_id,
-                "kind": "building",
-                "from_level": from_level,
-                "to_level": to_level,
-                "metal": int(info["metal"]),
-                "crystal": int(info["crystal"]),
-                "deuterium": int(info["deuterium"]),
-                "seconds": max(1, int(info["seconds"])),
-                "label": _item_name(item_id, to_level),
-            }
-        )
-        state[item_id] = to_level
+        steps.append(row)
     return steps
 
 
@@ -270,9 +255,6 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
         row.setdefault("deuterium", int(info["deuterium"]))
     if role == "solar":
         row["seconds"] = 0
-        row["metal"] = 0
-        row["crystal"] = 0
-        row["deuterium"] = 0
         row["label"] = _item_name(item_id, to_level) + " (energia)"
     else:
         row["label"] = str(row.get("name") or "") or _item_name(item_id, to_level)
@@ -352,6 +334,14 @@ def _over_mag(pile: dict[str, int], caps: dict[str, int]) -> bool:
     return False
 
 
+def _next_pack_gap_s(eta_s: int) -> int:
+    """Do następnego dolotu: lot TAM + pauza resend, gdy dosył czeka na falę ekspo."""
+    gap = max(0, int(eta_s))
+    if bool(settings.expedition_enabled):
+        gap += int(float(settings.expedition_resend_max_m or 0) * 60)
+    return gap
+
+
 def _flight_eta_s(hub: HubPlace | None, dest: Planet) -> int:
     if hub is None:
         return 0
@@ -425,27 +415,8 @@ def _queue_row_label(row: dict[str, Any]) -> str:
 
 
 def _queue_remain(planet: Planet) -> tuple[float, str]:
-    """Do zejścia ostatniego budynku w kolejce gry — potem czekanie na surowce."""
-    now = time.time()
-    last_end = 0.0
-    label = ""
-    for row in planet.build_queue or []:
-        if not row.get("paid"):
-            continue
-        end = float(row.get("end") or 0)
-        if end <= now:
-            continue
-        last_end = max(last_end, end)
-        label = _queue_row_label(row)
-    clock = last_end if last_end > 0 else now
-    unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
-    for step in unpaid:
-        clock += max(1, int(step.get("seconds") or 0))
-        last_end = clock
-        label = str(step.get("label") or "") or _queue_row_label(step)
-    if last_end <= 0:
-        return 0.0, ""
-    return max(0.0, last_end - now), label
+    """Koniec kolejki z obiektu planety — ta sama godzina co karta / oś."""
+    return planet.queue_remain(time.time())
 
 
 def _slot1_label(planet: Planet) -> str:
@@ -533,64 +504,73 @@ def _sub_stock(local: dict[str, int], cost: dict[str, int]) -> dict[str, int]:
 def _pack_steps(
     pending: list[dict[str, Any]],
     caps: dict[str, int],
-    *,
-    skip_first: bool = False,
+    gap_s: int,
 ) -> list[dict[str, Any]]:
-    picked: list[dict[str, Any]] = []
-    rest = pending[1:] if skip_first and pending else list(pending)
-
-    def take(step: dict[str, Any]) -> bool:
-        trial = picked + [step]
-        # Pierwszy budynek zawsze (klikalny po dolocie). Ogon ≤ 80% capu.
-        if _counted_n(trial) >= 2 and _over_mag(_eco_after_first(trial), caps):
-            return False
-        picked.append(step)
-        return True
-
-    def done() -> bool:
-        return _counted_n(picked) >= _MIN_BUILDINGS and _work_s(picked) >= _MIN_WORK_S
-
+    """Pierwszy klik zawsze; dalej eko aż work ≥ okno lotu albo korek magu."""
+    prefix, rest = _energy_prefix(pending)
+    first_eco = rest[0] if rest else None
+    picked: list[dict[str, Any]] = list(prefix)
+    if first_eco is not None:
+        picked.append(first_eco)
+        rest = rest[1:]
+    else:
+        rest = []
+    if _work_s(picked) >= max(0, int(gap_s)):
+        return picked
     for step in rest:
-        if not take(step):
+        trial = picked + [step]
+        if _counted_n(trial) >= 2 and _over_mag(_eco_after_first(trial), caps):
             return picked
-        if done():
+        picked.append(step)
+        if _work_s(picked) >= max(0, int(gap_s)):
             return picked
     return picked
 
 
 def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
-    levels = _complete_paid(planet)
-    sats = int(planet.ships.get("212") or 0)
-    pot, caps = _rates(planet, levels, sats)
+    hourly = planet.effective_hourly() if hasattr(planet, "effective_hourly") else {}
+    pot = {
+        "metal": int((hourly or {}).get("metal") or 0),
+        "crystal": int((hourly or {}).get("crystal") or 0),
+        "deuterium": int((hourly or {}).get("deuterium") or 0),
+    }
+    caps = {
+        "metal": int(planet.storage.get("metal") or 0),
+        "crystal": int(planet.storage.get("crystal") or 0),
+        "deuterium": int(planet.storage.get("deuterium") or 0),
+    }
     stock = {
         "metal": int(planet.metal),
         "crystal": int(planet.crystal),
         "deuterium": int(planet.deuterium),
     }
     eta_s = _flight_eta_s(hub, planet)
+    gap_s = _next_pack_gap_s(eta_s)
     local = _local_at_eta(stock, pot, caps, eta_s)
     pending = _plan_pending_steps(planet)
-    first = _first_pending_step(planet, pending)
-    first_cost = _cost(first) if first is not None else {key: 0 for key in _RES}
-    self_paid = bool(first is not None and _has_cost(first_cost) and _covers(local, first_cost))
+    prefix, rest = _energy_prefix(pending)
+    first_eco = rest[0] if rest else None
+    first_click = list(prefix) + ([first_eco] if first_eco is not None else [])
+    first_cost = _sum_cost(first_click) if first_click else {key: 0 for key in _RES}
+    self_paid = bool(first_click and _has_cost(first_cost) and _covers(local, first_cost))
     local_send = _sub_stock(local, first_cost) if self_paid else dict(local)
-    steps = _pack_steps(pending, caps, skip_first=self_paid)
+    steps = _pack_steps(pending, caps, gap_s)
     cost = _sum_cost(steps)
-    send = _send_of(cost, local_send)
+    send = _send_of(cost, local)
     wait = _wait_to_afford_s(stock, pot, cost if cost else {"metal": 1, "crystal": 0, "deuterium": 0})
     if not steps:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
     remain_s, remain_label = _queue_remain(planet)
-    next_step = _next_build_step(planet, pending)
-    if self_paid and steps:
-        nxt = steps[0]
+    if first_click:
         next_step = {
-            "label": str(nxt.get("label") or _item_name(int(nxt.get("item_id") or 0), int(nxt.get("to_level") or 0))),
-            "metal": int(_cost(nxt)["metal"]),
-            "crystal": int(_cost(nxt)["crystal"]),
-            "deuterium": int(_cost(nxt)["deuterium"]),
+            "label": _click_label(first_click),
+            "metal": int(first_cost["metal"]),
+            "crystal": int(first_cost["crystal"]),
+            "deuterium": int(first_cost["deuterium"]),
         }
+    else:
+        next_step = _next_build_step(planet, pending)
     next_cost = {key: int(next_step.get(key) or 0) for key in _RES}
     skip_code = ""
     if is_hub:
@@ -627,6 +607,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "position": int(planet.position),
         "is_hub": is_hub,
         "eta_s": 0 if is_hub else eta_s,
+        "gap_s": 0 if is_hub else gap_s,
         "remain_s": remain_s,
         "slot1_label": remain_label or _slot1_label(planet),
         "pack_anchor": remain_label,
@@ -641,7 +622,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "local_crystal": local["crystal"],
         "local_deuterium": local["deuterium"],
         "self_paid": self_paid,
-        "self_paid_label": str((first or {}).get("label") or "") if self_paid else "",
+        "self_paid_label": _click_label(first_click) if self_paid else "",
         "left_metal": local_send["metal"],
         "left_crystal": local_send["crystal"],
         "left_deuterium": local_send["deuterium"],
