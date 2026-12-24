@@ -219,10 +219,10 @@ def _parse_relation(title: str, countdown_class: str) -> str:
 
 def _mission_label(mission: int, returning: bool, title: str, relation: str) -> str:
     # wrogi atak: krótko i wyraźnie w panelu
-    if relation == "hostile" and mission in (1, 2, 9):
-        base = "ATAK" if mission != 9 else "NISZCZ"
-        if mission == 2:
-            base = "ACS ATAK"
+    if relation == "hostile" and mission in (1, 2, 6, 9):
+        base = {1: "ATAK", 2: "ACS ATAK", 6: "SZPIEG", 9: "NISZCZ"}.get(
+            mission, "ATAK"
+        )
         if returning or "(R)" in title:
             return f"{base} (R)"
         return base

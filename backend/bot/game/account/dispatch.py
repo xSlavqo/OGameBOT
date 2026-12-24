@@ -1,16 +1,11 @@
 """
-Paczka dysponenta (kafel w panelu) — nie rusza osi 24 h.
+Dosył: ta sama lista co autobudowa (Plan / cache osi).
 
-Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
-Paczka z osi (magazyn + eko + saty), nie z samego ROI.
-Jeden budynek. Krótszy niż lot TAM → dokładaj aż suma czasu budowy > TAM.
-Kolejny lot: dojechać 60 s przed końcem ostatniego budynku w kolejce gry.
-Wisząca nieopłacona kolejka bez timera = budowa nie idzie, dosył może iść od razu.
-Saty i słońce: koszt w paczce (bez czasu budowy).
-Pierwszy klik = energia + pierwsza kopalnia — razem.
-Sama opłaci: odejmuje kupkę, nie kasuje lotu (chyba że starczy na całe okno).
-Hub = dispatch_hub_id z paska (planeta albo księżyc).
-Paczka tylko na planetę z włączoną autobudową.
+Hub nie liczy własnych budynków. Bierze orders z request_and_schedule,
+składa paczkę (energia + pierwszy eko, okno = TAM) i wysyła brak:
+  send = max(0, koszt − kupka przy ETA).
+Kolejka w grze → wylot, by dolecieć 60 s przed końcem slotu.
+Pusty slot → wylot od razu (uzupełnienie pierwszego kliku Planu).
 """
 
 from __future__ import annotations
@@ -245,13 +240,18 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
 
 
 def _plan_pending_steps(planet: Planet) -> list[dict[str, Any]]:
-    """Kolejka klików tylko z osi (Plan). Bez osobnego ROI."""
-    from backend.bot.game.account.simulate import simulate
+    """Nieopłacone kliknięcia z Planu autobudowy (cache osi), nie druga symulacja."""
+    from backend.bot.game.account.schedule import request_and_schedule
 
     levels = _complete_paid(planet)
     sats = int(planet.ships.get("212") or 0)
+    plan = request_and_schedule(planet)
     out: list[dict[str, Any]] = []
-    for raw in simulate(planet, time.time()):
+    for raw in plan.get("orders") or []:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("paid"):
+            continue
         if int(raw.get("item_id") or 0) <= 0:
             continue
         step = _normalize_step(dict(raw), levels, planet)
@@ -743,7 +743,7 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
 
 
 def preview_all(account: Account) -> dict[str, dict[str, Any]]:
-    """planet_id → paczka dosyłu + ranking (1 = najbliższa wysyłka)."""
+    """planet_id → szkic paczki z Planu (przed overlay dispatch_from_plan)."""
     from backend.bot.game.account.hub_queue import apply_queue
 
     hub = find_hub(account)
@@ -805,7 +805,7 @@ def _restore_build_dispatch(row: dict[str, Any]) -> None:
 
 
 def dispatch_from_plan(ticket: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
-    """Paczka z drugiego przebiegu osi — te same budynki co na wykresie."""
+    """Paczka = te same orders co wykres / autobudowa. Hub liczy tylko brak."""
     out = dict(ticket)
     if out.get("is_hub"):
         return out
@@ -863,22 +863,23 @@ def outbound_transport_dests(trips: list | None) -> set[str]:
 
 
 def dispatch_board(account: Account, trips: list | None = None) -> dict[str, Any]:
-    """Karta WWW: hub + lista kolonii z skip (TAM z eventlisty)."""
+    """Karta WWW: te same paczki co tick dosyłu (Plan autobudowy)."""
+    from backend.bot.game.account.hub_queue import hub_pool, hub_stock
+    from backend.bot.game.account.schedule import plan_with_hub
+
     hub = find_hub(account)
-    preview = preview_all(account)
+    painted = plan_with_hub(account)
+    preview = painted.get("dispatch") or {}
     flying = outbound_transport_dests(trips)
     rows = []
     for planet in account.planets.values():
-        row = dict(preview.get(planet.id) or {})
+        row = dict(preview.get(str(planet.id)) or preview.get(planet.id) or {})
         dest = _coords_label(planet.galaxy, planet.system, planet.position)
         if row.get("can_send") and dest in flying:
             row["skip_code"] = "tam_w_locie"
             row["skip"] = "tam_w_locie"
             row["can_send"] = False
         rows.append(row)
-    from backend.bot.game.account.hub_queue import apply_queue, hub_pool, hub_stock
-
-    apply_queue(account, rows, hub)
     _assign_queue_ranks(rows)
     rows.sort(key=_queue_sort_key)
     stock = hub_stock(account, hub)

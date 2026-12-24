@@ -1,4 +1,4 @@
-"""Ping Discord + budzenie gry tylko przy obcym ataku. Własne floty — cisza."""
+"""Ping Discord + budzenie gry przy obcym ataku / szpiegu. Własne floty — cisza."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from backend.bot.log import logger
 # event_id → ostatni ping (unix)
 _announced: dict[str, float] = {}
 
-_ATTACK_MISSIONS = {1, 2, 9}
+# atak / ACS / szpieg / niszcz
+_ALERT_MISSIONS = {1, 2, 6, 9}
 
 
 def notify_new_hostiles(
@@ -22,9 +23,9 @@ def notify_new_hostiles(
     page=None,
 ) -> None:
     """
-    Tylko obce floty (atak / ACS / niszcz, nie powrót).
+    Tylko obce floty (atak / ACS / szpieg / niszcz, nie powrót).
     Własne / przyjazne / ekspo — bez pingów, bez zmiany karty.
-    Nowy atak → Discord @everyone + karta Ruch floty + okno gry na wierzch.
+    Nowy lot → Discord @everyone + karta Ruch floty + okno gry na wierzch.
     Nadal na liście → sam ping co attack_ping_repeat_m (bez skakania po UI).
     """
     _ = prev  # porównanie id idzie przez _announced
@@ -71,7 +72,7 @@ def _is_inbound_hostile(fleet: dict[str, Any]) -> bool:
     if fleet.get("return_flight"):
         return False
     mission = int(fleet.get("mission_type") or 0)
-    return mission in _ATTACK_MISSIONS
+    return mission in _ALERT_MISSIONS
 
 
 def _hostile_id(fleet: dict[str, Any]) -> str:
@@ -94,7 +95,9 @@ def _ping_attack(fleet: dict[str, Any], now: int, *, repeat: bool) -> None:
     dest = str(fleet.get("dest_name") or "?").strip() or "?"
     d_coords = str(fleet.get("dest_coords") or "?")
     mission = int(fleet.get("mission_type") or 0)
-    kind = {1: "ATAK", 2: "ACS ATAK", 9: "NISZCZ"}.get(mission, "ATAK")
+    kind = {1: "ATAK", 2: "ACS ATAK", 6: "SZPIEG", 9: "NISZCZ"}.get(
+        mission, "ATAK"
+    )
 
     arrival = int(fleet.get("arrival_time") or 0)
     eta_s = max(0, arrival - now) if arrival else int(fleet.get("eta_s") or 0)

@@ -1530,7 +1530,7 @@ def plan_with_hub(
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """
-    Plan z kupki + flot, które już lecą. Dosył tylko uzupełnia brak z tego planu.
+    Jeden Plan na planetę. Dosył dokłada tylko brak do tych samych orders.
     """
     from backend.bot.game.account.dispatch import dispatch_from_plan, preview_all
     from backend.bot.game.account.timeline import clear_planned_drops
@@ -1560,10 +1560,32 @@ def plan_with_hub(
         row["dispatch"] = packed
         planets[str(planet.id)] = row
         dispatch[str(planet.id)] = packed
-    from backend.bot.game.account.dispatch import _assign_queue_ranks
+    from backend.bot.game.account.dispatch import (
+        _assign_queue_ranks,
+        _coords_label,
+        find_hub,
+        outbound_transport_dests,
+    )
     from backend.bot.game.account.hub_queue import apply_queue
 
     packed_rows = list(dispatch.values())
+    flying: set[str] = set()
+    try:
+        from backend.bot.game.fleet_watch import get_live_snapshot
+
+        flying = outbound_transport_dests((get_live_snapshot() or {}).get("trips") or [])
+    except Exception:
+        flying = set()
+    for packed in packed_rows:
+        dest = _coords_label(
+            int(packed.get("galaxy") or 0),
+            int(packed.get("system") or 0),
+            int(packed.get("position") or 0),
+        )
+        if packed.get("can_send") and dest in flying:
+            packed["skip_code"] = "tam_w_locie"
+            packed["skip"] = "tam_w_locie"
+            packed["can_send"] = False
     apply_queue(account, packed_rows, find_hub(account))
     _assign_queue_ranks(packed_rows)
     return {"planets": planets, "dispatch": dispatch, "queue_max": 5}

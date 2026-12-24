@@ -19,7 +19,6 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.account.dispatch import (
     find_hub,
     outbound_transport_dests,
-    preview_all,
     remember_dispatch_pack,
 )
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
@@ -154,7 +153,9 @@ def _run_dispatch(context) -> None:
 
     snap = get_live_snapshot()
     flying = outbound_transport_dests(snap.get("trips") or [])
-    preview = preview_all(account)
+    from backend.bot.game.account.schedule import plan_with_hub
+
+    preview = (plan_with_hub(account) or {}).get("dispatch") or {}
     todo = []
     for row in preview.values():
         if not row.get("can_send"):
