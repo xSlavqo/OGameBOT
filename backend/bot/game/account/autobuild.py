@@ -195,6 +195,66 @@ def _build_satellites(page, qty: int) -> bool:
     return True
 
 
+def _queue_has_step(planet: Planet, item_id: int, to_level: int) -> bool:
+    for row in planet.build_queue or []:
+        if int(row.get("id") or 0) == int(item_id) and int(row.get("to") or 0) == int(to_level):
+            return True
+    return False
+
+
+def _paid_build_running(planet: Planet) -> bool:
+    now = time.time()
+    for row in planet.build_queue or []:
+        if row.get("paid") and float(row.get("end") or 0) > now:
+            return True
+    return False
+
+
+def _try_start_unpaid_queue(page, planet: Planet, tab: str) -> list[dict[str, Any]]:
+    """Odpal pierwszy wiszący slot: gra sama, albo klik gdy nie ma go w kolejce."""
+    from backend.bot.game.account.schedule import unpaid_queue_can_start
+
+    if _paid_build_running(planet):
+        return []
+    steps = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
+    if not steps:
+        return []
+    first = steps[0]
+    item_id = int(first.get("item_id") or 0)
+    to_level = int(first.get("to_level") or 0)
+    if not item_id or not to_level:
+        return []
+
+    if _queue_has_step(planet, item_id, to_level):
+        # Już stoi w kolejce gry — nie klikamy drugi raz (to dodałoby kolejny poziom).
+        human_delay(0.55, 0.2)
+        _scan_page(page, planet, view=tab)
+        _refresh_bar(page)
+        if _paid_build_running(planet):
+            return [{"item_id": item_id, "to_level": to_level}]
+        return []
+
+    if not unpaid_queue_can_start(planet):
+        return []
+    need_tab = "facilities" if item_id in _FACILITY_IDS else "supplies"
+    if need_tab != tab:
+        if need_tab == "facilities":
+            go_to_facilities(page)
+        else:
+            go_to_supplies(page)
+        human_delay(0.8, 0.25)
+        _scan_page(page, planet, view=need_tab)
+        tab = need_tab
+        if _queue_has_step(planet, item_id, to_level):
+            return []
+    if not _click_upgrade(page, item_id):
+        if not _reload_for_arrow(page, planet, tab, item_id):
+            logger.info("autobuild: wisząca kolejka — brak strzałki %s", item_id)
+            return []
+    human_delay(0.55, 0.2)
+    return [{"item_id": item_id, "to_level": to_level}]
+
+
 def run_visit(
     planet: Planet,
     orders: list[dict[str, Any]],
@@ -267,6 +327,18 @@ def run_visit(
         _refresh_bar(page)
 
     built: list[dict[str, Any]] = []
+    if str(batch.get("reason") or "") == "queue_start":
+        started = _try_start_unpaid_queue(page, planet, tab)
+        _scan_page(page, planet, view=tab)
+        _refresh_bar(page)
+        return {
+            "ok": True,
+            "reason": "queue_start" if started else "queue_wait",
+            "built": started,
+            "sats": 0,
+            "sat_attempt": 0,
+        }
+
     for row in batch.get("buildings") or []:
         item_id = int(row.get("item_id") or 0)
         if not item_id:
@@ -519,13 +591,11 @@ def tick_planet_sim(context) -> dict[str, Any]:
         _onboard_until = time.time() + 8.0
         return result
 
-    # Oś/ROI: pełny plan_orders tylko przy zmianie stanu (schedule._ALWAYS_RESIMULATE).
-    n = 0
-    for row in planets:
-        if row.temperature_max is None:
-            continue
-        request_and_schedule(row)
-        n += 1
+    # Oś + dosył: bilety huba, drugi przebieg z dolotem.
+    from backend.bot.game.account.schedule import plan_with_hub
+
+    painted = plan_with_hub(account)
+    n = sum(1 for row in (painted.get("planets") or {}).values() if row.get("ok") is not False)
     return {"ok": True, "reason": "simulated", "n": n}
 
 
@@ -559,6 +629,9 @@ def tick_autobuild(context) -> dict[str, Any]:
     bar = read_resource_bar(page)
     active_id = str((bar or {}).get("id") or "").strip()
 
+    from backend.bot.game.account.schedule import plan_with_hub
+
+    painted_all = plan_with_hub(account)
     chosen = None
     orders: list[dict[str, Any]] = []
     for planet in account.planets.values():
@@ -566,14 +639,54 @@ def tick_autobuild(context) -> dict[str, Any]:
             continue
         if planet_needs_onboard(planet):
             continue
-        painted = request_and_schedule(planet)
+        from backend.bot.game.account.research_plan import lab_blocks_build
+
+        if lab_blocks_build(account, planet.id):
+            from backend.bot.game.account.dispatch_audit import audit_every, stock_of
+
+            audit_every(
+                f"lab_block_{planet.id}",
+                30.0,
+                "build",
+                reason="lab_czeka_na_badanie",
+                planet=str(planet.id),
+                name=str(planet.name or planet.id),
+                stock=stock_of(planet),
+            )
+            continue
+        painted = (painted_all.get("planets") or {}).get(str(planet.id)) or {}
         batch = pick_visit_batch(planet, list(painted.get("orders") or []))
-        if planet.free_build_slots() < _MIN_FREE and str(batch.get("reason") or "") != "energy_patch":
+        reason = str(batch.get("reason") or "")
+        if planet.free_build_slots() < _MIN_FREE and reason not in ("energy_patch", "queue_start"):
+            from backend.bot.game.account.dispatch_audit import audit_every, stock_of
+
+            audit_every(
+                f"slots_{planet.id}",
+                30.0,
+                "build",
+                reason="slots",
+                planet=str(planet.id),
+                name=str(planet.name or planet.id),
+                free=int(planet.free_build_slots()),
+                stock=stock_of(planet),
+            )
             continue
         if batch.get("ok"):
             chosen = planet
             orders = list(painted.get("orders") or [])
             break
+        from backend.bot.game.account.dispatch_audit import audit_every, stock_of
+
+        audit_every(
+            f"batch_{planet.id}",
+            30.0,
+            "build",
+            reason=reason or "none",
+            planet=str(planet.id),
+            name=str(planet.name or planet.id),
+            free=int(planet.free_build_slots()),
+            stock=stock_of(planet),
+        )
 
     if chosen is None:
         return {"ok": True, "reason": "idle"}
@@ -597,6 +710,22 @@ def tick_autobuild(context) -> dict[str, Any]:
         [int(r.get("item_id") or 0) for r in result.get("built") or []],
         result.get("sats"),
         result.get("reason"),
+    )
+    from backend.bot.game.account.dispatch_audit import audit, caps_of, queue_of, stock_of
+
+    fresh = load_account()
+    now_planet = fresh.planet(pid) or planet
+    audit(
+        "build",
+        reason=str(result.get("reason") or "done"),
+        planet=pid,
+        name=str(now_planet.name or pid),
+        built=[int(r.get("item_id") or 0) for r in result.get("built") or []],
+        sats=int(result.get("sats") or 0),
+        stock=stock_of(now_planet),
+        cap=caps_of(now_planet),
+        queue=queue_of(now_planet),
+        free=int(now_planet.free_build_slots()) if hasattr(now_planet, "free_build_slots") else 0,
     )
     result["planet_id"] = pid
     return result

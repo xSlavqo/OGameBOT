@@ -8,7 +8,7 @@ from typing import Any
 
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
-from backend.bot.browser.input.keyboard import press_shortcut, type_text
+from backend.bot.browser.input.keyboard import press_key, press_shortcut, type_text
 from backend.bot.core.control import control
 from backend.bot.game.expeditions.compose import SHIP_META
 from backend.bot.log import logger
@@ -223,7 +223,8 @@ def send_fleet(
 
 
 def fill_ships(page, composition: dict[int, int]) -> None:
-    """Wpisz ilości na fleet1."""
+    """Wpisz ilości na fleet1. Tab = blur, żeby gra zaliczyła jeden typ statku."""
+    filled = False
     for ship_id, amount in composition.items():
         meta = SHIP_META.get(int(ship_id))
         if not meta or amount <= 0:
@@ -231,13 +232,26 @@ def fill_ships(page, composition: dict[int, int]) -> None:
         name = meta["input"]
         sel = f"#shipsChosen input[name='{name}'], input[name='{name}']"
         _fill_input(page, sel, str(int(amount)))
+        filled = True
+    if filled:
+        press_key(page, "Tab")
+        human_delay(0.45, 0.15)
 
 
 def click_continue_to_fleet2(page) -> None:
-    btn = page.locator("#continueToFleet2.on, #continueToFleet2").first
-    human_click(btn, dismiss=False, scroll=True)
+    """Klik Dalej dopiero gdy przycisk ma .on (wpis statków zatwierdzony)."""
+    deadline = time.time() + 8.0
+    btn = page.locator("#continueToFleet2.on")
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        if btn.count() and btn.first.is_visible():
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("#continueToFleet2 nie jest aktywny (statki?)")
+    human_click(btn.first, dismiss=False, scroll=True)
     human_delay(1.2, 0.4)
-    page.wait_for_selector("#fleet2", timeout=12000)
+    page.wait_for_selector("#fleet2:visible", timeout=12000)
 
 
 def set_target_coords(page, galaxy: int, system: int, position: int = 16) -> None:

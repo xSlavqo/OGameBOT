@@ -139,17 +139,23 @@ def _loop_until_stop(context) -> None:
         except Exception as exc:
             logger.debug("planet sim — %s", exc)
         try:
-            from backend.bot.game.account.autobuild import tick_autobuild
-
-            tick_autobuild(context)
-        except Exception as exc:
-            logger.debug("autobuild — %s", exc)
-        try:
             from backend.bot.game.account.research import tick_research_scan
 
             tick_research_scan(context)
         except Exception as exc:
             logger.debug("skan badań — %s", exc)
+        try:
+            from backend.bot.game.account.research_auto import tick_autoresearch
+
+            tick_autoresearch(context)
+        except Exception as exc:
+            logger.debug("autobadanie — %s", exc)
+        try:
+            from backend.bot.game.account.autobuild import tick_autobuild
+
+            tick_autobuild(context)
+        except Exception as exc:
+            logger.debug("autobuild — %s", exc)
         try:
             from backend.bot.game.account.universe import tick_universe_scan
 

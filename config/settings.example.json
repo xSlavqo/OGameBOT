@@ -11,6 +11,7 @@
   "universe_host": "",
   "expedition_enabled": true,
   "autobuild_enabled": false,
+  "autoresearch_enabled": false,
   "roi_nanite_eco_min_m": 300,
   "autobuild_paused_planets": [],
   "expedition_slots_limit": 1,

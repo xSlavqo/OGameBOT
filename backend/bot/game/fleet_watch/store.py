@@ -252,6 +252,67 @@ def _fleet_key(fleet: dict[str, Any]) -> str:
     )
 
 
+def _side_is_moon(fleet: dict[str, Any], side: str) -> bool:
+    from backend.bot.game.fleet_watch.parser import is_moon_label
+
+    if side == "origin":
+        if fleet.get("origin_moon"):
+            return True
+        return is_moon_label(fleet.get("origin_name"))
+    if fleet.get("dest_moon"):
+        return True
+    return is_moon_label(fleet.get("dest_name"))
+
+
+def _expo_home_moon_coords(coords: str) -> bool:
+    """Dom ekspo to księżyc przy tych samych koordynatach co planeta."""
+    from backend.bot.core.state.settings import settings
+
+    hid = str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+    if not hid or not coords:
+        return False
+    try:
+        from backend.bot.game.planet_watch.store import get_planets_snapshot
+
+        rows = list(get_planets_snapshot(incoming=False).get("planets") or [])
+    except Exception:
+        rows = []
+    for row in rows:
+        moon = row.get("moon") if isinstance(row, dict) else None
+        if not isinstance(moon, dict):
+            continue
+        if str(moon.get("planet_id") or "").strip() != hid:
+            continue
+        return _same_coords(str(row.get("coords") or ""), coords)
+    return False
+
+
+def _delivery_is_moon(fleet: dict[str, Any]) -> bool:
+    """Czy ładunek schodzi na księżyc, nie na planetę (te same G:S:P)."""
+    mission = int(fleet.get("mission_type") or 0)
+    returning = bool(fleet.get("return_flight"))
+    origin = str(fleet.get("origin_coords") or "").strip()
+    dest = str(fleet.get("dest_coords") or "").strip()
+    if mission in (3, 4, 7):
+        side = "dest"
+    elif returning:
+        if _is_pos16(dest) and origin and not _is_pos16(origin):
+            side = "origin"
+        elif _is_pos16(origin) and dest and not _is_pos16(dest):
+            side = "dest"
+        else:
+            side = "origin"
+    else:
+        side = "dest"
+    if _side_is_moon(fleet, side):
+        return True
+    if mission == 15:
+        landing = _cargo_delivery_coords(fleet)
+        if landing and _expo_home_moon_coords(landing):
+            return True
+    return False
+
+
 def _cargo_delivery_coords(fleet: dict[str, Any]) -> str:
     """
     Gdzie fizycznie dolecą surowce.
@@ -318,6 +379,7 @@ def _resource_drop(fleet: dict[str, Any]) -> dict[str, Any] | None:
         "crystal": 0,
         "deuterium": 0,
         "coords": dest,
+        "moon": _delivery_is_moon(fleet),
         "label": str(fleet.get("mission_label") or "Dolot"),
     }
     for key, amount in cargo.items():
@@ -329,8 +391,13 @@ def _resource_drop(fleet: dict[str, Any]) -> dict[str, Any] | None:
     return row
 
 
-def incoming_transports(coords: str, after: float = 0) -> list[dict[str, Any]]:
-    """Surowce dolatujące na planetę po `after`. Liczy się ładunek i czas, nie typ misji."""
+def incoming_transports(
+    coords: str,
+    after: float = 0,
+    *,
+    moon: bool = False,
+) -> list[dict[str, Any]]:
+    """Surowce dolatujące na planetę po `after`. Domyślnie bez księżyca (te same G:S:P)."""
     if not str(coords or "").strip():
         return []
     ts = float(after or 0)
@@ -341,6 +408,8 @@ def incoming_transports(coords: str, after: float = 0) -> list[dict[str, Any]]:
     for fleet in fleets:
         row = _resource_drop(fleet)
         if row is None or row["at"] <= ts or not _same_coords(row["coords"], coords):
+            continue
+        if bool(row.get("moon")) != bool(moon):
             continue
         key = _fleet_key(fleet) or f"{int(row['at'])}|{row['coords']}|{row['metal']}|{row['crystal']}|{row['deuterium']}"
         if key in seen:
@@ -393,7 +462,7 @@ def incoming_cargo_by_coords(now: int | None = None) -> dict[str, dict[str, int]
         if not isinstance(cargo, dict) or not cargo:
             continue
         dest = _cargo_delivery_coords(f)
-        if not dest or _is_pos16(dest):
+        if not dest or _is_pos16(dest) or _delivery_is_moon(f):
             continue
         bucket = by_dest.setdefault(dest, {})
         for name, amount in cargo.items():
@@ -497,6 +566,14 @@ def get_live_snapshot() -> dict[str, Any]:
 
     kinds = _own_mission_kind_counts(trips)
 
+    hub_status = None
+    try:
+        from backend.bot.game.account.hub_scan import fleets_hub_status
+
+        hub_status = fleets_hub_status(live_rows, trips)
+    except Exception:
+        hub_status = None
+
     return {
         "updated_at": updated_at,
         "age_s": max(0.0, time.time() - updated_at) if updated_at else None,
@@ -521,6 +598,7 @@ def get_live_snapshot() -> dict[str, Any]:
             "own_spy": kinds["spy"],
             "own_expo": kinds["expo"],
         },
+        "hub": hub_status,
     }
 
 

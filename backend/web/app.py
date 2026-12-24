@@ -161,27 +161,11 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account/schedule")
     def account_schedule(limit: int = 10) -> dict[str, Any]:
         """Planeta → ROI + oś 24 h. Pełna symulacja tylko przy zmianie stanu (schedule cache)."""
-        from backend.bot.game.account.dispatch import preview_all
-        from backend.bot.game.account.schedule import request_and_schedule
+        from backend.bot.game.account.schedule import plan_with_hub
         from backend.bot.game.account.store import apply_landed_cargo
 
         account = apply_landed_cargo()
-        dispatch = preview_all(account)
-        planets: dict[str, Any] = {}
-        for planet in account.planets.values():
-            if planet.temperature_max is None:
-                planets[planet.id] = {
-                    "planet_id": planet.id,
-                    "name": planet.name,
-                    "ok": False,
-                    "message": "brak temperature_max",
-                    "dispatch": dispatch.get(planet.id),
-                }
-                continue
-            row = request_and_schedule(planet, limit=max(1, int(limit)))
-            row["dispatch"] = dispatch.get(planet.id)
-            planets[planet.id] = row
-        return {"planets": planets, "queue_max": 5}
+        return plan_with_hub(account, limit=max(1, int(limit)))
 
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:
@@ -213,6 +197,26 @@ def create_app(runner: Any) -> FastAPI:
         from backend.web.calc_api import research_board
 
         return research_board()
+
+    @app.post("/api/account/research-plan")
+    async def account_research_plan(request: Request) -> dict[str, Any]:
+        """Dodaj +1 / +5 albo zdejmij zlecenie z planu badań."""
+        from backend.bot.game.account.research_plan import add_job, plan_view, remove_job
+        from backend.bot.game.account.store import load_account, save_account
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+        account = load_account()
+        action = str(body.get("action") or "")
+        if action == "add":
+            add_job(account, int(body.get("id") or 0), str(body.get("kind") or "one"))
+        elif action == "remove":
+            remove_job(account, int(body.get("index") or 0))
+        elif action == "clear":
+            account.research_plan = []
+        save_account(account)
+        return {"ok": True, **plan_view(account)}
 
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:

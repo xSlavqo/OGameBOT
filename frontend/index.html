@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs61" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs63" />
 </head>
 <body>
   <div class="layout">
@@ -56,6 +56,10 @@
           <span class="side-task-label">Autobudowa</span>
           <input type="checkbox" data-setting="autobuild_enabled" />
         </label>
+        <label class="side-task" title="Plan badań: +1 / +5 przy wolnym labie">
+          <span class="side-task-label">Autobadania</span>
+          <input type="checkbox" data-setting="autoresearch_enabled" />
+        </label>
       </section>
 
       <button type="button" id="research-scan-now-side" class="btn research-scan-btn btn-side-scan" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
@@ -103,6 +107,7 @@
               <span id="fleets-counts" class="muted">0 flot</span>
             </div>
           </header>
+          <div id="fleets-hub" class="fleets-hub" hidden></div>
           <div id="fleets-list" class="fleets-list">
             <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
           </div>
@@ -152,8 +157,16 @@
               Skan badań
             </button>
             <span id="research-queue-note" class="muted planets-bar-eta">lab wolny</span>
+            <label class="expo-enabled-wrap">
+              <input type="checkbox" data-setting="research_hub_enabled" />
+              dosył labu: pilne
+            </label>
+            <div class="research-view-toggle" role="tablist" aria-label="Widok badań">
+              <button type="button" class="research-view-btn is-active" data-research-view="preview">Podgląd</button>
+              <button type="button" class="research-view-btn" data-research-view="plan">Planowanie</button>
+            </div>
           </header>
-          <p class="hint">Wybierz planetę. Zielony = starczy na 1 poziom, złoty = starczy na 5 naraz (kupka tej planety).</p>
+          <p class="hint" id="research-hint">Wybierz planetę labu. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).</p>
           <div class="research-layout">
             <div id="research-planet-list" class="planets-list planets-list-wide" aria-label="Planeta do badań">
               <p class="fleets-empty">Brak planet</p>
@@ -251,7 +264,23 @@
                 <option value="">— wybierz —</option>
               </select>
             </label>
-            <p class="hint">Ptaszek = dosył na tę planetę (bez ptaszka bot tam nie leci). Kolumna z prawej = ile wysłać M / K / D. Paczka z osi (magazyn przed eko). Lot tak, by dolecieć ~8 s przed zejściem ostatniego budynku w kolejce. Zapas 1 budynek albo do 2 h, ogon ≤ 80% capu. Max 1 lot TAM; powrót nie blokuje.</p>
+            <p class="hint">Kolejka: badania (pilne) → goniąca → średni. 1 lot TAM na planetę. Paczka: 1 budynek; więcej tylko gdy ten jest krótszy niż lot. Zapas zostaje na hubie.</p>
+            <div class="dispatch-hub-bar">
+              <div class="dispatch-hub-now">
+                <span class="k">W hubie</span>
+                <span class="v" id="dispatch-hub-stock">—</span>
+                <span class="k">pula</span>
+                <span class="v muted" id="dispatch-hub-pool">—</span>
+              </div>
+              <label class="dispatch-reserve">
+                Zapas (zostaje)
+                <span class="dispatch-reserve-inputs">
+                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" title="zapas metalu" />
+                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" title="zapas kryształu" />
+                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" />
+                </span>
+              </label>
+            </div>
             <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
           </section>
         </section>
@@ -487,6 +516,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs61"></script>
+  <script src="/js/panel.js?v=tabs63"></script>
 </body>
 </html>

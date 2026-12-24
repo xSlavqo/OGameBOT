@@ -64,6 +64,7 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                 const originA = tr.querySelector('.coordsOrigin a');
                 const destA = tr.querySelector('.destCoords a');
                 const recall = tr.querySelector('a.recallFleet');
+                const originFleet = tr.querySelector('.originFleet');
                 const destFleet = tr.querySelector('.destFleet');
                 const destSpan = destFleet
                     ? destFleet.querySelector('span.tooltip[data-tooltip-title]')
@@ -71,6 +72,14 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                 const destNameFull = destSpan
                     ? (destSpan.getAttribute('data-tooltip-title') || '')
                     : '';
+                const cellMoon = (td) => {
+                    if (!td) return false;
+                    if (td.querySelector('.planetIcon.moon, figure.moon, img[src*="moon"]')) {
+                        return true;
+                    }
+                    const t = String(td.textContent || '').toLowerCase();
+                    return t.includes('księżyc') || t.includes('ksiezyc') || t.includes('moon');
+                };
                 const cd = tr.querySelector('.countDown span');
                 const mail = tr.querySelector('a.js_openChat, a.sendMail.js_openChat');
                 return {
@@ -79,11 +88,13 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                     return_flight: tr.getAttribute('data-return-flight') || '',
                     arrival_time: tr.getAttribute('data-arrival-time') || '',
                     arrival_label: (tr.querySelector('.arrivalTime') || {}).textContent || '',
-                    origin_name: (tr.querySelector('.originFleet') || {}).textContent || '',
+                    origin_name: originFleet ? originFleet.textContent : '',
                     origin_coords: originA ? originA.textContent : '',
+                    origin_moon: cellMoon(originFleet),
                     dest_name: destFleet ? destFleet.textContent : '',
                     dest_name_full: destNameFull,
                     dest_coords: destA ? destA.textContent : '',
+                    dest_moon: cellMoon(destFleet),
                     ships_total: (tr.querySelector('.detailsFleet span') || {}).textContent || '',
                     mission_title: missionTitle,
                     tip_html: tipHtml,
@@ -156,6 +167,10 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
     event_id = str(raw.get("id") or "").replace("eventRow-", "")
     dest_name = _best_name(raw.get("dest_name"), raw.get("dest_name_full"))
     origin_name = _clean(raw.get("origin_name"))
+    origin_moon = _truthy(raw.get("origin_moon")) or is_moon_label(origin_name)
+    dest_moon = _truthy(raw.get("dest_moon")) or is_moon_label(dest_name) or is_moon_label(
+        raw.get("dest_name_full")
+    )
     return {
         "event_id": event_id,
         "mission_type": mission,
@@ -170,8 +185,10 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
         "player_name": _clean(raw.get("player_name")),
         "origin_name": origin_name,
         "origin_coords": _norm_coords(raw.get("origin_coords")),
+        "origin_moon": origin_moon,
         "dest_name": dest_name,
         "dest_coords": _norm_coords(raw.get("dest_coords")),
+        "dest_moon": dest_moon,
         "ships_total": _to_int(raw.get("ships_total"), 0),
         "ships": ships,
         "cargo": cargo,
@@ -228,6 +245,29 @@ def _mission_label(mission: int, returning: bool, title: str, relation: str) -> 
     if returning or "(R)" in title:
         return f"{base} (R)"
     return base
+
+
+def is_moon_label(value: Any) -> bool:
+    text = _clean(value).casefold()
+    if not text:
+        return False
+    compact = (
+        text.replace("ę", "e")
+        .replace("ż", "z")
+        .replace("ą", "a")
+        .replace("ć", "c")
+        .replace("ń", "n")
+        .replace("ó", "o")
+        .replace("ś", "s")
+        .replace("ź", "z")
+    )
+    return compact == "ksiezyc" or compact == "moon" or compact.startswith("ksiezyc")
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("1", "true", "yes")
 
 
 def _best_name(short: Any, full: Any) -> str:

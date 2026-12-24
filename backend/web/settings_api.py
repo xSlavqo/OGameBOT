@@ -20,6 +20,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "universe_host",
     "expedition_enabled",
     "autobuild_enabled",
+    "autoresearch_enabled",
     "autobuild_paused_planets",
     "roi_nanite_eco_min_m",
     "expedition_slots_limit",
@@ -29,6 +30,9 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "dispatch_enabled",
     "dispatch_hub_id",
     "dispatch_paused_planets",
+    "dispatch_reserve_metal",
+    "dispatch_reserve_crystal",
+    "dispatch_reserve_deuterium",
     "expedition_ships",
     "expedition_speed_percent",
     "expedition_duration_h",
@@ -39,6 +43,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_between_max_s",
     "expedition_scan_messages_now",
     "research_scan_now",
+    "research_hub_enabled",
+    "research_lab_planet_id",
     "universe_scan_now",
     "eventbox_interval_min_m",
     "eventbox_interval_max_m",
@@ -78,6 +84,7 @@ def get_settings_payload() -> dict[str, Any]:
         "universe_host": str(settings.universe_host or ""),
         "expedition_enabled": bool(settings.expedition_enabled),
         "autobuild_enabled": bool(settings.autobuild_enabled),
+        "autoresearch_enabled": bool(getattr(settings, "autoresearch_enabled", False)),
         "roi_nanite_eco_min_m": _roi_nanite_eco_min_m(),
         "autobuild_paused_planets": [
             str(x) for x in (settings.autobuild_paused_planets or []) if str(x).strip()
@@ -91,6 +98,9 @@ def get_settings_payload() -> dict[str, Any]:
         "dispatch_paused_planets": [
             str(x) for x in (settings.dispatch_paused_planets or []) if str(x).strip()
         ],
+        "dispatch_reserve_metal": int(getattr(settings, "dispatch_reserve_metal", 0) or 0),
+        "dispatch_reserve_crystal": int(getattr(settings, "dispatch_reserve_crystal", 0) or 0),
+        "dispatch_reserve_deuterium": int(getattr(settings, "dispatch_reserve_deuterium", 0) or 0),
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
         "expedition_duration_h": int(settings.expedition_duration_h or 1),
@@ -101,6 +111,8 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
         "expedition_scan_messages_now": bool(settings.expedition_scan_messages_now),
         "research_scan_now": bool(settings.research_scan_now),
+        "research_hub_enabled": bool(getattr(settings, "research_hub_enabled", False)),
+        "research_lab_planet_id": str(getattr(settings, "research_lab_planet_id", "") or ""),
         "universe_scan_now": bool(settings.universe_scan_now),
         "eventbox_interval_min_m": float(settings.eventbox_interval_min_m or 10),
         "eventbox_interval_max_m": float(settings.eventbox_interval_max_m or 15),
@@ -154,6 +166,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "autobuild_enabled":
         settings.autobuild_enabled = as_bool(raw, False)
         return
+    if key == "autoresearch_enabled":
+        settings.autoresearch_enabled = as_bool(raw, False)
+        return
     if key == "roi_nanite_eco_min_m":
         from backend.bot.game.calc.roi import clamp_nanite_eco_min_m
 
@@ -189,6 +204,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "research_scan_now":
         settings.research_scan_now = as_bool(raw, False)
         return
+    if key == "research_hub_enabled":
+        settings.research_hub_enabled = as_bool(raw, False)
+        return
     if key == "universe_scan_now":
         settings.universe_scan_now = as_bool(raw, False)
         return
@@ -200,6 +218,13 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "expedition_slots_limit":
         settings.expedition_slots_limit = max(0, int(raw or 0))
+        return
+    if key in (
+        "dispatch_reserve_metal",
+        "dispatch_reserve_crystal",
+        "dispatch_reserve_deuterium",
+    ):
+        setattr(settings, key, max(0, int(raw or 0)))
         return
     if key == "expedition_speed_percent":
         pct = int(raw or 100)
@@ -243,6 +268,7 @@ def _apply_one(key: str, raw: Any) -> None:
         "universe_host",
         "expedition_home_planet_id",
         "dispatch_hub_id",
+        "research_lab_planet_id",
     ):
         setattr(settings, key, str(raw if raw is not None else ""))
         return

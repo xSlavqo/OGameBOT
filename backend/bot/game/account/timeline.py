@@ -123,6 +123,32 @@ def _next_fill_at(
     return soon
 
 
+# Zostawione puste: plan nie może dostać wirtualnego dosyłu (tylko floty z eventlisty).
+_planned_drops: dict[str, list[dict[str, Any]]] = {}
+
+
+def set_planned_drops(mapping: dict[str, list[dict[str, Any]]] | None) -> None:
+    global _planned_drops
+    _planned_drops = {str(key): list(rows) for key, rows in (mapping or {}).items()}
+
+
+def clear_planned_drops() -> None:
+    _planned_drops.clear()
+
+
+def planned_drop_sig(planet_id: str) -> str:
+    rows = _planned_drops.get(str(planet_id) or "", [])
+    parts = []
+    for row in rows:
+        parts.append(
+            f"{int(float(row.get('at') or 0))}:"
+            f"{int(row.get('metal') or 0)}:"
+            f"{int(row.get('crystal') or 0)}:"
+            f"{int(row.get('deuterium') or 0)}"
+        )
+    return ",".join(parts)
+
+
 def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
     try:
         from backend.bot.game.fleet_watch.store import incoming_transports
@@ -138,6 +164,7 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
             "deuterium": int(row.get("deuterium") or 0),
             "label": str(row.get("label") or "Flota"),
         })
+    out.sort(key=lambda row: float(row["at"]))
     return out
 
 

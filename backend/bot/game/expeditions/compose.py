@@ -287,8 +287,8 @@ def split_expo_keep_dispatch(
     ship_modes: dict[str, str] | None,
 ) -> tuple[list[dict[int, int]], dict[int, int]]:
     """
-    Ten sam hub co ekspo: transportery na N+1 części (N = sloty ekspo).
-    9 ekspo → 10 części; 9 lecą, 1 zostaje na dosył po pełnej fali.
+    Transportery na N+1 części (N = sloty ekspo) — zawsze, także gdy dosył wyłączony.
+    9 ekspo → 10 części; 9 lecą, 1 zostaje na planecie.
     """
     slots = max(0, int(expo_slots))
     if slots <= 0:

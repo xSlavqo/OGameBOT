@@ -3,7 +3,7 @@
 Kupka na planecie — jeden stan:
   1) sync paska → `snap_stocks` (kupka + pojemność magazynu + energia),
   2) między syncami → `catch_up` dokłada z hourly ze wzoru (ułamki w resource_frac),
-  3) po dolocie floty → dolicz ładunek, dopóki pasek nie nadpisze.
+  3) po dolocie floty → dolicz ładunek i trzymaj go, aż pasek go potwierdzi.
 
 Tempo /h zawsze z kalkulatora (poziomy eko + energia). Pasek nie nadpisuje prędkości.
 Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
@@ -161,6 +161,19 @@ class Planet:
         self.bar_at = _float(raw.get("bar_at"))
         keys = raw.get("landed_keys") or []
         self.landed_keys = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
+        # Pasek sprzed ostatniego syncu — czy dolot już był na kupce.
+        self.prev_bar_at = _float(raw.get("prev_bar_at"))
+        prev_bar = raw.get("prev_bar") or {}
+        if not isinstance(prev_bar, dict):
+            prev_bar = {}
+        self.prev_bar = {
+            "metal": _int(prev_bar.get("metal")),
+            "crystal": _int(prev_bar.get("crystal")),
+            "deuterium": _int(prev_bar.get("deuterium")),
+        }
+        # Dolot dopisany, a pasek jeszcze go nie pokazał.
+        pending = raw.get("pending_lands") or []
+        self.pending_lands = [dict(row) for row in pending if isinstance(row, dict)]
         # Ostatni skan zakładki Surowce (poziomy + aktywna budowa).
         self.supplies_at = _float(raw.get("supplies_at"))
         # Osobne flagi onboardingu: surowce i stacja zeskanowane choć raz.
@@ -196,18 +209,29 @@ class Planet:
         """Wolne miejsca w kolejce budynków (max 5)."""
         return max(0, 5 - len(self.build_queue or []))
 
-    def unpaid_build_steps(self) -> list[dict[str, Any]]:
-        """
-        Sloty 2–5: koszt i czas, płatność przy starcie (nie teraz).
-        Kolejność jak w kolejce; ten sam budynek: poziomy po kolei
-        (kopalnia metalu +produkcja dopiero po complete — to liczy oś).
-        """
+    def levels_after_paid_queue(self) -> dict[int, int]:
+        """Poziomy po dokończeniu płatnych slotów (roboty 9 w kolejce → czas deut/mag z 9)."""
         levels: dict[int, int] = {}
         for key, value in self.buildings.items():
             try:
                 levels[int(key)] = int(value or 0)
             except (TypeError, ValueError):
                 continue
+        for row in self.build_queue or []:
+            if not row.get("paid"):
+                continue
+            item_id = int(row.get("id") or 0)
+            to_level = int(row.get("to") or 0)
+            if item_id and to_level:
+                levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+        return levels
+
+    def unpaid_build_steps(self) -> list[dict[str, Any]]:
+        """
+        Sloty 2–5: koszt i czas, płatność przy starcie (nie teraz).
+        Czasy z poziomów po płatnej kolejce (oś i dosył ten sam zegar).
+        """
+        levels = self.levels_after_paid_queue()
         speed = float(self.account.economy_speed) if self.account else 1.0
         steps: list[dict[str, Any]] = []
         for row in self.build_queue or []:
@@ -245,6 +269,37 @@ class Planet:
             )
             levels[item_id] = to_level
         return steps
+
+    def queue_remain(self, now: float) -> tuple[float, str]:
+        """Do zejścia ostatniego budynku w kolejce — ten sam koniec co karta planety."""
+        last_end = 0.0
+        label = ""
+        for row in self.build_queue or []:
+            if not row.get("paid"):
+                continue
+            end = float(row.get("end") or 0)
+            if end <= now:
+                continue
+            last_end = max(last_end, end)
+            name = str(row.get("name") or "").strip()
+            to_level = int(row.get("to") or 0)
+            if name and to_level:
+                label = f"{name} {to_level}"
+            elif name:
+                label = name
+        clock = last_end if last_end > 0 else now
+        for step in self.unpaid_build_steps():
+            clock += max(1, int(step.get("seconds") or 0))
+            last_end = clock
+            name = str(step.get("name") or "").strip()
+            to_level = int(step.get("to_level") or 0)
+            if name and to_level:
+                label = f"{name} {to_level}"
+            elif name:
+                label = name
+        if last_end <= 0:
+            return 0.0, ""
+        return max(0.0, last_end - now), label
 
     def frozen_queue_cost(self) -> dict[str, int]:
         """Surowce zamrożone na sloty 2–5 (gra zbierze je przy starcie)."""
@@ -585,6 +640,9 @@ class Planet:
             "resources_at": self.resources_at,
             "bar_at": self.bar_at,
             "landed_keys": list(self.landed_keys),
+            "prev_bar_at": self.prev_bar_at,
+            "prev_bar": dict(self.prev_bar),
+            "pending_lands": [dict(row) for row in self.pending_lands],
             "supplies_at": self.supplies_at,
             "supplies_scanned": bool(self.supplies_scanned),
             "facilities_scanned": bool(self.facilities_scanned),
@@ -605,6 +663,7 @@ class Account:
         self.officers = {name: False for name in _OFFICERS}
         self.researches: dict[str, int] = {}
         self.research_queue: list[dict[str, Any]] = []
+        self.research_plan: list[dict[str, Any]] = []
         self.research_scanned_at = 0.0
         self.universe: dict[str, Any] = {}
         self.universe_scanned_at = 0.0
@@ -644,6 +703,7 @@ class Account:
             "officers": dict(self.officers),
             "researches": dict(self.researches),
             "research_queue": [dict(row) for row in self.research_queue],
+            "research_plan": [dict(row) for row in self.research_plan],
             "research_scanned_at": self.research_scanned_at,
             "universe": dict(self.universe or {}),
             "universe_scanned_at": self.universe_scanned_at,
@@ -670,6 +730,9 @@ class Account:
         account.officers = {name: bool(officers.get(name)) for name in _OFFICERS}
         account.researches = {str(key): _int(value) for key, value in (raw.get("researches") or {}).items()}
         account.research_queue = _queue_rows(raw.get("research_queue"))
+        from backend.bot.game.account.research_plan import normalize_plan
+
+        account.research_plan = normalize_plan(raw.get("research_plan"))
         account.research_scanned_at = _float(raw.get("research_scanned_at"))
         uni_raw = raw.get("universe")
         account.universe = dict(uni_raw) if isinstance(uni_raw, dict) else {}

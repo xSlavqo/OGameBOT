@@ -31,7 +31,7 @@ def mark_memory() -> None:
             _snapshot["source"] = "memory"
 
 
-def get_planets_snapshot() -> dict[str, Any]:
+def get_planets_snapshot(*, incoming: bool = True) -> dict[str, Any]:
     with _lock:
         updated_at = float(_snapshot.get("updated_at") or 0)
         planets = [dict(p) for p in (_snapshot.get("planets") or [])]
@@ -44,16 +44,19 @@ def get_planets_snapshot() -> dict[str, Any]:
             "planets": planets,
         }
 
+    if not incoming:
+        return out
+
     try:
         from backend.bot.game.fleet_watch.store import incoming_cargo_by_coords
 
-        incoming = incoming_cargo_by_coords()
+        cargo_by = incoming_cargo_by_coords()
     except Exception:
-        incoming = {}
+        cargo_by = {}
 
     for p in out["planets"]:
         coords = str(p.get("coords") or "").strip()
-        cargo = dict(incoming.get(coords) or {})
+        cargo = dict(cargo_by.get(coords) or {})
         p["incoming"] = cargo
 
     return out

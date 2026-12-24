@@ -11,7 +11,7 @@ from typing import Any
 
 from backend.bot.game.account.store import load_account
 from backend.bot.game.calc import Universe, flight, flight_params, ship_speed, unit_cost, unit_time_s, upgrade
-from backend.bot.game.calc.costs import level_cost
+from backend.bot.game.calc.costs import level_cost, research_time_s
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, SHIP_DRIVES, UNITS
 
 _IRN = 123
@@ -225,11 +225,39 @@ _RESEARCH_GROUPS = (
     ("Bojowe", (109, 110, 111)),
 )
 _RESEARCH_AHEAD = 5
+_LAB = 31
+
+
+def _research_labs(account) -> dict[str, int]:
+    """Lab z siecią badań: lab planety + (poziom IRN) najwyższych labów z pozostałych."""
+    planets = list(account.planets.values())
+    irn = account.research(_IRN)
+    labs = {}
+    for planet in planets:
+        others = sorted(
+            (other.level(_LAB) for other in planets if other.id != planet.id),
+            reverse=True,
+        )
+        labs[str(planet.id)] = planet.level(_LAB) + sum(others[:irn])
+    return labs
+
+
+def _research_time_kwargs(account) -> dict[str, Any]:
+    uni = account.universe if isinstance(account.universe, dict) else {}
+    speed = float(uni.get("research_speed") or account.economy_speed or 1) or 1
+    return {
+        "research_speed": speed,
+        "discoverer": account.player_class == "discoverer",
+        "technocrat": bool(account.officer("technocrat")),
+    }
 
 
 def research_board() -> dict[str, Any]:
-    """Wszystkie badania: poziom + 5 kolejnych (koszt poziomu i suma)."""
+    """Wszystkie badania: poziom + 5 kolejnych (koszt i czas poziomu oraz suma paczki)."""
     account = load_account()
+    labs = _research_labs(account)
+    time_kw = _research_time_kwargs(account)
+    lab_ids = list(labs) or [""]
     groups = []
     for title, ids in _RESEARCH_GROUPS:
         items = []
@@ -247,6 +275,16 @@ def research_board() -> dict[str, Any]:
                 sum_c += cost["crystal"]
                 sum_d += cost["deuterium"]
                 sum_e += cost["energy"]
+                seconds = {}
+                sum_seconds = {}
+                for pid in lab_ids:
+                    lab = int(labs.get(pid) or 0)
+                    seconds[pid] = research_time_s(
+                        item_id, to_level - 1, to_level, lab=lab, **time_kw
+                    )
+                    sum_seconds[pid] = research_time_s(
+                        item_id, current, to_level, lab=lab, **time_kw
+                    )
                 steps.append(
                     {
                         "step": step,
@@ -259,6 +297,8 @@ def research_board() -> dict[str, Any]:
                         "sum_crystal": sum_c,
                         "sum_deuterium": sum_d,
                         "sum_energy": sum_e,
+                        "seconds": seconds,
+                        "sum_seconds": sum_seconds,
                     }
                 )
             items.append(
@@ -271,9 +311,15 @@ def research_board() -> dict[str, Any]:
             )
         groups.append({"title": title, "items": items})
     queue = [dict(row) for row in (account.research_queue or [])]
+    from backend.bot.game.account.research_plan import plan_view
+
+    view = plan_view(account)
     return {
         "ok": True,
         "scanned_at": account.research_scanned_at,
         "queue": queue,
+        "labs": labs,
+        "time": time_kw,
         "groups": groups,
+        **view,
     }

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
 
 from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.state.settings import settings
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import load_account, save_account_keep_stocks
 from backend.bot.game.calc.data import RESEARCH
 from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
@@ -87,7 +88,11 @@ _READ_RESEARCH_JS = """() => {
 
 _last_live_at = 0.0
 _retry_at = 0.0
+_next_auto_at = 0.0
 _LIVE_GAP_S = 30.0
+# Autoskan ~6 h (losowo 5,5–6,5), żeby nie było równo co godzinę.
+_AUTO_MIN_S = 5.5 * 3600
+_AUTO_MAX_S = 6.5 * 3600
 
 
 def _item_name(item_id: int) -> str:
@@ -162,6 +167,9 @@ def apply_research_scan(account, data: dict[str, Any], *, now: float | None = No
         )
     account.research_queue = rows
     account.research_scanned_at = moment
+    from backend.bot.game.account.research_plan import prune_done
+
+    prune_done(account)
     if n:
         for planet in account.planets.values():
             planet.recalc()
@@ -173,7 +181,7 @@ def _apply_from_page(page, *, now: float | None = None) -> dict[str, Any]:
         return {"ok": False, "reason": "unread"}
     account = load_account()
     apply_research_scan(account, data, now=now)
-    save_account(account)
+    save_account_keep_stocks(account)
     active = (data.get("active") or None)
     logger.info(
         "Skan badań: %s tech, kolejka=%s",
@@ -214,14 +222,36 @@ def request_research_scan() -> dict[str, Any]:
     return {"ok": True, "queued": True}
 
 
+def _schedule_next_auto(now: float) -> None:
+    global _next_auto_at
+    _next_auto_at = float(now) + random.uniform(_AUTO_MIN_S, _AUTO_MAX_S)
+
+
+def _auto_scan_due(now: float) -> bool:
+    """True gdy minęło ~6 h od ostatniego skanu (albo nigdy nie było)."""
+    global _next_auto_at
+    if _next_auto_at <= 0:
+        scanned = 0.0
+        try:
+            scanned = float(load_account().research_scanned_at or 0)
+        except Exception:
+            scanned = 0.0
+        if scanned > 0:
+            _next_auto_at = scanned + random.uniform(_AUTO_MIN_S, _AUTO_MAX_S)
+        else:
+            _next_auto_at = now + random.uniform(90.0, 180.0)
+    return now >= _next_auto_at
+
+
 def tick_research_scan(context) -> dict[str, Any]:
     """
     Jeśli już jesteśmy w Badaniach — odczyt co 30 s.
-    Flaga research_scan_now → wejście w zakładkę, gdy ekspo i onboarding nie klikają.
+    Flaga research_scan_now albo autoskan ~6 h → wejście w zakładkę,
+    gdy ekspo i onboarding nie klikają.
     """
     global _last_live_at, _retry_at
     now = time.time()
-    forced = bool(settings.research_scan_now)
+    forced = bool(settings.research_scan_now) or _auto_scan_due(now)
 
     page = find_game_page(context)
     if page is None:
@@ -239,6 +269,7 @@ def tick_research_scan(context) -> dict[str, Any]:
         _last_live_at = now
         if result.get("ok") and forced:
             settings.research_scan_now = False
+            _schedule_next_auto(now)
         return result
 
     if not forced:
@@ -260,6 +291,7 @@ def tick_research_scan(context) -> dict[str, Any]:
     _last_live_at = time.time()
     if result.get("ok"):
         settings.research_scan_now = False
+        _schedule_next_auto(time.time())
     else:
         _retry_at = time.time() + 20
     return result

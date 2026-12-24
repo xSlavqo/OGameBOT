@@ -1,0 +1,525 @@
+"""Magazyn huba-księżyca: 0/h, kupka tylko z paska (doloty: transport / ekspo)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import PROJECT_DIR, settings
+
+_RES = ("metal", "crystal", "deuterium")
+_PATH = PROJECT_DIR / "runtime" / "hub_stock.json"
+
+
+def hub_id() -> str:
+    return str(getattr(settings, "dispatch_hub_id", "") or "").strip()
+
+
+def _hub_is_moon() -> bool:
+    hid = hub_id()
+    if not hid:
+        return False
+    try:
+        from backend.bot.game.planet_watch.store import get_planets_snapshot
+
+        rows = list(get_planets_snapshot(incoming=False).get("planets") or [])
+    except Exception:
+        rows = []
+    for row in rows:
+        moon = row.get("moon") if isinstance(row, dict) else None
+        if not isinstance(moon, dict):
+            continue
+        if str(moon.get("planet_id") or "").strip() == hid:
+            return True
+    return False
+
+
+def load_hub_bar() -> dict[str, Any]:
+    raw = load_file(_PATH)
+    return raw if isinstance(raw, dict) else {}
+
+
+def save_hub_bar(
+    pid: str,
+    metal: int,
+    crystal: int,
+    deuterium: int,
+    *,
+    storage_metal: int | None = None,
+    storage_crystal: int | None = None,
+    storage_deuterium: int | None = None,
+) -> bool:
+    hid = hub_id()
+    if not hid or str(pid or "").strip() != hid:
+        return False
+    prev = load_hub_bar()
+    metal_i, crystal_i, deuterium_i = max(0, int(metal)), max(0, int(crystal)), max(0, int(deuterium))
+    held = _hold_hub_pending(prev, metal_i, crystal_i, deuterium_i)
+    if held is not None:
+        metal_i, crystal_i, deuterium_i = held
+    row: dict[str, Any] = {
+        "id": hid,
+        "metal": metal_i,
+        "crystal": crystal_i,
+        "deuterium": deuterium_i,
+        "scanned_at": time.time(),
+        "prev_metal": int(prev.get("metal") or 0),
+        "prev_crystal": int(prev.get("crystal") or 0),
+        "prev_deuterium": int(prev.get("deuterium") or 0),
+        "prev_scanned_at": float(prev.get("scanned_at") or 0),
+        "storage_metal": int(prev.get("storage_metal") or 0),
+        "storage_crystal": int(prev.get("storage_crystal") or 0),
+        "storage_deuterium": int(prev.get("storage_deuterium") or 0),
+        "landed_keys": list(prev.get("landed_keys") or [])[-30:],
+        "pending_lands": list(prev.get("pending_lands") or [])[-12:],
+    }
+    if storage_metal:
+        row["storage_metal"] = int(storage_metal)
+    if storage_crystal:
+        row["storage_crystal"] = int(storage_crystal)
+    if storage_deuterium:
+        row["storage_deuterium"] = int(storage_deuterium)
+    save_file_atomic(_PATH, row)
+    return True
+
+
+def save_from_bar(data: dict[str, Any] | None) -> bool:
+    if not data or not _hub_is_moon():
+        return False
+    pid = str(data.get("id") or "").strip()
+    metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
+    if not pid or metal is None or crystal is None or deuterium is None:
+        return False
+
+    def _cap(key: str) -> int | None:
+        raw = data.get(key)
+        if raw is None:
+            return None
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return n if n > 0 else None
+
+    return save_hub_bar(
+        pid,
+        int(metal),
+        int(crystal),
+        int(deuterium),
+        storage_metal=_cap("storage_metal"),
+        storage_crystal=_cap("storage_crystal"),
+        storage_deuterium=_cap("storage_deuterium"),
+    )
+
+
+def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str) -> bool:
+    if not scan or not _hub_is_moon():
+        return False
+    origin = str(scan.get("originPlanetId") or "").strip() or str(pid or "").strip()
+    return save_hub_bar(
+        origin,
+        int(scan.get("metalOnPlanet") or 0),
+        int(scan.get("crystalOnPlanet") or 0),
+        int(scan.get("deuteriumOnPlanet") or 0),
+    )
+
+
+def _hub_near(stock: dict[str, int], target: dict[str, int], cargo: dict[str, int]) -> bool:
+    for key in _RES:
+        add = int(cargo.get(key) or 0)
+        slack = max(2000, int(add * 0.05))
+        if abs(int(stock.get(key) or 0) - int(target.get(key) or 0)) > slack:
+            return False
+    return True
+
+
+def _hold_hub_pending(
+    prev: dict[str, Any],
+    metal: int,
+    crystal: int,
+    deuterium: int,
+) -> tuple[int, int, int] | None:
+    """Pasek księżyca jeszcze bez dolotu — nie cofaj kupki huba."""
+    pending = [dict(row) for row in (prev.get("pending_lands") or []) if isinstance(row, dict)]
+    if not pending:
+        return None
+    bar = {"metal": int(metal), "crystal": int(crystal), "deuterium": int(deuterium)}
+    stock = {
+        "metal": int(prev.get("metal") or 0),
+        "crystal": int(prev.get("crystal") or 0),
+        "deuterium": int(prev.get("deuterium") or 0),
+    }
+    now = time.time()
+    kept = dict(stock)
+    hold = False
+    left: list[dict] = []
+    for row in pending:
+        at = float(row.get("at") or 0)
+        if at > 0 and now - at > 30 * 60:
+            continue
+        cargo = {key: int(row.get(key) or 0) for key in _RES}
+        base = {
+            "metal": int(row.get("base_metal") or 0),
+            "crystal": int(row.get("base_crystal") or 0),
+            "deuterium": int(row.get("base_deuterium") or 0),
+        }
+        with_cargo = {key: base[key] + cargo[key] for key in _RES}
+        if _hub_near(bar, with_cargo, cargo) or _hub_near(bar, stock, cargo):
+            continue
+        if _hub_near(bar, base, cargo):
+            hold = True
+            left.append(row)
+            for key in _RES:
+                kept[key] = max(kept[key], bar[key] + cargo[key])
+            continue
+        left.append(row)
+    prev["pending_lands"] = left[-12:]
+    if not hold:
+        return None
+    return kept["metal"], kept["crystal"], kept["deuterium"]
+
+
+def _reapply_hub_pending(row: dict[str, Any]) -> bool:
+    pending = [dict(item) for item in (row.get("pending_lands") or []) if isinstance(item, dict)]
+    if not pending:
+        return False
+    stock = {
+        "metal": int(row.get("metal") or 0),
+        "crystal": int(row.get("crystal") or 0),
+        "deuterium": int(row.get("deuterium") or 0),
+    }
+    now = time.time()
+    changed = False
+    left: list[dict] = []
+    for item in pending:
+        at = float(item.get("at") or 0)
+        if at > 0 and now - at > 30 * 60:
+            continue
+        cargo = {key: int(item.get(key) or 0) for key in _RES}
+        base = {
+            "metal": int(item.get("base_metal") or 0),
+            "crystal": int(item.get("base_crystal") or 0),
+            "deuterium": int(item.get("base_deuterium") or 0),
+        }
+        with_cargo = {key: base[key] + cargo[key] for key in _RES}
+        if _hub_near(stock, with_cargo, cargo):
+            left.append(item)
+            continue
+        if _hub_near(stock, base, cargo):
+            for key in _RES:
+                stock[key] += cargo[key]
+            changed = True
+            left.append(item)
+            continue
+        left.append(item)
+    row["pending_lands"] = left[-12:]
+    row["metal"] = stock["metal"]
+    row["crystal"] = stock["crystal"]
+    row["deuterium"] = stock["deuterium"]
+    return changed
+
+
+def apply_hub_landed(hub: Any) -> None:
+    """Dolot na księżyc huba dopisz do ostatniego skanu — bez wchodzenia na hub."""
+    if hub is None or not bool(getattr(hub, "is_moon", False)):
+        return
+    hid = str(getattr(hub, "id", "") or "").strip()
+    row = load_hub_bar()
+    if not hid or str(row.get("id") or "") != hid:
+        return
+    hub_c = f"{int(hub.galaxy)}:{int(hub.system)}:{int(hub.position)}"
+    keys = [str(x) for x in (row.get("landed_keys") or []) if str(x)]
+    scanned_at = float(row.get("scanned_at") or 0)
+    metal = int(row.get("metal") or 0)
+    crystal = int(row.get("crystal") or 0)
+    deuterium = int(row.get("deuterium") or 0)
+    pending = [dict(item) for item in (row.get("pending_lands") or []) if isinstance(item, dict)]
+    changed = _reapply_hub_pending(row)
+    if changed:
+        metal = int(row.get("metal") or 0)
+        crystal = int(row.get("crystal") or 0)
+        deuterium = int(row.get("deuterium") or 0)
+        pending = [dict(item) for item in (row.get("pending_lands") or []) if isinstance(item, dict)]
+    try:
+        from backend.bot.game.fleet_watch.store import landed_deliveries
+
+        drops = landed_deliveries()
+    except Exception:
+        drops = []
+    for drop in drops:
+        if not drop.get("moon"):
+            continue
+        dest = str(drop.get("coords") or "").strip().strip("[]").replace(" ", "")
+        if dest != hub_c:
+            continue
+        key = str(drop.get("key") or "").strip()
+        if not key or key in keys:
+            continue
+        keys.append(key)
+        changed = True
+        at = float(drop.get("at") or 0)
+        cargo = {
+            "metal": int(drop.get("metal") or 0),
+            "crystal": int(drop.get("crystal") or 0),
+            "deuterium": int(drop.get("deuterium") or 0),
+        }
+        stock = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
+        base = dict(stock)
+        already = False
+        if scanned_at > 0 and at <= scanned_at:
+            prev_at = float(row.get("prev_scanned_at") or 0)
+            if prev_at > 0 and prev_at < at:
+                base = {
+                    "metal": int(row.get("prev_metal") or 0),
+                    "crystal": int(row.get("prev_crystal") or 0),
+                    "deuterium": int(row.get("prev_deuterium") or 0),
+                }
+                with_cargo = {name: base[name] + cargo[name] for name in _RES}
+                already = _hub_near(stock, with_cargo, cargo)
+        pending.append(
+            {
+                "key": key,
+                "at": at,
+                "metal": cargo["metal"],
+                "crystal": cargo["crystal"],
+                "deuterium": cargo["deuterium"],
+                "base_metal": base["metal"],
+                "base_crystal": base["crystal"],
+                "base_deuterium": base["deuterium"],
+            }
+        )
+        if already:
+            continue
+        metal += cargo["metal"]
+        crystal += cargo["crystal"]
+        deuterium += cargo["deuterium"]
+    if not changed:
+        return
+    row["metal"] = max(0, metal)
+    row["crystal"] = max(0, crystal)
+    row["deuterium"] = max(0, deuterium)
+    row["landed_keys"] = keys[-30:]
+    row["pending_lands"] = pending[-12:]
+    save_file_atomic(_PATH, row)
+    try:
+        from backend.bot.game.account.dispatch_audit import audit
+
+        audit(
+            "land",
+            planet=hid,
+            name="hub",
+            moon=True,
+            stock={"metal": row["metal"], "crystal": row["crystal"], "deuterium": row["deuterium"]},
+        )
+    except Exception:
+        pass
+
+
+def moon_hub_stock(hub: Any) -> dict[str, int] | None:
+    """Kupka z ostatniego skanu, gdy hub to księżyc. None = nie księżyc."""
+    if hub is None or not bool(getattr(hub, "is_moon", False)):
+        return None
+    row = load_hub_bar()
+    if str(row.get("id") or "") != str(getattr(hub, "id", "") or ""):
+        return {key: 0 for key in _RES}
+    return {
+        "metal": int(row.get("metal") or 0),
+        "crystal": int(row.get("crystal") or 0),
+        "deuterium": int(row.get("deuterium") or 0),
+    }
+
+
+def _coords_key(text: str) -> str:
+    return str(text or "").strip().strip("[]")
+
+
+def fleets_hub_status(
+    fleets: list[dict[str, Any]] | None,
+    trips: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """Stan huba na kartę Floty: kupka, doloty, ekspo (księżyc = 0/h)."""
+    from backend.bot.game.account.dispatch import find_hub
+    from backend.bot.game.account.hub_queue import hub_pool, hub_reserve, hub_stock
+    from backend.bot.game.account.store import load_account
+    from backend.bot.game.fleet_watch.parser import is_moon_label
+    from backend.bot.game.fleet_watch.store import (
+        _cargo_delivery_coords,
+        _delivery_is_moon,
+        _is_pos16,
+    )
+
+    account = load_account()
+    hub = find_hub(account)
+    if hub is None:
+        hid = hub_id()
+        bar = load_hub_bar()
+        if not hid or str(bar.get("id") or "") != hid:
+            return None
+        reserve = hub_reserve()
+        metal = int(bar.get("metal") or 0)
+        crystal = int(bar.get("crystal") or 0)
+        deuterium = int(bar.get("deuterium") or 0)
+        return {
+            "id": hid,
+            "name": "Hub (k)",
+            "coords": "",
+            "is_moon": True,
+            "metal": metal,
+            "crystal": crystal,
+            "deuterium": deuterium,
+            "pool_metal": max(0, metal - int(reserve["metal"])),
+            "pool_crystal": max(0, crystal - int(reserve["crystal"])),
+            "pool_deuterium": max(0, deuterium - int(reserve["deuterium"])),
+            "reserve_metal": int(reserve["metal"]),
+            "reserve_crystal": int(reserve["crystal"]),
+            "reserve_deuterium": int(reserve["deuterium"]),
+            "storage_metal": int(bar.get("storage_metal") or 0),
+            "storage_crystal": int(bar.get("storage_crystal") or 0),
+            "storage_deuterium": int(bar.get("storage_deuterium") or 0),
+            "hourly_metal": 0,
+            "hourly_crystal": 0,
+            "hourly_deuterium": 0,
+            "scanned_at": float(bar.get("scanned_at") or 0),
+            "incoming_n": 0,
+            "incoming_metal": 0,
+            "incoming_crystal": 0,
+            "incoming_deuterium": 0,
+            "incoming_next_at": 0,
+            "outgoing_n": 0,
+            "expo_n": 0,
+            "expo_next_at": 0,
+            "note": "0/h — tylko transport i ekspo · czekam na pasek planet",
+        }
+
+    stock = hub_stock(account, hub)
+    reserve = hub_reserve()
+    pool = hub_pool(account, hub)
+    hub_c = f"{hub.galaxy}:{hub.system}:{hub.position}"
+    now = int(time.time())
+
+    scanned_at = 0.0
+    storage = {key: 0 for key in _RES}
+    hourly = {key: 0 for key in _RES}
+    if hub.is_moon:
+        bar = load_hub_bar()
+        if str(bar.get("id") or "") == str(hub.id):
+            scanned_at = float(bar.get("scanned_at") or 0)
+            for key in _RES:
+                storage[key] = int(bar.get(f"storage_{key}") or 0)
+    else:
+        planet = account.planet(str(hub.id))
+        if planet is not None:
+            scanned_at = float(planet.bar_at or planet.resources_at or 0)
+            seen = planet.storage_seen or planet.storage or {}
+            for key in _RES:
+                storage[key] = int(seen.get(key) or 0)
+            prod = planet.hourly or planet.hourly_potential or {}
+            for key in _RES:
+                hourly[key] = int(prod.get(key) or 0)
+
+    in_n = 0
+    in_res = {key: 0 for key in _RES}
+    next_in = 0
+    out_n = 0
+    for fleet in fleets or []:
+        mission = int(fleet.get("mission_type") or 0)
+        arrival = int(fleet.get("arrival_time") or 0)
+        if arrival and arrival <= now:
+            continue
+        if mission == 15:
+            continue
+        if mission not in (3, 4):
+            continue
+        dest = _coords_key(_cargo_delivery_coords(fleet))
+        dest_moon = bool(_delivery_is_moon(fleet))
+        origin = _coords_key(fleet.get("origin_coords"))
+        origin_moon = bool(fleet.get("origin_moon")) or is_moon_label(
+            fleet.get("origin_name")
+        )
+        returning = bool(fleet.get("return_flight"))
+        if dest == hub_c and dest_moon == bool(hub.is_moon):
+            in_n += 1
+            cargo = fleet.get("cargo") if isinstance(fleet.get("cargo"), dict) else {}
+            for key in _RES:
+                in_res[key] += max(0, int(cargo.get(key) or 0))
+            if arrival and (not next_in or arrival < next_in):
+                next_in = arrival
+            continue
+        if (
+            mission == 3
+            and not returning
+            and origin == hub_c
+            and origin_moon == bool(hub.is_moon)
+        ):
+            out_n += 1
+
+    expo_home = str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+    expo_on_hub = bool(expo_home) and expo_home == str(hub.id)
+    expo_n = 0
+    expo_next = 0
+    if expo_on_hub:
+        for trip in trips or []:
+            if int(trip.get("mission_type") or 0) != 15:
+                continue
+            if str(trip.get("phase") or "") == "done":
+                continue
+            origin = _coords_key(trip.get("origin_coords"))
+            dest = _coords_key(trip.get("dest_coords"))
+            home = origin if not _is_pos16(origin) else dest
+            if home != hub_c:
+                continue
+            expo_n += 1
+            ret = trip.get("return") if isinstance(trip.get("return"), dict) else {}
+            at = int(ret.get("arrival_time") or 0)
+            if at and (not expo_next or at < expo_next):
+                expo_next = at
+
+    empty = all(int(stock[key]) <= 0 for key in _RES)
+    note_parts: list[str] = []
+    if hub.is_moon:
+        note_parts.append("0/h — tylko transport i ekspo")
+        if empty and in_n == 0:
+            note_parts.append("stoi — pusto")
+    else:
+        note_parts.append(
+            f"{hourly['metal']}/h · {hourly['crystal']}/h · {hourly['deuterium']}/h"
+        )
+    if in_n:
+        note_parts.append(f"dolot {in_n} trans.")
+    if expo_n:
+        note_parts.append(f"{expo_n} ekspo")
+    if out_n:
+        note_parts.append(f"TAM {out_n}")
+
+    return {
+        "id": hub.id,
+        "name": hub.name,
+        "coords": hub_c,
+        "is_moon": bool(hub.is_moon),
+        "metal": int(stock["metal"]),
+        "crystal": int(stock["crystal"]),
+        "deuterium": int(stock["deuterium"]),
+        "pool_metal": int(pool["metal"]),
+        "pool_crystal": int(pool["crystal"]),
+        "pool_deuterium": int(pool["deuterium"]),
+        "reserve_metal": int(reserve["metal"]),
+        "reserve_crystal": int(reserve["crystal"]),
+        "reserve_deuterium": int(reserve["deuterium"]),
+        "storage_metal": int(storage["metal"]),
+        "storage_crystal": int(storage["crystal"]),
+        "storage_deuterium": int(storage["deuterium"]),
+        "hourly_metal": int(hourly["metal"]),
+        "hourly_crystal": int(hourly["crystal"]),
+        "hourly_deuterium": int(hourly["deuterium"]),
+        "scanned_at": scanned_at,
+        "incoming_n": in_n,
+        "incoming_metal": int(in_res["metal"]),
+        "incoming_crystal": int(in_res["crystal"]),
+        "incoming_deuterium": int(in_res["deuterium"]),
+        "incoming_next_at": next_in,
+        "outgoing_n": out_n,
+        "expo_n": expo_n,
+        "expo_next_at": expo_next,
+        "note": " · ".join(note_parts),
+    }

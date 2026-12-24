@@ -50,7 +50,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v23_nanite_eco_min"
+_SCHED_LOGIC = "build_seq_v29_plan_real_fleets"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -1447,7 +1447,9 @@ def schedule_scheme(
     if hit is not None and hit[0] == finger:
         orders = _materialize_template(hit[1], hit[2], moment)
     else:
-        fresh = plan_orders(planet, moment, limit=limit)
+        from backend.bot.game.account.simulate import simulate
+
+        fresh = simulate(planet, moment, limit=limit)
         orders = _apply_drift(str(planet.id), finger, moment, fresh)
         _persist_plan_cache()
     painted = _simulate_orders(planet, moment, orders)
@@ -1455,6 +1457,17 @@ def schedule_scheme(
     # Nowe kroki: start 5 s po realnym czasie surowców.
     planned = _delay_new_starts(list(painted["orders"]), moment)
     all_orders = _paid_as_orders(planet, moment) + planned
+    build_n = 0
+    for row in all_orders:
+        if str(row.get("kind") or "building") == "ship":
+            continue
+        if int(row.get("item_id") or 0) == 212:
+            continue
+        build_n += 1
+    if stop is None and build_n < 5:
+        stop = {
+            "message": f"oś: {build_n}/5 budynków — dalej nie da się kliknąć (kupka / mag / 0/h)",
+        }
 
     return {
         "planet_id": planet.id,
@@ -1507,6 +1520,51 @@ def _enrich_order(order: dict[str, Any]) -> dict[str, Any]:
 def _order_label(order: dict[str, Any]) -> str:
     """Etykieta na oś: pełna nazwa + poziom (albo ×szt. dla satelitów)."""
     return str(_enrich_order(order).get("label") or "budowa")
+
+
+def plan_with_hub(
+    account: Any,
+    *,
+    limit: int = _SCHEME_LIMIT,
+) -> dict[str, Any]:
+    """
+    Plan z kupki + flot, które już lecą. Dosył tylko uzupełnia brak z tego planu.
+    """
+    from backend.bot.game.account.dispatch import dispatch_from_plan, preview_all
+    from backend.bot.game.account.timeline import clear_planned_drops
+
+    clear_planned_drops()
+    tickets = preview_all(account)
+    planets: dict[str, Any] = {}
+    dispatch: dict[str, Any] = {}
+    for planet in account.planets.values():
+        ticket = dict(tickets.get(str(planet.id)) or {})
+        if planet.temperature_max is None:
+            row = {
+                "planet_id": planet.id,
+                "name": planet.name,
+                "ok": False,
+                "message": "brak temperature_max",
+                "dispatch": ticket,
+            }
+            planets[str(planet.id)] = row
+            dispatch[str(planet.id)] = ticket
+            continue
+        row = request_and_schedule(planet, limit=max(1, int(limit)))
+        packed = dispatch_from_plan(ticket, row)
+        from backend.bot.game.account.dispatch import apply_lab_research, find_hub
+
+        apply_lab_research(account, packed, planet, find_hub(account))
+        row["dispatch"] = packed
+        planets[str(planet.id)] = row
+        dispatch[str(planet.id)] = packed
+    from backend.bot.game.account.dispatch import _assign_queue_ranks
+    from backend.bot.game.account.hub_queue import apply_queue
+
+    packed_rows = list(dispatch.values())
+    apply_queue(account, packed_rows, find_hub(account))
+    _assign_queue_ranks(packed_rows)
+    return {"planets": planets, "dispatch": dispatch, "queue_max": 5}
 
 
 def request_and_schedule(
@@ -1589,6 +1647,36 @@ def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:
     return qty
 
 
+def unpaid_queue_can_start(planet: Planet, now: float | None = None) -> bool:
+    """Pierwszy slot czeka bez timera, a kupka już starczy na jego start."""
+    moment = time.time() if now is None else float(now)
+    if _paid_queue_rows(planet, moment):
+        return False
+    steps = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
+    if not steps:
+        return False
+    first = steps[0]
+    stock = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+    return all(int(stock[key]) >= int(first.get(key) or 0) for key in _RES)
+
+
+def _queue_start_batch(planet: Planet, free: int) -> dict[str, Any]:
+    steps = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
+    first_id = int((steps[0] if steps else {}).get("item_id") or 0)
+    return {
+        "buildings": [],
+        "sat_qty": 0,
+        "free_slots": free,
+        "ok": True,
+        "reason": "queue_start",
+        "tab": "facilities" if first_id in (14, 15, 21, 31, 33, 34, 36, 44, 45) else "supplies",
+    }
+
+
 def pick_visit_batch(
     planet: Planet,
     orders: list[dict[str, Any]],
@@ -1599,6 +1687,7 @@ def pick_visit_batch(
     Jedna wizyta: prefix budynków bez czekania na surowce + suma satelit
     tylko gdy każda kopalnia w prefiksie ma pokrycie z bieżącej kupki.
     Osobno: minus energii → saty z kupki (choć 1), nawet bez budynku.
+    Wisząca kolejka bez timera: wejdź i odpal, nawet gdy wolnych slotów < 3.
     """
     moment = time.time() if now is None else float(now)
     free = int(planet.free_build_slots()) if hasattr(planet, "free_build_slots") else max(
@@ -1634,6 +1723,8 @@ def pick_visit_batch(
         patched = _patch_batch(free_stock0)
         if patched is not None:
             return patched
+        if unpaid_queue_can_start(planet, moment):
+            return _queue_start_batch(planet, free)
         empty["reason"] = "slots"
         return empty
 
@@ -1692,6 +1783,8 @@ def pick_visit_batch(
         patched = _patch_batch(free_stock0)
         if patched is not None:
             return patched
+        if unpaid_queue_can_start(planet, moment):
+            return _queue_start_batch(planet, free)
         empty["reason"] = "no_building"
         return empty
 

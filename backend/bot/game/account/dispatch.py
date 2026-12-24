@@ -3,10 +3,10 @@ Paczka dysponenta (kafel w panelu) — nie rusza osi 24 h.
 
 Slot 1 w toku = już skończony. Sloty 2–5 jakby brakowało surowców.
 Paczka z osi (magazyn + eko + saty), nie z samego ROI.
-Okno: dokładaj eko aż czas budowy ≥ lot (+ pauza resend ekspo).
-Ogon po pierwszym kliku ≤ 80% capu.
+Jeden budynek. Krótszy niż lot TAM → dokładaj aż suma czasu budowy > TAM.
 Kolejny lot: dojechać 60 s przed końcem ostatniego budynku w kolejce gry.
-Saty i słońce: koszt w paczce (bez czasu i bez korka magu).
+Wisząca nieopłacona kolejka bez timera = budowa nie idzie, dosył może iść od razu.
+Saty i słońce: koszt w paczce (bez czasu budowy).
 Pierwszy klik = energia + pierwsza kopalnia — razem.
 Sama opłaci: odejmuje kupkę, nie kasuje lotu (chyba że starczy na całe okno).
 Hub = dispatch_hub_id z paska (planeta albo księżyc).
@@ -22,7 +22,6 @@ from typing import Any
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR, settings
 from backend.bot.game.account.model import Account, Planet
-from backend.bot.game.account.planner import plan_orders, roi_next_pack
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
 from backend.bot.game.calc.data import BUILDINGS
@@ -30,8 +29,6 @@ from backend.bot.game.calc.flight import flight
 from backend.bot.game.calc.roi import _wait_to_afford_s
 
 _RES = ("metal", "crystal", "deuterium")
-_MAG_FILL = 0.80
-_STEP_GUARD = 80
 _SOLAR = 4
 _SAT = 212
 _LAST_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
@@ -178,21 +175,6 @@ def _work_s(steps: list[dict[str, Any]]) -> int:
     return total
 
 
-def _eco_after_first(steps: list[dict[str, Any]]) -> dict[str, int]:
-    """Zostaje po kliku 1 — tylko eko (saty/słońce nie korkują magu)."""
-    out = {key: 0 for key in _RES}
-    seen_eco = 0
-    for step in steps:
-        if _role(step) != "eco":
-            continue
-        seen_eco += 1
-        if seen_eco == 1:
-            continue
-        for key in _RES:
-            out[key] += int(_cost(step)[key])
-    return out
-
-
 def _complete_paid(planet: Planet) -> dict[int, int]:
     return planet.levels_after_paid_queue()
 
@@ -262,44 +244,19 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
     return row
 
 
-def _peek_roi_pack(
-    planet: Planet,
-    levels: dict[int, int],
-    sats: int,
-) -> list[dict[str, Any]]:
-    pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
-    pack = roi_next_pack(planet, levels, sats, pending)
-    return [_normalize_step(dict(raw), levels, planet) for raw in pack or []]
-
-
 def _plan_pending_steps(planet: Planet) -> list[dict[str, Any]]:
-    """Kolejka klików z osi: magazyn przed eko, tak jak po dolocie."""
+    """Kolejka klików tylko z osi (Plan). Bez osobnego ROI."""
+    from backend.bot.game.account.simulate import simulate
+
     levels = _complete_paid(planet)
     sats = int(planet.ships.get("212") or 0)
     out: list[dict[str, Any]] = []
-    for raw in plan_orders(planet, time.time()):
+    for raw in simulate(planet, time.time()):
         if int(raw.get("item_id") or 0) <= 0:
             continue
         step = _normalize_step(dict(raw), levels, planet)
         out.append(step)
         sats = _apply_step(levels, sats, step)
-    if out:
-        return out
-    unpaid = _unpaid_after(planet, levels)
-    for step in unpaid:
-        out.append(step)
-        sats = _apply_step(levels, sats, step)
-    guard = 0
-    while guard < _STEP_GUARD:
-        guard += 1
-        more = _peek_roi_pack(planet, levels, sats)
-        if not more:
-            break
-        for step in more:
-            out.append(step)
-            sats = _apply_step(levels, sats, step)
-        if len(out) > 40:
-            break
     return out
 
 
@@ -324,22 +281,9 @@ def _send_of(cost: dict[str, int], local: dict[str, int]) -> dict[str, int]:
     return {key: max(0, int(cost.get(key) or 0) - int(local.get(key) or 0)) for key in _RES}
 
 
-def _over_mag(pile: dict[str, int], caps: dict[str, int]) -> bool:
-    for key in _RES:
-        cap = int(caps.get(key) or 0)
-        if cap <= 0:
-            continue
-        if int(pile.get(key) or 0) > _MAG_FILL * cap:
-            return True
-    return False
-
-
 def _next_pack_gap_s(eta_s: int) -> int:
-    """Do następnego dolotu: lot TAM + pauza resend, gdy dosył czeka na falę ekspo."""
-    gap = max(0, int(eta_s))
-    if bool(settings.expedition_enabled):
-        gap += int(float(settings.expedition_resend_max_m or 0) * 60)
-    return gap
+    """Okno paczki = lot TAM."""
+    return max(0, int(eta_s))
 
 
 def _flight_eta_s(hub: HubPlace | None, dest: Planet) -> int:
@@ -371,6 +315,11 @@ def _slot1_row(planet: Planet) -> dict[str, Any] | None:
         if end > now:
             return row
     return None
+
+
+def _queue_running(planet: Planet) -> bool:
+    """True gdy w grze leci opłacony budynek z timerem."""
+    return _slot1_row(planet) is not None
 
 
 def _load_last_packs() -> dict[str, Any]:
@@ -503,10 +452,9 @@ def _sub_stock(local: dict[str, int], cost: dict[str, int]) -> dict[str, int]:
 
 def _pack_steps(
     pending: list[dict[str, Any]],
-    caps: dict[str, int],
     gap_s: int,
 ) -> list[dict[str, Any]]:
-    """Pierwszy klik zawsze; dalej eko aż work ≥ okno lotu albo korek magu."""
+    """Jeden eko. Krótszy niż TAM → dokładaj aż suma czasu budowy > TAM."""
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
     picked: list[dict[str, Any]] = list(prefix)
@@ -515,14 +463,12 @@ def _pack_steps(
         rest = rest[1:]
     else:
         rest = []
-    if _work_s(picked) >= max(0, int(gap_s)):
+    window = max(0, int(gap_s))
+    if _work_s(picked) >= window:
         return picked
     for step in rest:
-        trial = picked + [step]
-        if _counted_n(trial) >= 2 and _over_mag(_eco_after_first(trial), caps):
-            return picked
         picked.append(step)
-        if _work_s(picked) >= max(0, int(gap_s)):
+        if _work_s(picked) > window:
             return picked
     return picked
 
@@ -554,7 +500,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
     first_cost = _sum_cost(first_click) if first_click else {key: 0 for key in _RES}
     self_paid = bool(first_click and _has_cost(first_cost) and _covers(local, first_cost))
     local_send = _sub_stock(local, first_cost) if self_paid else dict(local)
-    steps = _pack_steps(pending, caps, gap_s)
+    steps = _pack_steps(pending, gap_s)
     cost = _sum_cost(steps)
     send = _send_of(cost, local)
     wait = _wait_to_afford_s(stock, pot, cost if cost else {"metal": 1, "crystal": 0, "deuterium": 0})
@@ -562,6 +508,8 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
     remain_s, remain_label = _queue_remain(planet)
+    queue_running = _queue_running(planet)
+    timing_remain = remain_s if queue_running else 0.0
     if first_click:
         next_step = {
             "label": _click_label(first_click),
@@ -581,7 +529,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         skip_code = "wylaczona"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
-    elif remain_s > float(eta_s) + _ARRIVE_LEAD_S and remain_s > 0:
+    elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
         skip_code = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
         skip_code = "brak_paczki"
@@ -609,6 +557,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "eta_s": 0 if is_hub else eta_s,
         "gap_s": 0 if is_hub else gap_s,
         "remain_s": remain_s,
+        "queue_running": queue_running,
         "slot1_label": remain_label or _slot1_label(planet),
         "pack_anchor": remain_label,
         "next_label": str(next_step.get("label") or ""),
@@ -633,6 +582,9 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "cost_metal": cost["metal"],
         "cost_crystal": cost["crystal"],
         "cost_deuterium": cost["deuterium"],
+        "cap_metal": caps["metal"],
+        "cap_crystal": caps["crystal"],
+        "cap_deuterium": caps["deuterium"],
         "seconds": _work_s(steps),
         "n": _counted_n(steps),
         "orders": [] if is_hub else orders,
@@ -644,7 +596,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         "skip": skip_code,
         "dispatch_on": (not is_hub) and _dispatch_on(planet.id),
         "can_send": (not is_hub) and skip_code == "",
-        "send_at": _send_at(skip_code, remain_s, eta_s, is_hub),
+        "send_at": _send_at(skip_code, timing_remain, eta_s, is_hub),
     }
 
 
@@ -681,12 +633,212 @@ def _assign_queue_ranks(rows: list[dict[str, Any]]) -> None:
         row["rank_total"] = total
 
 
+def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hub: HubPlace | None) -> None:
+    """
+    Lab: budowa zostaje przy zwykłej paczce (raz, mag, za_wczesnie).
+    Dokładamy tylko brak na następny klik badania. Ponad mag może iść tylko badanie.
+    Gdy badanie zjada zapas budowy — dokładamy brakującą resztę tej samej paczki.
+    """
+    del hub
+    from backend.bot.game.account.research_plan import (
+        _SAME_FLIGHT_S,
+        job_cost,
+        lab_id,
+        lab_idle,
+        need_now,
+        research_remain_s,
+    )
+
+    if not bool(getattr(settings, "autoresearch_enabled", False)):
+        return
+    if str(planet.id) != lab_id(account):
+        return
+    if not (account.research_plan or []):
+        return
+    if row.get("is_hub"):
+        return
+    if not _dispatch_on(planet.id):
+        return
+
+    eta_s = float(row.get("eta_s") or 0)
+    job = need_now(account, eta_s=eta_s)
+    local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
+    build_cost = {key: int(row.get(f"cost_{key}") or 0) for key in _RES}
+    if not _autobuild_on(planet.id):
+        build_cost = {key: 0 for key in _RES}
+
+    need_r = {key: 0 for key in _RES}
+    r_label = ""
+    if job is not None:
+        cost = job_cost(account, job)
+        for key in _RES:
+            need_r[key] = int(cost[key])
+        kind = "+5" if str(job.get("kind")) == "plus5" else "+1"
+        r_label = f"{job.get('name') or job.get('id')} {kind}"
+
+    row["research_label"] = r_label
+    row["research_metal"] = int(need_r["metal"])
+    row["research_crystal"] = int(need_r["crystal"])
+    row["research_deuterium"] = int(need_r["deuterium"])
+    row["build_need_metal"] = int(build_cost["metal"])
+    row["build_need_crystal"] = int(build_cost["crystal"])
+    row["build_need_deuterium"] = int(build_cost["deuterium"])
+
+    if job is None:
+        return
+
+    leftover = _sub_stock(local, need_r)
+    lack_r = {key: max(0, int(need_r[key]) - int(local[key])) for key in _RES}
+    # Kradzież = kupka starczała na paczkę budowy, a po badaniu już nie.
+    covers_build = _autobuild_on(planet.id) and _covers(local, build_cost) and _has_cost(build_cost)
+    steal = covers_build and any(int(leftover[key]) < int(build_cost[key]) for key in _RES)
+    research_cargo = any(lack_r[key] > 0 for key in _RES) or steal
+    if not research_cargo:
+        return
+
+    now = time.time()
+    remain_r = research_remain_s(account)
+    idle = lab_idle(account)
+    if idle:
+        r_send_at = now
+    else:
+        wait = max(0.0, remain_r - eta_s - _ARRIVE_LEAD_S)
+        r_send_at = now + wait
+    b_send_at = float(row.get("send_at") or 0)
+    b_skip = str(row.get("skip_code") or "")
+    build_window = b_skip not in ("za_wczesnie", "hub", "brak_huba", "wylaczona", "autobudowa")
+    similar = False
+    if build_window:
+        if r_send_at > 0 and b_send_at > 0:
+            similar = abs(r_send_at - b_send_at) <= max(eta_s, float(_SAME_FLIGHT_S))
+        else:
+            similar = True
+    combine = steal or similar or (idle and build_window)
+
+    send = {key: 0 for key in _RES}
+    if combine:
+        for key in _RES:
+            send[key] = max(0, int(need_r[key]) + int(build_cost[key]) - int(local[key]))
+    else:
+        send = dict(lack_r)
+
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+    row["purpose"] = "research"
+
+    send_n = send["metal"] + send["crystal"] + send["deuterium"]
+    skip = str(row.get("skip_code") or "")
+    if send_n <= 0:
+        skip = "brak_paczki"
+    elif skip in ("", "brak_paczki", "za_wczesnie", "autobudowa"):
+        skip = ""
+    row["skip_code"] = skip
+    row["skip"] = skip
+    row["can_send"] = skip == "" and send_n > 0
+    if idle or r_send_at <= b_send_at or b_send_at <= 0 or not combine:
+        row["send_at"] = r_send_at if r_send_at > 0 else now
+    if r_label:
+        row["next_label"] = r_label
+
+
 def preview_all(account: Account) -> dict[str, dict[str, Any]]:
     """planet_id → paczka dosyłu + ranking (1 = najbliższa wysyłka)."""
+    from backend.bot.game.account.hub_queue import apply_queue
+
     hub = find_hub(account)
     rows = [_row_from_planet(planet, hub) for planet in account.planets.values()]
+    by_id = {str(p.id): p for p in account.planets.values()}
+    for row in rows:
+        planet = by_id.get(str(row.get("planet_id") or ""))
+        if planet is not None:
+            apply_lab_research(account, row, planet, hub)
+    apply_queue(account, rows, hub)
     _assign_queue_ranks(rows)
     return {str(row["planet_id"]): row for row in rows}
+
+
+def _order_card(step: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "label": str(
+            step.get("label")
+            or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+        ),
+        "item_id": int(step.get("item_id") or 0),
+        "to_level": int(step.get("to_level") or 0),
+        "metal": int(step.get("metal") or 0),
+        "crystal": int(step.get("crystal") or 0),
+        "deuterium": int(step.get("deuterium") or 0),
+        "seconds": int(step.get("seconds") or 0),
+        "role": _role(step),
+        "quantity": int(step.get("quantity") or 1),
+    }
+
+
+def _restore_build_dispatch(row: dict[str, Any]) -> None:
+    """Paczka budowy jak w _row_from_planet: zapas na lot, 60 s przed końcem kolejki."""
+    if row.get("is_hub"):
+        return
+    local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
+    cost = {key: int(row.get(f"cost_{key}") or 0) for key in _RES}
+    send = _send_of(cost, local)
+    remain_s = float(row.get("remain_s") or 0)
+    timing_remain = remain_s if bool(row.get("queue_running")) else 0.0
+    eta_s = float(row.get("eta_s") or 0)
+    pid = str(row.get("planet_id") or "")
+    skip = ""
+    if not bool(row.get("dispatch_on")):
+        skip = "wylaczona"
+    elif not _autobuild_on(pid):
+        skip = "autobudowa"
+    elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
+        skip = "za_wczesnie"
+    elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
+        skip = "brak_paczki"
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+    row["skip_code"] = skip
+    row["skip"] = skip
+    row["can_send"] = skip == ""
+    row["send_at"] = _send_at(skip, timing_remain, eta_s, False)
+
+
+def dispatch_from_plan(ticket: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """Paczka z drugiego przebiegu osi — te same budynki co na wykresie."""
+    out = dict(ticket)
+    if out.get("is_hub"):
+        return out
+    pending: list[dict[str, Any]] = []
+    for raw in plan.get("orders") or []:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("paid"):
+            continue
+        pending.append(dict(raw))
+    if not pending:
+        _restore_build_dispatch(out)
+        return out
+    gap_s = int(out.get("gap_s") or 0)
+    steps = _pack_steps(pending, gap_s)
+    if not steps:
+        steps = pending[:1]
+    cards = [_order_card(step) for step in steps]
+    out["orders"] = cards
+    first = cards[0]
+    out["next_label"] = str(first.get("label") or "")
+    out["next_metal"] = int(first.get("metal") or 0)
+    out["next_crystal"] = int(first.get("crystal") or 0)
+    out["next_deuterium"] = int(first.get("deuterium") or 0)
+    cost = _sum_cost(steps)
+    out["cost_metal"] = int(cost["metal"])
+    out["cost_crystal"] = int(cost["crystal"])
+    out["cost_deuterium"] = int(cost["deuterium"])
+    out["seconds"] = _work_s(steps)
+    out["n"] = _counted_n(steps)
+    # Overlay badań nie może dostać starej kwoty przy nowym koszcie paczki.
+    _restore_build_dispatch(out)
+    return out
 
 
 def _coords_label(galaxy: int, system: int, position: int) -> str:
@@ -724,8 +876,13 @@ def dispatch_board(account: Account, trips: list | None = None) -> dict[str, Any
             row["skip"] = "tam_w_locie"
             row["can_send"] = False
         rows.append(row)
+    from backend.bot.game.account.hub_queue import apply_queue, hub_pool, hub_stock
+
+    apply_queue(account, rows, hub)
     _assign_queue_ranks(rows)
     rows.sort(key=_queue_sort_key)
+    stock = hub_stock(account, hub)
+    pool = hub_pool(account, hub)
     return {
         "ok": True,
         "enabled": bool(settings.dispatch_enabled),
@@ -736,6 +893,12 @@ def dispatch_board(account: Account, trips: list | None = None) -> dict[str, Any
             "name": hub.name,
             "is_moon": hub.is_moon,
             "coords": _coords_label(hub.galaxy, hub.system, hub.position),
+            "metal": int(stock["metal"]),
+            "crystal": int(stock["crystal"]),
+            "deuterium": int(stock["deuterium"]),
+            "pool_metal": int(pool["metal"]),
+            "pool_crystal": int(pool["crystal"]),
+            "pool_deuterium": int(pool["deuterium"]),
         },
         "rows": rows,
     }

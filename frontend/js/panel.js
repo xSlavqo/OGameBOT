@@ -1410,11 +1410,76 @@ function maybeFocusFleetsOnActivity(trips) {
   nudgeBrowserAttention(label);
 }
 
+function fmtAgo(ts) {
+  const at = Number(ts) || 0;
+  if (at <= 0) return "brak skanu";
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - at));
+  if (s < 60) return `skan ${s} s temu`;
+  if (s < 3600) return `skan ${Math.floor(s / 60)} min temu`;
+  return `skan ${Math.floor(s / 3600)} h temu`;
+}
+
+function renderFleetsHub(hub) {
+  const box = document.getElementById("fleets-hub");
+  if (!box) return;
+  if (!hub || !hub.id) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const kind = hub.is_moon ? "księżyc" : "planeta";
+  const coords = String(hub.coords || "").trim();
+  const where = coords ? ` [${coords}]` : "";
+  const stock = `${fmtNum(hub.metal)} / ${fmtNum(hub.crystal)} / ${fmtNum(hub.deuterium)}`;
+  const capM = Number(hub.storage_metal) || 0;
+  const capK = Number(hub.storage_crystal) || 0;
+  const capD = Number(hub.storage_deuterium) || 0;
+  const cap =
+    capM || capK || capD
+      ? ` mag ${fmtNum(capM)} / ${fmtNum(capK)} / ${fmtNum(capD)}`
+      : "";
+  const inN = Number(hub.incoming_n) || 0;
+  const inLine =
+    inN > 0
+      ? `w drodze ${inN} trans. +${fmtNum(hub.incoming_metal)} / +${fmtNum(
+          hub.incoming_crystal
+        )} / +${fmtNum(hub.incoming_deuterium)}` +
+        (hub.incoming_next_at
+          ? ` · najbliższy ${fmtDuration(
+              Math.max(0, Number(hub.incoming_next_at) - Date.now() / 1000)
+            )}`
+          : "")
+      : "";
+  const expoN = Number(hub.expo_n) || 0;
+  const expoLine =
+    expoN > 0
+      ? `ekspo ${expoN} (łup po zejściu na pasek)` +
+        (hub.expo_next_at
+          ? ` · powrót ${fmtDuration(
+              Math.max(0, Number(hub.expo_next_at) - Date.now() / 1000)
+            )}`
+          : "")
+      : "";
+  box.hidden = false;
+  box.innerHTML =
+    `<div class="fleets-hub-top">` +
+    `<span class="fleets-hub-name">Hub ${esc(kind)} ${esc(hub.name || "")}${esc(
+      where
+    )}</span>` +
+    `<span class="fleets-hub-age">${esc(fmtAgo(hub.scanned_at))}</span>` +
+    `</div>` +
+    `<div class="fleets-hub-res">kupka ${esc(stock)}${esc(cap)}</div>` +
+    (inLine ? `<div class="fleets-hub-in">${esc(inLine)}</div>` : "") +
+    (expoLine ? `<div class="fleets-hub-in">${esc(expoLine)}</div>` : "") +
+    `<div class="fleets-hub-note">${esc(hub.note || "")}</div>`;
+}
+
 function renderFleets(data) {
   lastFleetsData = data || null;
   const list = document.getElementById("fleets-list");
   const sourceEl = document.getElementById("fleets-source");
   const countsEl = document.getElementById("fleets-counts");
+  renderFleetsHub(data && data.hub);
 
   const source = data.source || "empty";
   sourceEl.textContent =
@@ -1554,71 +1619,176 @@ function fmtSendWhen(row) {
   return formatClock(at);
 }
 
-function dispatchWhy(row) {
+function fmtMKD(m, k, d) {
+  return `${fmtNum(m)} / ${fmtNum(k)} / ${fmtNum(d)}`;
+}
+
+function dispatchLabSplit(row) {
+  const rLab = String(row.research_label || "").trim();
+  const bM = Number(row.build_need_metal) || 0;
+  const bK = Number(row.build_need_crystal) || 0;
+  const bD = Number(row.build_need_deuterium) || 0;
+  if (!rLab && bM + bK + bD <= 0) return "";
+  const rNeed = fmtMKD(row.research_metal, row.research_crystal, row.research_deuterium);
+  const bNeed = fmtMKD(bM, bK, bD);
+  const together = fmtMKD(row.metal, row.crystal, row.deuterium);
+  const who = rLab ? `Badanie ${rLab}: ${rNeed}` : "Badanie: —";
+  return `${who} · budowa ${bNeed} · razem ${together}`;
+}
+
+function dispatchPackNames(row) {
+  const orders = Array.isArray(row.orders) ? row.orders : [];
+  const names = orders.map((o) => String(o.label || "").trim()).filter(Boolean);
+  if (names.length) return names.join(" → ");
+  return String(row.next_label || "").trim();
+}
+
+function budN(n) {
+  const v = Number(n) || 0;
+  if (v === 1) return "1 budynek";
+  if (v >= 2 && v <= 4) return `${v} budynki`;
+  return `${v} budynków`;
+}
+
+function dispatchWhyHtml(row) {
   const code = String(row.skip_code || row.skip || "");
   const eta = Number(row.eta_s) || 0;
   const remain = Number(row.remain_s) || 0;
   const slot = String(row.slot1_label || "").trim();
   const next = String(row.next_label || "").trim() || "kolejny budynek";
-  const nextCost = `${fmtNum(row.next_metal)} / ${fmtNum(row.next_crystal)} / ${fmtNum(row.next_deuterium)}`;
-  const local = `${fmtNum(row.local_metal)} / ${fmtNum(row.local_crystal)} / ${fmtNum(row.local_deuterium)}`;
-  const stock = `${fmtNum(row.stock_metal)} / ${fmtNum(row.stock_crystal)} / ${fmtNum(row.stock_deuterium)}`;
+  const n = Number(row.n) || 0;
+  const work = Number(row.seconds) || 0;
+  const packTxt = dispatchPackNames(row) || next;
+  const sendAt = Number(row.send_at) || 0;
+  const when = fmtSendWhen(row);
+  const sendClk = sendAt ? formatClock(sendAt) : "";
+  const arrClk = sendAt && eta ? formatClock(sendAt + eta) : "";
+  const lines = [];
+  const dec = (text) => lines.push(`<div class="dec">${esc(text)}</div>`);
+  const line = (text) => {
+    if (text) lines.push(`<div class="line">${esc(text)}</div>`);
+  };
+  const wrap = () => `<div class="dispatch-why">${lines.join("")}</div>`;
+
   if (row.is_hub || code === "hub") {
-    return "hub — stąd lecą paczki, ta planeta nic nie dostaje";
+    dec("Hub — stąd lecą paczki");
+    line("Ta planeta nic nie dostaje");
+    return wrap();
   }
   if (code === "brak_huba" || code === "brak huba") {
-    return "najpierw wybierz hub z listy";
+    dec("Brak huba");
+    line("Wybierz planetę albo księżyc z listy");
+    return wrap();
   }
   if (code === "wylaczona") {
-    return "bez ptaszka — dosył na tę planetę wyłączony";
+    dec("Dosył wyłączony");
+    line("Zaznacz ptaszek, żeby dostała paczkę");
+    return wrap();
   }
   if (code === "autobudowa" || code === "autobudowa wyłączona") {
-    return "autobudowa wyłączona — dosył na tę planetę nie działa";
-  }
-  if (code === "za_wczesnie" || code === "za wcześnie") {
-    const who = String(row.pack_anchor || slot || "ostatni budynek w kolejce").trim();
-    const when = fmtSendWhen(row);
-    return `${who}: zostało ${fmtDuration(remain)}, lot ${fmtDuration(eta)} — wysyłka ${when}`;
-  }
-  if (code === "brak_paczki" || code === "brak paczki") {
-    return "paczka wychodzi 0 — po locie starczy na okno do następnego dolotu";
+    dec("Autobudowa wyłączona");
+    line("Bez niej dosył nie jedzie");
+    return wrap();
   }
   if (code === "tam_w_locie" || code === "TAM w locie") {
-    return `transport TAM już leci na [${row.galaxy}:${row.system}:${row.position}] — następna paczka po dostawie`;
+    dec("Transport już w drodze");
+    line(`Cel [${row.galaxy}:${row.system}:${row.position}] — następna paczka po dolocie`);
+    return wrap();
+  }
+  if (code === "pula") {
+    dec("Pula huba za mała");
+    line("Wyższe priorytety albo zapas zjadły surowce — planeta na własnym /h");
+    return wrap();
+  }
+
+  if (remain > 0 && slot) line(`Kolejka: ${slot} · ${fmtDuration(remain)}`);
+  else line("Kolejka pusta");
+
+  if (eta > 0) {
+    if (when === "teraz") line(`Lot TAM ${fmtDuration(eta)} · start teraz · dolot za ${fmtDuration(eta)}`);
+    else if (sendClk && arrClk) line(`Lot TAM ${fmtDuration(eta)} · start ${sendClk} · dolot ${arrClk}`);
+    else line(`Lot TAM ${fmtDuration(eta)}`);
+  }
+
+  if (n > 0 || packTxt) {
+    const extra = n > 1 ? ` (czas ${fmtDuration(work)} > lot)` : "";
+    line(`Paczka: ${budN(Math.max(1, n))}${extra} · ${packTxt}`);
+    line(`Koszt ${fmtMKD(row.cost_metal, row.cost_crystal, row.cost_deuterium)}`);
+  }
+
+  const split = dispatchLabSplit(row);
+  if (split) line(split);
+
+  if (code === "za_wczesnie" || code === "za wcześnie") {
+    lines.unshift(`<div class="dec">${esc(`Czeka · start ${when}`)}</div>`);
+    line("Dolot minutę przed końcem kolejki");
+    return wrap();
+  }
+  if (code === "brak_paczki" || code === "brak paczki") {
+    lines.unshift(`<div class="dec">Bez lotu</div>`);
+    if (row.self_paid) line(`${String(row.self_paid_label || next).trim()} planeta sama opłaci`);
+    else line("Po locie starczy z kopalń — dosył 0");
+    return wrap();
   }
   if (row.can_send) {
-    const q = remain > 0 && slot ? `${slot} jeszcze ${fmtDuration(remain)}` : "kolejka pusta";
-    const when = fmtSendWhen(row);
-    const gap = Number(row.gap_s) || eta;
-    const gapTxt = gap > 0 ? `, okno ${fmtDuration(gap)}` : "";
+    const lab = String(row.purpose || "") === "research" ? "Badania (pilne) · " : "";
+    const title = when === "teraz" ? "Do wysłania teraz" : `Start ${when}`;
+    lines.unshift(`<div class="dec">${esc(lab + title)}</div>`);
     if (row.self_paid) {
-      const paid = String(row.self_paid_label || next).trim() || "pierwszy krok";
-      const left = `${fmtNum(row.left_metal)} / ${fmtNum(row.left_crystal)} / ${fmtNum(row.left_deuterium)}`;
-      return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}${gapTxt}; ${paid} planeta sama opłaci, dosył uzupełnia okno (zostanie ${left})`;
+      line(`${String(row.self_paid_label || next).trim()} planeta sama opłaci; dosył tylko brak`);
+    } else {
+      if (!split) {
+        line(`Brak na ${packTxt || next}: ${fmtMKD(row.next_metal, row.next_crystal, row.next_deuterium)}`);
+      }
+      line(`Po locie na planecie: ${fmtMKD(row.local_metal, row.local_crystal, row.local_deuterium)}`);
     }
-    return `gotowa (${when}): ${q}, lot ${fmtDuration(eta)}${gapTxt}, na ${next} nie starczy (koszt ${nextCost}, po locie ${local})`;
+    return wrap();
   }
-  return code || "—";
+  lines.unshift(`<div class="dec">${esc(code || "—")}</div>`);
+  return wrap();
+}
+
+function fillDispatchHubStock(hub) {
+  const stockEl = document.getElementById("dispatch-hub-stock");
+  const poolEl = document.getElementById("dispatch-hub-pool");
+  if (!stockEl || !poolEl) return;
+  if (!hub) {
+    stockEl.textContent = "—";
+    poolEl.textContent = "—";
+    return;
+  }
+  stockEl.textContent = fmtMKD(hub.metal, hub.crystal, hub.deuterium);
+  poolEl.textContent = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
 }
 
 function renderDispatchBoard(data) {
   const box = document.getElementById("dispatch-board");
   if (!box) return;
+  const hub = data && data.hub;
+  fillDispatchHubStock(hub);
   const rows = Array.isArray(data && data.rows) ? data.rows : [];
   if (!rows.length) {
     box.innerHTML = '<p class="hint">Brak planet na koncie.</p>';
     return;
   }
-  const hub = data && data.hub;
   const head = hub
-    ? `<p class="hint">Hub: ${esc(hub.name || "?")} [${esc(hub.coords || "?")}]${data.enabled ? "" : " · dosył wyłączony"}</p>`
+    ? data.enabled
+      ? ""
+      : `<p class="hint">Dosył wyłączony — kolejka tylko podgląd.</p>`
     : `<p class="hint">Brak huba — wybierz planetę albo księżyc.</p>`;
   box.innerHTML =
     head +
     rows
       .map((row) => {
-        const rank = row.is_hub ? "hub" : row.rank ? `#${row.rank}` : "—";
-        const pack = `${fmtNum(row.metal)} / ${fmtNum(row.crystal)} / ${fmtNum(row.deuterium)}`;
+        const prio = String(row.priority || "");
+        const rank = row.is_hub
+          ? "hub"
+          : prio
+            ? prio + (row.rank ? ` #${row.rank}` : "")
+            : row.rank
+              ? `#${row.rank}`
+              : "—";
+        const pack = fmtMKD(row.metal, row.crystal, row.deuterium);
         const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
         const when = fmtSendWhen(row);
         const on = row.is_hub ? true : planetDispatchOn(row.planet_id);
@@ -1630,7 +1800,8 @@ function renderDispatchBoard(data) {
           tick +
           `<span class="rank">${esc(rank)}</span>` +
           `<span>${esc(row.name || "?")} <span class="muted">${esc(coords)}</span>` +
-          `<div class="skip">${esc(dispatchWhy(row))}</div></span>` +
+          dispatchWhyHtml(row) +
+          `</span>` +
           `<span class="pack" title="ile wysłać M / K / D">` +
           `<span class="when">${esc(when)}</span>` +
           `${esc(pack)}</span>` +
@@ -1866,6 +2037,9 @@ function fillSettingsForm(values) {
   }
   expoHomePlanetId = String(v.expedition_home_planet_id || "");
   dispatchHubPlanetId = String(v.dispatch_hub_id || "");
+  if ("research_lab_planet_id" in v && v.research_lab_planet_id) {
+    researchPlanetId = String(v.research_lab_planet_id || "");
+  }
   if ("autobuild_paused_planets" in v) {
     autobuildPausedIds = new Set(
       (Array.isArray(v.autobuild_paused_planets) ? v.autobuild_paused_planets : []).map(String)
@@ -1899,6 +2073,9 @@ async function patchSettings(patch) {
       }
       if ("dispatch_hub_id" in patch) {
         dispatchHubPlanetId = String(patch.dispatch_hub_id || "");
+      }
+      if ("research_lab_planet_id" in patch) {
+        researchPlanetId = String(patch.research_lab_planet_id || "");
       }
       if ("expedition_enabled" in patch) {
         setExpoEnabledUi(Boolean(patch.expedition_enabled));
@@ -2307,7 +2484,7 @@ const TIMELINE_GROUP = "ogame-planet-timeline";
 const TIMELINE_DZ_INSIDE = "og-tl-inside";
 const TIMELINE_DZ_SLIDER = "og-tl-slider";
 const TIMELINE_DEFAULT_MS = 12 * 3600 * 1000;
-const TIMELINE_MAX_MS = 24 * 3600 * 1000;
+const TIMELINE_MAX_MS = 7 * 24 * 3600 * 1000;
 
 /** Max Y tylko z widocznego okna czasu — inaczej przyszłe piki / mag. rozciągają skalę. */
 function resourceYMaxForWindow(points, startMs, endMs) {
@@ -2592,6 +2769,7 @@ function packFromDispatch(payload, planetName) {
     gap_s: Number(payload.gap_s) || 0,
     send_at: Number(payload.send_at) || 0,
     skip_code: String(payload.skip_code || payload.skip || ""),
+    priority: String(payload.priority || ""),
     can_send: !!payload.can_send,
     hub_name: String(payload.hub_name || ""),
   };
@@ -2628,7 +2806,8 @@ function fmtDispatchLine(pack) {
   if (!pack) return "—";
   if (pack.is_hub) return "hub · nie bierze";
   if (String(pack.skip_code || "") === "wylaczona") return "wyłączony";
-  const roi = pack.rank > 0 ? `#${pack.rank}` : "dosył";
+  const prio = String(pack.priority || "");
+  const roi = prio ? prio : pack.rank > 0 ? `#${pack.rank}` : "dosył";
   const when = fmtSendWhen(pack);
   const time = when && when !== "—" ? ` · ${when}` : "";
   return `${roi}${time} · ${fmtCostTriple(pack.tot)}`;
@@ -5097,6 +5276,7 @@ document.getElementById("planets-body").addEventListener("click", (ev) => {
 });
 let researchBoardData = null;
 let researchPlanetId = "";
+let researchView = "preview";
 
 function researchAccountPlanets() {
   const raw = planetsAccount && planetsAccount.planets;
@@ -5107,7 +5287,7 @@ function researchAccountPlanets() {
 function pickResearchPlanet() {
   const planets = researchAccountPlanets();
   if (!planets.length) return null;
-  const wanted = String(researchPlanetId || planetsObjectsSelectedId || planetsActiveId || "");
+  const wanted = String(researchPlanetId || "");
   const hit = wanted && planets.find((p) => String(p.id) === wanted);
   const planet = hit || planets[0];
   researchPlanetId = String(planet.id || "");
@@ -5168,11 +5348,13 @@ function renderResearchPlanetList() {
       const res = p.resources || {};
       const selected = pid === String(researchPlanetId) ? " is-selected" : "";
       const coords = [p.galaxy, p.system, p.position].join(":");
+      const lab = researchBoardData && researchBoardData.labs ? researchBoardData.labs[pid] : null;
+      const labTxt = lab != null ? ` · lab ${lab}` : "";
       return (
         `<article class="planet-card${selected}" data-research-planet="${escText(pid)}" role="button" tabindex="0">` +
         `<div class="planet-info">` +
         `<span class="name">${escText(p.name || "?")}</span>` +
-        `<span class="coords">[${escText(coords)}]</span>` +
+        `<span class="coords">[${escText(coords)}]${escText(labTxt)}</span>` +
         `<span class="research-planet-res">${fmtNum(res.metal)} / ${fmtNum(res.crystal)} / ${fmtNum(res.deuterium)}</span>` +
         `</div></article>`
       );
@@ -5198,11 +5380,175 @@ function researchCostLine(row, prefix) {
   return bits.join(" · ");
 }
 
+function researchFmtTime(totalS) {
+  let s = Math.max(0, Math.round(Number(totalS) || 0));
+  const d = Math.floor(s / 86400);
+  s %= 86400;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (d) return `${d}d ${h}h ${m}m`;
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m ${r}s`;
+  return `${r}s`;
+}
+
+function researchStepSeconds(step, planetId, sum) {
+  const pack = sum ? step.sum_seconds : step.seconds;
+  if (pack == null) return 0;
+  if (typeof pack === "number") return Number(pack) || 0;
+  const pid = String(planetId || "");
+  if (pack[pid] != null) return Number(pack[pid]) || 0;
+  if (pack[""] != null) return Number(pack[""]) || 0;
+  const first = Object.values(pack)[0];
+  return Number(first) || 0;
+}
+
+function researchPlanCost(row, prefix) {
+  const pack = prefix
+    ? {
+        metal: row.sum_metal,
+        crystal: row.sum_crystal,
+        deuterium: row.sum_deuterium,
+      }
+    : row;
+  return researchCostLine(
+    {
+      metal: pack.metal,
+      crystal: pack.crystal,
+      deuterium: pack.deuterium,
+      energy: pack.energy,
+      sum_metal: pack.metal,
+      sum_crystal: pack.crystal,
+      sum_deuterium: pack.deuterium,
+      sum_energy: 0,
+    },
+    false
+  );
+}
+
+function researchPlanPlanetPick() {
+  const planets = researchAccountPlanets();
+  pickResearchPlanet();
+  const opts = planets
+    .map((p) => {
+      const pid = String(p.id || "");
+      const coords = [p.galaxy, p.system, p.position].join(":");
+      const lab = researchBoardData && researchBoardData.labs ? researchBoardData.labs[pid] : null;
+      const labTxt = lab != null ? ` · lab ${lab}` : "";
+      const sel = pid === String(researchPlanetId) ? " selected" : "";
+      return `<option value="${escText(pid)}"${sel}>${escText(p.name || "?")} [${escText(
+        coords
+      )}]${escText(labTxt)}</option>`;
+    })
+    .join("");
+  return (
+    `<label class="research-plan-lab">Planeta docelowa` +
+    `<select data-research-lab-pick>${opts}</select></label>`
+  );
+}
+
+async function setResearchLabPlanet(pid) {
+  pid = String(pid || "");
+  if (!pid) return;
+  researchPlanetId = pid;
+  await patchSettings({ research_lab_planet_id: pid });
+  await refreshResearchBoard();
+}
+
+function renderResearchPlan(data) {
+  const box = document.getElementById("research-board");
+  if (!box) return;
+  const hint = document.getElementById("research-hint");
+  if (hint) {
+    hint.innerHTML =
+      "Plan: wybierz <b>planetę docelową</b>, potem <b>+1</b> albo <b>+5</b>. Bot klika tylko przy wolnym labie — nie dokleja kolejki. +5 ściąga koszt 5 poziomów od razu.";
+  }
+  const plan = (data && data.plan) || [];
+  const sumLine =
+    `<p class="research-plan-sum">Cały plan: ${fmtNum(data.plan_metal)} M · ${fmtNum(
+      data.plan_crystal
+    )} K · ${fmtNum(data.plan_deuterium)} D · ${escText(
+      researchFmtTime(data.plan_seconds)
+    )}` +
+    (plan.length
+      ? ` <button type="button" class="research-plan-remove" data-research-plan-clear="1">wyczyść</button>`
+      : "") +
+    `</p>`;
+  const list = plan.length
+    ? `<div class="research-plan-list">` +
+      plan
+        .map((row, i) => {
+          const kind = row.kind === "plus5" ? "+5" : "+1";
+          const started = row.started ? " is-started" : "";
+          return (
+            `<div class="research-plan-row${started}">` +
+            `<span>${i + 1}</span>` +
+            `<span><b>${escText(row.name || "")}</b> ${escText(kind)} → ${escText(
+              row.to
+            )}</span>` +
+            `<span>${researchPlanCost(row, false)}<span class="muted"> · suma ${researchPlanCost(
+              row,
+              true
+            )}</span></span>` +
+            `<span>${escText(researchFmtTime(row.seconds))}<span class="muted"> · ${escText(
+              researchFmtTime(row.sum_seconds)
+            )}</span></span>` +
+            `<button type="button" class="research-plan-remove" data-research-plan-remove="${i}">×</button>` +
+            `</div>`
+          );
+        })
+        .join("") +
+      `</div>`
+    : '<p class="fleets-empty">Pusty plan — dodaj +1 albo +5 przy badaniu.</p>';
+
+  const groups = (data && data.groups) || [];
+  const cards = groups
+    .map((group) => {
+      const items = (group.items || [])
+        .map((item) => {
+          return (
+            `<article class="research-card">` +
+            `<div class="research-card-head">` +
+            `<span class="research-card-name">${escText(item.name)}</span>` +
+            `<span class="research-card-lvl">poz. ${escText(item.level)}</span>` +
+            `</div>` +
+            `<div class="research-plan-acts">` +
+            `<button type="button" data-research-add="${escText(item.id)}" data-kind="one">+1</button>` +
+            `<button type="button" data-research-add="${escText(item.id)}" data-kind="plus5">+5</button>` +
+            `</div></article>`
+          );
+        })
+        .join("");
+      return `<section class="research-group"><h3>${escText(group.title)}</h3><div class="research-grid">${items}</div></section>`;
+    })
+    .join("");
+  box.innerHTML = researchPlanPlanetPick() + sumLine + list + cards;
+}
+
 function renderResearchBoard(data) {
   const box = document.getElementById("research-board");
   const note = document.getElementById("research-queue-note");
   if (!box) return;
   researchBoardData = data;
+  if (researchView === "plan") {
+    if (note) {
+      const queue = (data && data.queue) || [];
+      if (!queue.length) note.textContent = "lab wolny";
+      else {
+        const row = queue[0];
+        note.textContent = `${row.name || gameItemName(row.id)} → ${row.to || "?"}`;
+      }
+    }
+    renderResearchPlanetList();
+    renderResearchPlan(data);
+    return;
+  }
+  const hint = document.getElementById("research-hint");
+  if (hint) {
+    hint.innerHTML =
+      "Wybierz planetę labu. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).";
+  }
   const queue = (data && data.queue) || [];
   if (note) {
     if (!queue.length) note.textContent = "lab wolny";
@@ -5235,12 +5581,15 @@ function renderResearchBoard(data) {
                   : Number(step.step) === 5 && aff.can5
                     ? " can-pay-five"
                     : "";
+              const pid = planet ? String(planet.id || "") : "";
               return (
                 `<tr class="${mark.trim()}">` +
                 `<td class="col-step">+${escText(step.step)}</td>` +
                 `<td class="col-to">${escText(step.to)}</td>` +
                 `<td><span class="research-cost">${researchCostLine(step, false)}` +
                 `<span class="sum">suma ${researchCostLine(step, true)}</span></span></td>` +
+                `<td><span class="research-cost">${escText(researchFmtTime(researchStepSeconds(step, pid, false)))}` +
+                `<span class="sum">suma ${escText(researchFmtTime(researchStepSeconds(step, pid, true)))}</span></span></td>` +
                 `</tr>`
               );
             })
@@ -5254,7 +5603,8 @@ function renderResearchBoard(data) {
             `<span class="research-card-lvl">poz. ${escText(item.level)}</span>` +
             `</div>` +
             `<table class="research-steps"><thead><tr>` +
-            `<th class="col-step"></th><th class="col-to">poz.</th><th>ten poziom · suma</th>` +
+            `<th class="col-step"></th><th class="col-to">poz.</th>` +
+            `<th>ten poziom · suma</th><th>czas · suma</th>` +
             `</tr></thead><tbody>${rows}</tbody></table></article>`
           );
         })
@@ -5370,9 +5720,64 @@ document.getElementById("research-planet-list").addEventListener("click", (ev) =
   if (!card) return;
   const pid = String(card.getAttribute("data-research-planet") || "");
   if (!pid || pid === String(researchPlanetId)) return;
-  researchPlanetId = pid;
-  if (researchBoardData) renderResearchBoard(researchBoardData);
-  else renderResearchPlanetList();
+  setResearchLabPlanet(pid);
+});
+
+document.getElementById("research-board").addEventListener("change", (ev) => {
+  const sel = ev.target.closest("[data-research-lab-pick]");
+  if (!sel) return;
+  setResearchLabPlanet(sel.value);
+});
+
+document.querySelectorAll("[data-research-view]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    researchView = String(btn.getAttribute("data-research-view") || "preview");
+    document.querySelectorAll("[data-research-view]").forEach((el) => {
+      el.classList.toggle(
+        "is-active",
+        String(el.getAttribute("data-research-view") || "") === researchView
+      );
+    });
+    if (researchBoardData) renderResearchBoard(researchBoardData);
+  });
+});
+
+async function patchResearchPlan(body) {
+  try {
+    const res = await (
+      await fetch("/api/account/research-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    ).json();
+    if (res && res.ok) {
+      await refreshResearchBoard();
+    }
+  } catch (_) {}
+}
+
+document.getElementById("research-board").addEventListener("click", (ev) => {
+  const add = ev.target.closest("[data-research-add]");
+  if (add) {
+    patchResearchPlan({
+      action: "add",
+      id: Number(add.getAttribute("data-research-add") || 0),
+      kind: String(add.getAttribute("data-kind") || "one"),
+    });
+    return;
+  }
+  const rm = ev.target.closest("[data-research-plan-remove]");
+  if (rm) {
+    patchResearchPlan({
+      action: "remove",
+      index: Number(rm.getAttribute("data-research-plan-remove") || 0),
+    });
+    return;
+  }
+  if (ev.target.closest("[data-research-plan-clear]")) {
+    patchResearchPlan({ action: "clear" });
+  }
 });
 
 bindSettingsAutosave();

@@ -13,7 +13,6 @@ from backend.bot.core.control.flags import STATE_RUNNING
 from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.expeditions.compose import (
     all_own_expos_at_zero,
-    divide_fleets,
     occupied_expo_systems,
     own_expedition_count,
     own_expedition_trips_any,
@@ -593,27 +592,18 @@ def _run_wave(page) -> tuple[int, int]:
     if ship_modes.get("transporterSmall") == "off" and ship_modes.get("transporterLarge") == "off":
         logger.notify("Ekspo: włącz MT lub DT (×1 albo równo)")
         return 0, 0
-    from backend.bot.game.fleet.tick import same_dispatch_expo_hub
-
-    if same_dispatch_expo_hub():
-        fleets, leftover = split_expo_keep_dispatch(
-            expo_slots=free,
-            stock=stock,
-            ship_modes=ship_modes,
-        )
-        logger.debug(
-            "ekspo+dosył podział: free=%s expo=%s dosył MT/DT=%s/%s",
-            free,
-            len(fleets),
-            leftover.get(202) or 0,
-            leftover.get(203) or 0,
-        )
-    else:
-        fleets = divide_fleets(
-            free_slots=free,
-            stock=stock,
-            ship_modes=ship_modes,
-        )
+    fleets, leftover = split_expo_keep_dispatch(
+        expo_slots=free,
+        stock=stock,
+        ship_modes=ship_modes,
+    )
+    logger.debug(
+        "ekspo N+1: free=%s expo=%s zapas MT/DT=%s/%s",
+        free,
+        len(fleets),
+        leftover.get(202) or 0,
+        leftover.get(203) or 0,
+    )
     if not fleets:
         logger.notify("Ekspo: za mało dozwolonych transporterów na planecie")
         return 0, 0

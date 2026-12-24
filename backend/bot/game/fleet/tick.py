@@ -1,7 +1,7 @@
 """Runda dosyłu: ranking paczek (okno lotu), 1 lot TAM na planetę, stop bez pełnego zapasu.
 
 Gdy ekspo włączone: dosył dopiero gdy wszystkie sloty ekspo są w locie.
-Transportery na wspólnym hubie: N ekspo + 1 część na dosył (compose.split_expo_keep_dispatch).
+Transportery: N ekspo + 1 część zapasu (compose.split_expo_keep_dispatch), także gdy dosył off.
 Ekspo off → dosył bez czekania na falę.
 """
 
@@ -117,15 +117,40 @@ def _run_dispatch(context) -> None:
         full, why = _all_expos_in_flight()
         if not full:
             _log_skip(why)
+            from backend.bot.game.account.dispatch_audit import audit_every
+
+            audit_every("expo_wait", 20.0, "delay", why=why, wait="ekspo")
             return
 
     from backend.bot.game.account.store import apply_landed_cargo
+
+    page = find_game_page(context)
+    if page is None:
+        return
+    try:
+        url = page.url or ""
+    except Exception:
+        return
+    if not is_game_url(url):
+        return
 
     account = apply_landed_cargo()
     hub = find_hub(account)
     if hub is None:
         _log_skip("brak huba (księżyc nie w pasku)")
+        from backend.bot.game.account.dispatch_audit import audit_every
+
+        audit_every("no_hub", 30.0, "delay", why="brak_huba")
         return
+    if hub.is_moon:
+        from backend.bot.game.account.hub_scan import save_from_bar
+        from backend.bot.game.expeditions.ui import read_resource_bar
+
+        # Pasek księżyca tylko gdy już tu jesteśmy — bez ściągania widoku na hub.
+        bar = read_resource_bar(page)
+        if str((bar or {}).get("id") or "") == str(hub.id):
+            save_from_bar(bar)
+            account = apply_landed_cargo()
 
     snap = get_live_snapshot()
     flying = outbound_transport_dests(snap.get("trips") or [])
@@ -138,20 +163,48 @@ def _run_dispatch(context) -> None:
         if dest in flying:
             continue
         todo.append(row)
-    todo.sort(key=lambda r: int(r.get("rank") or 99))
+    from backend.bot.game.account.dispatch_audit import audit, dispatch_row_audit
+    from backend.bot.game.account.hub_queue import hub_pool, hub_stock
+
+    audit(
+        "tick",
+        hub={
+            "id": hub.id,
+            "name": hub.name,
+            "stock": hub_stock(account, hub),
+            "pool": hub_pool(account, hub),
+        },
+        flying=sorted(flying),
+        rows=[
+            dispatch_row_audit(row, flying=flying)
+            for row in preview.values()
+            if not row.get("is_hub")
+        ],
+    )
+    from backend.bot.game.account.hub_queue import _PRIO
+
+    now_send = time.time()
+    todo = [
+        row
+        for row in todo
+        if float(row.get("send_at") or 0) <= now_send + 45
+    ]
+    todo.sort(
+        key=lambda r: (
+            _PRIO.get(str(r.get("priority") or "niski"), 9),
+            float(r.get("send_at") or 0),
+        )
+    )
     if not todo:
         _log_skip("brak paczki do wysłania")
+        ready = [
+            dispatch_row_audit(row, flying=flying)
+            for row in preview.values()
+            if row.get("can_send")
+        ]
+        if ready:
+            audit("delay", why="can_send ale send_at jeszcze nie", rows=ready)
         _next_at = now + random.uniform(18.0, 28.0)
-        return
-
-    page = find_game_page(context)
-    if page is None:
-        return
-    try:
-        url = page.url or ""
-    except Exception:
-        return
-    if not is_game_url(url):
         return
 
     _busy = True
@@ -170,6 +223,29 @@ def _run_dispatch(context) -> None:
         _next_at = time.time() + random.uniform(12.0, 22.0)
         if sent:
             logger.notify("Dosył: wysłano %s paczek z %s", sent, hub.name)
+
+
+def _refresh_hub_after_send(page, origin_id: str) -> None:
+    """Po udanym TAM: pasek magazynu huba + wymuszona eventlista (doloty)."""
+    from backend.bot.game.account.hub_scan import save_from_bar, save_from_fleet_scan
+    from backend.bot.game.account.store import apply_landed_cargo
+    from backend.bot.game.expeditions.ui import read_resource_bar
+
+    human_delay(0.45, 0.15)
+    try:
+        refresh_eventlist_now(page)
+    except Exception as exc:
+        logger.debug("dosył eventlist: %s", exc)
+    bar = read_resource_bar(page)
+    if not save_from_bar(bar):
+        try:
+            save_from_fleet_scan(scan_fleetdispatch(page), origin_id)
+        except Exception as exc:
+            logger.debug("dosył skan huba: %s", exc)
+    try:
+        apply_landed_cargo()
+    except Exception as exc:
+        logger.debug("dosył doloty: %s", exc)
 
 
 def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
@@ -198,12 +274,18 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
                     free,
                     reserve,
                 )
+                from backend.bot.game.account.dispatch_audit import audit
+
+                audit("delay", why="malo_slotow", free=free, reserve=reserve, dest=row.get("name"))
                 break
 
         dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
         live_flying = _scan_outbound_dests(scan)
         snap_flying = outbound_transport_dests(get_live_snapshot().get("trips") or [])
         if dest in live_flying or dest in snap_flying:
+            from backend.bot.game.account.dispatch_audit import audit
+
+            audit("delay", why="tam_w_locie", dest=dest, name=row.get("name"))
             continue
 
         cargo = {
@@ -215,6 +297,19 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
             continue
         if not _hub_has_pack(scan, cargo):
             logger.debug("dosył: hub bez pełnej paczki — stop")
+            from backend.bot.game.account.dispatch_audit import audit
+
+            audit(
+                "delay",
+                why="hub_bez_paczki",
+                name=row.get("name"),
+                need=cargo,
+                hub={
+                    "metal": int(scan.get("metalOnPlanet") or 0),
+                    "crystal": int(scan.get("crystalOnPlanet") or 0),
+                    "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
+                },
+            )
             break
 
         ships = pack_transports(
@@ -224,6 +319,9 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
         )
         if not ships:
             logger.debug("dosył: za mało transporterów na całą paczkę — czekam")
+            from backend.bot.game.account.dispatch_audit import audit
+
+            audit("delay", why="malo_statkow", name=row.get("name"), need=cargo)
             break
 
         try:
@@ -255,10 +353,17 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
             cargo["deuterium"],
             ships,
         )
-        try:
-            refresh_eventlist_now(page)
-        except Exception as exc:
-            logger.debug("dosył eventlist: %s", exc)
+        from backend.bot.game.account.dispatch_audit import audit, dispatch_row_audit
+
+        audit(
+            "send",
+            origin=origin_id,
+            dest=dest,
+            cargo=cargo,
+            ships=ships,
+            row=dispatch_row_audit(row),
+        )
+        _refresh_hub_after_send(page, origin_id)
 
         if i + 1 < len(todo):
             lo, hi = 2.0, 4.0
@@ -271,13 +376,16 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
 
 
 def _hub_has_pack(scan: dict[str, Any], cargo: dict[str, int]) -> bool:
+    from backend.bot.game.account.hub_queue import hub_reserve
+
     stock = {
         "metal": int(scan.get("metalOnPlanet") or 0),
         "crystal": int(scan.get("crystalOnPlanet") or 0),
         "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
     }
+    reserve = hub_reserve()
     for key in _RES:
-        if stock[key] < int(cargo.get(key) or 0):
+        if stock[key] - int(reserve.get(key) or 0) < int(cargo.get(key) or 0):
             return False
     return True
 

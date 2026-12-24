@@ -191,7 +191,10 @@ def apply_resource_bar_correction(
     metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
     if not pid or metal is None or crystal is None or deuterium is None:
         return False
+    from backend.bot.game.account.hub_scan import save_from_bar
     from backend.bot.game.account.store import correct_planet_stocks
+
+    hub_ok = save_from_bar(data)
 
     energy = data.get("energy")
     try:
@@ -236,7 +239,7 @@ def apply_resource_bar_correction(
                     save_account(account)
         except Exception:
             pass
-    return ok
+    return bool(ok or hub_ok)
 
 
 def correct_resource_bar_now(page) -> bool:

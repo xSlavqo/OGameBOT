@@ -22,6 +22,7 @@ from backend.bot.game.calc.roi import (
     metal_eq_cost,
     sats_beat_solar,
     scheme_from_planet,
+    storage_hours_short,
     storage_needed,
     upgrade_roi,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "scheme_from_planet",
     "ship_speed",
     "storage_capacity",
+    "storage_hours_short",
     "storage_needed",
     "storage_upgrade_caps",
     "unit_cost",

@@ -39,6 +39,8 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_enabled": True,
     # Autobudowa (ROI + kliknięcie zielonych strzałek / satelit)
     "autobuild_enabled": False,
+    # Autobadania: plan +1/+5, klik tylko przy wolnym labie
+    "autoresearch_enabled": False,
     # ROI: nanity twardo, gdy czas następnej kopalni > N minut (0 = tylko spłata)
     "roi_nanite_eco_min_m": 300,
     # Id planet: plan się liczy, bot nie dodaje do kolejki.
@@ -52,6 +54,9 @@ _DEFAULTS: dict[str, Any] = {
     "dispatch_hub_id": "",
     # Id planet: bez dosyłu (ptaszek na karcie Dosył).
     "dispatch_paused_planets": [],
+    "dispatch_reserve_metal": 0,
+    "dispatch_reserve_crystal": 0,
+    "dispatch_reserve_deuterium": 0,
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
         "transporterSmall": "split",
@@ -80,6 +85,9 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_scan_messages_now": False,
     # jednorazowy skan zakładki Badania — po skanie bot wyłącza
     "research_scan_now": False,
+    # Dosył pod lab: planeta labu ma priorytet pilne w kolejce huba
+    "research_hub_enabled": False,
+    "research_lab_planet_id": "",
     # jednorazowy skan overlay Ustawienia serwera — po skanie bot wyłącza
     "universe_scan_now": False,
     # Eventbox: cykliczne getAjaxEventbox (minuty)

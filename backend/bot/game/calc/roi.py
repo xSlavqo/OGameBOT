@@ -51,6 +51,8 @@ _RATIO_SHARE = (0.5, 1.0 / 3.0, 1.0 / 6.0)
 _MINE_PL = {1: "metalu", 2: "kryształu", 3: "deuteru"}
 # Poniżej tego % pojemności kupka jest „bezpieczna” przy czekaniu / budowie eko.
 _SAFE_FILL = 0.95
+# Cap magazynu ≥ tyle godzin produkcji tej planety (potencjał /h).
+_STORAGE_HOURS = 24.0
 _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
 _STORAGE_BY_RES = {"metal": 22, "crystal": 23, "deuterium": 24}
 
@@ -486,19 +488,37 @@ def _caps_from_levels(levels: dict[int, int]) -> dict[str, int]:
     }
 
 
+def storage_hours_short(
+    caps: dict[str, int],
+    potential: dict[str, int],
+    *,
+    hours: float = _STORAGE_HOURS,
+) -> list[int]:
+    """Id magazynów, których cap < `hours` produkcji /h tej planety."""
+    need: list[int] = []
+    span = max(0.0, float(hours))
+    for item_id, key in _STORAGE.items():
+        rate = float(potential.get(key) or 0)
+        if rate <= 1e-9:
+            continue
+        cap = float(caps.get(key) or 0)
+        if cap + 1e-6 < rate * span:
+            need.append(item_id)
+    return need
+
+
 def storage_needed(
     levels: dict[Any, Any],
     next_cost: dict[str, Any] | None = None,
     *,
     potential: dict[str, int] | None = None,
     stock: dict[str, int] | None = None,
-    horizon_h: float = 24.0,
+    horizon_h: float = _STORAGE_HOURS,
     caps: dict[str, int] | None = None,
 ) -> list[int]:
     """
     Magazyn do +1, gdy next_cost > 50% pojemności (da się zebrać / zmieścić koszt).
-
-    stock/potential/horizon_h — overflow liczy osobno enrich_scheme_storage.
+    Cap < 24 h produkcji — osobno `storage_hours_short`.
     """
     del potential, stock, horizon_h
     levels = _copy_levels(levels)
@@ -661,11 +681,10 @@ def enrich_scheme_storage(
     potential_of=None,
 ) -> list[dict[str, Any]]:
     """
-    Na każdy slot: ROI eko → czy okno wait+budowa przepełni cap → mag albo eko.
+    Na każdy slot: ROI eko → mag gdy cap < 24 h produkcji, koszt > 50% cap,
+    albo okno wait+budowa przepełni cap.
 
     Mag: sim do complete przy STARYM capie, potem większy cap i znowu to eko.
-    50% cap = da się zebrać koszt (osobno od 95%).
-    Bez kupki → tylko 50%.
     """
     state = _copy_levels(levels)
     sim_stock = (
@@ -749,6 +768,16 @@ def enrich_scheme_storage(
             guard += 1
             cap_now = caps(state)
 
+            # (0) cap ≥ 24 h produkcji tej planety
+            hours_short = storage_hours_short(cap_now, pot)
+            if hours_short:
+                item_id = hours_short[0]
+                append_storage(
+                    item_id,
+                    f"magazyn {_STORAGE_NAME[item_id]} — cap < {int(_STORAGE_HOURS)} h produkcji",
+                )
+                continue
+
             # (1) koszt vs 50% cap
             urgent = storage_needed(state, cost, caps=cap_now)
             if urgent:
@@ -804,6 +833,17 @@ def enrich_scheme_storage(
         if item_id in _PROD_LEVEL_IDS:
             refresh_pot()
 
+    guard = 0
+    while guard < 200:
+        guard += 1
+        short = storage_hours_short(caps(state), pot)
+        if not short:
+            break
+        item_id = short[0]
+        append_storage(
+            item_id,
+            f"magazyn {_STORAGE_NAME[item_id]} — cap < {int(_STORAGE_HOURS)} h produkcji",
+        )
     return out
 
 
@@ -1420,7 +1460,7 @@ def best_scheme(
         if len(pack_steps) < len(best["steps"]):
             break
 
-    # Magazyny (50% cap + overflow w oknie kroku) dokłada schedule / scheme_from_planet.
+    # Magazyny (24 h produkcji / 50% cap / overflow) dokłada planer i scheme_from_planet.
     steps = steps[:limit]
 
     return {
@@ -1439,7 +1479,7 @@ def scheme_from_planet(
     limit: int = _SCHEME_LIMIT,
     enrich_storage: bool = True,
 ) -> dict[str, Any]:
-    """Planeta → best_scheme; ROI dokłada magazyny (okno kroku / koszt > 50% cap)."""
+    """Planeta → best_scheme; ROI dokłada magazyny (24 h produkcji / 50% cap / overflow)."""
     account = planet.account
     tmax = int(planet.temperature_max or 0)
     owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)

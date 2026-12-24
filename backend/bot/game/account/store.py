@@ -51,7 +51,15 @@ def save_account_keep_stocks(account: Account) -> None:
             planet.storage_seen = dict(saved.storage_seen)
         planet.bar_at = float(saved.bar_at or 0)
         planet.landed_keys = list(saved.landed_keys or [])
+        planet.prev_bar_at = float(saved.prev_bar_at or 0)
+        planet.prev_bar = dict(saved.prev_bar or {})
+        planet.pending_lands = [dict(row) for row in (saved.pending_lands or [])]
         planet.recalc()
+    # Plan badań z WWW — skan bota go nie cofa.
+    account.research_plan = list(disk.research_plan or [])
+    from backend.bot.game.account.research_plan import prune_done
+
+    prune_done(account)
     save_account(account)
 
 
@@ -61,6 +69,9 @@ _next_bar_at = 0.0
 
 # Poniżej tego (szt. surowca) różnica obiekt↔pasek traktowana jako szum.
 _BAR_DRIFT_MIN = 50
+# Pasek po dolocie bywa spóźniony. Po tym czasie ufamy paskowi.
+_LAND_HOLD_S = 30 * 60
+_LAND_RES = ("metal", "crystal", "deuterium")
 
 
 def correct_planet_stocks(
@@ -92,7 +103,17 @@ def correct_planet_stocks(
     if planet.resources_at > 0 and moment > planet.resources_at:
         planet.catch_up(planet.resources_at, moment)
 
+    planet.prev_bar_at = float(planet.bar_at or 0)
+    planet.prev_bar = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+
     bar_m, bar_c, bar_d = int(metal), int(crystal), int(deuterium)
+    held = _hold_pending_lands(planet, bar_m, bar_c, bar_d, moment)
+    if held is not None:
+        bar_m, bar_c, bar_d = held
     had_m, had_c, had_d = int(planet.metal), int(planet.crystal), int(planet.deuterium)
     d_m, d_c, d_d = bar_m - had_m, bar_c - had_c, bar_d - had_d
     drift = abs(d_m) >= _BAR_DRIFT_MIN or abs(d_c) >= _BAR_DRIFT_MIN or abs(d_d) >= _BAR_DRIFT_MIN
@@ -199,6 +220,136 @@ def tick_solo_resource_bar(context) -> dict[str, Any]:
     return tick_resource_bar(context)
 
 
+def _stock_of_planet(planet: Planet) -> dict[str, int]:
+    return {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+
+
+def _land_slack(add: int, elapsed_s: float, hourly: int) -> int:
+    grown = int(max(0, hourly) * max(0.0, elapsed_s) / 3600.0) + 500
+    return max(2000, int(add * 0.05), grown)
+
+
+def _near_land(stock: dict[str, int], target: dict[str, int], cargo: dict[str, int], elapsed_s: float, hourly: dict[str, int]) -> bool:
+    for key in _LAND_RES:
+        slack = _land_slack(int(cargo.get(key) or 0), elapsed_s, int(hourly.get(key) or 0))
+        if abs(int(stock.get(key) or 0) - int(target.get(key) or 0)) > slack:
+            return False
+    return True
+
+
+def _pending_cargo(row: dict) -> dict[str, int]:
+    return {key: int(row.get(key) or 0) for key in _LAND_RES}
+
+
+def _pending_base(row: dict) -> dict[str, int]:
+    return {
+        "metal": int(row.get("base_metal") or 0),
+        "crystal": int(row.get("base_crystal") or 0),
+        "deuterium": int(row.get("base_deuterium") or 0),
+    }
+
+
+def _planet_hourly(planet: Planet) -> dict[str, int]:
+    src = planet.hourly or planet.hourly_potential or {}
+    return {key: int(src.get(key) or 0) for key in _LAND_RES}
+
+
+def _hold_pending_lands(
+    planet: Planet,
+    bar_m: int,
+    bar_c: int,
+    bar_d: int,
+    moment: float,
+) -> tuple[int, int, int] | None:
+    """Gdy pasek jeszcze nie ma dolotu, nie cofaj kupki."""
+    pending = [dict(row) for row in (planet.pending_lands or []) if isinstance(row, dict)]
+    if not pending:
+        return None
+    bar = {"metal": int(bar_m), "crystal": int(bar_c), "deuterium": int(bar_d)}
+    stock = _stock_of_planet(planet)
+    hourly = _planet_hourly(planet)
+    kept = dict(stock)
+    hold = False
+    left: list[dict] = []
+    for row in pending:
+        at = float(row.get("at") or 0)
+        elapsed = max(0.0, moment - at) if at > 0 else 0.0
+        cargo = _pending_cargo(row)
+        base = _pending_base(row)
+        with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
+        if elapsed > _LAND_HOLD_S:
+            continue
+        if _near_land(bar, with_cargo, cargo, elapsed, hourly) or _near_land(bar, stock, cargo, elapsed, hourly):
+            continue
+        if _near_land(bar, base, cargo, elapsed, hourly):
+            hold = True
+            left.append(row)
+            for key in _LAND_RES:
+                kept[key] = max(int(kept[key]), int(bar[key]) + int(cargo[key]))
+            continue
+        left.append(row)
+    planet.pending_lands = left[-12:]
+    if not hold:
+        return None
+    logger.info(
+        "Pasek sync %s: dolot jeszcze nie na pasku — zostawiam kupkę M=%s K=%s D=%s",
+        planet.name or planet.id,
+        kept["metal"],
+        kept["crystal"],
+        kept["deuterium"],
+    )
+    return kept["metal"], kept["crystal"], kept["deuterium"]
+
+
+def _reapply_pending_lands(planet: Planet, moment: float) -> bool:
+    """Po cofnięciu paska dopisz dolot z powrotem, aż pasek go potwierdzi."""
+    pending = [dict(row) for row in (planet.pending_lands or []) if isinstance(row, dict)]
+    if not pending:
+        return False
+    if planet.resources_at > 0 and moment > planet.resources_at:
+        planet.catch_up(planet.resources_at, moment)
+    stock = _stock_of_planet(planet)
+    hourly = _planet_hourly(planet)
+    changed = False
+    left: list[dict] = []
+    for row in pending:
+        at = float(row.get("at") or 0)
+        elapsed = max(0.0, moment - at) if at > 0 else 0.0
+        cargo = _pending_cargo(row)
+        base = _pending_base(row)
+        with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
+        if elapsed > _LAND_HOLD_S:
+            continue
+        if _near_land(stock, with_cargo, cargo, elapsed, hourly):
+            left.append(row)
+            continue
+        if _near_land(stock, base, cargo, elapsed, hourly):
+            planet.metal = int(planet.metal) + int(cargo["metal"])
+            planet.crystal = int(planet.crystal) + int(cargo["crystal"])
+            planet.deuterium = int(planet.deuterium) + int(cargo["deuterium"])
+            stock = _stock_of_planet(planet)
+            changed = True
+            left.append(row)
+            logger.info(
+                "Dolot %s: pasek cofnął kupkę, dopisuję ponownie +M %s +K %s +D %s → M=%s K=%s D=%s",
+                planet.name or planet.id,
+                cargo["metal"],
+                cargo["crystal"],
+                cargo["deuterium"],
+                planet.metal,
+                planet.crystal,
+                planet.deuterium,
+            )
+            continue
+        left.append(row)
+    planet.pending_lands = left[-12:]
+    return changed
+
+
 def _planet_by_coords(account: Account, coords: str) -> Planet | None:
     g, s, p = _coords_parts(coords)
     if not (g and s and p):
@@ -210,7 +361,7 @@ def _planet_by_coords(account: Account, coords: str) -> Planet | None:
 
 
 def apply_landed_cargo(account: Account | None = None, now: float | None = None) -> Account:
-    """Po dolocie dopisz ładunek do kupki. Pasek po dolocie już go ma — wtedy tylko zapamiętaj klucz."""
+    """Po dolocie dopisz ładunek do kupki. Pasek trzyma prawdę dopiero gdy pokaże ten ładunek."""
     from backend.bot.game.fleet_watch.store import get_live_snapshot, landed_deliveries
 
     get_live_snapshot()
@@ -219,6 +370,9 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
         account = load_account()
     moment = time.time() if now is None else float(now)
     changed = False
+    for planet in account.planets.values():
+        if _reapply_pending_lands(planet, moment):
+            changed = True
     for drop in landed_deliveries():
         at = float(drop.get("at") or 0)
         if at <= 0 or at > moment:
@@ -232,13 +386,44 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
         planet.landed_keys.append(key)
         planet.landed_keys = planet.landed_keys[-30:]
         changed = True
-        if float(planet.bar_at or 0) >= at:
+        if drop.get("moon"):
             continue
         if planet.resources_at > 0 and moment > planet.resources_at:
             planet.catch_up(planet.resources_at, moment)
         add_m = int(drop.get("metal") or 0)
         add_c = int(drop.get("crystal") or 0)
         add_d = int(drop.get("deuterium") or 0)
+        cargo = {"metal": add_m, "crystal": add_c, "deuterium": add_d}
+        stock = _stock_of_planet(planet)
+        base = dict(stock)
+        already = False
+        if float(planet.bar_at or 0) >= at:
+            prev_at = float(planet.prev_bar_at or 0)
+            prev = dict(planet.prev_bar or {})
+            if prev_at > 0 and prev_at < at:
+                base = {
+                    "metal": int(prev.get("metal") or 0),
+                    "crystal": int(prev.get("crystal") or 0),
+                    "deuterium": int(prev.get("deuterium") or 0),
+                }
+                hourly = _planet_hourly(planet)
+                with_cargo = {res: int(base[res]) + int(cargo[res]) for res in _LAND_RES}
+                already = _near_land(stock, with_cargo, cargo, max(0.0, moment - at), hourly)
+        planet.pending_lands.append(
+            {
+                "key": key,
+                "at": at,
+                "metal": add_m,
+                "crystal": add_c,
+                "deuterium": add_d,
+                "base_metal": int(base["metal"]),
+                "base_crystal": int(base["crystal"]),
+                "base_deuterium": int(base["deuterium"]),
+            }
+        )
+        planet.pending_lands = planet.pending_lands[-12:]
+        if already:
+            continue
         planet.metal = int(planet.metal) + add_m
         planet.crystal = int(planet.crystal) + add_c
         planet.deuterium = int(planet.deuterium) + add_d
@@ -252,6 +437,34 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
             planet.crystal,
             planet.deuterium,
         )
+        try:
+            from backend.bot.game.account.dispatch_audit import audit, caps_of, queue_of, stock_of
+
+            frozen = planet.frozen_queue_cost() if hasattr(planet, "frozen_queue_cost") else {}
+            audit(
+                "land",
+                planet=str(planet.id),
+                name=str(planet.name or planet.id),
+                add={"metal": add_m, "crystal": add_c, "deuterium": add_d},
+                stock=stock_of(planet),
+                cap=caps_of(planet),
+                frozen=frozen,
+                queue=queue_of(planet),
+                over_cap={
+                    key: max(0, int(stock_of(planet)[key]) - int(caps_of(planet)[key] or 0))
+                    for key in ("metal", "crystal", "deuterium")
+                    if int(caps_of(planet)[key] or 0) > 0
+                },
+            )
+        except Exception:
+            pass
+    try:
+        from backend.bot.game.account.dispatch import find_hub
+        from backend.bot.game.account.hub_scan import apply_hub_landed
+
+        apply_hub_landed(find_hub(account))
+    except Exception:
+        pass
     if changed:
         save_account(account)
     return account
@@ -285,6 +498,8 @@ def import_origin_export(export: dict[str, Any]) -> Account:
     for planet in account.planets.values():
         planet.bar_at = imported_at
         planet.landed_keys = []
+        planet.pending_lands = []
+        planet.prev_bar_at = 0.0
     save_account(account)
     return account
 

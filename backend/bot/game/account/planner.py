@@ -1,7 +1,7 @@
 """
-Planer osi: zegar 1 s + ROI (doradca) + kalkulator.
+Planer osi: skok zegara + ROI + warunki mag.
 
-ROI: eko do 3:2:1 + energia. Planer nanosi drop / mag / complete.
+ROI: eko do 3:2:1 + energia. 24 h sufit gdy ≥5 budynków, inaczej dłużej.
 Slot 1 z gry już opłacony. Sloty 2–5 płacą w sekundzie startu.
 """
 
@@ -10,23 +10,32 @@ from __future__ import annotations
 from typing import Any
 
 from backend.bot.game.account.model import Planet
+from backend.bot.game.account.conditions import (
+    fill_soon_key,
+    first_insert,
+    mag_why,
+    seconds_to_fill_cap,
+)
 from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.production import storage_upgrade_caps
 from backend.bot.game.calc.data import UNITS
 from backend.bot.game.calc.roi import (
+    _STORAGE_HOURS,
     _overflow_res_in_window,
     _wait_to_afford_s,
     best_scheme,
     clamp_nanite_eco_min_m,
+    storage_hours_short,
 )
 from backend.bot.game.calc.sim import Clock
 
 _STORAGE = {"metal": 22, "crystal": 23, "deuterium": 24}
 _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
 _GUARD = 400
-# Hamulec pętli pakietów — horyzont i tak 24 h; to tylko anty-hang.
+# Hamulec pętli pakietów — anty-hang (oś może wyjść poza 24 h, aż min. 5 budynków).
 _PACK_GUARD = 5000
+_MIN_BUILDINGS = 5
 
 
 def _nanite_eco_min_m() -> int:
@@ -236,13 +245,39 @@ def _order(
     return row
 
 
+def _is_plan_building(row: dict[str, Any]) -> bool:
+    if str(row.get("kind") or "building") == "ship":
+        return False
+    if int(row.get("item_id") or 0) == 212:
+        return False
+    return True
+
+
+def _building_n(sim: "_Sim") -> int:
+    n = sum(1 for row in sim.orders if _is_plan_building(row))
+    now = sim.moment
+    for row in sim.planet.build_queue or []:
+        if not row.get("paid"):
+            continue
+        if float(row.get("end") or 0) > now:
+            n += 1
+    return n
+
+
+def _past_ceiling(sim: "_Sim") -> bool:
+    if _building_n(sim) < _MIN_BUILDINGS:
+        return False
+    return sim.clock.t >= sim.ceiling - 1e-9
+
+
 class _Sim:
     """Zegar + poziomy + aktywne budowy na osi."""
 
     def __init__(self, planet: Planet, moment: float) -> None:
         self.planet = planet
         self.moment = moment
-        self.horizon = moment + float(_OPEN_HORIZON_S)
+        self.ceiling = moment + float(_OPEN_HORIZON_S)
+        self.horizon = self.ceiling
         self.speed = float(planet.account.economy_speed) or 1.0
         self.levels = _levels(planet)
         self.sats = int(planet.ships.get("212") or 0)
@@ -292,14 +327,34 @@ class _Sim:
         self.refresh()
 
     def tick(self) -> None:
-        if self.clock.t >= self.horizon:
+        if _past_ceiling(self):
             return
         self.clock.tick()
         self.apply_due()
 
     def tick_until(self, target: float) -> None:
-        while self.clock.t < target - 1e-9 and self.clock.t < self.horizon:
-            self.tick()
+        limit = float(target)
+        if _building_n(self) >= _MIN_BUILDINGS:
+            limit = min(limit, self.ceiling)
+        guard = 0
+        while self.clock.t < limit - 1e-9 and guard < 2_000_000:
+            guard += 1
+            dues = [float(row["complete_at"]) for row in self.active]
+            stop = limit
+            if dues:
+                stop = min(stop, min(dues))
+            drop_at = self.clock.next_drop_at()
+            if drop_at is not None:
+                stop = min(stop, drop_at)
+            cap_s = self.clock.seconds_to_cap()
+            if cap_s is not None:
+                stop = min(stop, self.clock.t + cap_s)
+            if stop <= self.clock.t + 1.0 + 1e-9:
+                self.clock.tick()
+                self.apply_due()
+                continue
+            self.clock.advance_to(stop)
+            self.apply_due()
 
 
 def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
@@ -307,7 +362,7 @@ def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
     free = sim.ship_free if ship else sim.building_free
     if free > sim.clock.t + 1e-9:
         sim.tick_until(free)
-    return sim.clock.t < sim.horizon
+    return not _past_ceiling(sim)
 
 
 def _short_keys(clock: Clock, cost: dict[str, int]) -> list[str]:
@@ -385,14 +440,13 @@ def _wait_afford(
     locked: bool,
 ) -> str | None:
     """
-    Tick aż stać na koszt.
-    Mag tylko gdy brakuje surowca, który stoi na capie (miejsce na produkcję).
-    Nie tyka 24 h, gdy kupka nie urośnie.
+    Skok aż stać na koszt (produkcja + doloty + complete).
+    Mag tylko gdy brakuje surowca, który stoi na capie.
     """
     guard = 0
-    while guard < 500_000:
+    while guard < 50_000:
         guard += 1
-        if sim.clock.t >= sim.horizon:
+        if _past_ceiling(sim):
             return None
         if _afford(sim.clock, cost):
             return None
@@ -401,9 +455,25 @@ def _wait_afford(
         blocked = [key for key in short if key in sitting]
         if not locked and blocked:
             return blocked[0]
-        if not any(_can_grow(sim.clock, key) for key in short):
+        drop_at = sim.clock.next_drop_at()
+        can_prod = any(_can_grow(sim.clock, key) for key in short)
+        if not can_prod and drop_at is None:
             return None
-        sim.tick()
+        afford_at = sim.clock.next_afford_at(cost, sim.clock.t + 14 * 24 * 3600)
+        dues = [float(row["complete_at"]) for row in sim.active]
+        stops: list[float] = []
+        if afford_at is not None:
+            stops.append(float(afford_at))
+        if drop_at is not None:
+            stops.append(drop_at)
+        if dues:
+            stops.append(min(dues))
+        cap_s = sim.clock.seconds_to_cap()
+        if cap_s is not None:
+            stops.append(sim.clock.t + cap_s)
+        if not stops:
+            return None
+        sim.tick_until(min(stops))
         if not locked and sim.clock.hit_caps and not _afford(sim.clock, cost):
             hit_short = [key for key in _short_keys(sim.clock, cost) if key in sim.clock.hit_caps]
             if hit_short:
@@ -460,7 +530,7 @@ def _run_locked_building(sim: _Sim, step: dict[str, Any]) -> bool:
     else:
         blocker = _blocker(sim.clock, cost)
         _wait_afford(sim, cost, locked=True)
-    if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
+    if not _afford(sim.clock, cost) or _past_ceiling(sim):
         return False
     order = _start_step(sim, step, earliest, wait_for=blocker)
     sim.tick_until(float(order["complete_at"]))
@@ -501,8 +571,96 @@ def _grant(sim: _Sim, cost: dict[str, int]) -> None:
             sim.clock.stock[key] = need
 
 
-def _try_mag(sim: _Sim, res: str, why: str | None = None, *, wait: bool = False) -> bool:
+def _hours_short_res(sim: _Sim) -> str | None:
+    """Pierwszy surowiec, którego mag nie trzyma 24 h produkcji tej planety."""
+    ids = storage_hours_short(sim.clock.caps, sim.clock.rates)
+    if not ids:
+        return None
+    item_id = int(ids[0])
+    for key, iid in _STORAGE.items():
+        if iid == item_id:
+            return key
+    return None
+
+
+def _mag_before_overflow(
+    sim: _Sim,
+    *,
+    skip: set[str] | None = None,
+    spend: dict[str, int] | None = None,
+    build_s: float = 0.0,
+) -> str | None:
+    """
+    Mag teraz, gdy po zapłacie i budowie `spend` zbiornik nie zdąży
+    skończyć się przed capem. Kupka po dropie (kopalnia K) ≠ kupka dziś.
+    """
+    skip = skip or set()
+    probe = sim.clock.clone()
+    limit = probe.t + 14 * 24 * 3600.0
+    if spend and any(int(spend.get(key) or 0) > 0 for key in _RES):
+        at = probe.next_afford_at(spend, limit)
+        if at is None:
+            wait = probe.seconds_to_afford(spend)
+            if wait is not None:
+                at = probe.t + float(wait)
+            elif _afford(probe, spend):
+                at = probe.t
+        if at is not None:
+            probe.advance_to(min(float(at), limit))
+        if _afford(probe, spend):
+            probe.drop(spend)
+    if float(build_s) > 0:
+        probe.advance_to(min(probe.t + float(build_s), limit))
+    best: str | None = None
+    best_fill: float | None = None
+    for key in _RES:
+        if key in skip:
+            continue
+        remain = seconds_to_fill_cap(probe, key)
+        if remain is None:
+            if key not in probe.sitting_on_cap():
+                continue
+            remain = 0.0
+        step = _mag_step(sim.levels, _STORAGE[key], sim.speed, "")
+        cost = _cost(step)
+        mag_wait = probe.seconds_to_afford(cost)
+        if mag_wait is None:
+            mag_wait = 0.0 if _afford(probe, cost) else 14 * 24 * 3600.0
+        mag_dur = float(step.get("seconds") or 0)
+        if remain + 1e-6 < float(mag_wait) + mag_dur:
+            if best_fill is None or remain < best_fill:
+                best = key
+                best_fill = remain
+    return best
+
+
+def _ensure_storage_hours(sim: _Sim) -> None:
+    """Dokładaj magazyn, aż cap ≥ 24 h /h z zegara planety (po complete kopalni też)."""
+    guard = 0
+    while guard < _GUARD:
+        guard += 1
+        key = _hours_short_res(sim) or fill_soon_key(sim.clock)
+        if key is None:
+            return
+        why = (
+            f"magazyn {_STORAGE_NAME[_STORAGE[key]]} — cap < {int(_STORAGE_HOURS)} h "
+            "produkcji / kupka dobije cap"
+        )
+        if not _try_mag(sim, key, why=why, wait=True):
+            return
+
+
+def _try_mag(
+    sim: _Sim,
+    res: str,
+    why: str | None = None,
+    *,
+    wait: bool = False,
+    _depth: int = 0,
+) -> bool:
     """Mag z kupki. wait=True: zbierz na koszt magazynu. Bez mag-na-mag."""
+    if _depth > 6:
+        return False
     item_id = _STORAGE[res]
     step = _mag_step(
         sim.levels,
@@ -517,6 +675,22 @@ def _try_mag(sim: _Sim, res: str, why: str | None = None, *, wait: bool = False)
     # Koszt magazynu ponad własny cap — bez drugiego magazynu pod spodem.
     if _over_cap_key(sim.clock, cost):
         return False
+    duration = float(step.get("seconds") or 0)
+    wait_s = sim.clock.seconds_to_afford(cost)
+    if wait_s is None:
+        wait_s = 0.0 if _afford(sim.clock, cost) else 24 * 3600.0
+    other = _mag_before_overflow(
+        sim, spend=cost, build_s=duration, skip={res}
+    )
+    if other:
+        if _try_mag(
+            sim,
+            other,
+            why=mag_why(other, "overflow"),
+            wait=True,
+            _depth=_depth + 1,
+        ):
+            return True
     _grant(sim, cost)
     blocker = None
     if wait and not sim.unlimited:
@@ -524,7 +698,7 @@ def _try_mag(sim: _Sim, res: str, why: str | None = None, *, wait: bool = False)
         hit = _wait_afford(sim, cost, locked=False)
         if hit:
             return False
-    if not _afford(sim.clock, cost) or sim.clock.t >= sim.horizon:
+    if not _afford(sim.clock, cost) or _past_ceiling(sim):
         return False
     order = _start_step(sim, step, earliest, wait_for=blocker)
     sim.tick_until(float(order["complete_at"]))
@@ -570,29 +744,33 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
                 return False
             if pair_sats and sat_step is not None:
                 _wait_slot(sim, ship=True)
+            _ensure_storage_hours(sim)
+            if not _wait_slot(sim, ship=False):
+                return False
             # Slot wolny od tej chwili; start później = czekanie na surowce.
             earliest = sim.clock.t
             need = _cost(building)
             if pair_sats and sat_step is not None:
                 sc = _cost(sat_step)
                 need = {key: need[key] + sc[key] for key in _RES}
-            tight = _over_cap_key(sim.clock, need)
-            if tight:
-                # Koszt > cap: magazyn jest konieczny — wolno zebrać na jego koszt.
-                if _try_mag(sim, tight, wait=True):
-                    continue
-                if not _afford(sim.clock, need):
-                    return False
             build_s = float(_duration(building, sim.levels, sim.speed))
+            wait_need = sim.clock.seconds_to_afford(need)
+            if wait_need is None:
+                wait_need = 0.0 if _afford(sim.clock, need) else 24 * 3600.0
+            late = _mag_before_overflow(sim, spend=need, build_s=build_s)
+            if late:
+                if _try_mag(sim, late, why=mag_why(late, "overflow"), wait=True):
+                    continue
             overflow = _natural_overflow_key(
                 sim.clock, need, build_s, skip=sim.fleet_over_cap
             )
-            if overflow and _try_mag(
-                sim,
-                overflow,
-                why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
-            ):
-                continue
+            mag_key, mag_why_txt = first_insert(sim.clock, need, overflow_key=overflow)
+            if mag_key:
+                wait = _over_cap_key(sim.clock, need) == mag_key
+                if _try_mag(sim, mag_key, why=mag_why_txt, wait=wait):
+                    continue
+                if wait and not _afford(sim.clock, need):
+                    return False
             blocker = None
             if sim.unlimited:
                 _grant(sim, need)
@@ -621,24 +799,29 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             guard += 1
             if not _wait_slot(sim, ship=True):
                 return False
+            _ensure_storage_hours(sim)
+            if not _wait_slot(sim, ship=True):
+                return False
             earliest = sim.clock.t
             need = _cost(sat_step)
-            tight = _over_cap_key(sim.clock, need)
-            if tight:
-                if _try_mag(sim, tight, wait=True):
-                    continue
-                if not _afford(sim.clock, need):
-                    return False
             build_s = float(_duration(sat_step, sim.levels, sim.speed))
+            wait_need = sim.clock.seconds_to_afford(need)
+            if wait_need is None:
+                wait_need = 0.0 if _afford(sim.clock, need) else 24 * 3600.0
+            late = _mag_before_overflow(sim, spend=need, build_s=build_s)
+            if late:
+                if _try_mag(sim, late, why=mag_why(late, "overflow"), wait=True):
+                    continue
             overflow = _natural_overflow_key(
                 sim.clock, need, build_s, skip=sim.fleet_over_cap
             )
-            if overflow and _try_mag(
-                sim,
-                overflow,
-                why=f"magazyn {_STORAGE_NAME[_STORAGE[overflow]]} — ≥95% w oknie budowy",
-            ):
-                continue
+            mag_key, mag_why_txt = first_insert(sim.clock, need, overflow_key=overflow)
+            if mag_key:
+                wait = _over_cap_key(sim.clock, need) == mag_key
+                if _try_mag(sim, mag_key, why=mag_why_txt, wait=wait):
+                    continue
+                if wait and not _afford(sim.clock, need):
+                    return False
             blocker = None
             if sim.unlimited:
                 _grant(sim, need)
@@ -701,11 +884,12 @@ def _building_work_s(orders: list[dict[str, Any]]) -> float:
 
 
 def plan_orders(planet: Planet, moment: float, *, limit: int | None = None) -> list[dict[str, Any]]:
-    """Zlecenia na oś do 24 h. `limit` nieużywany (zostaje pod stare wywołania)."""
+    """Zlecenia: 24 h sufit gdy jest min. 5 budynków; inaczej dłużej."""
     del limit
     sim = _seed_sim(planet, moment, unlimited=False)
+    _ensure_storage_hours(sim)
     packs = 0
-    while packs < _PACK_GUARD and sim.clock.t < sim.horizon:
+    while packs < _PACK_GUARD and not _past_ceiling(sim):
         pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
         if not pack:
             break
@@ -722,6 +906,7 @@ def plan_build_window(
 ) -> list[dict[str, Any]]:
     """Budowy pod rząd (slot tylko), aż suma czasów ≥ okno. Surowce jakby były."""
     sim = _seed_sim(planet, moment, unlimited=True)
+    _ensure_storage_hours(sim)
     packs = 0
     need = max(1.0, float(window_s))
     while packs < _PACK_GUARD and sim.clock.t < sim.horizon:
