@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any
 
+from backend.bot.game.account.build_goals import fingerprint as goals_fingerprint
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import (
     _OPEN_HORIZON_S,
@@ -445,6 +446,7 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(int(limit)),
             str(paid),
             str(unpaid),
+            goals_fingerprint(planet),
             _SCHED_LOGIC,
         ]
     )

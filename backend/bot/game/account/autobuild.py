@@ -639,9 +639,10 @@ def tick_autobuild(context) -> dict[str, Any]:
             continue
         if planet_needs_onboard(planet):
             continue
+        from backend.bot.game.account.build_goals import next_item_id
         from backend.bot.game.account.research_plan import lab_blocks_build
 
-        if lab_blocks_build(account, planet.id):
+        if lab_blocks_build(account, planet.id) and next_item_id(planet) != 31:
             from backend.bot.game.account.dispatch_audit import audit_every, stock_of
 
             audit_every(

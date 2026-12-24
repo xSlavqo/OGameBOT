@@ -2408,7 +2408,7 @@ document.getElementById("planets-list").addEventListener("click", (ev) => {
       String(el.getAttribute("data-planet-id")) === planetsObjectsSelectedId
     );
   });
-  if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId);
+  if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
   if (planetsObjectsSelectedId) {
     planetsFollowActive = false;
     planetsSelectedId = planetsObjectsSelectedId;
@@ -4998,7 +4998,9 @@ async function heavyRefreshPlanetsTick() {
       }
       patchLivePlanetFacts();
     }
-    if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId);
+    if (isPlanetsTab() && !planetGoalFormBusy()) {
+      renderPlanetObjectDetail(planetsObjectsSelectedId);
+    }
     if (isResearchTab()) refreshResearchBoard();
   } catch (_) {
   } finally {
@@ -5109,6 +5111,104 @@ function gameItemName(id) {
   return GAME_ITEM_NAMES[n] || `#${id}`;
 }
 
+const BUILD_GOAL_IDS = [1, 2, 3, 4, 12, 14, 15, 21, 22, 23, 24, 31, 33, 34, 36, 44];
+let buildGoalDraft = { planetId: "", itemId: 31, to: "", focus: "" };
+
+function planetGoalFormBusy() {
+  const box = document.getElementById("planet-object-detail");
+  const el = document.activeElement;
+  return !!(box && el && box.contains(el) && el.closest("[data-build-goal-form]"));
+}
+
+function readBuildGoalDraft(box) {
+  const form = box && box.querySelector("[data-build-goal-form]");
+  if (!form) return;
+  const idEl = form.querySelector("[data-build-goal-id]");
+  const toEl = form.querySelector("[data-build-goal-to]");
+  const el = document.activeElement;
+  const focus = el === toEl ? "to" : el === idEl ? "id" : "";
+  buildGoalDraft = {
+    planetId: String(form.getAttribute("data-planet-id") || ""),
+    itemId: Number(idEl && idEl.value) || 31,
+    to: toEl ? String(toEl.value) : "",
+    focus,
+  };
+}
+
+function applyBuildGoalDraft(box, planet) {
+  const form = box && box.querySelector("[data-build-goal-form]");
+  if (!form || !planet) return;
+  if (String(buildGoalDraft.planetId) !== String(planet.id)) {
+    buildGoalDraft = { planetId: String(planet.id), itemId: 31, to: "", focus: "" };
+  }
+  const idEl = form.querySelector("[data-build-goal-id]");
+  const toEl = form.querySelector("[data-build-goal-to]");
+  const itemId = Number(buildGoalDraft.itemId) || 31;
+  if (idEl) idEl.value = String(itemId);
+  if (toEl) {
+    toEl.value =
+      buildGoalDraft.to !== ""
+        ? buildGoalDraft.to
+        : String(planetBuildingLevel(planet, itemId) + 1);
+  }
+}
+
+function planetBuildingLevel(planet, itemId) {
+  const map = (planet && planet.buildings) || {};
+  return Number(map[itemId] != null ? map[itemId] : map[String(itemId)]) || 0;
+}
+
+function buildGoalsHtml(planet) {
+  const goals = Array.isArray(planet.build_goals) ? planet.build_goals : [];
+  const list = goals.length
+    ? `<div class="build-goal-list">` +
+      goals
+        .map((row, i) => {
+          const id = Number(row.id);
+          const have = planetBuildingLevel(planet, id);
+          const name = row.name || gameItemName(id);
+          return (
+            `<div class="build-goal-row">` +
+            `<span>${i + 1}</span>` +
+            `<span><b>${escText(name)}</b> ${escText(String(have))} → ${escText(
+              String(row.to)
+            )}</span>` +
+            `<span class="build-goal-acts">` +
+            `<button type="button" data-build-goal-move="${i}" data-delta="-1" ${
+              i === 0 ? "disabled" : ""
+            }>↑</button>` +
+            `<button type="button" data-build-goal-move="${i}" data-delta="1" ${
+              i === goals.length - 1 ? "disabled" : ""
+            }>↓</button>` +
+            `<button type="button" class="research-plan-remove" data-build-goal-remove="${i}">×</button>` +
+            `</span></div>`
+          );
+        })
+        .join("") +
+      `</div>`
+    : '<p class="muted object-empty">Brak celów — ROI układa eko.</p>';
+  const opts = BUILD_GOAL_IDS.map((id) => {
+    const have = planetBuildingLevel(planet, id);
+    const sel = id === 31 ? " selected" : "";
+    return (
+      `<option value="${id}"${sel}>${escText(gameItemName(id))} (teraz ${have})</option>`
+    );
+  }).join("");
+  const defaultTo = planetBuildingLevel(planet, 31) + 1;
+  return (
+    `<h4>Cele budowy</h4>` +
+    `<p class="hint object-section-hint">Kolejność = priorytet. Bot buduje to przed kopalniami, aż dojdzie poziom.</p>` +
+    list +
+    `<form class="build-goal-form" data-build-goal-form data-planet-id="${escText(
+      planet.id
+    )}">` +
+    `<select data-build-goal-id>${opts}</select>` +
+    `<input type="number" min="1" max="60" step="1" data-build-goal-to value="${defaultTo}" />` +
+    `<button type="submit">Dodaj</button>` +
+    `</form>`
+  );
+}
+
 function objectLevelRows(map, asLevel) {
   const rows = Object.entries(map || {})
     .filter(([, v]) => Number(v) > 0)
@@ -5133,9 +5233,12 @@ function objectLevelRows(map, asLevel) {
   );
 }
 
-function renderPlanetObjectDetail(planetId) {
+function renderPlanetObjectDetail(planetId, opts) {
   const box = document.getElementById("planet-object-detail");
   if (!box) return;
+  const force = !!(opts && opts.force);
+  if (!force && planetGoalFormBusy()) return;
+  readBuildGoalDraft(box);
   const id = String(planetId || "");
   if (!id || !planetsAccount) {
     box.innerHTML = '<p class="fleets-empty">Wybierz planetę</p>';
@@ -5212,6 +5315,7 @@ function renderPlanetObjectDetail(planetId) {
     `<p class="hint object-section-hint">Slot 1 = opłacony w grze; 2–5 = koszt przy starcie. Koniec = godzina ukończenia; zostanie = kupka po zapłacie.</p>` +
     frozenQueueHint(planet) +
     queueSlotsHtml(planet) +
+    buildGoalsHtml(planet) +
     `<h4>Badania</h4>` +
     `<p class="hint object-section-hint">Wspólne dla konta — pełna lista i koszty w zakładce Badania.</p>` +
     researchQueueHtml(planetsAccount) +
@@ -5221,6 +5325,7 @@ function renderPlanetObjectDetail(planetId) {
     `<h4>Statki i obrona</h4>` +
     objectLevelRows(planet.ships, false) +
     `</article>`;
+  applyBuildGoalDraft(box, planet);
 }
 
 document.addEventListener("change", (ev) => {
@@ -5247,6 +5352,89 @@ document.addEventListener("change", (ev) => {
     card.classList.toggle("is-paused", !planetBuildOn(pid));
   });
 });
+async function patchBuildGoals(body) {
+  try {
+    const res = await (
+      await fetch("/api/account/build-goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    ).json();
+    if (!res || !res.ok) return;
+    const pid = String(res.planet_id || body.planet_id || "");
+    if (planetsAccount && planetsAccount.planets && pid) {
+      const planet = Object.values(planetsAccount.planets).find(
+        (p) => String(p.id) === pid
+      );
+      if (planet) planet.build_goals = res.build_goals || [];
+    }
+    buildGoalDraft.to = "";
+    buildGoalDraft.focus = "";
+    renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+    refreshPlanetsData({ withSchedule: true }).catch(() => {});
+  } catch (_) {}
+}
+
+document.getElementById("planet-object-detail").addEventListener("submit", (ev) => {
+  const form = ev.target.closest("[data-build-goal-form]");
+  if (!form) return;
+  ev.preventDefault();
+  const pid = String(form.getAttribute("data-planet-id") || "");
+  const idEl = form.querySelector("[data-build-goal-id]");
+  const toEl = form.querySelector("[data-build-goal-to]");
+  const itemId = Number(idEl && idEl.value);
+  const toLevel = Number(toEl && toEl.value);
+  if (!pid || !itemId || !(toLevel > 0)) return;
+  patchBuildGoals({ action: "add", planet_id: pid, id: itemId, to: toLevel });
+});
+
+document.getElementById("planet-object-detail").addEventListener("click", (ev) => {
+  const planet = Object.values((planetsAccount && planetsAccount.planets) || {}).find(
+    (p) => String(p.id) === String(planetsObjectsSelectedId)
+  );
+  const pid = planet ? String(planet.id) : "";
+  if (!pid) return;
+  const rm = ev.target.closest("[data-build-goal-remove]");
+  if (rm) {
+    patchBuildGoals({
+      action: "remove",
+      planet_id: pid,
+      index: Number(rm.getAttribute("data-build-goal-remove") || 0),
+    });
+    return;
+  }
+  const mv = ev.target.closest("[data-build-goal-move]");
+  if (mv && !mv.disabled) {
+    patchBuildGoals({
+      action: "move",
+      planet_id: pid,
+      index: Number(mv.getAttribute("data-build-goal-move") || 0),
+      delta: Number(mv.getAttribute("data-delta") || 0),
+    });
+  }
+});
+
+document.getElementById("planet-object-detail").addEventListener("input", (ev) => {
+  if (!ev.target.closest("[data-build-goal-form]")) return;
+  const box = document.getElementById("planet-object-detail");
+  readBuildGoalDraft(box);
+});
+
+document.getElementById("planet-object-detail").addEventListener("change", (ev) => {
+  const sel = ev.target.closest("[data-build-goal-id]");
+  if (!sel) return;
+  const form = sel.closest("[data-build-goal-form]");
+  const toEl = form && form.querySelector("[data-build-goal-to]");
+  if (!toEl) return;
+  const planet = Object.values((planetsAccount && planetsAccount.planets) || {}).find(
+    (p) => String(p.id) === String(planetsObjectsSelectedId)
+  );
+  if (!planet) return;
+  toEl.value = String(planetBuildingLevel(planet, Number(sel.value)) + 1);
+  readBuildGoalDraft(document.getElementById("planet-object-detail"));
+});
+
 document.getElementById("planets-body").addEventListener("mouseover", (ev) => {
   const box = ev.target.closest('[data-fact="cost-6h"]');
   if (!box) return;

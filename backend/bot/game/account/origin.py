@@ -37,6 +37,10 @@ def apply_origin(export: dict[str, Any], previous: Account | None = None) -> Acc
         pid = str(body.get("id") or "")
         if pid in kept:
             body["temperature_max"] = kept[pid]
+        if previous is not None:
+            old = previous.planet(pid)
+            if old is not None:
+                body["build_goals"] = [dict(row) for row in (old.build_goals or [])]
         planet = Planet(body, account)
         account.planets[pid] = planet
         if speed == 1.0 and planet.base_production["metal"] > 0 and planet.position:

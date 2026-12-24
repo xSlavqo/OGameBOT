@@ -218,6 +218,36 @@ def create_app(runner: Any) -> FastAPI:
         save_account(account)
         return {"ok": True, **plan_view(account)}
 
+    @app.post("/api/account/build-goals")
+    async def account_build_goals(request: Request) -> dict[str, Any]:
+        """Cele budowy na planecie: dodaj / zdejmij / przesuń. Kolejność = priorytet."""
+        from backend.bot.game.account.build_goals import add_goal, move_goal, prune_done, remove_goal
+        from backend.bot.game.account.store import load_account, save_account
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+        account = load_account()
+        planet = account.planet(str(body.get("planet_id") or ""))
+        if planet is None:
+            return {"ok": False, "error": "brak planety"}
+        prune_done(planet)
+        action = str(body.get("action") or "")
+        if action == "add":
+            add_goal(planet, int(body.get("id") or 0), int(body.get("to") or 0))
+        elif action == "remove":
+            remove_goal(planet, int(body.get("index") or 0))
+        elif action == "move":
+            move_goal(planet, int(body.get("index") or 0), int(body.get("delta") or 0))
+        elif action == "clear":
+            planet.build_goals = []
+        save_account(account)
+        return {
+            "ok": True,
+            "planet_id": planet.id,
+            "build_goals": [dict(row) for row in (planet.build_goals or [])],
+        }
+
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:
         """Dane do kalkulatora: planety (poziomy, statki), napędy, prędkości świata."""

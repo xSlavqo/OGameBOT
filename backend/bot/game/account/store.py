@@ -54,7 +54,13 @@ def save_account_keep_stocks(account: Account) -> None:
         planet.prev_bar_at = float(saved.prev_bar_at or 0)
         planet.prev_bar = dict(saved.prev_bar or {})
         planet.pending_lands = [dict(row) for row in (saved.pending_lands or [])]
+        planet.build_goals = [dict(row) for row in (saved.build_goals or [])]
         planet.recalc()
+    from backend.bot.game.account.build_goals import normalize_goals, prune_done
+
+    for planet in account.planets.values():
+        planet.build_goals = normalize_goals(planet.build_goals)
+        prune_done(planet)
     # Plan badań z WWW — skan bota go nie cofa.
     account.research_plan = list(disk.research_plan or [])
     from backend.bot.game.account.research_plan import prune_done
@@ -69,8 +75,9 @@ _next_bar_at = 0.0
 
 # Poniżej tego (szt. surowca) różnica obiekt↔pasek traktowana jako szum.
 _BAR_DRIFT_MIN = 50
-# Pasek po dolocie bywa spóźniony. Po tym czasie ufamy paskowi.
-_LAND_HOLD_S = 30 * 60
+# Pasek po dolocie bywa spóźniony o kilka sekund. Potem pasek = prawda
+# (ręczne kliknięcie stoczni / budowy też już na pasku).
+_LAND_HOLD_S = 45.0
 _LAND_RES = ("metal", "crystal", "deuterium")
 
 
@@ -291,7 +298,7 @@ def _hold_pending_lands(
             for key in _LAND_RES:
                 kept[key] = max(int(kept[key]), int(bar[key]) + int(cargo[key]))
             continue
-        left.append(row)
+        # Inna kupka na pasku = wydatek (stocznia, budowa). Nie dopisuj dolotu drugi raz.
     planet.pending_lands = left[-12:]
     if not hold:
         return None
@@ -345,7 +352,6 @@ def _reapply_pending_lands(planet: Planet, moment: float) -> bool:
                 planet.deuterium,
             )
             continue
-        left.append(row)
     planet.pending_lands = left[-12:]
     return changed
 

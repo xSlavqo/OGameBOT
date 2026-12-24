@@ -11,7 +11,6 @@ from typing import Any
 
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.conditions import (
-    fill_soon_key,
     first_insert,
     mag_why,
     seconds_to_fill_cap,
@@ -19,7 +18,7 @@ from backend.bot.game.account.conditions import (
 from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.production import storage_upgrade_caps
-from backend.bot.game.calc.data import UNITS
+from backend.bot.game.calc.data import BUILDINGS, UNITS
 from backend.bot.game.calc.roi import (
     _STORAGE_HOURS,
     _overflow_res_in_window,
@@ -112,6 +111,51 @@ def _roi_kw(planet: Planet) -> dict[str, Any]:
         # Pełny pierwszy pakiet (energia + kopalnia); nie ucinamy limitem 1.
         limit=10,
     )
+
+
+def _goal_pack(planet: Planet, levels: dict[int, int]) -> list[dict[str, Any]]:
+    """Następny +1 z listy celów (kolejność = priorytet). Magazyn dokłada _plan_pack."""
+    from backend.bot.game.account.build_goals import prune_done
+
+    prune_done(planet)
+    speed = float(planet.account.economy_speed) if planet.account else 1.0
+    robotics = int(levels.get(14, 0))
+    nanite = int(levels.get(15, 0))
+    for goal in planet.build_goals or []:
+        item_id = int(goal.get("id") or 0)
+        want = int(goal.get("to") or 0)
+        have = int(levels.get(item_id, 0))
+        if not item_id or have >= want:
+            continue
+        from_level = have
+        to_level = from_level + 1
+        info = upgrade(
+            item_id,
+            from_level,
+            to_level,
+            robotics=robotics,
+            nanite=nanite,
+            speed=float(speed) or 1.0,
+        )
+        name = str(goal.get("name") or "")
+        if not name and item_id in BUILDINGS:
+            name = str(BUILDINGS[item_id][1])
+        return [
+            {
+                "item_id": item_id,
+                "kind": "building",
+                "from_level": from_level,
+                "to_level": to_level,
+                "quantity": 1,
+                "metal": int(info["metal"]),
+                "crystal": int(info["crystal"]),
+                "deuterium": int(info["deuterium"]),
+                "seconds": max(1, int(info["seconds"])),
+                "why": "cel",
+                "name": name,
+            }
+        ]
+    return []
 
 
 def roi_next_pack(planet: Planet, levels: dict[int, int], sats: int, pending_sats: int) -> list[dict[str, Any]]:
@@ -635,16 +679,16 @@ def _mag_before_overflow(
 
 
 def _ensure_storage_hours(sim: _Sim) -> None:
-    """Dokładaj magazyn, aż cap ≥ 24 h /h z zegara planety (po complete kopalni też)."""
+    """Dokładaj magazyn, aż cap ≥ 24 h produkcji od zera (nie od bieżącej kupki)."""
     guard = 0
     while guard < _GUARD:
         guard += 1
-        key = _hours_short_res(sim) or fill_soon_key(sim.clock)
+        key = _hours_short_res(sim)
         if key is None:
             return
         why = (
             f"magazyn {_STORAGE_NAME[_STORAGE[key]]} — cap < {int(_STORAGE_HOURS)} h "
-            "produkcji / kupka dobije cap"
+            "produkcji"
         )
         if not _try_mag(sim, key, why=why, wait=True):
             return
@@ -883,6 +927,14 @@ def _building_work_s(orders: list[dict[str, Any]]) -> float:
     return total
 
 
+def _next_pack(planet: Planet, sim: _Sim) -> list[dict[str, Any]]:
+    """Cel przed ROI — bez surowca czekamy, nie wracamy do kopalń."""
+    pack = _goal_pack(planet, sim.levels)
+    if pack:
+        return pack
+    return roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
+
+
 def plan_orders(planet: Planet, moment: float, *, limit: int | None = None) -> list[dict[str, Any]]:
     """Zlecenia: 24 h sufit gdy jest min. 5 budynków; inaczej dłużej."""
     del limit
@@ -890,7 +942,7 @@ def plan_orders(planet: Planet, moment: float, *, limit: int | None = None) -> l
     _ensure_storage_hours(sim)
     packs = 0
     while packs < _PACK_GUARD and not _past_ceiling(sim):
-        pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
+        pack = _next_pack(planet, sim)
         if not pack:
             break
         if not _plan_pack(sim, pack):
@@ -912,7 +964,7 @@ def plan_build_window(
     while packs < _PACK_GUARD and sim.clock.t < sim.horizon:
         if _building_work_s(sim.orders) >= need:
             break
-        pack = roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
+        pack = _next_pack(planet, sim)
         if not pack:
             break
         if not _plan_pack(sim, pack):

@@ -102,6 +102,10 @@ class Planet:
         self.fields_total = _int(fields.get("total"))
         self.buildings = BuildingLevels(raw.get("buildings") or {})
         self.buildings.bind(self)
+        from backend.bot.game.account.build_goals import normalize_goals, prune_done
+
+        self.build_goals = normalize_goals(raw.get("build_goals"))
+        prune_done(self)
         self.ships = {str(key): _int(value) for key, value in (raw.get("ships") or {}).items()}
         species = raw.get("speciesBuildings") or {}
         if not isinstance(species, dict):
@@ -635,6 +639,7 @@ class Planet:
             "storage": dict(self.storage),
             "storage_seen": dict(self.storage_seen) if self.storage_seen else None,
             "build_queue": self._queue_for_panel(),
+            "build_goals": [dict(row) for row in self.build_goals],
             "frozen_queue": self.frozen_queue_cost(),
             "ship_queue": [dict(row) for row in self.ship_queue],
             "resources_at": self.resources_at,
@@ -764,6 +769,10 @@ class Account:
                 continue
             if now > last:
                 planet.catch_up(last, now)
+        from backend.bot.game.account.build_goals import prune_done
+
+        for planet in self.planets.values():
+            prune_done(planet)
         self._complete_research(now)
         self.resources_at = now
 

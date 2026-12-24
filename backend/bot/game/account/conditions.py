@@ -68,11 +68,6 @@ def seconds_to_fill_cap(clock: Clock, key: str) -> float | None:
     return (cap - have) / float(rate) * 3600.0
 
 
-def fill_soon_key(clock: Clock, hours: float = _STORAGE_HOURS) -> str | None:
-    """Który surowiec najszybciej dobije cap w `hours`."""
-    return fill_before_key(clock, max(0.0, float(hours)) * 3600.0)
-
-
 def fill_before_key(
     clock: Clock,
     deadline_s: float,
@@ -106,8 +101,6 @@ def mag_why(key: str, kind: str) -> str:
         return f"magazyn {name} — cap < {int(_STORAGE_HOURS)} h produkcji"
     if kind == "overflow":
         return f"magazyn {name} — ≥95% w oknie budowy"
-    if kind == "fill":
-        return f"magazyn {name} — kupka dobije cap w 24 h"
     return f"magazyn {name}"
 
 
@@ -117,7 +110,7 @@ def first_insert(
     *,
     overflow_key: str | None = None,
 ) -> tuple[str | None, str]:
-    """Pierwszy warunek mag. Energia jest w pakiecie ROI (saty/słońce)."""
+    """Mag: koszt vs cap, potem przepełnienie w oknie tej budowy, potem 24 h od zera."""
     key = over_cap_key(clock, cost)
     if key:
         return key, mag_why(key, "over")
@@ -126,9 +119,6 @@ def first_insert(
         return key, mag_why(key, "half")
     if overflow_key:
         return overflow_key, mag_why(overflow_key, "overflow")
-    key = fill_soon_key(clock)
-    if key:
-        return key, mag_why(key, "fill")
     key = hours_short_key(clock)
     if key:
         return key, mag_why(key, "hours")

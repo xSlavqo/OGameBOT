@@ -156,7 +156,7 @@ def _hold_hub_pending(
     left: list[dict] = []
     for row in pending:
         at = float(row.get("at") or 0)
-        if at > 0 and now - at > 30 * 60:
+        if at > 0 and now - at > 45:
             continue
         cargo = {key: int(row.get(key) or 0) for key in _RES}
         base = {
@@ -173,7 +173,6 @@ def _hold_hub_pending(
             for key in _RES:
                 kept[key] = max(kept[key], bar[key] + cargo[key])
             continue
-        left.append(row)
     prev["pending_lands"] = left[-12:]
     if not hold:
         return None
@@ -194,7 +193,7 @@ def _reapply_hub_pending(row: dict[str, Any]) -> bool:
     left: list[dict] = []
     for item in pending:
         at = float(item.get("at") or 0)
-        if at > 0 and now - at > 30 * 60:
+        if at > 0 and now - at > 45:
             continue
         cargo = {key: int(item.get(key) or 0) for key in _RES}
         base = {
@@ -212,7 +211,6 @@ def _reapply_hub_pending(row: dict[str, Any]) -> bool:
             changed = True
             left.append(item)
             continue
-        left.append(item)
     row["pending_lands"] = left[-12:]
     row["metal"] = stock["metal"]
     row["crystal"] = stock["crystal"]
