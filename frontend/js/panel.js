@@ -1610,7 +1610,9 @@ function fmtSendWhen(row) {
     code === "autobudowa" ||
     code === "brak_paczki" ||
     code === "brak_huba" ||
-    code === "wylaczona"
+    code === "wylaczona" ||
+    code === "malo_statkow" ||
+    code === "pula"
   )
     return "—";
   const at = Number(row.send_at) || 0;
@@ -1698,6 +1700,11 @@ function dispatchWhyHtml(row) {
   if (code === "pula") {
     dec("Pula huba za mała");
     line("Wyższe priorytety albo zapas zjadły surowce — planeta na własnym /h");
+    return wrap();
+  }
+  if (code === "malo_statkow") {
+    dec("Za mało transporterów");
+    line("Na hubie brakuje DT/MT nawet na 1 budynek — paczka czeka");
     return wrap();
   }
 

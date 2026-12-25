@@ -164,6 +164,26 @@ def planned_drop_sig(planet_id: str) -> str:
     return ",".join(parts)
 
 
+def _planned_for_planet(planet: Planet, now: float) -> list[dict[str, Any]]:
+    """Zaplanowane (jeszcze nie wysłane) paczki — tylko przebieg 2 osi."""
+    pid = str(getattr(planet, "id", "") or "")
+    out: list[dict[str, Any]] = []
+    for row in _planned_drops.get(pid) or []:
+        at = float(row.get("at") or 0)
+        if at <= float(now):
+            continue
+        out.append(
+            {
+                "at": at,
+                "metal": int(row.get("metal") or 0),
+                "crystal": int(row.get("crystal") or 0),
+                "deuterium": int(row.get("deuterium") or 0),
+                "label": str(row.get("label") or "Dosył"),
+            }
+        )
+    return out
+
+
 def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
     """Doloty planety: lista z orkiestratora albo eventlista + pending_transports."""
     from backend.bot.game.account.incoming import drops_for_planet, merge_incoming
@@ -171,11 +191,18 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
     with _plan_drops_lock:
         injected = None if _plan_drops is None else list(_plan_drops)
     if injected is not None:
-        return drops_for_planet(injected, planet, now)
-    account = getattr(planet, "account", None)
-    if account is None:
-        return []
-    return drops_for_planet(merge_incoming(account, after=now), planet, now)
+        rows = drops_for_planet(injected, planet, now)
+    else:
+        account = getattr(planet, "account", None)
+        if account is None:
+            rows = []
+        else:
+            rows = drops_for_planet(merge_incoming(account, after=now), planet, now)
+    extra = _planned_for_planet(planet, now)
+    if extra:
+        rows = list(rows) + extra
+        rows.sort(key=lambda row: float(row.get("at") or 0))
+    return rows
 
 
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:

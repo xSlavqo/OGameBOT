@@ -382,6 +382,58 @@ def split_mt_dt_counts(
     return dt, mt
 
 
+def expo_split_keep_dispatch(
+    *,
+    expo_slots: int,
+    stock: dict[int, int],
+    ship_modes: dict[str, str] | None,
+    use_cargo_cap: bool,
+    hyperspace_tech: int,
+    player_class: str,
+    economy_speed: float,
+    top1_points: int,
+    lf_bonus_pct: float,
+    ships_data: Any = None,
+) -> tuple[list[dict[int, int]], dict[int, int]]:
+    """
+    Floty ekspo + zapas MT/DT: N+1 części i sufit ładowni na slot.
+    Ta sama funkcja dla wysyłki ekspo i planera dosyłu.
+    """
+    cap_mt_dt = None
+    if use_cargo_cap:
+        lad_dt = unit_transporter_cargo(
+            ships_data, 203, hyperspace_tech=hyperspace_tech, player_class=player_class
+        )
+        lad_mt = unit_transporter_cargo(
+            ships_data, 202, hyperspace_tech=hyperspace_tech, player_class=player_class
+        )
+        p_mult = pioneer_mult(ship_modes=ship_modes, stock=stock)
+        c_mult = class_expo_mult(player_class, economy_speed)
+        base = cargo_base_from_top1(int(top1_points or 0))
+        target = int(base * c_mult * p_mult * (1.0 + float(lf_bonus_pct or 0.0) / 100.0))
+        dt, mt = split_mt_dt_counts(
+            expo_slots=expo_slots,
+            stock=stock,
+            ship_modes=ship_modes,
+            target_cargo=target,
+            lad_dt=lad_dt,
+            lad_mt=lad_mt,
+        )
+        cap_mt_dt = (mt, dt)
+    return split_expo_keep_dispatch(
+        expo_slots=expo_slots,
+        stock=stock,
+        ship_modes=ship_modes,
+        cap_mt_dt=cap_mt_dt,
+    )
+
+
+def expo_dispatch_leftover(**kwargs: Any) -> dict[int, int]:
+    """Zapas MT/DT po fali ekspo — leftover z expo_split_keep_dispatch."""
+    _fleets, leftover = expo_split_keep_dispatch(**kwargs)
+    return leftover
+
+
 def split_expo_keep_dispatch(
     *,
     expo_slots: int,

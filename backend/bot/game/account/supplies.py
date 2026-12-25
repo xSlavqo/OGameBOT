@@ -18,7 +18,7 @@ _SUPPLY_LEVEL_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
 # Stacja: roboty, stocznia, lab, nanity, …
 _FACILITY_LEVEL_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
 _LEVEL_IDS = _SUPPLY_LEVEL_IDS | _FACILITY_LEVEL_IDS
-_SHIP_IDS = {212, 217}
+_SHIP_IDS = {202, 203, 212, 217}
 
 # Co 30 s: sprawdź planetę + zakładkę — aktualizuj tylko to, co widać.
 _LIVE_GAP_S = 30.0

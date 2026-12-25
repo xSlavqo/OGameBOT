@@ -827,6 +827,9 @@ def copy_hub_stock(raw: Any) -> dict[str, Any]:
     row["landed_keys"] = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
     pending = row.get("pending_lands") or []
     row["pending_lands"] = [dict(item) for item in pending if isinstance(item, dict)] if isinstance(pending, list) else []
+    ships = row.get("ships")
+    if isinstance(ships, dict):
+        row["ships"] = {str(key): _int(value) for key, value in ships.items()}
     return row
 
 

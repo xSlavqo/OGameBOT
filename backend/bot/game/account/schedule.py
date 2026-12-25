@@ -37,6 +37,7 @@ from backend.bot.game.account.timeline import (
     _point,
     _potential,
     _still_growing,
+    planned_drop_sig,
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, UNITS
@@ -51,7 +52,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v29_plan_real_fleets"
+_SCHED_LOGIC = "build_seq_v30_planned_arrivals"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -447,6 +448,7 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(paid),
             str(unpaid),
             goals_fingerprint(planet),
+            planned_drop_sig(str(planet.id)),
             _SCHED_LOGIC,
         ]
     )

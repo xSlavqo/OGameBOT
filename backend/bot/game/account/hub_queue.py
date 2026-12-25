@@ -1,15 +1,23 @@
-"""Hub tylko wykonuje zlecenia: priorytet + godzina, aż starczy puli."""
+"""Hub tylko wykonuje zlecenia: priorytet + godzina, aż starczy puli i DT/MT."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
-from backend.bot.core.state.settings import settings
+from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.account.model import Account, Planet
 from backend.bot.game.calc.roi import metal_eq
+from backend.bot.game.expeditions.compose import (
+    expo_dispatch_leftover,
+    resolve_ship_modes,
+    unit_transporter_cargo,
+)
 
 _RES = ("metal", "crystal", "deuterium")
 _PRIO = {"pilne": 0, "wysokie": 1, "sredni": 2, "niski": 3}
+_MT = 202
+_DT = 203
 
 
 def eco_eq(planet: Planet) -> float:
@@ -102,19 +110,308 @@ def hub_pool(account: Account, hub: Any | None) -> dict[str, int]:
     return {key: max(0, int(stock[key]) - int(reserve[key])) for key in _RES}
 
 
-def planned_arrivals(dispatch: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """can_send → pik dolotu na osi (send_at + eta)."""
+def _ship_count(ships: dict | None, ship_id: int) -> int:
+    raw = ships or {}
+    if ship_id in raw:
+        return max(0, int(raw.get(ship_id) or 0))
+    return max(0, int(raw.get(str(ship_id)) or 0))
+
+
+def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], bool]:
+    """DT/MT na hubie z Account. known=False gdy skan jeszcze nie zapisał 202/203."""
+    empty = {_MT: 0, _DT: 0}
+    if hub is None:
+        return empty, False
+    if bool(getattr(hub, "is_moon", False)):
+        raw = (getattr(account, "hub_stock", None) or {}).get("ships")
+        if not isinstance(raw, dict):
+            parent = str(getattr(hub, "planet_id", "") or "")
+            planet = account.planet(parent) if parent else None
+            ships = getattr(planet, "ships", None) if planet is not None else None
+        else:
+            ships = raw
+    else:
+        planet = account.planet(str(getattr(hub, "id", "") or ""))
+        ships = getattr(planet, "ships", None) if planet is not None else None
+    if not isinstance(ships, dict):
+        return empty, False
+    known = any(key in ships for key in (_MT, _DT, str(_MT), str(_DT)))
+    return {_MT: _ship_count(ships, _MT), _DT: _ship_count(ships, _DT)}, known
+
+
+def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
+    """Skan Floty huba → DT/MT w Account (planter czyta stąd)."""
+    if hub is None:
+        return
+    stock = {_MT: 0, _DT: 0}
+    for row in ships_on_planet or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            sid = int(row.get("id") or 0)
+            n = int(row.get("number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid in (_MT, _DT):
+            stock[sid] = max(0, n)
+    from backend.bot.game.account.store import mutate_account
+
+    def _apply(account: Account) -> bool:
+        if bool(getattr(hub, "is_moon", False)):
+            bar = dict(account.hub_stock or {})
+            bar["ships"] = {str(_MT): stock[_MT], str(_DT): stock[_DT]}
+            account.hub_stock = bar
+            return True
+        planet = account.planet(str(getattr(hub, "id", "") or ""))
+        if planet is None:
+            return False
+        planet.ships[str(_MT)] = stock[_MT]
+        planet.ships[str(_DT)] = stock[_DT]
+        return True
+
+    mutate_account(_apply, save=True)
+
+
+def _same_expo_hub(hub: Any | None) -> bool:
+    if hub is None:
+        return False
+    if not bool(settings.dispatch_enabled) or not bool(settings.expedition_enabled):
+        return False
+    home = str(settings.expedition_home_planet_id or "").strip()
+    hid = str(getattr(hub, "id", "") or "").strip()
+    parent = str(getattr(hub, "planet_id", "") or "").strip()
+    return bool(home) and home in {hid, parent}
+
+
+def _expo_slots_for_reserve() -> int:
+    """Wolne sloty ekspo: max z gry minus własne ekspo w locie."""
+    expo_max = 0
+    used = 0
+    try:
+        from backend.bot.game.fleet_watch import get_live_snapshot
+
+        snap = get_live_snapshot() or {}
+        expo_max = int((snap.get("counts") or {}).get("expedition_max") or 0)
+        for trip in snap.get("trips") or []:
+            if not trip.get("is_own", True):
+                continue
+            if int(trip.get("mission_type") or 0) != 15:
+                continue
+            if str(trip.get("phase") or "") == "done":
+                continue
+            used += 1
+    except Exception:
+        expo_max = 0
+    if expo_max <= 0:
+        try:
+            from backend.bot.game.fleet_watch.store import _slots
+
+            expo_max = int((_slots or {}).get("expedition_max") or 0)
+        except Exception:
+            expo_max = 0
+    return max(0, expo_max - used)
+
+
+def hub_free_transporters(account: Account, hub: Any | None) -> dict[str, Any]:
+    """
+    Wolne DT/MT na dosył.
+    Hub = baza ekspo → leftover z expo_dispatch_leftover (N+1 + sufit ładowni).
+    Inny hub → cała pula DT/MT z Account.
+    """
+    ships, known = hub_cargo_ships(account, hub)
+    stock = {_MT: int(ships[_MT]), _DT: int(ships[_DT])}
+    reserved = False
+    if known and _same_expo_hub(hub):
+        modes = resolve_ship_modes(
+            expedition_ships=settings.expedition_ships,
+            allow_ships=settings.expedition_allow_ships,
+            send_probe=bool(settings.expedition_send_probe),
+            send_explorer=bool(settings.expedition_send_explorer),
+        )
+        leftover = expo_dispatch_leftover(
+            expo_slots=_expo_slots_for_reserve(),
+            stock=stock,
+            ship_modes=modes,
+            use_cargo_cap=as_bool(settings.expedition_use_cargo_cap, True),
+            hyperspace_tech=int(account.research(114)),
+            player_class=str(account.player_class or "none"),
+            economy_speed=float(account.economy_speed or 0) or 1.0,
+            top1_points=int(settings.expedition_top1_points or 0),
+            lf_bonus_pct=float(settings.expedition_lf_resource_bonus_pct or 0.0),
+        )
+        stock = {_MT: int(leftover.get(_MT) or 0), _DT: int(leftover.get(_DT) or 0)}
+        reserved = True
+    hs = int(account.research(114))
+    pclass = str(account.player_class or "none")
+    return {
+        "known": known,
+        "reserved": reserved,
+        "mt": int(stock[_MT]),
+        "dt": int(stock[_DT]),
+        "lad_mt": unit_transporter_cargo(None, _MT, hyperspace_tech=hs, player_class=pclass),
+        "lad_dt": unit_transporter_cargo(None, _DT, hyperspace_tech=hs, player_class=pclass),
+    }
+
+
+def transports_needed(cargo_total: int, pool: dict[str, Any]) -> dict[str, int] | None:
+    """DT potem MT. None = wolna pula nie uniesie ładunku."""
+    left = max(0, int(cargo_total))
+    if left <= 0:
+        return {"dt": 0, "mt": 0}
+    dt_have = int(pool.get("dt") or 0)
+    mt_have = int(pool.get("mt") or 0)
+    lad_dt = int(pool.get("lad_dt") or 0)
+    lad_mt = int(pool.get("lad_mt") or 0)
+    dt = 0
+    mt = 0
+    if dt_have > 0 and lad_dt > 0:
+        dt = min(dt_have, (left + lad_dt - 1) // lad_dt)
+        left -= dt * lad_dt
+    if left > 0 and mt_have > 0 and lad_mt > 0:
+        mt = min(mt_have, (left + lad_mt - 1) // lad_mt)
+        left -= mt * lad_mt
+    if left > 0:
+        return None
+    return {"dt": dt, "mt": mt}
+
+
+def _row_cargo_total(row: dict[str, Any]) -> int:
+    return int(row.get("metal") or 0) + int(row.get("crystal") or 0) + int(row.get("deuterium") or 0)
+
+
+def _is_eco_order(step: dict[str, Any]) -> bool:
+    role = str(step.get("role") or "")
+    item_id = int(step.get("item_id") or 0)
+    if role == "eco":
+        return True
+    if role in ("sat", "solar"):
+        return False
+    return item_id not in (4, 212)
+
+
+def _recompute_row_send(row: dict[str, Any]) -> None:
+    """Po przycięciu paczki: koszt z orders, brak = koszt − kupka przy ETA."""
+    orders = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
+    cost = {key: 0 for key in _RES}
+    work = 0
+    n = 0
+    for step in orders:
+        for key in _RES:
+            cost[key] += int(step.get(key) or 0)
+        if not _is_eco_order(step):
+            continue
+        n += 1
+        work += max(1, int(step.get("seconds") or 0))
+    local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
+    send = {key: max(0, int(cost[key]) - int(local[key])) for key in _RES}
+    if str(row.get("purpose") or "") == "research":
+        need_r = {
+            "metal": int(row.get("research_metal") or 0),
+            "crystal": int(row.get("research_crystal") or 0),
+            "deuterium": int(row.get("research_deuterium") or 0),
+        }
+        send = {key: max(0, int(need_r[key]) + int(cost[key]) - int(local[key])) for key in _RES}
+        row["build_need_metal"] = int(cost["metal"])
+        row["build_need_crystal"] = int(cost["crystal"])
+        row["build_need_deuterium"] = int(cost["deuterium"])
+    row["orders"] = orders
+    row["cost_metal"] = int(cost["metal"])
+    row["cost_crystal"] = int(cost["crystal"])
+    row["cost_deuterium"] = int(cost["deuterium"])
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+    row["seconds"] = work
+    row["n"] = n
+    if orders:
+        first = orders[0]
+        row["next_label"] = str(first.get("label") or row.get("next_label") or "")
+        row["next_metal"] = int(first.get("metal") or 0)
+        row["next_crystal"] = int(first.get("crystal") or 0)
+        row["next_deuterium"] = int(first.get("deuterium") or 0)
+
+
+def _trim_pack_to_ships(row: dict[str, Any], pool: dict[str, Any]) -> bool:
+    """
+    Przytnij paczkę do wolnych DT/MT.
+    True = da się wysłać (pełna albo mniejsza, min. 1 budynek + energia).
+    False = nawet 1 budynek nie wchodzi.
+    """
+    orders = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
+    if not orders:
+        need = transports_needed(_row_cargo_total(row), pool)
+        return need is not None
+
+    def fits(steps: list[dict[str, Any]]) -> bool:
+        probe = dict(row)
+        probe["orders"] = steps
+        _recompute_row_send(probe)
+        return transports_needed(_row_cargo_total(probe), pool) is not None
+
+    if fits(orders):
+        return True
+
+    def is_energy(step: dict[str, Any]) -> bool:
+        role = str(step.get("role") or "")
+        item_id = int(step.get("item_id") or 0)
+        return role in ("sat", "solar") or item_id in (4, 212)
+
+    prefix: list[dict[str, Any]] = []
+    rest: list[dict[str, Any]] = []
+    i = 0
+    while i < len(orders) and is_energy(orders[i]):
+        prefix.append(orders[i])
+        i += 1
+    rest = orders[i:]
+    if not rest:
+        return fits(prefix)
+
+    # Od pełnej paczki w dół, minimum 1 budynek + prefiks energii.
+    for keep in range(len(rest) - 1, 0, -1):
+        cand = prefix + rest[:keep]
+        if fits(cand):
+            row["orders"] = cand
+            _recompute_row_send(row)
+            return True
+    cand = prefix + rest[:1]
+    if fits(cand):
+        row["orders"] = cand
+        _recompute_row_send(row)
+        return True
+    return False
+
+
+def planned_arrivals(
+    dispatch: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Gotowe dostawy → pik dolotu na osi (now + lot TAM)."""
+    moment = time.time() if now is None else float(now)
+    blocked = {
+        "pula",
+        "malo_statkow",
+        "needs_sync",
+        "tam_w_locie",
+        "wylaczona",
+        "paused",
+        "hub",
+        "brak_huba",
+        "autobudowa",
+        "brak_paczki",
+        "za_wczesnie",
+    }
     out: dict[str, list[dict[str, Any]]] = {}
     for pid, row in (dispatch or {}).items():
         if not isinstance(row, dict) or not row.get("can_send"):
             continue
         if row.get("is_hub"):
             continue
-        send_at = float(row.get("send_at") or 0)
-        eta_s = float(row.get("eta_s") or 0)
-        if send_at <= 0:
+        skip = str(row.get("skip_code") or row.get("skip") or "")
+        if skip in blocked:
             continue
-        arrive = send_at + max(0.0, eta_s)
+        eta_s = float(row.get("eta_s") or 0)
+        arrive = moment + max(0.0, eta_s)
         metal = int(row.get("metal") or 0)
         crystal = int(row.get("crystal") or 0)
         deuterium = int(row.get("deuterium") or 0)
@@ -127,6 +424,7 @@ def planned_arrivals(dispatch: dict[str, Any]) -> dict[str, list[dict[str, Any]]
                 "crystal": crystal,
                 "deuterium": deuterium,
                 "label": "Dosył",
+                "planet_id": str(pid),
             }
         ]
     return out
@@ -150,6 +448,7 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
         row["purpose"] = "research" if is_lab else ""
         row["priority"] = priority_for(pid, catching, research=is_lab)
     pool = hub_pool(account, hub)
+    ships = hub_free_transporters(account, hub)
     ranked = sorted(
         [row for row in rows if not row.get("is_hub")],
         key=lambda row: (
@@ -161,6 +460,20 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
     for row in ranked:
         if not row.get("can_send"):
             continue
+        if ships.get("known"):
+            if not _trim_pack_to_ships(row, ships):
+                row["skip_code"] = "malo_statkow"
+                row["skip"] = "malo_statkow"
+                row["can_send"] = False
+                row["send_at"] = 0.0
+                continue
+            need_ships = transports_needed(_row_cargo_total(row), ships)
+            if need_ships is None:
+                row["skip_code"] = "malo_statkow"
+                row["skip"] = "malo_statkow"
+                row["can_send"] = False
+                row["send_at"] = 0.0
+                continue
         need = {key: int(row.get(key) or 0) for key in _RES}
         if need["metal"] + need["crystal"] + need["deuterium"] <= 0:
             continue
@@ -172,3 +485,9 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             continue
         for key in _RES:
             pool[key] = int(pool[key]) - int(need[key])
+        if ships.get("known"):
+            used = transports_needed(_row_cargo_total(row), ships) or {"dt": 0, "mt": 0}
+            ships["dt"] = max(0, int(ships["dt"]) - int(used["dt"]))
+            ships["mt"] = max(0, int(ships["mt"]) - int(used["mt"]))
+            row["need_dt"] = int(used["dt"])
+            row["need_mt"] = int(used["mt"])

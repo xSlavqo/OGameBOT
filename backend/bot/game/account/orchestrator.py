@@ -20,7 +20,13 @@ from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.account.incoming import flying_dests_from_pending, merge_incoming
 from backend.bot.game.account.research_plan import lab_status
 from backend.bot.game.account.schedule import request_and_schedule
-from backend.bot.game.account.timeline import clear_plan_drops, clear_planned_drops, set_plan_drops
+from backend.bot.game.account.hub_queue import planned_arrivals
+from backend.bot.game.account.timeline import (
+    clear_plan_drops,
+    clear_planned_drops,
+    set_plan_drops,
+    set_planned_drops,
+)
 
 _SCHEME_LIMIT = 10
 
@@ -67,9 +73,13 @@ def plan_schedule(
     *,
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
+    planned: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Tylko oś i kolejność budów — bez dosyłu i bez klikania."""
-    clear_planned_drops()
+    if planned is None:
+        clear_planned_drops()
+    else:
+        set_planned_drops(planned)
     set_plan_drops(incoming)
     planets: dict[str, Any] = {}
     try:
@@ -105,12 +115,15 @@ def plan_account(
     2) schedule (oś + orders)
     3) research_plan (status labu)
     4) dispatch + hub_queue
+    5) drugi przebieg osi z planned_arrivals (lista dostaw bez zmian)
     """
     inputs = collect_inputs(account, trips=trips, now=now)
+    incoming = list(inputs.get("incoming") or [])
+    moment = inputs.get("now")
     planets = plan_schedule(
         account,
-        list(inputs.get("incoming") or []),
-        now=inputs.get("now"),
+        incoming,
+        now=moment,
         limit=limit,
     )
     research = lab_status(account)
@@ -124,6 +137,18 @@ def plan_account(
         hub=inputs.get("hub"),
         flying=set(inputs.get("flying") or []),
     )
+    planned = planned_arrivals(dispatch, now=moment)
+    if planned:
+        planets = plan_schedule(
+            account,
+            incoming,
+            now=moment,
+            limit=limit,
+            planned=planned,
+        )
+        for pid, row in planets.items():
+            if isinstance(row, dict):
+                row["lab_blocked"] = bool(blocked.get(str(pid)))
     for pid, row in planets.items():
         if isinstance(row, dict):
             row["dispatch"] = dispatch.get(str(pid)) or {}
@@ -132,7 +157,8 @@ def plan_account(
         "dispatch": dispatch,
         "research": research,
         "hub_id": inputs.get("hub_id") or "",
-        "incoming": inputs.get("incoming") or [],
+        "incoming": incoming,
+        "planned_arrivals": planned,
         "queue_max": 5,
     }
 

@@ -21,6 +21,8 @@
   "dispatch_enabled": false,
   "dispatch_hub_id": "",
   "dispatch_paused_planets": [],
+  "dispatch_pack_horizon_m": 120,
+  "dispatch_pack_storage_pct": 80,
   "expedition_ships": {
     "transporterSmall": "split",
     "transporterLarge": "split",

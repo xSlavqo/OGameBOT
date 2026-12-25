@@ -274,6 +274,9 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             fleet_max=int(scan.get("maxFleetCount") or 0),
             expedition_max=int(scan.get("maxExpeditionCount") or 0),
         )
+        from backend.bot.game.account.hub_queue import remember_hub_ships
+
+        remember_hub_ships(hub, scan.get("shipsOnPlanet"))
         used = int(scan.get("fleetCount") or 0)
         maximum = int(scan.get("maxFleetCount") or 0)
         if maximum > 0:

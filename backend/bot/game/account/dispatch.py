@@ -2,7 +2,8 @@
 Dosył: ta sama lista co autobudowa (Plan / cache osi).
 
 Hub nie liczy własnych budynków. Bierze orders z wyniku schedule,
-składa paczkę (energia + pierwszy eko, okno = TAM) i wysyła brak:
+składa paczkę (energia + min. 1 budynek, okno = max(2 h, lot TAM),
+max 5 budynków, dokładanie stop przy 80% magazynu) i wysyła brak:
   send = max(0, koszt − kupka przy ETA).
 Kolejka w grze → wylot, by dolecieć 60 s przed końcem slotu.
 Pusty slot → wylot od razu (uzupełnienie pierwszego kliku Planu).
@@ -163,6 +164,21 @@ def _counted_n(steps: list[dict[str, Any]]) -> int:
     return sum(1 for step in steps if _role(step) == "eco")
 
 
+def _building_n(steps: list[dict[str, Any]]) -> int:
+    """Sloty kolejki gry: budynki (słońce + eko), bez satelit."""
+    return sum(1 for step in steps if _is_building(step))
+
+
+def pack_horizon_s() -> int:
+    minutes = int(getattr(settings, "dispatch_pack_horizon_m", 120) or 120)
+    return max(0, minutes) * 60
+
+
+def pack_storage_pct() -> int:
+    pct = int(getattr(settings, "dispatch_pack_storage_pct", 80) or 80)
+    return max(1, min(100, pct))
+
+
 def _work_s(steps: list[dict[str, Any]]) -> int:
     total = 0
     for step in steps:
@@ -288,8 +304,8 @@ def _send_of(cost: dict[str, int], local: dict[str, int]) -> dict[str, int]:
 
 
 def _next_pack_gap_s(eta_s: int) -> int:
-    """Okno paczki = lot TAM."""
-    return max(0, int(eta_s))
+    """Okno paczki = max(horyzont 2 h, lot TAM)."""
+    return max(pack_horizon_s(), max(0, int(eta_s)))
 
 
 def _flight_eta_s(hub: HubPlace | None, dest: Planet) -> int:
@@ -454,11 +470,45 @@ def _sub_stock(local: dict[str, int], cost: dict[str, int]) -> dict[str, int]:
     return {key: max(0, int(local.get(key) or 0) - int(cost.get(key) or 0)) for key in _RES}
 
 
+def _stock_after_pack(
+    steps: list[dict[str, Any]],
+    local: dict[str, int],
+) -> dict[str, int]:
+    """Kupka przy ETA po przyjęciu braku na tę paczkę."""
+    cost = _sum_cost(steps)
+    send = _send_of(cost, local)
+    return {key: int(local.get(key) or 0) + int(send[key]) for key in _RES}
+
+
+def _exceeds_storage_pct(
+    steps: list[dict[str, Any]],
+    local: dict[str, int],
+    caps: dict[str, int],
+    pct: int,
+) -> bool:
+    """True gdy po paczce którykolwiek M/K/D przekroczy pct% magazynu."""
+    after = _stock_after_pack(steps, local)
+    for key in _RES:
+        cap = int(caps.get(key) or 0)
+        if cap <= 0:
+            continue
+        if int(after[key]) * 100 > int(cap) * int(pct):
+            return True
+    return False
+
+
 def _pack_steps(
     pending: list[dict[str, Any]],
     gap_s: int,
+    *,
+    local: dict[str, int] | None = None,
+    caps: dict[str, int] | None = None,
+    storage_pct: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Jeden eko. Krótszy niż TAM → dokładaj aż suma czasu budowy > TAM."""
+    """
+    Prefiks energii + min. 1 budynek (nawet ponad magazyn).
+    Dokładaj, dopóki czas budowy < okno i < 5 budynków i następny nie przebije 80% magu.
+    """
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
     picked: list[dict[str, Any]] = list(prefix)
@@ -468,11 +518,19 @@ def _pack_steps(
     else:
         rest = []
     window = max(0, int(gap_s))
+    local = local or {key: 0 for key in _RES}
+    caps = caps or {key: 0 for key in _RES}
+    pct = pack_storage_pct() if storage_pct is None else int(storage_pct)
     if _work_s(picked) >= window:
         return picked
     for step in rest:
-        picked.append(step)
-        if _work_s(picked) > window:
+        if _building_n(picked) >= 5:
+            return picked
+        cand = picked + [step]
+        if _exceeds_storage_pct(cand, local, caps, pct):
+            return picked
+        picked = cand
+        if _work_s(picked) >= window:
             return picked
     return picked
 
@@ -510,7 +568,7 @@ def _row_from_planet(
     first_cost = _sum_cost(first_click) if first_click else {key: 0 for key in _RES}
     self_paid = bool(first_click and _has_cost(first_cost) and _covers(local, first_cost))
     local_send = _sub_stock(local, first_cost) if self_paid else dict(local)
-    steps = _pack_steps(pending, gap_s)
+    steps = _pack_steps(pending, gap_s, local=local, caps=caps)
     cost = _sum_cost(steps)
     send = _send_of(cost, local)
     wait = _wait_to_afford_s(stock, pot, cost if cost else {"metal": 1, "crystal": 0, "deuterium": 0})
@@ -616,7 +674,16 @@ def _row_from_planet(
 
 def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
     """Unix: kiedy ruszyć z huba, by dolecieć 60 s przed końcem kolejki."""
-    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki", "wylaczona", "needs_sync"):
+    if is_hub or skip_code in (
+        "hub",
+        "brak_huba",
+        "autobudowa",
+        "brak_paczki",
+        "wylaczona",
+        "needs_sync",
+        "malo_statkow",
+        "pula",
+    ):
         return 0.0
     wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
     return time.time() + wait
@@ -892,7 +959,9 @@ def dispatch_from_plan(
         _restore_build_dispatch(out, account)
         return out
     gap_s = int(out.get("gap_s") or 0)
-    steps = _pack_steps(pending, gap_s)
+    local = {key: int(out.get(f"local_{key}") or 0) for key in _RES}
+    caps = {key: int(out.get(f"cap_{key}") or 0) for key in _RES}
+    steps = _pack_steps(pending, gap_s, local=local, caps=caps)
     if not steps:
         steps = pending[:1]
     cards = [_order_card(step) for step in steps]

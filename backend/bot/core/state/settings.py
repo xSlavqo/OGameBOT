@@ -57,6 +57,9 @@ _DEFAULTS: dict[str, Any] = {
     "dispatch_reserve_metal": 0,
     "dispatch_reserve_crystal": 0,
     "dispatch_reserve_deuterium": 0,
+    # Pakowanie dosyłu: min. okno budowy (minuty) i próg magazynu (%)
+    "dispatch_pack_horizon_m": 120,
+    "dispatch_pack_storage_pct": 80,
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
         "transporterSmall": "split",
