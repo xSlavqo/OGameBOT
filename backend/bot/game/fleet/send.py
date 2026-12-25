@@ -204,6 +204,7 @@ def send_fleet(
     speed_percent: int = 100,
     cargo: dict[str, int] | None = None,
     expedition_hours: int | None = None,
+    max_cargo_dkm: bool = False,
 ) -> None:
     """Jedna flota. Po Wyślij gra wraca na fleet1."""
     from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
@@ -232,7 +233,9 @@ def send_fleet(
     ensure_mission(page, int(mission))
     set_speed_percent(page, speed_percent)
 
-    if cargo:
+    if max_cargo_dkm:
+        fill_max_cargo_dkm(page)
+    elif cargo:
         _fill_cargo(page, cargo)
     if expedition_hours is not None:
         set_expedition_hours(page, expedition_hours)
@@ -457,6 +460,57 @@ def _pick_slbox(page, galaxy: int, system: int, position: int, target_type: int)
     human_click(opt, dismiss=False, scroll=False)
     human_delay(1.0, 0.3)
     return True
+
+
+def fill_max_cargo_dkm(page) -> None:
+    """
+    Max ładunek D → K → M. Bez #allresources (Formy Życia dają Pożywienie).
+    Gra przy max deuteru zostawia paliwo na lot.
+    """
+    clicked = True
+    for sel in ("#selectMaxDeuterium", "#selectMaxCrystal", "#selectMaxMetal"):
+        loc = page.locator(sel)
+        if loc.count() == 0 or not loc.first.is_visible():
+            clicked = False
+            break
+        human_click(loc.first, dismiss=False, scroll=True)
+        human_delay(0.35, 0.12)
+    if clicked:
+        return
+    scan = scan_fleetdispatch(page)
+    cargo = plan_load_dkm(
+        {
+            "metal": int(scan.get("metalOnPlanet") or 0),
+            "crystal": int(scan.get("crystalOnPlanet") or 0),
+            "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
+        },
+        cargo_cap=int(scan.get("maxresources") or 0),
+        fuel=int(scan.get("consumption") or 0),
+    )
+    _fill_cargo(page, cargo)
+
+
+def plan_load_dkm(
+    stock: dict[str, int] | None,
+    *,
+    cargo_cap: int,
+    fuel: int = 0,
+) -> dict[str, int]:
+    """Ładownia: najpierw deuter (po paliwie), potem kryształ, na końcu metal. Bez Pożywienia."""
+    have = stock if isinstance(stock, dict) else {}
+    left = max(0, int(cargo_cap or 0))
+    fuel_n = max(0, int(fuel or 0))
+    out = {"metal": 0, "crystal": 0, "deuterium": 0}
+    avail_d = max(0, int(have.get("deuterium") or 0) - fuel_n)
+    take_d = min(avail_d, left)
+    out["deuterium"] = take_d
+    left -= take_d
+    take_c = min(max(0, int(have.get("crystal") or 0)), left)
+    out["crystal"] = take_c
+    left -= take_c
+    take_m = min(max(0, int(have.get("metal") or 0)), left)
+    out["metal"] = take_m
+    return out
 
 
 def _fill_cargo(page, cargo: dict[str, int]) -> None:

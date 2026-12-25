@@ -51,6 +51,10 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "eventbox_alert_min_m",
     "eventbox_alert_max_m",
     "attack_ping_repeat_m",
+    "alarm_fs_enabled",
+    "alarm_fs_lead_min_m",
+    "alarm_fs_lead_max_m",
+    "alarm_fs_max_flight_h",
     "bot_autostart_on_gui_launch",
     "bot_autostart_delay_s",
 )
@@ -119,6 +123,10 @@ def get_settings_payload() -> dict[str, Any]:
         "eventbox_alert_min_m": float(settings.eventbox_alert_min_m or 1),
         "eventbox_alert_max_m": float(settings.eventbox_alert_max_m or 3),
         "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
+        "alarm_fs_enabled": bool(settings.alarm_fs_enabled),
+        "alarm_fs_lead_min_m": float(settings.alarm_fs_lead_min_m or 3),
+        "alarm_fs_lead_max_m": float(settings.alarm_fs_lead_max_m or 7),
+        "alarm_fs_max_flight_h": float(settings.alarm_fs_max_flight_h or 5.0),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
         "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 1),
     }
@@ -210,6 +218,9 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "universe_scan_now":
         settings.universe_scan_now = as_bool(raw, False)
         return
+    if key == "alarm_fs_enabled":
+        settings.alarm_fs_enabled = as_bool(raw, True)
+        return
     if key == "bot_autostart_on_gui_launch":
         settings.bot_autostart_on_gui_launch = as_bool(raw, True)
         return
@@ -253,6 +264,9 @@ def _apply_one(key: str, raw: Any) -> None:
         "eventbox_alert_min_m",
         "eventbox_alert_max_m",
         "attack_ping_repeat_m",
+        "alarm_fs_lead_min_m",
+        "alarm_fs_lead_max_m",
+        "alarm_fs_max_flight_h",
     ):
         setattr(settings, key, max(0.0, float(raw or 0)))
         return

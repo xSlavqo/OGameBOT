@@ -37,10 +37,9 @@ __all__ = [
 
 def open_fleet_page(page) -> None:
     """Menu Flota — klik tylko gdy nie jesteśmy już na tej zakładce."""
-    if go_to_fleet(page):
-        return
-    logger.debug("ekspo: nie otwarto zakładki Flota")
-    page.wait_for_selector("#fleet1, #fleetdispatchcomponent", timeout=15000)
+    if not go_to_fleet(page):
+        logger.debug("ekspo: nie otwarto zakładki Flota")
+    page.wait_for_selector("#fleet1, #fleet2, #fleetdispatchcomponent", timeout=15000)
 
 
 def switch_home_planet(page, planet_id: str) -> None:

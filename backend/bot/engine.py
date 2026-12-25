@@ -168,6 +168,12 @@ def _loop_until_stop(context) -> None:
             tick_universe_scan(context)
         except Exception as exc:
             logger.debug("skan serwera — %s", exc)
+        try:
+            from backend.bot.game.fleet.alarm_fs import tick_alarm_fs
+
+            context = _safe_tick(context, "alarm_fs", tick_alarm_fs)
+        except Exception as exc:
+            logger.debug("alarm fs — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
         from backend.bot.game.fleet.tick import tick_dispatch
 

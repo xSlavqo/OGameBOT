@@ -55,10 +55,16 @@ def _already_here(
     markers: tuple[str, ...] = (),
 ) -> bool:
     url = _page_url(page)
-    if _url_component(url) == component:
-        if not url_extra or url_extra in url:
+    url_comp = _url_component(url)
+    extra_ok = (not url_extra) or (url_extra in url)
+    if url_comp == component and extra_ok:
+        return True
+    # Inna zakładka w URL: .selected w menu bywa rodzicem (Flota zostaje przy Ruchu floty).
+    if url_comp and url_comp != component:
+        if markers and extra_ok and _any_visible(page, markers):
             return True
-    if _menu_selected(page, href_part):
+        return False
+    if extra_ok and _menu_selected(page, href_part):
         return True
     if markers and _any_visible(page, markers):
         return True

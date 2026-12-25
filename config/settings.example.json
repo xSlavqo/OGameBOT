@@ -45,6 +45,10 @@
   "eventbox_alert_min_m": 1.0,
   "eventbox_alert_max_m": 3.0,
   "attack_ping_repeat_m": 3.0,
+  "alarm_fs_enabled": true,
+  "alarm_fs_lead_min_m": 3,
+  "alarm_fs_lead_max_m": 7,
+  "alarm_fs_max_flight_h": 5.0,
   "bot_autostart_on_gui_launch": true,
   "bot_autostart_delay_s": 1
 }

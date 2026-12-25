@@ -1,0 +1,432 @@
+"""Alarmowy FS: wykrycie, cel, ładunek D→K→M, anulowanie, pauza, brak księżyca."""
+
+from __future__ import annotations
+
+import random
+import socket
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.bot.core.state.settings import settings
+from backend.bot.game.calc.flight import Universe, fleet_duration_s
+from backend.bot.game.fleet.alarm_fs import (
+    allowed_moon_speeds,
+    collect_alarm_attacks,
+    dispatch_dest_blocked,
+    dispatch_paused_by_alarm,
+    expeditions_paused_by_alarm,
+    is_alarm_attack,
+    pick_fs_target,
+    plan_load_dkm,
+    reset_alarm_fs_state,
+    roll_flee_at,
+    sync_alarm_plans,
+)
+from backend.bot.game.nav.left import _already_here
+from backend.bot.game.fleet.send import plan_load_dkm as plan_load_dkm_send
+
+PLANET_A = {
+    "id": "11",
+    "name": "Dom",
+    "galaxy": 1,
+    "system": 10,
+    "position": 8,
+    "coords": "1:10:8",
+    "is_moon": False,
+    "parent_id": "",
+    "moon_id": "91",
+    "ships": {"203": 10},
+}
+MOON_A = {
+    "id": "91",
+    "name": "Dom (k)",
+    "galaxy": 1,
+    "system": 10,
+    "position": 8,
+    "coords": "1:10:8",
+    "is_moon": True,
+    "parent_id": "11",
+    "moon_id": "",
+    "ships": {"203": 20, "214": 1},
+}
+PLANET_B = {
+    "id": "22",
+    "name": "Kolonia",
+    "galaxy": 1,
+    "system": 20,
+    "position": 4,
+    "coords": "1:20:4",
+    "is_moon": False,
+    "parent_id": "",
+    "moon_id": "",
+    "ships": {"202": 5},
+}
+MOON_C = {
+    "id": "93",
+    "name": "Daleka (k)",
+    "galaxy": 1,
+    "system": 80,
+    "position": 6,
+    "coords": "1:80:6",
+    "is_moon": True,
+    "parent_id": "33",
+    "moon_id": "",
+    "ships": {"214": 1},
+}
+PLANET_C = {
+    "id": "33",
+    "name": "Daleka",
+    "galaxy": 1,
+    "system": 80,
+    "position": 6,
+    "coords": "1:80:6",
+    "is_moon": False,
+    "parent_id": "",
+    "moon_id": "93",
+    "ships": {},
+}
+
+
+def _fleet(**kwargs) -> dict:
+    row = {
+        "event_id": "atk-1",
+        "mission_type": 1,
+        "return_flight": False,
+        "relation": "hostile",
+        "is_own": False,
+        "dest_coords": "1:10:8",
+        "dest_moon": False,
+        "arrival_time": int(time.time()) + 20 * 60,
+        "origin_coords": "1:9:8",
+    }
+    row.update(kwargs)
+    return row
+
+
+def test_ignore_spy_and_returns() -> None:
+    spy = _fleet(event_id="spy", mission_type=6)
+    ret = _fleet(event_id="ret", mission_type=1, return_flight=True)
+    own = _fleet(event_id="own", relation="own", is_own=True)
+    atk = _fleet(event_id="atk", mission_type=1)
+    acs = _fleet(event_id="acs", mission_type=2)
+    rip = _fleet(event_id="rip", mission_type=9)
+    assert is_alarm_attack(spy) is False
+    assert is_alarm_attack(ret) is False
+    assert is_alarm_attack(own) is False
+    live = collect_alarm_attacks([spy, ret, own, atk, acs, rip])
+    ids = {row["event_id"] for row in live}
+    assert ids == {"atk", "acs", "rip"}, ids
+
+
+def test_pick_target_and_speed() -> None:
+    objects = [PLANET_A, MOON_A, PLANET_B, PLANET_C, MOON_C]
+    rng = random.Random(1)
+    drives = {"combustion": 10, "impulse": 8, "hyperspace": 6}
+    uni = Universe()
+
+    own = pick_fs_target(
+        PLANET_A,
+        objects,
+        ships={203: 10},
+        rng=rng,
+        drives=drives,
+        uni=uni,
+    )
+    assert own is not None
+    assert own["id"] == "91"
+    assert own["speed_percent"] == 100
+    assert own["mission"] == 4
+    assert own["target_type"] == 3
+
+    near = pick_fs_target(
+        PLANET_B,
+        objects,
+        ships={202: 5},
+        rng=rng,
+        drives=drives,
+        uni=uni,
+    )
+    assert near is not None
+    assert near["id"] == "91", near
+    assert near["speed_percent"] == 100
+
+    moon_ships = {203: 20}
+    picked = pick_fs_target(
+        MOON_A,
+        objects,
+        ships=moon_ships,
+        max_flight_h=5.0,
+        rng=random.Random(7),
+        drives=drives,
+        uni=uni,
+    )
+    assert picked is not None
+    assert picked["id"] != "91"
+    assert picked["id"] == "93"
+    allowed = allowed_moon_speeds(
+        MOON_A,
+        MOON_C,
+        moon_ships,
+        max_flight_h=5.0,
+        drives=drives,
+        uni=uni,
+    )
+    assert picked["speed_percent"] in allowed
+    assert picked["flight_s"] <= 5 * 3600
+
+    far_ships = {214: 1}
+    far_allowed = allowed_moon_speeds(
+        MOON_A,
+        MOON_C,
+        far_ships,
+        max_flight_h=5.0,
+        drives=drives,
+        uni=uni,
+    )
+    slow = fleet_duration_s(
+        2700 + 95 * 70,
+        100,
+        percent=10,
+        uni_speed=1,
+    )
+    assert slow > 5 * 3600, slow
+    assert 10 not in far_allowed, far_allowed
+    assert far_allowed[-1] == 100 or 100 in far_allowed
+    far_pick = pick_fs_target(
+        MOON_A,
+        objects,
+        ships=far_ships,
+        max_flight_h=5.0,
+        rng=random.Random(3),
+        drives=drives,
+        uni=uni,
+    )
+    assert far_pick is not None
+    assert far_pick["speed_percent"] in far_allowed
+    assert far_pick["speed_percent"] != 10 or 10 in far_allowed
+
+
+def test_cargo_priority_dkm() -> None:
+    stock = {
+        "metal": 50_000,
+        "crystal": 40_000,
+        "deuterium": 30_000,
+        "food": 9_000,
+        "pozywienie": 9_000,
+    }
+    loaded = plan_load_dkm(stock, cargo_cap=12_000, fuel=500)
+    assert loaded["deuterium"] == 12_000
+    assert loaded["crystal"] == 0
+    assert loaded["metal"] == 0
+    assert "food" not in loaded
+    assert sum(loaded.values()) == 12_000
+
+    loaded2 = plan_load_dkm(stock, cargo_cap=35_000, fuel=500)
+    assert loaded2["deuterium"] == 29_500
+    assert loaded2["crystal"] == 5_500
+    assert loaded2["metal"] == 0
+
+    loaded3 = plan_load_dkm(stock, cargo_cap=80_000, fuel=500)
+    assert loaded3["deuterium"] == 29_500
+    assert loaded3["crystal"] == 40_000
+    assert loaded3["metal"] == 10_500
+    assert plan_load_dkm_send(stock, cargo_cap=12_000, fuel=500) == loaded
+
+
+def test_cancel_when_attack_gone() -> None:
+    reset_alarm_fs_state()
+    objects = [PLANET_A, MOON_A]
+    now = int(time.time())
+    fleet = _fleet(arrival_time=now + 30 * 60)
+    first = sync_alarm_plans(
+        [fleet],
+        objects,
+        now=now,
+        rng=random.Random(2),
+        lead_min_m=3,
+        lead_max_m=7,
+    )
+    assert "atk-1" in first["plans"]
+    plan = first["plans"]["atk-1"]
+    lead_m = float(plan["lead_s"]) / 60.0
+    assert 3.0 <= lead_m <= 7.0, lead_m
+    gone = sync_alarm_plans([], objects, now=now + 10)
+    assert "atk-1" in gone["cancelled"]
+    assert "atk-1" not in gone["plans"]
+    reset_alarm_fs_state()
+
+
+def test_pause_expo_and_dispatch() -> None:
+    reset_alarm_fs_state()
+    old_home = str(settings.expedition_home_planet_id or "")
+    old_on = bool(settings.alarm_fs_enabled)
+    try:
+        settings.alarm_fs_enabled = True
+        settings.expedition_home_planet_id = "11"
+        objects = [PLANET_A, MOON_A, PLANET_B]
+        now = int(time.time())
+        sync_alarm_plans(
+            [_fleet(dest_coords="1:10:8", dest_moon=False, arrival_time=now + 25 * 60)],
+            objects,
+            now=now,
+            rng=random.Random(4),
+        )
+        assert expeditions_paused_by_alarm() is True
+        assert dispatch_paused_by_alarm("11") is True
+        assert dispatch_dest_blocked("11") is True
+        assert dispatch_dest_blocked("22") is False
+        settings.expedition_home_planet_id = "22"
+        assert expeditions_paused_by_alarm() is False
+        sync_alarm_plans(
+            [_fleet(dest_coords="1:20:4", dest_moon=False, arrival_time=now + 25 * 60)],
+            objects,
+            now=now,
+            rng=random.Random(5),
+        )
+        assert dispatch_dest_blocked("22") is True
+        assert dispatch_paused_by_alarm("91") is False
+    finally:
+        settings.expedition_home_planet_id = old_home
+        settings.alarm_fs_enabled = old_on
+        reset_alarm_fs_state()
+
+
+def test_no_second_moon_alert() -> None:
+    reset_alarm_fs_state()
+    lonely_moon = dict(MOON_A)
+    objects = [PLANET_A, lonely_moon]
+    target = pick_fs_target(lonely_moon, objects, ships={203: 4})
+    assert target is None
+    planet_only = dict(PLANET_B)
+    target2 = pick_fs_target(planet_only, [planet_only], ships={202: 2})
+    assert target2 is None
+    reset_alarm_fs_state()
+
+
+class _FakeLoc:
+    def __init__(self, n: int = 0, visible: bool = False) -> None:
+        self._n = n
+        self._visible = visible
+
+    @property
+    def first(self):
+        return self
+
+    def count(self) -> int:
+        return self._n
+
+    def is_visible(self) -> bool:
+        return self._visible
+
+
+class _FakePage:
+    def __init__(self, url: str, *, fleet_selected: bool = False) -> None:
+        self.url = url
+        self.fleet_selected = fleet_selected
+
+    def locator(self, sel: str):
+        if self.fleet_selected and "fleetdispatch" in sel and (
+            ".selected" in sel or ".active" in sel
+        ):
+            return _FakeLoc(1, True)
+        return _FakeLoc(0, False)
+
+
+def test_fleet_not_ready_on_movement() -> None:
+    """Ruch floty: przycisk Flota selected, ale to nie jest zakładka Flota."""
+    page = _FakePage(
+        "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=movement",
+        fleet_selected=True,
+    )
+    here = _already_here(
+        page,
+        component="fleetdispatch",
+        href_part="component=fleetdispatch",
+        markers=("#fleet1", "#fleet2", "#fleetdispatchcomponent", "#sendFleet"),
+    )
+    assert here is False
+    page.url = (
+        "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+    )
+    here2 = _already_here(
+        page,
+        component="fleetdispatch",
+        href_part="component=fleetdispatch",
+        markers=("#fleet1", "#fleet2", "#fleetdispatchcomponent", "#sendFleet"),
+    )
+    assert here2 is True
+
+
+def test_flee_now_when_late() -> None:
+    now = 1_000_000
+    flee_at, lead_s = roll_flee_at(
+        now + 60,
+        now,
+        lead_min_m=3,
+        lead_max_m=7,
+        rng=random.Random(1),
+    )
+    assert flee_at == float(now)
+    assert 180.0 <= lead_s <= 420.0
+
+
+def _free_port() -> int:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    sock.close()
+    if port == 8766:
+        return _free_port()
+    return port
+
+
+def test_web_panel_free_port() -> None:
+    from backend.web.app import create_app
+    import uvicorn
+
+    class Dummy:
+        is_alive = False
+
+    app = create_app(Dummy())
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, name="alarm-fs-web", daemon=True)
+    thread.start()
+    deadline = time.time() + 8
+    while time.time() < deadline and not server.started:
+        time.sleep(0.05)
+    assert server.started, "panel WWW nie wstał na wolnym porcie"
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as resp:
+            assert resp.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/settings", timeout=10) as resp:
+            body = resp.read().decode("utf-8")
+        assert "alarm_fs_enabled" in body
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def main() -> None:
+    test_ignore_spy_and_returns()
+    test_pick_target_and_speed()
+    test_cargo_priority_dkm()
+    test_cancel_when_attack_gone()
+    test_pause_expo_and_dispatch()
+    test_no_second_moon_alert()
+    test_flee_now_when_late()
+    test_fleet_not_ready_on_movement()
+    test_web_panel_free_port()
+    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, brak księżyca, Flota, WWW")
+
+
+if __name__ == "__main__":
+    main()

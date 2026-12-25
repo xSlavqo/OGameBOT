@@ -142,6 +142,11 @@ def _run_dispatch(context) -> None:
 
         audit_every("no_hub", 30.0, "delay", why="brak_huba")
         return
+    from backend.bot.game.fleet.alarm_fs import dispatch_dest_blocked, dispatch_paused_by_alarm
+
+    if dispatch_paused_by_alarm(str(hub.id)):
+        _log_skip("pauza — atak na hub")
+        return
     if hub.is_moon:
         from backend.bot.game.account.hub_scan import save_from_bar
         from backend.bot.game.expeditions.ui import read_resource_bar
@@ -166,6 +171,8 @@ def _run_dispatch(context) -> None:
             continue
         dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
         if dest in flying:
+            continue
+        if dispatch_dest_blocked(str(row.get("planet_id") or "")):
             continue
         from backend.bot.game.fleet_watch.pending_transports import planet_needs_sync
 
@@ -268,6 +275,15 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
     for i, row in enumerate(todo):
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
+        from backend.bot.game.fleet.alarm_fs import (
+            poll_alarm_from_page,
+            tick_alarm_fs_on_page,
+        )
+
+        if poll_alarm_from_page(page):
+            logger.info("dosył: przerwany — alarm FS")
+            tick_alarm_fs_on_page(page)
+            break
 
         scan = scan_fleetdispatch(page)
         save_fleet_slots(
@@ -293,6 +309,10 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
                 break
 
         dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
+        from backend.bot.game.fleet.alarm_fs import dispatch_dest_blocked
+
+        if dispatch_dest_blocked(str(row.get("planet_id") or "")):
+            continue
         live_flying = _scan_outbound_dests(scan)
         snap_flying = outbound_transport_dests(get_live_snapshot().get("trips") or [])
         if dest in live_flying or dest in snap_flying:

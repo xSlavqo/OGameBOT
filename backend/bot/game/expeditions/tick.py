@@ -262,6 +262,12 @@ def tick_expeditions(context) -> None:
     if not is_game_url(url):
         return
 
+    from backend.bot.game.fleet.alarm_fs import expeditions_paused_by_alarm
+
+    if expeditions_paused_by_alarm():
+        logger.debug("ekspo: pauza — aktywny atak na obiekt startu")
+        return
+
     # Dosył dopiero gdy wszystkie ekspo lecą (tick_dispatch). Nie przed falą.
 
     _wave_busy = True
@@ -669,6 +675,16 @@ def _run_wave(page) -> tuple[int, int]:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
 
+        from backend.bot.game.fleet.alarm_fs import (
+            poll_alarm_from_page,
+            tick_alarm_fs_on_page,
+        )
+
+        if poll_alarm_from_page(page):
+            logger.info("ekspo: przerwana fala — alarm FS")
+            tick_alarm_fs_on_page(page)
+            break
+
         if i > 0:
             open_fleet_page(page)
             human_delay(0.9, 0.3)
@@ -731,6 +747,10 @@ def _run_wave(page) -> tuple[int, int]:
                 logger.debug("ekspo: ruch flot odświeżony (%s)", info.get("count"))
             except Exception as exc:
                 logger.debug("ekspo refresh eventlist: %s", exc)
+            if poll_alarm_from_page(page):
+                logger.info("ekspo: przerwana fala — alarm FS")
+                tick_alarm_fs_on_page(page)
+                break
 
         if i + 1 >= planned:
             break

@@ -103,6 +103,11 @@ _DEFAULTS: dict[str, Any] = {
     "eventbox_alert_min_m": 1.0,
     "eventbox_alert_max_m": 3.0,
     "attack_ping_repeat_m": 3.0,
+    # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
+    "alarm_fs_enabled": True,
+    "alarm_fs_lead_min_m": 3,
+    "alarm_fs_lead_max_m": 7,
+    "alarm_fs_max_flight_h": 5.0,
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
     "bot_autostart_delay_s": 1,
