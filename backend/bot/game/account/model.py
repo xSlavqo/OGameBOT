@@ -729,7 +729,7 @@ class Account:
         account = cls()
         account.player_id = str(raw.get("player_id") or "")
         account.player_name = str(raw.get("player_name") or "")
-        account.player_class = str(raw.get("player_class") or "none")
+        account.player_class = normalize_player_class(raw.get("player_class") or "none")
         account.alliance_trader = bool(raw.get("alliance_trader"))
         officers = raw.get("officers") or {}
         account.officers = {name: bool(officers.get(name)) for name in _OFFICERS}
@@ -871,3 +871,20 @@ def economy_speed_from_base(base_metal: float, position: int) -> float:
 
 def class_name(class_id: Any) -> str:
     return _CLASS.get(_int(class_id), "none")
+
+
+def normalize_player_class(value: Any) -> str:
+    """collector / general / discoverer; puste i nieznane → none."""
+    raw = str(value or "").strip().lower()
+    if not raw or raw in ("none", "0", "null"):
+        return "none"
+    if raw in ("1", "collector", "zbieracz", "collecter"):
+        return "collector"
+    if raw in ("2", "general", "generał", "generalist"):
+        return "general"
+    if raw in ("3", "discoverer", "explorer", "odkrywca"):
+        return "discoverer"
+    named = class_name(raw)
+    if named != "none":
+        return named
+    return "none"

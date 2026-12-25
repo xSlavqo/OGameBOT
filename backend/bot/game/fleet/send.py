@@ -41,6 +41,8 @@ _SCAN_EMPTY: dict[str, Any] = {
     "storage": 0,
     "duration": "",
     "consumption": 0,
+    "playerClassId": 0,
+    "playerClassName": "",
 }
 
 
@@ -113,6 +115,22 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
                 shipsData: data,
                 currentPlanet: cur,
                 originPlanetId: meta('ogame-planet-id'),
+                playerClassId: num(
+                    meta('ogame-character-class-id')
+                    || meta('ogame-player-class')
+                    || (typeof playerClass !== 'undefined' ? playerClass : 0)
+                ),
+                playerClassName: (() => {
+                    const root = document.querySelector('#characterclass, #characterClass');
+                    const blob = (
+                        (root ? (root.className + ' ' + root.innerHTML) : '')
+                        + ' ' + (document.body ? document.body.className : '')
+                    ).toLowerCase();
+                    if (blob.includes('discoverer') || blob.includes('explorer')) return 'discoverer';
+                    if (blob.includes('collector')) return 'collector';
+                    if (blob.includes('general')) return 'general';
+                    return '';
+                })(),
                 planets: own,
                 expeditionCount: typeof expeditionCount !== 'undefined' ? expeditionCount : 0,
                 maxExpeditionCount: typeof maxExpeditionCount !== 'undefined' ? maxExpeditionCount : 0,

@@ -83,6 +83,10 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_between_max_s": 2.0,
     # jednorazowy skan skrzynki ekspo (test / dogonienie historii) — po skanie bot wyłącza
     "expedition_scan_messages_now": False,
+    # cap ładowni split MT/DT: baza z Top 1, bonus FŻ w %
+    "expedition_use_cargo_cap": True,
+    "expedition_top1_points": 100000000,
+    "expedition_lf_resource_bonus_pct": 0.0,
     # jednorazowy skan zakładki Badania — po skanie bot wyłącza
     "research_scan_now": False,
     # Dosył pod lab: planeta labu ma priorytet pilne w kolejce huba

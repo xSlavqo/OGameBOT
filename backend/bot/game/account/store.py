@@ -22,6 +22,23 @@ def load_account() -> Account:
     return Account.from_dict(raw)
 
 
+def apply_player_class(value: Any) -> str:
+    """Zapisz klasę z gry, gdy znana i inna niż w pliku. Zwraca aktualną klasę."""
+    from backend.bot.game.account.model import normalize_player_class
+
+    want = normalize_player_class(value)
+    account = load_account()
+    have = normalize_player_class(account.player_class)
+    if want == "none":
+        return have if have != "none" else "none"
+    if have == want:
+        return have
+    account.player_class = want
+    save_account(account)
+    logger.info("Klasa gracza z gry: %s (było %s)", want, have)
+    return want
+
+
 def save_account(account: Account) -> None:
     save_file_atomic(ACCOUNT_PATH, account.to_dict())
 

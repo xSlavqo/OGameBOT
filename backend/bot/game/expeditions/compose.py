@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 # tryby składu: off | one (×1 na flotę) | split (stock ÷ sloty)
@@ -280,15 +281,118 @@ def divide_fleets(
     return fleets
 
 
+def cargo_base_from_top1(points: int) -> int:
+    """Baza ładowni ekspo wg punktów Top 1 (progi OGame)."""
+    p = max(0, int(points or 0))
+    if p < 10_000:
+        return 40_000
+    if p < 100_000:
+        return 500_000
+    if p < 1_000_000:
+        return 1_200_000
+    if p < 5_000_000:
+        return 1_800_000
+    if p < 25_000_000:
+        return 2_400_000
+    if p < 50_000_000:
+        return 3_000_000
+    if p < 75_000_000:
+        return 3_600_000
+    if p < 100_000_000:
+        return 4_200_000
+    return 5_000_000
+
+
+def class_expo_mult(player_class: str, economy_speed: float) -> float:
+    """Odkrywca: 1.5 × eco; inne klasy: 1.0."""
+    from backend.bot.game.account.model import normalize_player_class
+
+    if normalize_player_class(player_class) == "discoverer":
+        eco = float(economy_speed or 0) or 1.0
+        return 1.5 * eco
+    return 1.0
+
+
+def pioneer_mult(*, ship_modes: dict[str, str] | None, stock: dict[int, int]) -> int:
+    """×2 gdy pionier jest tryb one i jest na stanie."""
+    modes = normalize_ship_modes(ship_modes)
+    if modes.get("explorer") != MODE_ONE:
+        return 1
+    if int(stock.get(219) or 0) > 0:
+        return 2
+    return 1
+
+
+def unit_transporter_cargo(
+    ships_data: Any,
+    ship_id: int,
+    *,
+    hyperspace_tech: int,
+    player_class: str,
+) -> int:
+    """Ładownia 1 statku ze skanu Floty; brak → kalkulator (tech 114 + klasa)."""
+    data = ships_data if isinstance(ships_data, dict) else {}
+    row = data.get(str(ship_id)) or data.get(ship_id) or {}
+    if isinstance(row, dict):
+        for key in ("cargoCapacity", "baseCargoCapacity"):
+            try:
+                n = int(row.get(key) or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                return n
+    from backend.bot.game.calc.flight import flight
+
+    out = flight(
+        (1, 1, 1),
+        (1, 1, 2),
+        {int(ship_id): 1},
+        hyperspace_tech=max(0, int(hyperspace_tech or 0)),
+        player_class=str(player_class or "none"),
+    )
+    return max(0, int(out.get("cargo") or 0))
+
+
+def split_mt_dt_counts(
+    *,
+    expo_slots: int,
+    stock: dict[int, int],
+    ship_modes: dict[str, str] | None,
+    target_cargo: int,
+    lad_dt: int,
+    lad_mt: int,
+) -> tuple[int, int]:
+    """DT potem MT, cap ładowni, max = stock // (N+1). Zwraca (dt, mt) na flotę."""
+    n = max(0, int(expo_slots))
+    modes = normalize_ship_modes(ship_modes)
+    dt_on = modes.get("transporterLarge") == MODE_SPLIT
+    mt_on = modes.get("transporterSmall") == MODE_SPLIT
+    max_dt = int(stock.get(203) or 0) // (n + 1) if dt_on else 0
+    max_mt = int(stock.get(202) or 0) // (n + 1) if mt_on else 0
+    target = max(0, int(target_cargo))
+    dt = 0
+    cap_dt = max(0, int(lad_dt))
+    cap_mt = max(0, int(lad_mt))
+    if dt_on and cap_dt > 0:
+        dt = min(max_dt, math.ceil(target / cap_dt))
+    brak = max(0, target - dt * cap_dt)
+    mt = 0
+    if mt_on and brak > 0 and cap_mt > 0:
+        mt = min(max_mt, math.ceil(brak / cap_mt))
+    return dt, mt
+
+
 def split_expo_keep_dispatch(
     *,
     expo_slots: int,
     stock: dict[int, int],
     ship_modes: dict[str, str] | None,
+    cap_mt_dt: tuple[int, int] | None = None,
 ) -> tuple[list[dict[int, int]], dict[int, int]]:
     """
     Transportery na N+1 części (N = sloty ekspo) — zawsze, także gdy dosył wyłączony.
     9 ekspo → 10 części; 9 lecą, 1 zostaje na planecie.
+    cap_mt_dt: (mt, dt) nadpisuje split MT/DT na każdej flocie ekspo.
     """
     slots = max(0, int(expo_slots))
     if slots <= 0:
@@ -299,6 +403,27 @@ def split_expo_keep_dispatch(
         ship_modes=ship_modes,
     )
     expo = parts[:slots]
+    if cap_mt_dt is not None:
+        mt, dt = int(cap_mt_dt[0] or 0), int(cap_mt_dt[1] or 0)
+        modes = normalize_ship_modes(ship_modes)
+        capped: list[dict[int, int]] = []
+        for fleet in expo:
+            row = dict(fleet)
+            if modes.get("transporterLarge") == MODE_SPLIT:
+                if dt > 0:
+                    row[203] = dt
+                else:
+                    row.pop(203, None)
+            if modes.get("transporterSmall") == MODE_SPLIT:
+                if mt > 0:
+                    row[202] = mt
+                else:
+                    row.pop(202, None)
+            cargo = int(row.get(202) or 0) + int(row.get(203) or 0)
+            if cargo <= 0:
+                continue
+            capped.append(row)
+        expo = capped
     used: dict[int, int] = {}
     for fleet in expo:
         for sid, n in fleet.items():

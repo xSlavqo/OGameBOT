@@ -13,13 +13,18 @@ from backend.bot.core.control.flags import STATE_RUNNING
 from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.expeditions.compose import (
     all_own_expos_at_zero,
+    cargo_base_from_top1,
+    class_expo_mult,
     occupied_expo_systems,
     own_expedition_count,
     own_expedition_trips_any,
+    pioneer_mult,
     plan_wave_systems,
     resolve_ship_modes,
     split_expo_keep_dispatch,
+    split_mt_dt_counts,
     stock_by_id,
+    unit_transporter_cargo,
 )
 from backend.bot.game.expeditions.ui import (
     open_fleet_page,
@@ -592,10 +597,57 @@ def _run_wave(page) -> tuple[int, int]:
     if ship_modes.get("transporterSmall") == "off" and ship_modes.get("transporterLarge") == "off":
         logger.notify("Ekspo: włącz MT lub DT (×1 albo równo)")
         return 0, 0
+    cap_mt_dt = None
+    if as_bool(settings.expedition_use_cargo_cap, True):
+        from backend.bot.game.account.store import apply_player_class, load_account
+
+        account = load_account()
+        pclass = apply_player_class(
+            scan.get("playerClassId") or scan.get("playerClassName") or account.player_class
+        )
+        if pclass == "none":
+            pclass = str(account.player_class or "none")
+        hs = account.research(114)
+        eco = float(account.economy_speed or 0) or float(
+            (account.universe or {}).get("economy_speed") or 0
+        ) or 1.0
+        lad_dt = unit_transporter_cargo(
+            scan.get("shipsData"), 203, hyperspace_tech=hs, player_class=pclass
+        )
+        lad_mt = unit_transporter_cargo(
+            scan.get("shipsData"), 202, hyperspace_tech=hs, player_class=pclass
+        )
+        p_mult = pioneer_mult(ship_modes=ship_modes, stock=stock)
+        c_mult = class_expo_mult(pclass, eco)
+        lf = float(settings.expedition_lf_resource_bonus_pct or 0.0)
+        base = cargo_base_from_top1(int(settings.expedition_top1_points or 0))
+        target = int(base * c_mult * p_mult * (1.0 + lf / 100.0))
+        dt, mt = split_mt_dt_counts(
+            expo_slots=free,
+            stock=stock,
+            ship_modes=ship_modes,
+            target_cargo=target,
+            lad_dt=lad_dt,
+            lad_mt=lad_mt,
+        )
+        cap_mt_dt = (mt, dt)
+        logger.notify(
+            "Ekspo cap: cel=%s lad DT/MT=%s/%s → %s DT + %s MT na flotę (klasa=%s eco=%s ×%s pionier×%s)",
+            target,
+            lad_dt,
+            lad_mt,
+            dt,
+            mt,
+            pclass,
+            eco,
+            c_mult,
+            p_mult,
+        )
     fleets, leftover = split_expo_keep_dispatch(
         expo_slots=free,
         stock=stock,
         ship_modes=ship_modes,
+        cap_mt_dt=cap_mt_dt,
     )
     logger.debug(
         "ekspo N+1: free=%s expo=%s zapas MT/DT=%s/%s",
