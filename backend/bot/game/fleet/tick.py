@@ -21,6 +21,7 @@ from backend.bot.game.account.dispatch import (
     outbound_transport_dests,
     remember_dispatch_pack,
 )
+from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
 from backend.bot.game.fleet.send import pack_transports, scan_fleetdispatch, send_fleet
 from backend.bot.game.fleet_watch import (
@@ -49,7 +50,7 @@ def same_dispatch_expo_hub() -> bool:
     """Hub dosyłu i start ekspo to ten sam obiekt."""
     if not bool(settings.dispatch_enabled) or not bool(settings.expedition_enabled):
         return False
-    hub = str(settings.dispatch_hub_id or "").strip()
+    hub = get_active_hub_id(None, settings)
     home = str(settings.expedition_home_planet_id or "").strip()
     return bool(hub) and hub == home
 
@@ -103,7 +104,7 @@ def _run_dispatch(context) -> None:
 
     if not bool(settings.dispatch_enabled):
         return
-    hub_id = str(settings.dispatch_hub_id or "").strip()
+    hub_id = get_active_hub_id(None, settings)
     if not hub_id:
         return
     if _busy:
@@ -153,9 +154,12 @@ def _run_dispatch(context) -> None:
 
     snap = get_live_snapshot()
     flying = outbound_transport_dests(snap.get("trips") or [])
-    from backend.bot.game.account.schedule import plan_with_hub
+    from backend.bot.game.account.incoming import flying_dests_from_pending
 
-    preview = (plan_with_hub(account) or {}).get("dispatch") or {}
+    flying |= flying_dests_from_pending(account)
+    from backend.bot.game.account.orchestrator import plan_account
+
+    preview = (plan_account(account) or {}).get("dispatch") or {}
     todo = []
     for row in preview.values():
         if not row.get("can_send"):

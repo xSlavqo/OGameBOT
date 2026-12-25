@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -123,8 +124,22 @@ def _next_fill_at(
     return soon
 
 
-# Zostawione puste: plan nie może dostać wirtualnego dosyłu (tylko floty z eventlisty).
+# Zostawione puste: plan nie może dostać wirtualnego dosyłu (tylko prawdziwe floty).
 _planned_drops: dict[str, list[dict[str, Any]]] = {}
+# Orkiestrator ustawia scalone doloty (eventlista + pending_transports) na czas planu.
+_plan_drops: list[dict[str, Any]] | None = None
+_plan_drops_lock = threading.Lock()
+
+
+def set_plan_drops(rows: list[dict[str, Any]] | None) -> None:
+    """Ustaw listę dolotów na czas jednej symulacji. None = z powrotem fallback."""
+    global _plan_drops
+    with _plan_drops_lock:
+        _plan_drops = None if rows is None else [dict(row) for row in rows]
+
+
+def clear_plan_drops() -> None:
+    set_plan_drops(None)
 
 
 def set_planned_drops(mapping: dict[str, list[dict[str, Any]]] | None) -> None:
@@ -150,22 +165,17 @@ def planned_drop_sig(planet_id: str) -> str:
 
 
 def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
-    try:
-        from backend.bot.game.fleet_watch.store import incoming_transports
-    except Exception:
+    """Doloty planety: lista z orkiestratora albo eventlista + pending_transports."""
+    from backend.bot.game.account.incoming import drops_for_planet, merge_incoming
+
+    with _plan_drops_lock:
+        injected = None if _plan_drops is None else list(_plan_drops)
+    if injected is not None:
+        return drops_for_planet(injected, planet, now)
+    account = getattr(planet, "account", None)
+    if account is None:
         return []
-    rows = incoming_transports(_coords(planet), after=now)
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        out.append({
-            "at": float(row["at"]),
-            "metal": int(row.get("metal") or 0),
-            "crystal": int(row.get("crystal") or 0),
-            "deuterium": int(row.get("deuterium") or 0),
-            "label": str(row.get("label") or "Flota"),
-        })
-    out.sort(key=lambda row: float(row["at"]))
-    return out
+    return drops_for_planet(merge_incoming(account, after=now), planet, now)
 
 
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:

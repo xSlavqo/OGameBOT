@@ -6,13 +6,14 @@ import time
 from typing import Any
 
 from backend.bot.core.state.settings import settings
+from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.account.model import Account, copy_hub_stock
 
 _RES = ("metal", "crystal", "deuterium")
 
 
 def hub_id() -> str:
-    return str(getattr(settings, "dispatch_hub_id", "") or "").strip()
+    return get_active_hub_id(None, settings)
 
 
 def _hub_is_moon() -> bool:

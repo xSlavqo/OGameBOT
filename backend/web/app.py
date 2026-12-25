@@ -161,7 +161,7 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account/schedule")
     def account_schedule(limit: int = 10) -> dict[str, Any]:
         """Planeta → ROI + oś 24 h. Pełna symulacja tylko przy zmianie stanu (schedule cache)."""
-        from backend.bot.game.account.schedule import plan_with_hub
+        from backend.bot.game.account.orchestrator import plan_with_hub
         from backend.bot.game.account.store import apply_landed_cargo
 
         account = apply_landed_cargo()
@@ -170,12 +170,12 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:
         """Karta Dosył: hub, ranking, paczki i powód skip."""
-        from backend.bot.game.account.dispatch import dispatch_board
+        from backend.bot.game.account.orchestrator import dispatch_board_view
         from backend.bot.game.account.store import apply_landed_cargo
         from backend.bot.game.fleet_watch import get_live_snapshot
 
         trips = (get_live_snapshot() or {}).get("trips") or []
-        return dispatch_board(apply_landed_cargo(), trips)
+        return dispatch_board_view(apply_landed_cargo(), trips)
 
     @app.post("/api/account/research-scan-now")
     def account_research_scan_now() -> dict[str, Any]:

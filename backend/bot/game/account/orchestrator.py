@@ -1,0 +1,152 @@
+"""
+Orkiestrator planu konta: snapshot → oś → badania → dosył.
+
+Wykonawcy (autobuild, research_auto, tick dosyłu) biorą gotowy wynik.
+Stocznia wejdzie tu później tym samym łańcuchem, bez zmiany wykonawców.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backend.bot.core.state.settings import settings
+from backend.bot.game.account.dispatch import (
+    dispatch_board,
+    find_hub,
+    outbound_transport_dests,
+    plan_dispatch,
+)
+from backend.bot.game.account.hub_resolve import get_active_hub_id
+from backend.bot.game.account.incoming import flying_dests_from_pending, merge_incoming
+from backend.bot.game.account.research_plan import lab_status
+from backend.bot.game.account.schedule import request_and_schedule
+from backend.bot.game.account.timeline import clear_plan_drops, clear_planned_drops, set_plan_drops
+
+_SCHEME_LIMIT = 10
+
+
+def _live_trips() -> list:
+    try:
+        from backend.bot.game.fleet_watch import get_live_snapshot
+
+        return list((get_live_snapshot() or {}).get("trips") or [])
+    except Exception:
+        return []
+
+
+def collect_inputs(
+    account: Any,
+    *,
+    trips: list | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Snapshot wejścia: hub, doloty (eventlista ∪ pending), loty TAM."""
+    import time
+
+    moment = time.time() if now is None else float(now)
+    trip_rows = list(trips) if trips is not None else _live_trips()
+    incoming = merge_incoming(account, after=moment)
+    flying = outbound_transport_dests(trip_rows)
+    flying |= flying_dests_from_pending(account)
+    hub_id = get_active_hub_id(account, settings)
+    hub = find_hub(account)
+    return {
+        "now": moment,
+        "hub_id": hub_id,
+        "hub": hub,
+        "incoming": incoming,
+        "trips": trip_rows,
+        "flying": flying,
+        "pending_transports": dict(getattr(account, "pending_transports", None) or {}),
+    }
+
+
+def plan_schedule(
+    account: Any,
+    incoming: list[dict[str, Any]],
+    *,
+    now: float | None = None,
+    limit: int = _SCHEME_LIMIT,
+) -> dict[str, Any]:
+    """Tylko oś i kolejność budów — bez dosyłu i bez klikania."""
+    clear_planned_drops()
+    set_plan_drops(incoming)
+    planets: dict[str, Any] = {}
+    try:
+        for planet in account.planets.values():
+            if planet.temperature_max is None:
+                planets[str(planet.id)] = {
+                    "planet_id": planet.id,
+                    "name": planet.name,
+                    "ok": False,
+                    "message": "brak temperature_max",
+                }
+                continue
+            planets[str(planet.id)] = request_and_schedule(
+                planet,
+                now=now,
+                limit=max(1, int(limit)),
+            )
+    finally:
+        clear_plan_drops()
+    return planets
+
+
+def plan_account(
+    account: Any,
+    *,
+    limit: int = _SCHEME_LIMIT,
+    trips: list | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """
+    Jeden plan konta:
+    1) doloty z eventlisty i Account.pending_transports
+    2) schedule (oś + orders)
+    3) research_plan (status labu)
+    4) dispatch + hub_queue
+    """
+    inputs = collect_inputs(account, trips=trips, now=now)
+    planets = plan_schedule(
+        account,
+        list(inputs.get("incoming") or []),
+        now=inputs.get("now"),
+        limit=limit,
+    )
+    research = lab_status(account)
+    blocked = research.get("blocked") or {}
+    for pid, row in planets.items():
+        if isinstance(row, dict):
+            row["lab_blocked"] = bool(blocked.get(str(pid)))
+    dispatch = plan_dispatch(
+        account,
+        planets,
+        hub=inputs.get("hub"),
+        flying=set(inputs.get("flying") or []),
+    )
+    for pid, row in planets.items():
+        if isinstance(row, dict):
+            row["dispatch"] = dispatch.get(str(pid)) or {}
+    return {
+        "planets": planets,
+        "dispatch": dispatch,
+        "research": research,
+        "hub_id": inputs.get("hub_id") or "",
+        "incoming": inputs.get("incoming") or [],
+        "queue_max": 5,
+    }
+
+
+def plan_with_hub(
+    account: Any,
+    *,
+    limit: int = _SCHEME_LIMIT,
+) -> dict[str, Any]:
+    """Cienki wrapper — ten sam kształt co dawniej plan_with_hub."""
+    return plan_account(account, limit=limit)
+
+
+def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:
+    """Karta WWW Dosył: najpierw orkiestrator, potem kształt tablicy."""
+    painted = plan_account(account, trips=trips)
+    return dispatch_board(account, trips, painted)

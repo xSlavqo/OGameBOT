@@ -137,7 +137,7 @@ def _loop_until_stop(context) -> None:
             tick_live_page(context)
         except Exception as exc:
             logger.debug("live page — %s", exc)
-        # Brak temp / skanu → overview, surowce, stacja. Pełne planety: symulacja w pamięci.
+        # Brak temp / skanu → overview, surowce, stacja. Pełne planety: orkiestrator planu.
         try:
             from backend.bot.game.account.autobuild import tick_planet_sim
 

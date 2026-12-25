@@ -1,7 +1,7 @@
 """
 Dosył: ta sama lista co autobudowa (Plan / cache osi).
 
-Hub nie liczy własnych budynków. Bierze orders z request_and_schedule,
+Hub nie liczy własnych budynków. Bierze orders z wyniku schedule,
 składa paczkę (energia + pierwszy eko, okno = TAM) i wysyła brak:
   send = max(0, koszt − kupka przy ETA).
 Kolejka w grze → wylot, by dolecieć 60 s przed końcem slotu.
@@ -16,7 +16,9 @@ from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR, settings
+from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.account.model import Account, Planet
+from backend.bot.game.account.queue_flags import planet_queue_enabled
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
 from backend.bot.game.calc.data import BUILDINGS
@@ -60,7 +62,7 @@ def _parse_coords(text: str) -> tuple[int, int, int]:
 
 
 def find_hub(account: Account) -> HubPlace | None:
-    hid = str(settings.dispatch_hub_id or "").strip()
+    hid = get_active_hub_id(account, settings)
     if not hid:
         return None
     planet = account.planet(hid)
@@ -239,15 +241,12 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
     return row
 
 
-def _plan_pending_steps(planet: Planet) -> list[dict[str, Any]]:
-    """Nieopłacone kliknięcia z Planu autobudowy (cache osi), nie druga symulacja."""
-    from backend.bot.game.account.schedule import request_and_schedule
-
+def _pending_from_orders(planet: Planet, orders: list | None) -> list[dict[str, Any]]:
+    """Nieopłacone kliknięcia z wyniku schedule — dispatch sam nie liczy osi."""
     levels = _complete_paid(planet)
     sats = int(planet.ships.get("212") or 0)
-    plan = request_and_schedule(planet)
     out: list[dict[str, Any]] = []
-    for raw in plan.get("orders") or []:
+    for raw in orders or []:
         if not isinstance(raw, dict):
             continue
         if raw.get("paid"):
@@ -258,6 +257,13 @@ def _plan_pending_steps(planet: Planet) -> list[dict[str, Any]]:
         out.append(step)
         sats = _apply_step(levels, sats, step)
     return out
+
+
+def _planet_needs_sync(account: Account | None, planet_id: str) -> bool:
+    if account is None:
+        return False
+    sync = (account.pending_transports or {}).get("needs_sync") or []
+    return str(planet_id) in {str(x) for x in sync}
 
 
 def _local_at_eta(
@@ -397,7 +403,7 @@ def _step_preview(step: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _next_build_step(planet: Planet, pending: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    rows = pending if pending is not None else _plan_pending_steps(planet)
+    rows = pending if pending is not None else []
     return _step_preview(rows[0] if rows else None)
 
 
@@ -423,8 +429,6 @@ def _autobuild_on(planet_id: str) -> bool:
     """Dosył tylko gdy autobudowa globalnie i na tej planecie jest włączona."""
     if not bool(settings.autobuild_enabled):
         return False
-    from backend.bot.game.account.autobuild import planet_queue_enabled
-
     return planet_queue_enabled(planet_id)
 
 
@@ -438,7 +442,7 @@ def _first_pending_step(
     planet: Planet,
     pending: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    rows = pending if pending is not None else _plan_pending_steps(planet)
+    rows = pending if pending is not None else []
     return rows[0] if rows else None
 
 
@@ -473,7 +477,13 @@ def _pack_steps(
     return picked
 
 
-def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
+def _row_from_planet(
+    planet: Planet,
+    hub: HubPlace | None,
+    *,
+    orders: list | None = None,
+    account: Account | None = None,
+) -> dict[str, Any]:
     hourly = planet.effective_hourly() if hasattr(planet, "effective_hourly") else {}
     pot = {
         "metal": int((hourly or {}).get("metal") or 0),
@@ -493,7 +503,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
     eta_s = _flight_eta_s(hub, planet)
     gap_s = _next_pack_gap_s(eta_s)
     local = _local_at_eta(stock, pot, caps, eta_s)
-    pending = _plan_pending_steps(planet)
+    pending = _pending_from_orders(planet, orders)
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
     first_click = list(prefix) + ([first_eco] if first_eco is not None else [])
@@ -521,7 +531,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         next_step = _next_build_step(planet, pending)
     next_cost = {key: int(next_step.get(key) or 0) for key in _RES}
     skip_code = ""
-    from backend.bot.game.fleet_watch.pending_transports import planet_needs_sync
+    live = account if account is not None else getattr(planet, "account", None)
 
     if is_hub:
         skip_code = "hub"
@@ -529,7 +539,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         skip_code = "brak_huba"
     elif not _dispatch_on(planet.id):
         skip_code = "wylaczona"
-    elif planet_needs_sync(planet.id):
+    elif _planet_needs_sync(live, planet.id):
         skip_code = "needs_sync"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
@@ -661,6 +671,8 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
         return
     if row.get("is_hub"):
         return
+    if str(row.get("skip_code") or "") == "needs_sync":
+        return
     if not _dispatch_on(planet.id):
         return
 
@@ -746,20 +758,65 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
         row["next_label"] = r_label
 
 
-def preview_all(account: Account) -> dict[str, dict[str, Any]]:
-    """planet_id → szkic paczki z Planu (przed overlay dispatch_from_plan)."""
-    from backend.bot.game.account.hub_queue import apply_queue
-
-    hub = find_hub(account)
-    rows = [_row_from_planet(planet, hub) for planet in account.planets.values()]
-    by_id = {str(p.id): p for p in account.planets.values()}
-    for row in rows:
-        planet = by_id.get(str(row.get("planet_id") or ""))
-        if planet is not None:
-            apply_lab_research(account, row, planet, hub)
-    apply_queue(account, rows, hub)
-    _assign_queue_ranks(rows)
+def preview_all(
+    account: Account,
+    plans: dict[str, Any] | None = None,
+    *,
+    hub: HubPlace | None = None,
+) -> dict[str, dict[str, Any]]:
+    """planet_id → szkic paczki z przekazanego wyniku schedule."""
+    if hub is None:
+        hub = find_hub(account)
+    plans = plans or {}
+    rows = []
+    for planet in account.planets.values():
+        plan = plans.get(str(planet.id)) or plans.get(planet.id) or {}
+        orders = list(plan.get("orders") or []) if isinstance(plan, dict) else []
+        rows.append(_row_from_planet(planet, hub, orders=orders, account=account))
     return {str(row["planet_id"]): row for row in rows}
+
+
+def plan_dispatch(
+    account: Account,
+    plans: dict[str, Any],
+    *,
+    hub: HubPlace | None = None,
+    flying: set[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Plan dostaw z huba: snapshot + wynik schedule + pending/flying + aktywny hub.
+    Nie woła schedule ani autobuild.
+    """
+    from backend.bot.game.account.hub_queue import apply_queue
+    from backend.bot.game.account.incoming import coords_key, flying_dests_from_pending
+
+    if hub is None:
+        hub = find_hub(account)
+    tickets = preview_all(account, plans, hub=hub)
+    dispatch: dict[str, Any] = {}
+    by_id = {str(p.id): p for p in account.planets.values()}
+    for pid, ticket in tickets.items():
+        planet = by_id.get(str(pid))
+        plan = plans.get(str(pid)) or {}
+        packed = dispatch_from_plan(ticket, plan if isinstance(plan, dict) else {}, account)
+        if planet is not None:
+            apply_lab_research(account, packed, planet, hub)
+        dispatch[str(pid)] = packed
+    flying_all = set(flying or [])
+    flying_all |= flying_dests_from_pending(account)
+    packed_rows = list(dispatch.values())
+    for packed in packed_rows:
+        dest = coords_key(
+            f"{int(packed.get('galaxy') or 0)}:{int(packed.get('system') or 0)}:{int(packed.get('position') or 0)}"
+        )
+        if packed.get("can_send") and dest in flying_all:
+            packed["skip_code"] = "tam_w_locie"
+            packed["skip"] = "tam_w_locie"
+            packed["can_send"] = False
+            packed["send_at"] = 0.0
+    apply_queue(account, packed_rows, hub)
+    _assign_queue_ranks(packed_rows)
+    return dispatch
 
 
 def _order_card(step: dict[str, Any]) -> dict[str, Any]:
@@ -779,9 +836,17 @@ def _order_card(step: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _restore_build_dispatch(row: dict[str, Any]) -> None:
+def _restore_build_dispatch(row: dict[str, Any], account: Account | None = None) -> None:
     """Paczka budowy jak w _row_from_planet: zapas na lot, 60 s przed końcem kolejki."""
     if row.get("is_hub"):
+        return
+    pid = str(row.get("planet_id") or "")
+    # Planeta czeka na pasek po dolocie offline — nie zdejmuj blokady needs_sync.
+    if str(row.get("skip_code") or "") == "needs_sync" or _planet_needs_sync(account, pid):
+        row["skip_code"] = "needs_sync"
+        row["skip"] = "needs_sync"
+        row["can_send"] = False
+        row["send_at"] = 0.0
         return
     local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
     cost = {key: int(row.get(f"cost_{key}") or 0) for key in _RES}
@@ -789,7 +854,6 @@ def _restore_build_dispatch(row: dict[str, Any]) -> None:
     remain_s = float(row.get("remain_s") or 0)
     timing_remain = remain_s if bool(row.get("queue_running")) else 0.0
     eta_s = float(row.get("eta_s") or 0)
-    pid = str(row.get("planet_id") or "")
     skip = ""
     if not bool(row.get("dispatch_on")):
         skip = "wylaczona"
@@ -808,7 +872,11 @@ def _restore_build_dispatch(row: dict[str, Any]) -> None:
     row["send_at"] = _send_at(skip, timing_remain, eta_s, False)
 
 
-def dispatch_from_plan(ticket: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+def dispatch_from_plan(
+    ticket: dict[str, Any],
+    plan: dict[str, Any],
+    account: Account | None = None,
+) -> dict[str, Any]:
     """Paczka = te same orders co wykres / autobudowa. Hub liczy tylko brak."""
     out = dict(ticket)
     if out.get("is_hub"):
@@ -821,7 +889,7 @@ def dispatch_from_plan(ticket: dict[str, Any], plan: dict[str, Any]) -> dict[str
             continue
         pending.append(dict(raw))
     if not pending:
-        _restore_build_dispatch(out)
+        _restore_build_dispatch(out, account)
         return out
     gap_s = int(out.get("gap_s") or 0)
     steps = _pack_steps(pending, gap_s)
@@ -841,7 +909,7 @@ def dispatch_from_plan(ticket: dict[str, Any], plan: dict[str, Any]) -> dict[str
     out["seconds"] = _work_s(steps)
     out["n"] = _counted_n(steps)
     # Overlay badań nie może dostać starej kwoty przy nowym koszcie paczki.
-    _restore_build_dispatch(out)
+    _restore_build_dispatch(out, account)
     return out
 
 
@@ -866,15 +934,19 @@ def outbound_transport_dests(trips: list | None) -> set[str]:
     return out
 
 
-def dispatch_board(account: Account, trips: list | None = None) -> dict[str, Any]:
-    """Karta WWW: te same paczki co tick dosyłu (Plan autobudowy)."""
+def dispatch_board(
+    account: Account,
+    trips: list | None = None,
+    painted: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Karta WWW: paczki z orkiestratora (albo z przekazanego planu)."""
     from backend.bot.game.account.hub_queue import hub_pool, hub_stock
-    from backend.bot.game.account.schedule import plan_with_hub
+    from backend.bot.game.account.incoming import flying_dests_from_pending
 
     hub = find_hub(account)
-    painted = plan_with_hub(account)
-    preview = painted.get("dispatch") or {}
+    preview = (painted or {}).get("dispatch") or {}
     flying = outbound_transport_dests(trips)
+    flying |= flying_dests_from_pending(account)
     rows = []
     for planet in account.planets.values():
         row = dict(preview.get(str(planet.id)) or preview.get(planet.id) or {})

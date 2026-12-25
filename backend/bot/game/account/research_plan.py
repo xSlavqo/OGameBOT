@@ -255,6 +255,31 @@ def lab_blocks_build(account: Any, planet_id: str) -> bool:
     return next_open_job(account) is not None
 
 
+def lab_status(account: Any) -> dict[str, Any]:
+    """Rezerwa / status labu dla orkiestratora: wolny lab, następny klik, blokady budów."""
+    lid = lab_id(account)
+    job = next_open_job(account)
+    blocked = {
+        str(planet.id): lab_blocks_build(account, planet.id)
+        for planet in (getattr(account, "planets", None) or {}).values()
+    }
+    cost = job_cost(account, job) if job is not None else {
+        "metal": 0,
+        "crystal": 0,
+        "deuterium": 0,
+        "energy": 0,
+        "seconds": 0,
+    }
+    return {
+        "lab_id": lid,
+        "idle": lab_idle(account),
+        "job": dict(job) if isinstance(job, dict) else None,
+        "cost": cost,
+        "remain_s": research_remain_s(account),
+        "blocked": blocked,
+    }
+
+
 def plan_view(account: Any) -> dict[str, Any]:
     """Do WWW: zlecenia z kosztem i czasem + suma całego planu."""
     prune_done(account)

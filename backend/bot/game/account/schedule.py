@@ -2,7 +2,7 @@
 Planeta układa schemat ROI na osi czasu (kolejka budynków ≤5).
 
 Przepływ: zegar 1 s (kupka) → ROI doradza pakiet → planer nanosi drop / mag /
-complete → zlecenia (execute_orders / autobuild).
+complete → zlecenia (autobuild jako wykonawca).
 
 Czas budowy liczony w chwili startu z robotów/nanitów już gotowych na osi.
 Satelity wyrównane do startu powiązanej kopalni (jedna paczka na wizytę).
@@ -1524,73 +1524,6 @@ def _order_label(order: dict[str, Any]) -> str:
     return str(_enrich_order(order).get("label") or "budowa")
 
 
-def plan_with_hub(
-    account: Any,
-    *,
-    limit: int = _SCHEME_LIMIT,
-) -> dict[str, Any]:
-    """
-    Jeden Plan na planetę. Dosył dokłada tylko brak do tych samych orders.
-    """
-    from backend.bot.game.account.dispatch import dispatch_from_plan, preview_all
-    from backend.bot.game.account.timeline import clear_planned_drops
-
-    clear_planned_drops()
-    tickets = preview_all(account)
-    planets: dict[str, Any] = {}
-    dispatch: dict[str, Any] = {}
-    for planet in account.planets.values():
-        ticket = dict(tickets.get(str(planet.id)) or {})
-        if planet.temperature_max is None:
-            row = {
-                "planet_id": planet.id,
-                "name": planet.name,
-                "ok": False,
-                "message": "brak temperature_max",
-                "dispatch": ticket,
-            }
-            planets[str(planet.id)] = row
-            dispatch[str(planet.id)] = ticket
-            continue
-        row = request_and_schedule(planet, limit=max(1, int(limit)))
-        packed = dispatch_from_plan(ticket, row)
-        from backend.bot.game.account.dispatch import apply_lab_research, find_hub
-
-        apply_lab_research(account, packed, planet, find_hub(account))
-        row["dispatch"] = packed
-        planets[str(planet.id)] = row
-        dispatch[str(planet.id)] = packed
-    from backend.bot.game.account.dispatch import (
-        _assign_queue_ranks,
-        _coords_label,
-        find_hub,
-        outbound_transport_dests,
-    )
-    from backend.bot.game.account.hub_queue import apply_queue
-
-    packed_rows = list(dispatch.values())
-    flying: set[str] = set()
-    try:
-        from backend.bot.game.fleet_watch import get_live_snapshot
-
-        flying = outbound_transport_dests((get_live_snapshot() or {}).get("trips") or [])
-    except Exception:
-        flying = set()
-    for packed in packed_rows:
-        dest = _coords_label(
-            int(packed.get("galaxy") or 0),
-            int(packed.get("system") or 0),
-            int(packed.get("position") or 0),
-        )
-        if packed.get("can_send") and dest in flying:
-            packed["skip_code"] = "tam_w_locie"
-            packed["skip"] = "tam_w_locie"
-            packed["can_send"] = False
-    apply_queue(account, packed_rows, find_hub(account))
-    _assign_queue_ranks(packed_rows)
-    return {"planets": planets, "dispatch": dispatch, "queue_max": 5}
-
-
 def request_and_schedule(
     planet: Planet,
     *,
@@ -1884,16 +1817,3 @@ def pick_visit_batch(
         "reason": "ready",
         "tab": "facilities" if first_id in _FACILITY_IDS else "supplies",
     }
-
-
-def execute_orders(
-    planet: Planet,
-    orders: list[dict[str, Any]],
-    *,
-    page=None,
-    now: float | None = None,
-) -> dict[str, Any]:
-    """Jedna wizyta autobudowy: zielone strzałki + ewentualnie paczka satelit."""
-    from backend.bot.game.account.autobuild import run_visit
-
-    return run_visit(planet, orders, page=page, now=now)

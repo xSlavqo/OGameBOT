@@ -122,18 +122,23 @@ def tick_autoresearch(context) -> dict[str, Any]:
     account = load_account()
     if not (account.research_plan or []):
         return {"ok": True, "reason": "empty_plan"}
-    if not lab_idle(account):
+
+    from backend.bot.game.account.orchestrator import plan_account
+
+    planned = plan_account(account)
+    research = planned.get("research") or {}
+    if not research.get("idle"):
         return {"ok": True, "reason": "busy_lab"}
-    job = next_open_job(account)
+    job = research.get("job")
     if job is None:
         return {"ok": True, "reason": "done"}
 
-    lid = lab_id(account)
+    lid = str(research.get("lab_id") or lab_id(account))
     planet = account.planet(lid)
     if planet is None:
         return {"ok": False, "reason": "no_lab"}
 
-    cost = job_cost(account, job)
+    cost = research.get("cost") or job_cost(account, job)
     if not _covers_cost(planet, cost):
         from backend.bot.game.account.dispatch_audit import audit_every, stock_of
 

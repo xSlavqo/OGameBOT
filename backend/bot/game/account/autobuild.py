@@ -11,6 +11,7 @@ from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.state import settings
 from backend.bot.game.account.model import Planet
+from backend.bot.game.account.queue_flags import planet_queue_enabled
 from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
 from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.account.supplies import (
@@ -628,21 +629,12 @@ def tick_planet_sim(context) -> dict[str, Any]:
         _onboard_until = time.time() + 8.0
         return result
 
-    # Oś + dosył: bilety huba, drugi przebieg z dolotem.
-    from backend.bot.game.account.schedule import plan_with_hub
+    # Oś + dosył: jeden przebieg orkiestratora.
+    from backend.bot.game.account.orchestrator import plan_account
 
-    painted = plan_with_hub(account)
+    painted = plan_account(account)
     n = sum(1 for row in (painted.get("planets") or {}).values() if row.get("ok") is not False)
     return {"ok": True, "reason": "simulated", "n": n}
-
-
-def planet_queue_enabled(planet_id: str) -> bool:
-    """False = plan się liczy, bot nie klika kolejki na tej planecie."""
-    paused = settings.autobuild_paused_planets
-    if not isinstance(paused, (list, tuple)):
-        return True
-    pid = str(planet_id or "")
-    return pid not in {str(item) for item in paused}
 
 
 def tick_autobuild(context) -> dict[str, Any]:
@@ -666,20 +658,20 @@ def tick_autobuild(context) -> dict[str, Any]:
     bar = read_resource_bar(page)
     active_id = str((bar or {}).get("id") or "").strip()
 
-    from backend.bot.game.account.schedule import plan_with_hub
+    from backend.bot.game.account.orchestrator import plan_account
 
-    painted_all = plan_with_hub(account)
+    painted_all = plan_account(account)
     chosen = None
     orders: list[dict[str, Any]] = []
+    blocked = ((painted_all.get("research") or {}).get("blocked") or {})
     for planet in account.planets.values():
         if not planet_queue_enabled(planet.id):
             continue
         if planet_needs_onboard(planet):
             continue
         from backend.bot.game.account.build_goals import next_item_id
-        from backend.bot.game.account.research_plan import lab_blocks_build
 
-        if lab_blocks_build(account, planet.id) and next_item_id(planet) != 31:
+        if blocked.get(str(planet.id)) and next_item_id(planet) != 31:
             from backend.bot.game.account.dispatch_audit import audit_every, stock_of
 
             audit_every(
@@ -766,3 +758,14 @@ def tick_autobuild(context) -> dict[str, Any]:
     )
     result["planet_id"] = pid
     return result
+
+
+def execute_orders(
+    planet: Planet,
+    orders: list[dict[str, Any]],
+    *,
+    page=None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Jedna wizyta autobudowy: zielone strzałki + ewentualnie paczka satelit."""
+    return run_visit(planet, orders, page=page, now=now)
