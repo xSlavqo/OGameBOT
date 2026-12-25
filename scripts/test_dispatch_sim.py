@@ -329,6 +329,115 @@ def test_two_pass_planned_arrivals() -> None:
         _restore_hub()
 
 
+def test_future_planned_arrival_on_axis_and_charts() -> None:
+    """Dosył za godzinę z pokryciem huba wchodzi na oś 2. przebiegu i na endpoint wykresów."""
+    now = time.time()
+    account = _account_ships(dt=40, mt=10, hub_metal=2_000_000)
+    raw = account.to_dict()
+    colony = raw["planets"][COL_A]
+    colony["build_queue"] = [
+        {
+            "id": 1,
+            "name": "Kopalnia metalu",
+            "to": 11,
+            "start": now - 120,
+            "end": now + 3 * 3600,
+            "paid": True,
+        }
+    ]
+    colony["build_goals"] = [{"id": 1, "to": 14}]
+    raw["planets"][COL_B]["build_goals"] = []
+    account = Account.from_dict(raw)
+    _use_temp(account)
+    _patch_hub()
+    try:
+        live = store.load_account()
+        planned = plan_account(live, trips=[], now=now)
+        dispatch = planned.get("dispatch") or {}
+        row_a = dispatch.get(COL_A) or {}
+        assert str(row_a.get("skip_code") or "") == "za_wczesnie", row_a
+        assert row_a.get("can_send") is False, row_a
+        send_at = float(row_a.get("send_at") or 0)
+        eta_s = float(row_a.get("eta_s") or 0)
+        assert send_at > now + 60, row_a
+        arrivals = planned.get("planned_arrivals") or {}
+        assert COL_A in arrivals, arrivals
+        arrive = float((arrivals[COL_A][0] or {}).get("at") or 0)
+        assert abs(arrive - (send_at + eta_s)) < 2.0, (arrive, send_at, eta_s)
+        planet = (planned.get("planets") or {}).get(COL_A) or {}
+        events = planet.get("events") or []
+        hits = [
+            ev
+            for ev in events
+            if str(ev.get("kind") or "") == "fleet" and str(ev.get("label") or "") == "Dosył"
+        ]
+        assert hits, f"oś {COL_A} bez planned arrival: {events[:8]}"
+        orders = planet.get("orders") or []
+        later = [
+            row
+            for row in orders
+            if str(row.get("why") or "") != "in_game" and float(row.get("start_at") or 0) > now
+        ]
+        assert later, orders
+        start_at = float(later[0].get("start_at") or 0)
+        idle_h = 0.0
+        if later[0].get("idle_from") and later[0].get("idle_to"):
+            idle_h = (float(later[0]["idle_to"]) - float(later[0]["idle_from"])) / 3600.0
+        # Po dolocie budowa rusza w godzinach, nie po setkach godzin czekania na kopalnie.
+        assert start_at < arrive + 6 * 3600, (start_at, arrive, later[0])
+        assert idle_h < 24, (idle_h, later[0])
+
+        from backend.web.app import create_app
+        import uvicorn
+
+        class Dummy:
+            is_alive = False
+
+        app = create_app(Dummy())
+        port = _free_port()
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, name="dispatch-sim-charts", daemon=True)
+        thread.start()
+        deadline = time.time() + 8
+        while time.time() < deadline and not server.started:
+            time.sleep(0.05)
+        assert server.started, "panel WWW nie wstał na wolnym porcie"
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/account/schedule?limit=10", timeout=30
+            ) as resp:
+                schedule = json.loads(resp.read().decode("utf-8"))
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/account/timeline", timeout=30
+            ) as resp:
+                timeline = json.loads(resp.read().decode("utf-8"))
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+
+        sched_arrivals = schedule.get("planned_arrivals") or {}
+        assert COL_A in sched_arrivals, sched_arrivals
+        sched_planet = (schedule.get("planets") or {}).get(COL_A) or {}
+        sched_hits = [
+            ev
+            for ev in (sched_planet.get("events") or [])
+            if str(ev.get("kind") or "") == "fleet" and str(ev.get("label") or "") == "Dosył"
+        ]
+        assert sched_hits, sched_planet.get("events")
+        time_planet = (timeline.get("planets") or {}).get(COL_A) or {}
+        time_hits = [
+            ev
+            for ev in (time_planet.get("events") or [])
+            if str(ev.get("label") or "") == "Dosył"
+        ]
+        assert time_hits, time_planet.get("events")
+        jump_at = float(time_hits[0].get("t") or time_hits[0].get("at") or 0)
+        assert jump_at > now + 60, time_hits[0]
+    finally:
+        _restore_hub()
+
+
 def _free_port() -> int:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -375,6 +484,7 @@ def main() -> None:
     test_pack_keeps_one_over_storage()
     test_expo_reserve_trim_and_malo_statkow()
     test_two_pass_planned_arrivals()
+    test_future_planned_arrival_on_axis_and_charts()
     test_web_dispatch_endpoint()
     print("OK: pakowanie 2h/80%/max5, DT ekspo, planned_arrivals, panel WWW")
 

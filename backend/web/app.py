@@ -152,20 +152,24 @@ def create_app(runner: Any) -> FastAPI:
 
     @app.get("/api/account/timeline")
     def account_timeline() -> dict[str, Any]:
-        """Oś surowców: per planeta + razem (produkcja, magazyn, piki flot)."""
+        """Oś surowców: 2. przebieg orkiestratora (floty + zaplanowany dosył)."""
+        from backend.bot.game.account.orchestrator import timeline_view
         from backend.bot.game.account.store import apply_landed_cargo
-        from backend.bot.game.account.timeline import project_account
+        from backend.bot.game.fleet_watch import get_live_snapshot
 
-        return project_account(apply_landed_cargo())
+        trips = (get_live_snapshot() or {}).get("trips") or []
+        return timeline_view(apply_landed_cargo(), trips=trips)
 
     @app.get("/api/account/schedule")
     def account_schedule(limit: int = 10) -> dict[str, Any]:
-        """Planeta → ROI + oś 24 h. Pełna symulacja tylko przy zmianie stanu (schedule cache)."""
+        """Plan budów / oś 24 h z 2. przebiegu (planned_arrivals na osi)."""
         from backend.bot.game.account.orchestrator import plan_with_hub
         from backend.bot.game.account.store import apply_landed_cargo
+        from backend.bot.game.fleet_watch import get_live_snapshot
 
         account = apply_landed_cargo()
-        return plan_with_hub(account, limit=max(1, int(limit)))
+        trips = (get_live_snapshot() or {}).get("trips") or []
+        return plan_with_hub(account, limit=max(1, int(limit)), trips=trips)
 
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:

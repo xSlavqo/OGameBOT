@@ -119,7 +119,7 @@ def plan_account(
     2) schedule (oś + orders)
     3) research_plan (status labu)
     4) dispatch + hub_queue
-    5) drugi przebieg osi z planned_arrivals (lista dostaw bez zmian)
+    5) drugi przebieg osi z planned_arrivals (gotowe teraz i zaplanowane na później)
     """
     with _plan_account_lock:
         return _plan_account_body(
@@ -157,7 +157,12 @@ def _plan_account_body(
         hub=inputs.get("hub"),
         flying=set(inputs.get("flying") or []),
     )
-    planned = planned_arrivals(dispatch, now=moment)
+    planned = planned_arrivals(
+        dispatch,
+        now=moment,
+        account=account,
+        hub=inputs.get("hub"),
+    )
     if planned:
         planets = plan_schedule(
             account,
@@ -187,12 +192,38 @@ def plan_with_hub(
     account: Any,
     *,
     limit: int = _SCHEME_LIMIT,
+    trips: list | None = None,
 ) -> dict[str, Any]:
     """Cienki wrapper — ten sam kształt co dawniej plan_with_hub."""
-    return plan_account(account, limit=limit)
+    return plan_account(account, limit=limit, trips=trips)
 
 
 def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:
     """Karta WWW Dosył: najpierw orkiestrator, potem kształt tablicy."""
     painted = plan_account(account, trips=trips)
     return dispatch_board(account, trips, painted)
+
+
+def timeline_view(
+    account: Any,
+    *,
+    trips: list | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Oś surowców z 2. przebiegu: prawdziwe floty + planned_arrivals."""
+    from backend.bot.game.account.timeline import project_account
+
+    with _plan_account_lock:
+        painted = _plan_account_body(account, trips=trips, now=now)
+        incoming = list(painted.get("incoming") or [])
+        planned = painted.get("planned_arrivals") or {}
+        set_plan_drops(incoming)
+        if planned:
+            set_planned_drops(planned)
+        else:
+            clear_planned_drops()
+        try:
+            return project_account(account, now=now)
+        finally:
+            clear_plan_drops()
+            clear_planned_drops()

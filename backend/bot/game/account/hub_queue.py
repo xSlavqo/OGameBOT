@@ -381,12 +381,69 @@ def _trim_pack_to_ships(row: dict[str, Any], pool: dict[str, Any]) -> bool:
     return False
 
 
+def _row_skip(row: dict[str, Any]) -> str:
+    return str(row.get("skip_code") or row.get("skip") or "")
+
+
+def _row_send_total(row: dict[str, Any]) -> int:
+    return int(row.get("metal") or 0) + int(row.get("crystal") or 0) + int(row.get("deuterium") or 0)
+
+
+def _take_coverage(pool: dict[str, int], ships: dict[str, Any], row: dict[str, Any]) -> bool:
+    """Czy hub uniesie tę paczkę z pozostałej puli i DT/MT. True = zdejmij z puli."""
+    if ships.get("known"):
+        if transports_needed(_row_cargo_total(row), ships) is None:
+            return False
+    need = {key: int(row.get(key) or 0) for key in _RES}
+    if any(int(pool[key]) < int(need[key]) for key in _RES):
+        return False
+    for key in _RES:
+        pool[key] = int(pool[key]) - int(need[key])
+    if ships.get("known"):
+        used = transports_needed(_row_cargo_total(row), ships) or {"dt": 0, "mt": 0}
+        ships["dt"] = max(0, int(ships["dt"]) - int(used["dt"]))
+        ships["mt"] = max(0, int(ships["mt"]) - int(used["mt"]))
+    return True
+
+
+def _later_with_coverage(
+    later_rows: list[tuple[str, dict[str, Any]]],
+    ready_rows: list[tuple[str, dict[str, Any]]],
+    account: Account,
+    hub: Any | None,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Późniejsze dostawy tylko gdy po gotowych zostaje pula i DT."""
+    pool = hub_pool(account, hub)
+    ships = hub_free_transporters(account, hub)
+    for _pid, row in ready_rows:
+        _take_coverage(pool, ships, row)
+    ranked = sorted(
+        later_rows,
+        key=lambda item: (
+            float(item[1].get("send_at") or 0),
+            _PRIO.get(str(item[1].get("priority") or "niski"), 9),
+            str(item[1].get("name") or ""),
+        ),
+    )
+    kept: list[tuple[str, dict[str, Any]]] = []
+    for pid, row in ranked:
+        if _take_coverage(pool, ships, row):
+            kept.append((pid, row))
+    return kept
+
+
 def planned_arrivals(
     dispatch: dict[str, Any],
     *,
     now: float | None = None,
+    account: Account | None = None,
+    hub: Any | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Gotowe dostawy → pik dolotu na osi (now + lot TAM)."""
+    """
+    Zaplanowane dostawy → pik dolotu na osi.
+    Gotowe teraz: now + lot TAM. Później (za_wczesnie): send_at + lot TAM.
+    Bez pokrycia huba (pula / DT) paczka nie wchodzi.
+    """
     moment = time.time() if now is None else float(now)
     blocked = {
         "pula",
@@ -399,30 +456,39 @@ def planned_arrivals(
         "brak_huba",
         "autobudowa",
         "brak_paczki",
-        "za_wczesnie",
     }
-    out: dict[str, list[dict[str, Any]]] = {}
+    ready_rows: list[tuple[str, dict[str, Any]]] = []
+    later_rows: list[tuple[str, dict[str, Any]]] = []
     for pid, row in (dispatch or {}).items():
-        if not isinstance(row, dict) or not row.get("can_send"):
+        if not isinstance(row, dict) or row.get("is_hub"):
             continue
-        if row.get("is_hub"):
-            continue
-        skip = str(row.get("skip_code") or row.get("skip") or "")
+        skip = _row_skip(row)
         if skip in blocked:
             continue
-        eta_s = float(row.get("eta_s") or 0)
-        arrive = moment + max(0.0, eta_s)
-        metal = int(row.get("metal") or 0)
-        crystal = int(row.get("crystal") or 0)
-        deuterium = int(row.get("deuterium") or 0)
-        if metal + crystal + deuterium <= 0:
+        if _row_send_total(row) <= 0:
             continue
+        send_at = float(row.get("send_at") or 0)
+        if row.get("can_send"):
+            ready_rows.append((str(pid), row))
+            continue
+        if skip == "za_wczesnie" or send_at > moment + 1.0:
+            later_rows.append((str(pid), row))
+    if account is not None and later_rows:
+        later_rows = _later_with_coverage(later_rows, ready_rows, account, hub)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for pid, row in ready_rows + later_rows:
+        eta_s = float(row.get("eta_s") or 0)
+        send_at = float(row.get("send_at") or 0)
+        if send_at > moment + 1.0:
+            arrive = send_at + max(0.0, eta_s)
+        else:
+            arrive = moment + max(0.0, eta_s)
         out[str(pid)] = [
             {
                 "at": arrive,
-                "metal": metal,
-                "crystal": crystal,
-                "deuterium": deuterium,
+                "metal": int(row.get("metal") or 0),
+                "crystal": int(row.get("crystal") or 0),
+                "deuterium": int(row.get("deuterium") or 0),
                 "label": "Dosył",
                 "planet_id": str(pid),
             }
