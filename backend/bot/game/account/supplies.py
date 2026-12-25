@@ -7,7 +7,7 @@ from typing import Any
 
 from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.game.account.model import Planet
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.calc.data import BUILDINGS, UNITS
 
 _SHIP_QUEUE_MAX = 40
@@ -469,11 +469,12 @@ def tick_live_page(context) -> dict[str, Any]:
 
     # Tempo/h z paska (bez ruszania kupki — to robi sync bara).
     if meta.get("eco_speed") or meta.get("hourly") or meta.get("energy") is not None:
-        fresh_meta = load_account()
-        target_meta = fresh_meta.planet(pid)
-        if target_meta is not None:
-            apply_eco_and_hourly(fresh_meta, target_meta, meta)
-            save_account(fresh_meta)
+        def _apply_meta(account_live) -> None:
+            target_meta = account_live.planet(pid)
+            if target_meta is not None:
+                apply_eco_and_hourly(account_live, target_meta, meta)
+
+        mutate_account(_apply_meta)
 
     buildings_ok = False
     active = None
@@ -483,12 +484,16 @@ def tick_live_page(context) -> dict[str, Any]:
         data["view"] = view
         active = data.get("active")
         allow = _SUPPLY_LEVEL_IDS if view == "supplies" else _FACILITY_LEVEL_IDS
-        fresh = load_account()
-        target = fresh.planet(pid)
-        if target is not None:
+
+        def _apply_scan(account_live) -> bool:
+            target = account_live.planet(pid)
+            if target is None:
+                return False
             apply_buildings_scan(target, data, now=now, allowed_ids=allow)
-            save_account(fresh)
-            buildings_ok = True
+            return True
+
+        buildings_ok = bool(mutate_account(_apply_scan))
+        if buildings_ok:
             buildings = data.get("buildings") or {}
             keys = (1, 2, 3, 4, 22, 23, 24) if view == "supplies" else (14, 15, 21, 31, 33, 34, 36, 44, 45)
             summary = {

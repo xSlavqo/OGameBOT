@@ -228,15 +228,16 @@ def apply_resource_bar_correction(
     if ok and page is not None:
         try:
             from backend.bot.game.account.game_meta import apply_eco_and_hourly, read_universe_and_production
-            from backend.bot.game.account.store import load_account, save_account
+            from backend.bot.game.account.store import mutate_account
 
             meta = read_universe_and_production(page)
             if meta.get("eco_speed") or meta.get("hourly") or meta.get("energy") is not None:
-                account = load_account()
-                planet = account.planet(pid)
-                if planet is not None:
-                    apply_eco_and_hourly(account, planet, meta)
-                    save_account(account)
+                def _apply_meta(account) -> None:
+                    planet = account.planet(pid)
+                    if planet is not None:
+                        apply_eco_and_hourly(account, planet, meta)
+
+                mutate_account(_apply_meta)
         except Exception:
             pass
     return bool(ok or hub_ok)

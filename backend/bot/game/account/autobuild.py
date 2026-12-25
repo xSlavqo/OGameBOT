@@ -12,7 +12,7 @@ from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.state import settings
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
-from backend.bot.game.account.store import load_account, save_account_keep_stocks
+from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.account.supplies import (
     apply_buildings_scan,
     detect_buildings_view,
@@ -48,8 +48,39 @@ def _scan_page(page, planet: Planet, *, view: str = "") -> dict[str, Any]:
     allow = _SUPPLY_IDS if data["view"] == "supplies" else _FACILITY_IDS
     if data["view"] not in ("supplies", "facilities"):
         allow = _SUPPLY_IDS | _FACILITY_IDS
-    apply_buildings_scan(planet, data, allowed_ids=allow)
+    pid = str(planet.id)
+
+    def _apply(account) -> None:
+        target = account.planet(pid)
+        if target is not None:
+            apply_buildings_scan(target, data, allowed_ids=allow)
+
+    mutate_account(_apply)
+    _pull_scan_into(planet)
     return data
+
+
+def _pull_scan_into(planet: Planet) -> None:
+    """Po skanie na żywym koncie odśwież kopię używaną w wizycie (kolejka, poziomy)."""
+    fresh = load_account().planet(planet.id)
+    if fresh is None:
+        return
+    planet.buildings._mute = True
+    try:
+        planet.buildings.clear()
+        for key, value in fresh.buildings.items():
+            planet.buildings[str(key)] = int(value or 0)
+    finally:
+        planet.buildings._mute = False
+    planet.ships = dict(fresh.ships)
+    planet.build_queue = [dict(row) for row in (fresh.build_queue or [])]
+    planet.ship_queue = [dict(row) for row in (fresh.ship_queue or [])]
+    planet.supplies_scanned = bool(fresh.supplies_scanned)
+    planet.facilities_scanned = bool(fresh.facilities_scanned)
+    planet.supplies_at = float(fresh.supplies_at or 0)
+    if fresh.temperature_max is not None:
+        planet.temperature_max = int(fresh.temperature_max)
+    planet.recalc()
 
 
 def _refresh_bar(page) -> None:
@@ -436,6 +467,14 @@ def onboard_planet(page, planet: Planet) -> dict[str, Any]:
 
     if temp is not None:
         planet.temperature_max = temp
+        pid = str(planet.id)
+
+        def _apply_temp(account) -> None:
+            target = account.planet(pid)
+            if target is not None:
+                target.temperature_max = temp
+
+        mutate_account(_apply_temp)
 
     logger.info(
         "Onboarding %s: temp=%s surowce=%s stacja=%s",
@@ -565,7 +604,6 @@ def tick_planet_sim(context) -> dict[str, Any]:
     missing = next((row for row in planets if planet_needs_onboard(row)), None)
     if missing is not None:
         result = onboard_planet(page, missing)
-        save_account_keep_stocks(account)
         _wrench_miss[str(missing.id)] = 0
         # Po wejściu chwila przerwy — nie skacz od razu na następną.
         _onboard_until = time.time() + 8.0
@@ -581,7 +619,6 @@ def tick_planet_sim(context) -> dict[str, Any]:
     )
     if stale is not None:
         result = resync_planet_queues(page, stale)
-        save_account_keep_stocks(account)
         if result.get("ok"):
             _wrench_miss[str(stale.id)] = 0
             fresh = load_account()
@@ -703,7 +740,6 @@ def tick_autobuild(context) -> dict[str, Any]:
         return {"ok": False, "reason": "unknown_planet"}
 
     result = run_visit(planet, orders, page=page)
-    save_account_keep_stocks(account)
 
     logger.info(
         "Autobudowa %s: budynki=%s sat=%s (%s)",

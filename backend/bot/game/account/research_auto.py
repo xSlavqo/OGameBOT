@@ -17,7 +17,7 @@ from backend.bot.game.account.research import (
     read_research_page,
 )
 from backend.bot.game.account.research_plan import job_cost, lab_id, lab_idle, next_open_job
-from backend.bot.game.account.store import load_account, save_account_keep_stocks
+from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
 
@@ -181,8 +181,11 @@ def tick_autoresearch(context) -> dict[str, Any]:
         return {"ok": False, "reason": "view"}
 
     data = read_research_page(page) or {}
-    apply_research_scan(account, data, now=time.time())
-    save_account_keep_stocks(account)
+
+    def _scan_now(account_live) -> None:
+        apply_research_scan(account_live, data, now=time.time())
+
+    mutate_account(_scan_now)
     account = load_account()
     if not lab_idle(account):
         return {"ok": True, "reason": "busy_lab"}
@@ -213,12 +216,19 @@ def tick_autoresearch(context) -> dict[str, Any]:
         logger.info("Autobadanie: skrzynka nie potwierdziła %s → %s", job.get("name"), job.get("to"))
         _retry_at = time.time() + 15
         data = read_research_page(page) or {}
-        apply_research_scan(account, data, now=time.time())
-        save_account_keep_stocks(account)
+
+        def _scan_fail(account_live) -> None:
+            apply_research_scan(account_live, data, now=time.time())
+
+        mutate_account(_scan_fail)
         return {"ok": False, "reason": "unconfirmed"}
 
     data = read_research_page(page) or {}
-    apply_research_scan(account, data, now=time.time())
+
+    def _scan_ok(account_live) -> None:
+        apply_research_scan(account_live, data, now=time.time())
+
+    mutate_account(_scan_ok)
     try:
         from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar
 
@@ -227,7 +237,6 @@ def tick_autoresearch(context) -> dict[str, Any]:
             apply_resource_bar_correction(bar, page=page, fallback_planet_id=lid)
     except Exception as exc:
         logger.debug("autobadanie pasek — %s", exc)
-    save_account_keep_stocks(account)
     logger.info(
         "Autobadanie: %s %s → %s",
         job.get("name"),

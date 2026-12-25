@@ -1,10 +1,12 @@
-"""Konto kalkulatora w runtime/account.json. Odczyt zawsze ze świeżego pliku."""
+"""Konto kalkulatora: jeden Account w pamięci, plik runtime/account.json jako zapis."""
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR
@@ -14,12 +16,66 @@ from backend.bot.log import logger
 
 ACCOUNT_PATH = PROJECT_DIR / "runtime" / "account.json"
 
+T = TypeVar("T")
 
-def load_account() -> Account:
+_lock = threading.RLock()
+_live: Account | None = None
+
+
+def _read_from_disk() -> Account:
     raw = load_file(ACCOUNT_PATH) or {}
     if not raw:
         return Account()
     return Account.from_dict(raw)
+
+
+def _ensure_loaded() -> Account:
+    """Wołaj tylko pod `_lock`."""
+    global _live
+    if _live is None:
+        _live = _read_from_disk()
+    return _live
+
+
+def _snapshot(account: Account) -> Account:
+    return Account.from_dict(account.to_dict())
+
+
+def _write_live(account: Account) -> None:
+    """Wołaj tylko pod `_lock`."""
+    save_file_atomic(ACCOUNT_PATH, account.to_dict())
+
+
+def reset_account_memory() -> None:
+    """Testy: zapomnij stan w RAM, następny odczyt weźmie plik."""
+    global _live
+    with _lock:
+        _live = None
+
+
+def load_account() -> Account:
+    """Kopia aktualnego konta z pamięci. Mutacje tylko przez mutate_account."""
+    with _lock:
+        return _snapshot(_ensure_loaded())
+
+
+def persist_account() -> None:
+    """Zrzut aktualnego stanu z pamięci na dysk."""
+    with _lock:
+        _write_live(_ensure_loaded())
+
+
+def mutate_account(fn: Callable[[Account], T], save: bool = True) -> T:
+    """
+    Pod lockiem: fn dostaje żywy Account.
+    save=True → atomowy zapis runtime/account.json.
+    """
+    with _lock:
+        account = _ensure_loaded()
+        result = fn(account)
+        if save:
+            _write_live(account)
+        return result
 
 
 def apply_player_class(value: Any) -> str:
@@ -27,63 +83,29 @@ def apply_player_class(value: Any) -> str:
     from backend.bot.game.account.model import normalize_player_class
 
     want = normalize_player_class(value)
-    account = load_account()
-    have = normalize_player_class(account.player_class)
-    if want == "none":
-        return have if have != "none" else "none"
-    if have == want:
-        return have
-    account.player_class = want
-    save_account(account)
-    logger.info("Klasa gracza z gry: %s (było %s)", want, have)
-    return want
+    info = {"have": "none", "changed": False}
+
+    def _apply(account: Account) -> str:
+        have = normalize_player_class(account.player_class)
+        info["have"] = have
+        if want == "none":
+            return have if have != "none" else "none"
+        if have == want:
+            return have
+        account.player_class = want
+        info["changed"] = True
+        return want
+
+    current = mutate_account(_apply, save=False)
+    if info["changed"]:
+        persist_account()
+        logger.info("Klasa gracza z gry: %s (było %s)", want, info["have"])
+    return current
 
 
-def save_account(account: Account) -> None:
-    save_file_atomic(ACCOUNT_PATH, account.to_dict())
-
-
-def save_account_keep_stocks(account: Account) -> None:
-    """Zapis skanu / temp / kolejki. Kupka zostaje z pliku — pasek jej nie cofamy."""
-    disk = load_account()
-    if disk.resources_at:
-        account.resources_at = disk.resources_at
-    if disk.bar_synced_at:
-        account.bar_synced_at = disk.bar_synced_at
-    if disk.bar_interval_s:
-        account.bar_interval_s = disk.bar_interval_s
-    for pid, planet in account.planets.items():
-        saved = disk.planet(pid)
-        if saved is None:
-            continue
-        at = float(saved.resources_at or 0) or time.time()
-        planet.snap_stocks(saved.metal, saved.crystal, saved.deuterium, at=at)
-        planet._resource_frac = {
-            "metal": float(saved._resource_frac.get("metal") or 0),
-            "crystal": float(saved._resource_frac.get("crystal") or 0),
-            "deuterium": float(saved._resource_frac.get("deuterium") or 0),
-        }
-        planet.energy_left = saved.energy_left
-        if saved.storage_seen:
-            planet.storage_seen = dict(saved.storage_seen)
-        planet.bar_at = float(saved.bar_at or 0)
-        planet.landed_keys = list(saved.landed_keys or [])
-        planet.prev_bar_at = float(saved.prev_bar_at or 0)
-        planet.prev_bar = dict(saved.prev_bar or {})
-        planet.pending_lands = [dict(row) for row in (saved.pending_lands or [])]
-        planet.build_goals = [dict(row) for row in (saved.build_goals or [])]
-        planet.recalc()
-    from backend.bot.game.account.build_goals import normalize_goals, prune_done
-
-    for planet in account.planets.values():
-        planet.build_goals = normalize_goals(planet.build_goals)
-        prune_done(planet)
-    # Plan badań z WWW — skan bota go nie cofa.
-    account.research_plan = list(disk.research_plan or [])
-    from backend.bot.game.account.research_plan import prune_done
-
-    prune_done(account)
-    save_account(account)
+def save_account(account: Account | None = None) -> None:
+    """Zapis żywego konta. Argument zostaje dla starych wywołań — źródłem jest pamięć."""
+    persist_account()
 
 
 # Sync paska: aktywna planeta w grze, co 5 s.
@@ -115,79 +137,86 @@ def correct_planet_stocks(
     Sync paska → jedyny hard overwrite kupki na obiekcie.
     Pojemność z paska wchodzi przed dociągiem, żeby lokalny przyrost nie ucinał na 10 000.
     """
-    account = load_account()
-    planet = account.planet(str(planet_id or ""))
-    if planet is None:
-        return False
+    pid = str(planet_id or "")
     moment = time.time() if now is None else float(now)
-    if storage_metal or storage_crystal or storage_deuterium:
-        planet.set_storage_seen(storage_metal, storage_crystal, storage_deuterium)
-        planet.recalc()
-    # Najpierw dociąg lokalny — porównanie fair z paskiem w tej samej chwili.
-    if planet.resources_at > 0 and moment > planet.resources_at:
-        planet.catch_up(planet.resources_at, moment)
 
-    planet.prev_bar_at = float(planet.bar_at or 0)
-    planet.prev_bar = {
-        "metal": int(planet.metal),
-        "crystal": int(planet.crystal),
-        "deuterium": int(planet.deuterium),
-    }
+    def _apply(account: Account) -> bool:
+        planet = account.planet(pid)
+        if planet is None:
+            return False
+        if storage_metal or storage_crystal or storage_deuterium:
+            planet.set_storage_seen(storage_metal, storage_crystal, storage_deuterium)
+            planet.recalc()
+        # Najpierw dociąg lokalny — porównanie fair z paskiem w tej samej chwili.
+        if planet.resources_at > 0 and moment > planet.resources_at:
+            planet.catch_up(planet.resources_at, moment)
 
-    bar_m, bar_c, bar_d = int(metal), int(crystal), int(deuterium)
-    held = _hold_pending_lands(planet, bar_m, bar_c, bar_d, moment)
-    if held is not None:
-        bar_m, bar_c, bar_d = held
-    had_m, had_c, had_d = int(planet.metal), int(planet.crystal), int(planet.deuterium)
-    d_m, d_c, d_d = bar_m - had_m, bar_c - had_c, bar_d - had_d
-    drift = abs(d_m) >= _BAR_DRIFT_MIN or abs(d_c) >= _BAR_DRIFT_MIN or abs(d_d) >= _BAR_DRIFT_MIN
-    name = planet.name or planet.id
-    if drift:
-        logger.info(
-            "Pasek sync %s: rozbieżność obiekt→gra  M %+d (%s→%s)  K %+d (%s→%s)  D %+d (%s→%s)",
-            name,
-            d_m,
-            had_m,
-            bar_m,
-            d_c,
-            had_c,
-            bar_c,
-            d_d,
-            had_d,
-            bar_d,
-        )
-    else:
-        logger.info(
-            "Pasek sync %s: OK (ΔM=%+d ΔK=%+d ΔD=%+d) → M=%s K=%s D=%s",
-            name,
-            d_m,
-            d_c,
-            d_d,
-            bar_m,
-            bar_c,
-            bar_d,
-        )
+        planet.prev_bar_at = float(planet.bar_at or 0)
+        planet.prev_bar = {
+            "metal": int(planet.metal),
+            "crystal": int(planet.crystal),
+            "deuterium": int(planet.deuterium),
+        }
 
-    planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
-    planet.bar_at = moment
-    if storage_metal or storage_crystal or storage_deuterium:
-        logger.info(
-            "Pasek sync %s: mag. M=%s K=%s D=%s",
-            name,
-            storage_metal if storage_metal else "—",
-            storage_crystal if storage_crystal else "—",
-            storage_deuterium if storage_deuterium else "—",
-        )
-    if energy is not None:
-        try:
-            planet.energy_left = int(energy)
-        except (TypeError, ValueError):
-            pass
-    account.resources_at = moment
-    account.bar_synced_at = moment
-    if next_gap_s is not None and next_gap_s > 0:
-        account.bar_interval_s = int(round(next_gap_s))
-    save_account(account)
+        bar_m, bar_c, bar_d = int(metal), int(crystal), int(deuterium)
+        held = _hold_pending_lands(planet, bar_m, bar_c, bar_d, moment)
+        if held is not None:
+            bar_m, bar_c, bar_d = held
+        had_m, had_c, had_d = int(planet.metal), int(planet.crystal), int(planet.deuterium)
+        d_m, d_c, d_d = bar_m - had_m, bar_c - had_c, bar_d - had_d
+        drift = abs(d_m) >= _BAR_DRIFT_MIN or abs(d_c) >= _BAR_DRIFT_MIN or abs(d_d) >= _BAR_DRIFT_MIN
+        name = planet.name or planet.id
+        if drift:
+            logger.info(
+                "Pasek sync %s: rozbieżność obiekt→gra  M %+d (%s→%s)  K %+d (%s→%s)  D %+d (%s→%s)",
+                name,
+                d_m,
+                had_m,
+                bar_m,
+                d_c,
+                had_c,
+                bar_c,
+                d_d,
+                had_d,
+                bar_d,
+            )
+        else:
+            logger.info(
+                "Pasek sync %s: OK (ΔM=%+d ΔK=%+d ΔD=%+d) → M=%s K=%s D=%s",
+                name,
+                d_m,
+                d_c,
+                d_d,
+                bar_m,
+                bar_c,
+                bar_d,
+            )
+
+        planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
+        planet.bar_at = moment
+        if storage_metal or storage_crystal or storage_deuterium:
+            logger.info(
+                "Pasek sync %s: mag. M=%s K=%s D=%s",
+                name,
+                storage_metal if storage_metal else "—",
+                storage_crystal if storage_crystal else "—",
+                storage_deuterium if storage_deuterium else "—",
+            )
+        if energy is not None:
+            try:
+                planet.energy_left = int(energy)
+            except (TypeError, ValueError):
+                pass
+        account.resources_at = moment
+        account.bar_synced_at = moment
+        if next_gap_s is not None and next_gap_s > 0:
+            account.bar_interval_s = int(round(next_gap_s))
+        return True
+
+    ok = mutate_account(_apply, save=False)
+    if not ok:
+        return False
+    persist_account()
     return True
 
 
@@ -385,146 +414,166 @@ def _planet_by_coords(account: Account, coords: str) -> Planet | None:
 
 def apply_landed_cargo(account: Account | None = None, now: float | None = None) -> Account:
     """Po dolocie dopisz ładunek do kupki. Pasek trzyma prawdę dopiero gdy pokaże ten ładunek."""
+    # `account` zostaje w sygnaturze — zawsze ruszamy żywy stan w pamięci.
     from backend.bot.game.fleet_watch.store import get_live_snapshot, landed_deliveries
 
     get_live_snapshot()
-    own = account is None
-    if own:
-        account = load_account()
+    drops = list(landed_deliveries() or [])
     moment = time.time() if now is None else float(now)
-    changed = False
-    for planet in account.planets.values():
-        if _reapply_pending_lands(planet, moment):
-            changed = True
-    for drop in landed_deliveries():
-        at = float(drop.get("at") or 0)
-        if at <= 0 or at > moment:
-            continue
-        planet = _planet_by_coords(account, str(drop.get("coords") or ""))
-        if planet is None:
-            continue
-        key = str(drop.get("key") or "").strip()
-        if not key or key in planet.landed_keys:
-            continue
-        planet.landed_keys.append(key)
-        planet.landed_keys = planet.landed_keys[-30:]
-        changed = True
-        if drop.get("moon"):
-            continue
-        if planet.resources_at > 0 and moment > planet.resources_at:
-            planet.catch_up(planet.resources_at, moment)
-        add_m = int(drop.get("metal") or 0)
-        add_c = int(drop.get("crystal") or 0)
-        add_d = int(drop.get("deuterium") or 0)
-        cargo = {"metal": add_m, "crystal": add_c, "deuterium": add_d}
-        stock = _stock_of_planet(planet)
-        base = dict(stock)
-        already = False
-        if float(planet.bar_at or 0) >= at:
-            prev_at = float(planet.prev_bar_at or 0)
-            prev = dict(planet.prev_bar or {})
-            if prev_at > 0 and prev_at < at:
-                base = {
-                    "metal": int(prev.get("metal") or 0),
-                    "crystal": int(prev.get("crystal") or 0),
-                    "deuterium": int(prev.get("deuterium") or 0),
-                }
-                hourly = _planet_hourly(planet)
-                with_cargo = {res: int(base[res]) + int(cargo[res]) for res in _LAND_RES}
-                already = _near_land(stock, with_cargo, cargo, max(0.0, moment - at), hourly)
-        planet.pending_lands.append(
-            {
-                "key": key,
-                "at": at,
-                "metal": add_m,
-                "crystal": add_c,
-                "deuterium": add_d,
-                "base_metal": int(base["metal"]),
-                "base_crystal": int(base["crystal"]),
-                "base_deuterium": int(base["deuterium"]),
-            }
-        )
-        planet.pending_lands = planet.pending_lands[-12:]
-        if already:
-            continue
-        planet.metal = int(planet.metal) + add_m
-        planet.crystal = int(planet.crystal) + add_c
-        planet.deuterium = int(planet.deuterium) + add_d
-        logger.info(
-            "Dolot %s: +M %s +K %s +D %s → M=%s K=%s D=%s",
-            planet.name or planet.id,
-            add_m,
-            add_c,
-            add_d,
-            planet.metal,
-            planet.crystal,
-            planet.deuterium,
-        )
-        try:
-            from backend.bot.game.account.dispatch_audit import audit, caps_of, queue_of, stock_of
+    hub_box: dict[str, Any] = {"hub": None}
 
-            frozen = planet.frozen_queue_cost() if hasattr(planet, "frozen_queue_cost") else {}
-            audit(
-                "land",
-                planet=str(planet.id),
-                name=str(planet.name or planet.id),
-                add={"metal": add_m, "crystal": add_c, "deuterium": add_d},
-                stock=stock_of(planet),
-                cap=caps_of(planet),
-                frozen=frozen,
-                queue=queue_of(planet),
-                over_cap={
-                    key: max(0, int(stock_of(planet)[key]) - int(caps_of(planet)[key] or 0))
-                    for key in ("metal", "crystal", "deuterium")
-                    if int(caps_of(planet)[key] or 0) > 0
-                },
+    def _apply(live: Account) -> bool:
+        changed = False
+        for planet in live.planets.values():
+            if _reapply_pending_lands(planet, moment):
+                changed = True
+        for drop in drops:
+            at = float(drop.get("at") or 0)
+            if at <= 0 or at > moment:
+                continue
+            planet = _planet_by_coords(live, str(drop.get("coords") or ""))
+            if planet is None:
+                continue
+            key = str(drop.get("key") or "").strip()
+            if not key or key in planet.landed_keys:
+                continue
+            planet.landed_keys.append(key)
+            planet.landed_keys = planet.landed_keys[-30:]
+            changed = True
+            if drop.get("moon"):
+                continue
+            if planet.resources_at > 0 and moment > planet.resources_at:
+                planet.catch_up(planet.resources_at, moment)
+            add_m = int(drop.get("metal") or 0)
+            add_c = int(drop.get("crystal") or 0)
+            add_d = int(drop.get("deuterium") or 0)
+            cargo = {"metal": add_m, "crystal": add_c, "deuterium": add_d}
+            stock = _stock_of_planet(planet)
+            base = dict(stock)
+            already = False
+            if float(planet.bar_at or 0) >= at:
+                prev_at = float(planet.prev_bar_at or 0)
+                prev = dict(planet.prev_bar or {})
+                if prev_at > 0 and prev_at < at:
+                    base = {
+                        "metal": int(prev.get("metal") or 0),
+                        "crystal": int(prev.get("crystal") or 0),
+                        "deuterium": int(prev.get("deuterium") or 0),
+                    }
+                    hourly = _planet_hourly(planet)
+                    with_cargo = {res: int(base[res]) + int(cargo[res]) for res in _LAND_RES}
+                    already = _near_land(stock, with_cargo, cargo, max(0.0, moment - at), hourly)
+            planet.pending_lands.append(
+                {
+                    "key": key,
+                    "at": at,
+                    "metal": add_m,
+                    "crystal": add_c,
+                    "deuterium": add_d,
+                    "base_metal": int(base["metal"]),
+                    "base_crystal": int(base["crystal"]),
+                    "base_deuterium": int(base["deuterium"]),
+                }
             )
+            planet.pending_lands = planet.pending_lands[-12:]
+            if already:
+                continue
+            planet.metal = int(planet.metal) + add_m
+            planet.crystal = int(planet.crystal) + add_c
+            planet.deuterium = int(planet.deuterium) + add_d
+            logger.info(
+                "Dolot %s: +M %s +K %s +D %s → M=%s K=%s D=%s",
+                planet.name or planet.id,
+                add_m,
+                add_c,
+                add_d,
+                planet.metal,
+                planet.crystal,
+                planet.deuterium,
+            )
+            try:
+                from backend.bot.game.account.dispatch_audit import audit, caps_of, queue_of, stock_of
+
+                frozen = planet.frozen_queue_cost() if hasattr(planet, "frozen_queue_cost") else {}
+                audit(
+                    "land",
+                    planet=str(planet.id),
+                    name=str(planet.name or planet.id),
+                    add={"metal": add_m, "crystal": add_c, "deuterium": add_d},
+                    stock=stock_of(planet),
+                    cap=caps_of(planet),
+                    frozen=frozen,
+                    queue=queue_of(planet),
+                    over_cap={
+                        res: max(0, int(stock_of(planet)[res]) - int(caps_of(planet)[res] or 0))
+                        for res in ("metal", "crystal", "deuterium")
+                        if int(caps_of(planet)[res] or 0) > 0
+                    },
+                )
+            except Exception:
+                pass
+        try:
+            from backend.bot.game.account.dispatch import find_hub
+
+            hub_box["hub"] = find_hub(live)
         except Exception:
-            pass
+            hub_box["hub"] = None
+        return changed
+
+    changed = mutate_account(_apply, save=False)
     try:
-        from backend.bot.game.account.dispatch import find_hub
         from backend.bot.game.account.hub_scan import apply_hub_landed
 
-        apply_hub_landed(find_hub(account))
+        apply_hub_landed(hub_box.get("hub"))
     except Exception:
         pass
     if changed:
-        save_account(account)
-    return account
+        persist_account()
+    return load_account()
 
 
 def tick_account(now: float | None = None) -> Account:
-    """Co obieg: dociąg surowców/kolejki lokalnie z obiektów konta."""
-    account = load_account()
-    if not account.planets:
-        return account
+    """Co obieg: dociąg surowców/kolejki tylko w pamięci. Dysk przy dolocie / skanie."""
     moment = time.time() if now is None else now
-    account.advance(moment)
-    save_account(account)
-    return apply_landed_cargo(account, moment)
+
+    def _advance(account: Account) -> None:
+        if not account.planets:
+            return
+        account.advance(moment)
+
+    mutate_account(_advance, save=False)
+    return apply_landed_cargo(now=moment)
 
 
 def import_origin_export(export: dict[str, Any]) -> Account:
-    previous = load_account()
-    account = apply_origin(export, previous=previous)
-    account.archived_planets = {
-        pid: dict(row) for pid, row in previous.archived_planets.items()
-    }
-    # Aktywne z Origin nie siedzą w archiwum.
-    for pid in list(account.archived_planets):
-        if pid in account.planets:
-            del account.archived_planets[pid]
-    account.imported_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    if not account.exported_at:
-        account.exported_at = account.imported_at
-    imported_at = time.time()
-    for planet in account.planets.values():
-        planet.bar_at = imported_at
-        planet.landed_keys = []
-        planet.pending_lands = []
-        planet.prev_bar_at = 0.0
-    save_account(account)
-    return account
+    global _live
+
+    def _apply(previous: Account) -> Account:
+        account = apply_origin(export, previous=previous)
+        account.archived_planets = {
+            pid: dict(row) for pid, row in previous.archived_planets.items()
+        }
+        # Aktywne z Origin nie siedzą w archiwum.
+        for pid in list(account.archived_planets):
+            if pid in account.planets:
+                del account.archived_planets[pid]
+        account.imported_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not account.exported_at:
+            account.exported_at = account.imported_at
+        imported_at = time.time()
+        for planet in account.planets.values():
+            planet.bar_at = imported_at
+            planet.landed_keys = []
+            planet.pending_lands = []
+            planet.prev_bar_at = 0.0
+        return account
+
+    with _lock:
+        previous = _ensure_loaded()
+        account = _apply(previous)
+        _live = account
+        _write_live(account)
+        return _snapshot(account)
 
 
 def _coords_parts(coords: str) -> tuple[int, int, int]:
@@ -582,41 +631,43 @@ def sync_planets_from_watch() -> Account:
     if str(snap.get("source") or "") not in ("live", "memory"):
         return load_account()
 
-    account = load_account()
-    changed = False
-    seen: set[str] = set()
+    def _apply(account: Account) -> bool:
+        changed = False
+        seen: set[str] = set()
 
-    for row in rows:
-        # Księżyc jest na pasku (ekspo), nie jako obiekt konta — bez budowy.
-        if row.get("is_moon"):
-            continue
-        pid = str(row.get("planet_id") or "").strip()
-        if not pid:
-            continue
-        seen.add(pid)
-        name = str(row.get("name") or "").strip() or "?"
-        coords = str(row.get("coords") or "").strip()
-        g, s, p = _coords_parts(coords)
-        planet = account.planet(pid)
-        if planet is None:
-            _restore_or_create(account, pid, name, g, s, p)
-            changed = True
-            continue
-        if name and planet.name != name:
-            planet.name = name
-            changed = True
-        if g and (planet.galaxy, planet.system, planet.position) != (g, s, p):
-            planet.galaxy = g
-            planet.system = s
-            planet.position = p
-            changed = True
+        for row in rows:
+            # Księżyc jest na pasku (ekspo), nie jako obiekt konta — bez budowy.
+            if row.get("is_moon"):
+                continue
+            pid = str(row.get("planet_id") or "").strip()
+            if not pid:
+                continue
+            seen.add(pid)
+            name = str(row.get("name") or "").strip() or "?"
+            coords = str(row.get("coords") or "").strip()
+            g, s, p = _coords_parts(coords)
+            planet = account.planet(pid)
+            if planet is None:
+                _restore_or_create(account, pid, name, g, s, p)
+                changed = True
+                continue
+            if name and planet.name != name:
+                planet.name = name
+                changed = True
+            if g and (planet.galaxy, planet.system, planet.position) != (g, s, p):
+                planet.galaxy = g
+                planet.system = s
+                planet.position = p
+                changed = True
 
-    # Tylko przy świeżym live — pamięć też ma pełną listę z ostatniego odczytu.
-    for pid in list(account.planets):
-        if pid not in seen:
-            _archive_planet(account, pid)
-            changed = True
+        # Tylko przy świeżym live — pamięć też ma pełną listę z ostatniego odczytu.
+        for pid in list(account.planets):
+            if pid not in seen:
+                _archive_planet(account, pid)
+                changed = True
+        return changed
 
+    changed = mutate_account(_apply, save=False)
     if changed:
-        save_account(account)
-    return account
+        persist_account()
+    return load_account()

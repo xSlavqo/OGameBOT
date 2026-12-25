@@ -9,7 +9,7 @@ from typing import Any
 from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.core.state.settings import settings
-from backend.bot.game.account.store import load_account, save_account_keep_stocks
+from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.calc.data import RESEARCH
 from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
@@ -179,9 +179,11 @@ def _apply_from_page(page, *, now: float | None = None) -> dict[str, Any]:
     data = read_research_page(page)
     if not data:
         return {"ok": False, "reason": "unread"}
-    account = load_account()
-    apply_research_scan(account, data, now=now)
-    save_account_keep_stocks(account)
+    def _apply(account) -> int:
+        apply_research_scan(account, data, now=now)
+        return len(account.research_queue)
+
+    queue_n = mutate_account(_apply)
     active = (data.get("active") or None)
     logger.info(
         "Skan badań: %s tech, kolejka=%s",
@@ -193,7 +195,7 @@ def _apply_from_page(page, *, now: float | None = None) -> dict[str, Any]:
         "reason": "scanned",
         "n": len(data.get("researches") or {}),
         "active": active,
-        "queue": len(account.research_queue),
+        "queue": queue_n,
     }
 
 

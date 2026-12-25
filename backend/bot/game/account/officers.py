@@ -6,7 +6,7 @@ import time
 from typing import Any
 
 from backend.bot.browser.chrome import find_game_page, is_game_url
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import mutate_account, persist_account
 from backend.bot.log import logger
 
 _NAMES = ("commander", "admiral", "engineer", "geologist", "technocrat")
@@ -42,23 +42,33 @@ def read_officers_from_page(page) -> dict[str, bool] | None:
 
 def apply_officers(flags: dict[str, bool]) -> bool:
     """Zapisz flagi gdy się zmieniły; recalc planet. True = zapisano zmianę."""
-    account = load_account()
-    changed = False
-    for name in _NAMES:
-        want = bool(flags.get(name))
-        if bool(account.officers.get(name)) != want:
-            account.officers[name] = want
-            changed = True
+    info: dict[str, Any] = {"changed": False, "active": [], "staff": False}
+
+    def _apply(account) -> bool:
+        changed = False
+        for name in _NAMES:
+            want = bool(flags.get(name))
+            if bool(account.officers.get(name)) != want:
+                account.officers[name] = want
+                changed = True
+        if not changed:
+            return False
+        for planet in account.planets.values():
+            planet.recalc()
+        info["changed"] = True
+        info["active"] = [name for name in _NAMES if account.officers.get(name)]
+        info["staff"] = account.commanding_staff
+        return True
+
+    changed = bool(mutate_account(_apply, save=False))
     if not changed:
         return False
-    for planet in account.planets.values():
-        planet.recalc()
-    save_account(account)
-    active = [name for name in _NAMES if account.officers.get(name)]
+    persist_account()
+    active = list(info["active"] or [])
     logger.info(
         "Oficerowie z paska: %s (sztab=%s)",
         ", ".join(active) if active else "brak",
-        account.commanding_staff,
+        info["staff"],
     )
     return True
 

@@ -202,51 +202,61 @@ def create_app(runner: Any) -> FastAPI:
     async def account_research_plan(request: Request) -> dict[str, Any]:
         """Dodaj +1 / +5 albo zdejmij zlecenie z planu badań."""
         from backend.bot.game.account.research_plan import add_job, plan_view, remove_job
-        from backend.bot.game.account.store import load_account, save_account
+        from backend.bot.game.account.store import load_account, mutate_account
 
         body = await request.json()
         if not isinstance(body, dict):
             body = {}
-        account = load_account()
         action = str(body.get("action") or "")
-        if action == "add":
-            add_job(account, int(body.get("id") or 0), str(body.get("kind") or "one"))
-        elif action == "remove":
-            remove_job(account, int(body.get("index") or 0))
-        elif action == "clear":
-            account.research_plan = []
-        save_account(account)
-        return {"ok": True, **plan_view(account)}
+
+        def _apply(account) -> None:
+            if action == "add":
+                add_job(account, int(body.get("id") or 0), str(body.get("kind") or "one"))
+            elif action == "remove":
+                remove_job(account, int(body.get("index") or 0))
+            elif action == "clear":
+                account.research_plan = []
+
+        mutate_account(_apply)
+        return {"ok": True, **plan_view(load_account())}
 
     @app.post("/api/account/build-goals")
     async def account_build_goals(request: Request) -> dict[str, Any]:
         """Cele budowy na planecie: dodaj / zdejmij / przesuń. Kolejność = priorytet."""
         from backend.bot.game.account.build_goals import add_goal, move_goal, prune_done, remove_goal
-        from backend.bot.game.account.store import load_account, save_account
+        from backend.bot.game.account.store import mutate_account
 
         body = await request.json()
         if not isinstance(body, dict):
             body = {}
-        account = load_account()
-        planet = account.planet(str(body.get("planet_id") or ""))
-        if planet is None:
-            return {"ok": False, "error": "brak planety"}
-        prune_done(planet)
         action = str(body.get("action") or "")
-        if action == "add":
-            add_goal(planet, int(body.get("id") or 0), int(body.get("to") or 0))
-        elif action == "remove":
-            remove_goal(planet, int(body.get("index") or 0))
-        elif action == "move":
-            move_goal(planet, int(body.get("index") or 0), int(body.get("delta") or 0))
-        elif action == "clear":
-            planet.build_goals = []
-        save_account(account)
-        return {
-            "ok": True,
-            "planet_id": planet.id,
-            "build_goals": [dict(row) for row in (planet.build_goals or [])],
-        }
+        planet_id = str(body.get("planet_id") or "")
+
+        def _apply(account) -> dict[str, Any]:
+            planet = account.planet(planet_id)
+            if planet is None:
+                return {"ok": False, "error": "brak planety"}
+            prune_done(planet)
+            if action == "add":
+                add_goal(planet, int(body.get("id") or 0), int(body.get("to") or 0))
+            elif action == "remove":
+                remove_goal(planet, int(body.get("index") or 0))
+            elif action == "move":
+                move_goal(planet, int(body.get("index") or 0), int(body.get("delta") or 0))
+            elif action == "clear":
+                planet.build_goals = []
+            return {
+                "ok": True,
+                "planet_id": planet.id,
+                "build_goals": [dict(row) for row in (planet.build_goals or [])],
+            }
+
+        result = mutate_account(_apply, save=False)
+        if result.get("ok"):
+            from backend.bot.game.account.store import persist_account
+
+            persist_account()
+        return result
 
     @app.get("/api/calc/meta")
     def calc_meta() -> dict[str, Any]:

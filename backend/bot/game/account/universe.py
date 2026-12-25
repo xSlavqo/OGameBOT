@@ -10,7 +10,7 @@ from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.core.state.settings import settings
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.log import logger
 
 _LINK = (
@@ -227,20 +227,26 @@ def _close_overlay(page) -> None:
 
 
 def _save_scan(data: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
-    account = load_account()
-    apply_universe_scan(account, data, now=now)
-    save_account(account)
+    def _apply(account) -> dict[str, Any]:
+        apply_universe_scan(account, data, now=now)
+        return {
+            "eco": account.universe.get("economy_speed"),
+            "research": account.universe.get("research_speed"),
+            "title": account.universe.get("title") or "",
+        }
+
+    saved = mutate_account(_apply)
     logger.info(
         "Skan serwera: %s wierszy, eco=x%s badania=x%s",
         len(data.get("rows") or []),
-        account.universe.get("economy_speed"),
-        account.universe.get("research_speed"),
+        saved.get("eco"),
+        saved.get("research"),
     )
     return {
         "ok": True,
         "reason": "scanned",
         "n": len(data.get("rows") or []),
-        "title": account.universe.get("title") or "",
+        "title": saved.get("title") or "",
     }
 
 

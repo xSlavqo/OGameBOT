@@ -7,7 +7,7 @@ import time
 
 from backend.bot.browser.chrome import find_game_page
 from backend.bot.browser.human.delays import human_delay
-from backend.bot.game.account.store import load_account, save_account
+from backend.bot.game.account.store import load_account, mutate_account, persist_account
 from backend.bot.game.expeditions.ui import switch_home_planet
 from backend.bot.game.nav.left import go_to_overview
 from backend.bot.log import logger
@@ -40,13 +40,21 @@ def tick_missing_temperature(context) -> None:
         logger.info("Temperatura: planeta %s bez odczytu", planet.name)
         _retry_at = now + 45
         return
-    fresh = load_account()
-    target = fresh.planet(planet.id)
-    if target is None:
+    temp = int(match.group(1))
+    pid = str(planet.id)
+
+    def _apply(account) -> str:
+        target = account.planet(pid)
+        if target is None:
+            return ""
+        target.temperature_max = temp
+        return str(target.name or pid)
+
+    name = mutate_account(_apply, save=False)
+    if not name:
         return
-    target.temperature_max = int(match.group(1))
-    save_account(fresh)
-    logger.info("Temperatura: %s max %s°C", target.name, target.temperature_max)
+    persist_account()
+    logger.info("Temperatura: %s max %s°C", name, temp)
 
 
 def _temperature_text(page) -> str:
