@@ -332,13 +332,33 @@ def test_web_panel_account_and_dispatch() -> None:
         thread.join(timeout=5)
 
 
+def test_grow_last_unit_fills_storage() -> None:
+    """Ostatnia jednostka magazynu musi dobić cap — inaczej oś staje w miejscu."""
+    from backend.bot.game.account.timeline import _effective, _grow, _next_fill_at
+
+    stock = {"metal": 110924999, "crystal": 1000, "deuterium": 1000}
+    storage = {"metal": 110925000, "crystal": 100000, "deuterium": 100000}
+    potential = {"metal": 134240, "crystal": 80000, "deuterium": 40000}
+    t = 1_800_256_030.7661874
+    for _ in range(8):
+        eff = _effective(stock, storage, potential)
+        fill_at = _next_fill_at(t, stock, storage, eff)
+        assert fill_at is not None
+        _grow(stock, storage, eff, fill_at - t)
+        t = fill_at
+        if stock["metal"] >= storage["metal"]:
+            break
+    assert stock["metal"] == storage["metal"]
+
+
 def main() -> None:
     test_no_import_cycles()
     test_pending_enters_timeline_and_blocks_duplicate()
     test_restore_respects_needs_sync()
     test_hub_choice_goes_through_helper()
+    test_grow_last_unit_fills_storage()
     test_web_panel_account_and_dispatch()
-    print("OK: cykle importów, pending w osi, needs_sync, hub helper, panel WWW")
+    print("OK: cykle importów, pending w osi, needs_sync, hub helper, ostatnia jednostka, panel WWW")
 
 
 if __name__ == "__main__":

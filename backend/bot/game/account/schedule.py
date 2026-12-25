@@ -584,7 +584,15 @@ def _advance(
 ) -> tuple[float, dict[str, int], dict[str, int], int, list[dict[str, Any]]]:
     """Przesuń symulację z t0 do t1 (produkcja, floty, complete)."""
     t = t0
+    guard = 0
     while t < t1 - 1e-9:
+        guard += 1
+        if guard > 20000:
+            # Bezpiecznik: oś nie może dopisywać punktów w nieskończoność.
+            _grow(stock, storage, _effective(stock, storage, potential), t1 - t)
+            t = t1
+            points.append(_point(moment, t, stock, storage, potential, _effective(stock, storage, potential)))
+            break
         eff = _effective(stock, storage, potential)
         future_drop = min((row["at"] for row in drops if row["at"] > t + 1e-6), default=None)
         future_done = min((row["complete_at"] for row in active if row["complete_at"] > t + 1e-6), default=None)
@@ -594,6 +602,8 @@ def _advance(
         for cand in (future_drop, future_done, fill_at):
             if cand is not None and t < cand < next_t:
                 next_t = cand
+        if next_t <= t + 1e-9:
+            break
 
         _grow(stock, storage, eff, next_t - t)
         t = next_t

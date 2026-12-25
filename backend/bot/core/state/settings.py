@@ -137,6 +137,8 @@ def as_bool(value: Any, default: bool = False) -> bool:
 def _ensure_config_file() -> Path:
     """Uzupełnij brakujące klucze w settings.json (bez kasowania Twoich wartości)."""
     global _ensured
+    if _ensured and CONFIG_PATH.is_file():
+        return CONFIG_PATH
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     raw = load_file(CONFIG_PATH)
     if not isinstance(raw, dict):

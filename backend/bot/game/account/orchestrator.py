@@ -7,6 +7,7 @@ Stocznia wejdzie tu później tym samym łańcuchem, bez zmiany wykonawców.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from backend.bot.core.state.settings import settings
@@ -27,6 +28,9 @@ from backend.bot.game.account.timeline import (
     set_plan_drops,
     set_planned_drops,
 )
+
+# Jeden plan naraz: panel i bot nie liczą osi równolegle.
+_plan_account_lock = threading.Lock()
 
 _SCHEME_LIMIT = 10
 
@@ -117,6 +121,22 @@ def plan_account(
     4) dispatch + hub_queue
     5) drugi przebieg osi z planned_arrivals (lista dostaw bez zmian)
     """
+    with _plan_account_lock:
+        return _plan_account_body(
+            account,
+            limit=limit,
+            trips=trips,
+            now=now,
+        )
+
+
+def _plan_account_body(
+    account: Any,
+    *,
+    limit: int = _SCHEME_LIMIT,
+    trips: list | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
     inputs = collect_inputs(account, trips=trips, now=now)
     incoming = list(inputs.get("incoming") or [])
     moment = inputs.get("now")

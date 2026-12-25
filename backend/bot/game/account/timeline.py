@@ -93,8 +93,9 @@ def _grow(
             stock[key] = stock[key] + int(add)
             continue
         room = cap - stock[key]
-        # Epsilon: float przy dokładnym „time-to-cap” zostawia 19999.999 → pętla w miejscu.
-        if add >= room - 1e-6:
+        # Float przy time-to-cap: add bywa 0.999997 przy room=1.
+        # 1e-6 było za małe → int(add)=0 i oś stała w miejscu.
+        if add >= room - 1e-4:
             stock[key] = cap
         else:
             stock[key] = stock[key] + int(add)
