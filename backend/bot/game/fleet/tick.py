@@ -163,6 +163,10 @@ def _run_dispatch(context) -> None:
         dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
         if dest in flying:
             continue
+        from backend.bot.game.fleet_watch.pending_transports import planet_needs_sync
+
+        if planet_needs_sync(str(row.get("planet_id") or "")):
+            continue
         todo.append(row)
     from backend.bot.game.account.dispatch_audit import audit, dispatch_row_audit
     from backend.bot.game.account.hub_queue import hub_pool, hub_stock
@@ -212,7 +216,7 @@ def _run_dispatch(context) -> None:
     sent = 0
     try:
         control.set_state(STATE_RUNNING, "dosył surowców")
-        sent = _run_round(page, hub.id, todo)
+        sent = _run_round(page, hub, todo)
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:
         raise
@@ -249,7 +253,8 @@ def _refresh_hub_after_send(page, origin_id: str) -> None:
         logger.debug("dosył doloty: %s", exc)
 
 
-def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
+def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
+    origin_id = str(getattr(hub, "id", "") or "")
     switch_home_planet(page, origin_id)
     human_delay(0.7, 0.25)
     open_fleet_page(page)
@@ -344,6 +349,16 @@ def _run_round(page, origin_id: str, todo: list[dict[str, Any]]) -> int:
 
         sent += 1
         remember_dispatch_pack(str(row.get("planet_id") or ""), row.get("orders"))
+        from backend.bot.game.account.store import record_sent_delivery
+
+        record_sent_delivery(
+            hub_id=origin_id,
+            hub_is_moon=bool(getattr(hub, "is_moon", False)),
+            dest_planet_id=str(row.get("planet_id") or ""),
+            dest_coords=dest,
+            cargo=cargo,
+            eta=time.time() + float(row.get("eta_s") or 0),
+        )
         logger.debug(
             "dosył %s → %s [%s] M%s K%s D%s ships=%s",
             origin_id,

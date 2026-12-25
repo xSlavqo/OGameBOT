@@ -92,9 +92,18 @@ def get_eventbox_state() -> dict[str, Any]:
 
 
 def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live", page=None) -> None:
+    from backend.bot.game.fleet_watch.pending_transports import (
+        merge_pending_into_fleets,
+        persist_from_fleets,
+        reconcile_startup,
+    )
+
     now = int(time.time())
+    incoming = merge_pending_into_fleets(list(fleets or []))
+    persist_from_fleets(incoming)
+    reconcile_startup(incoming)
     rows: list[dict[str, Any]] = []
-    for f in fleets:
+    for f in incoming:
         row = dict(f)
         row["leg_duration_s"] = _remember_duration(None, row, now)
         rows.append(row)
@@ -113,6 +122,15 @@ def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
     Powrót do live: aktualizuj po event_id / fleet_id, dorzuć nowe,
     zostaw tylko to, co widać w grze (lekka synchronizacja).
     """
+    from backend.bot.game.fleet_watch.pending_transports import (
+        merge_pending_into_fleets,
+        persist_from_fleets,
+        reconcile_startup,
+    )
+
+    incoming = merge_pending_into_fleets(list(fleets or []))
+    persist_from_fleets(incoming)
+    reconcile_startup(incoming)
     with _lock:
         prev = list(_snapshot.get("fleets") or [])
         by_id: dict[str, dict[str, Any]] = {}
@@ -124,7 +142,7 @@ def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
         now = int(time.time())
-        for f in fleets:
+        for f in incoming:
             key = _fleet_key(f)
             if key and key in by_id:
                 old = by_id[key]

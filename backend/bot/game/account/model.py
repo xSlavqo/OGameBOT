@@ -682,6 +682,10 @@ class Account:
         # Ostatni odczyt górnego paska surowców; bar_interval_s = wylosowana przerwa do następnego.
         self.bar_synced_at = 0.0
         self.bar_interval_s = 180
+        # Kupka huba-księżyca (dawniej runtime/hub_stock.json).
+        self.hub_stock: dict[str, Any] = {}
+        # Lecące TAM + planety do syncu paska (dawniej runtime/pending_transports.json).
+        self.pending_transports: dict[str, Any] = blank_pending_transports()
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -722,6 +726,8 @@ class Account:
             "archived_planets": {
                 pid: dict(row) for pid, row in self.archived_planets.items()
             },
+            "hub_stock": copy_hub_stock(self.hub_stock),
+            "pending_transports": copy_pending_transports(self.pending_transports),
         }
 
     @classmethod
@@ -756,6 +762,8 @@ class Account:
         for pid, planet_raw in (raw.get("archived_planets") or {}).items():
             if isinstance(planet_raw, dict):
                 account.archived_planets[str(pid)] = dict(planet_raw)
+        account.hub_stock = copy_hub_stock(raw.get("hub_stock"))
+        account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
         return account
 
     def advance(self, now: float) -> None:
@@ -804,6 +812,46 @@ class Account:
         if changed:
             for planet in self.planets.values():
                 planet.recalc()
+
+
+def blank_pending_transports() -> dict[str, Any]:
+    return {"transports": {}, "needs_sync": []}
+
+
+def copy_hub_stock(raw: Any) -> dict[str, Any]:
+    """Kopia stanu huba — te same pola co dawny hub_stock.json."""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    row = dict(raw)
+    keys = row.get("landed_keys") or []
+    row["landed_keys"] = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
+    pending = row.get("pending_lands") or []
+    row["pending_lands"] = [dict(item) for item in pending if isinstance(item, dict)] if isinstance(pending, list) else []
+    return row
+
+
+def copy_pending_transports(raw: Any) -> dict[str, Any]:
+    """Kopia TAM w locie + lista needs_sync."""
+    if not isinstance(raw, dict):
+        return blank_pending_transports()
+    trans = raw.get("transports")
+    if not isinstance(trans, dict):
+        trans = {}
+    sync = raw.get("needs_sync")
+    if not isinstance(sync, list):
+        sync = []
+    ids: list[str] = []
+    seen: set[str] = set()
+    for item in sync:
+        pid = str(item or "").strip()
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        ids.append(pid)
+    return {
+        "transports": {str(k): dict(v) for k, v in trans.items() if isinstance(v, dict)},
+        "needs_sync": ids,
+    }
 
 
 def _queue_rows(raw: Any) -> list[dict[str, Any]]:

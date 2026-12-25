@@ -71,7 +71,7 @@ def hub_stock(account: Account, hub: Any | None) -> dict[str, int]:
         return empty
     from backend.bot.game.account.hub_scan import moon_hub_stock
 
-    moon = moon_hub_stock(hub)
+    moon = moon_hub_stock(hub, account)
     if moon is not None:
         return moon
     planet = account.planet(str(getattr(hub, "id", "") or ""))

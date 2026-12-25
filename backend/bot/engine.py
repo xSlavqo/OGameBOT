@@ -104,6 +104,12 @@ def _loop_until_stop(context) -> None:
         except Exception as exc:
             logger.debug("temperatura — %s", exc)
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
+        try:
+            from backend.bot.game.fleet_watch.pending_transports import tick_stale_landing_sync
+
+            tick_stale_landing_sync(context)
+        except Exception as exc:
+            logger.debug("sync dolotu offline — %s", exc)
         context = _safe_tick(context, "eventbox", tick_eventbox)
         try:
             from backend.bot.game.account.store import apply_landed_cargo

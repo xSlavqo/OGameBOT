@@ -10,11 +10,20 @@ from typing import Any, TypeVar
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR
-from backend.bot.game.account.model import Account, Planet
+from backend.bot.game.account.model import (
+    Account,
+    Planet,
+    copy_hub_stock,
+    copy_pending_transports,
+)
 from backend.bot.game.account.origin import apply_origin
 from backend.bot.log import logger
 
 ACCOUNT_PATH = PROJECT_DIR / "runtime" / "account.json"
+# Stare pliki — tylko jednorazowa migracja przy starcie, potem nikt tu nie pisze.
+HUB_STOCK_LEGACY_PATH = PROJECT_DIR / "runtime" / "hub_stock.json"
+PENDING_LEGACY_PATH = PROJECT_DIR / "runtime" / "pending_transports.json"
+_RES = ("metal", "crystal", "deuterium")
 
 T = TypeVar("T")
 
@@ -22,11 +31,33 @@ _lock = threading.RLock()
 _live: Account | None = None
 
 
+def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
+    """
+    Gdy account.json nie ma jeszcze pól huba / TAM, a stare pliki są na dysku —
+    wczytaj je do Account. Zapis robi wołający.
+    """
+    changed = False
+    if "hub_stock" not in raw:
+        old = load_file(HUB_STOCK_LEGACY_PATH)
+        if isinstance(old, dict) and old:
+            account.hub_stock = copy_hub_stock(old)
+            changed = True
+            logger.info("Migracja: hub_stock.json → account.json")
+    if "pending_transports" not in raw:
+        old = load_file(PENDING_LEGACY_PATH)
+        if isinstance(old, dict) and old:
+            account.pending_transports = copy_pending_transports(old)
+            changed = True
+            logger.info("Migracja: pending_transports.json → account.json")
+    return changed
+
+
 def _read_from_disk() -> Account:
     raw = load_file(ACCOUNT_PATH) or {}
-    if not raw:
-        return Account()
-    return Account.from_dict(raw)
+    account = Account.from_dict(raw) if raw else Account()
+    if _migrate_legacy_into(account, raw):
+        save_file_atomic(ACCOUNT_PATH, account.to_dict())
+    return account
 
 
 def _ensure_loaded() -> Account:
@@ -139,11 +170,13 @@ def correct_planet_stocks(
     """
     pid = str(planet_id or "")
     moment = time.time() if now is None else float(now)
+    from backend.bot.game.fleet_watch.pending_transports import mark_planet_synced_on, planet_needs_sync_on
 
     def _apply(account: Account) -> bool:
         planet = account.planet(pid)
         if planet is None:
             return False
+        force_bar = planet_needs_sync_on(account, pid)
         if storage_metal or storage_crystal or storage_deuterium:
             planet.set_storage_seen(storage_metal, storage_crystal, storage_deuterium)
             planet.recalc()
@@ -159,7 +192,7 @@ def correct_planet_stocks(
         }
 
         bar_m, bar_c, bar_d = int(metal), int(crystal), int(deuterium)
-        held = _hold_pending_lands(planet, bar_m, bar_c, bar_d, moment)
+        held = None if force_bar else _hold_pending_lands(planet, bar_m, bar_c, bar_d, moment)
         if held is not None:
             bar_m, bar_c, bar_d = held
         had_m, had_c, had_d = int(planet.metal), int(planet.crystal), int(planet.deuterium)
@@ -211,6 +244,8 @@ def correct_planet_stocks(
         account.bar_synced_at = moment
         if next_gap_s is not None and next_gap_s > 0:
             account.bar_interval_s = int(round(next_gap_s))
+        if force_bar:
+            mark_planet_synced_on(account, pid)
         return True
 
     ok = mutate_account(_apply, save=False)
@@ -420,6 +455,7 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
     get_live_snapshot()
     drops = list(landed_deliveries() or [])
     moment = time.time() if now is None else float(now)
+    remove_keys: list[str] = []
     hub_box: dict[str, Any] = {"hub": None}
 
     def _apply(live: Account) -> bool:
@@ -436,10 +472,13 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
                 continue
             key = str(drop.get("key") or "").strip()
             if not key or key in planet.landed_keys:
+                if key:
+                    remove_keys.append(key)
                 continue
             planet.landed_keys.append(key)
             planet.landed_keys = planet.landed_keys[-30:]
             changed = True
+            remove_keys.append(key)
             if drop.get("moon"):
                 continue
             if planet.resources_at > 0 and moment > planet.resources_at:
@@ -518,15 +557,22 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
             hub_box["hub"] = find_hub(live)
         except Exception:
             hub_box["hub"] = None
+        # Dolot: zdejmij TAM z pending w tej samej mutacji co doliczenie kupki.
+        from backend.bot.game.fleet_watch.pending_transports import remove_transport_on
+
+        for key in remove_keys:
+            if remove_transport_on(live, key):
+                changed = True
+        try:
+            from backend.bot.game.account.hub_scan import apply_hub_landed_on
+
+            if apply_hub_landed_on(live, hub_box.get("hub")):
+                changed = True
+        except Exception:
+            pass
         return changed
 
     changed = mutate_account(_apply, save=False)
-    try:
-        from backend.bot.game.account.hub_scan import apply_hub_landed
-
-        apply_hub_landed(hub_box.get("hub"))
-    except Exception:
-        pass
     if changed:
         persist_account()
     return load_account()
@@ -566,6 +612,9 @@ def import_origin_export(export: dict[str, Any]) -> Account:
             planet.landed_keys = []
             planet.pending_lands = []
             planet.prev_bar_at = 0.0
+        # Origin nie rusza huba ani TAM w locie — to osobny stan konta.
+        account.hub_stock = copy_hub_stock(previous.hub_stock)
+        account.pending_transports = copy_pending_transports(previous.pending_transports)
         return account
 
     with _lock:
@@ -574,6 +623,56 @@ def import_origin_export(export: dict[str, Any]) -> Account:
         _live = account
         _write_live(account)
         return _snapshot(account)
+
+
+def record_sent_delivery(
+    *,
+    hub_id: str,
+    hub_is_moon: bool,
+    dest_planet_id: str,
+    dest_coords: str,
+    cargo: dict[str, int],
+    eta: float = 0.0,
+    key: str = "",
+) -> str:
+    """
+    Po udanym TAM: zdejmij ładunek z huba i dopisz pending — jeden zapis.
+    Zwraca klucz wpisu (prowizoryczny, aż eventlista nada e:ID).
+    """
+    hid = str(hub_id or "").strip()
+    pid = str(dest_planet_id or "").strip()
+    coords = str(dest_coords or "").strip()
+    send_key = str(key or "").strip() or f"send:{pid}:{int(time.time() * 1000)}"
+    add = {name: max(0, int((cargo or {}).get(name) or 0)) for name in _RES}
+
+    def _apply(account: Account) -> str:
+        if hub_is_moon:
+            stock = copy_hub_stock(account.hub_stock)
+            if hid and (not stock.get("id") or str(stock.get("id") or "") == hid):
+                stock["id"] = hid or str(stock.get("id") or "")
+                for name in _RES:
+                    stock[name] = max(0, int(stock.get(name) or 0) - int(add[name]))
+                account.hub_stock = stock
+        else:
+            planet = account.planet(hid) if hid else None
+            if planet is not None:
+                planet.metal = max(0, int(planet.metal) - int(add["metal"]))
+                planet.crystal = max(0, int(planet.crystal) - int(add["crystal"]))
+                planet.deuterium = max(0, int(planet.deuterium) - int(add["deuterium"]))
+        pending = copy_pending_transports(account.pending_transports)
+        pending["transports"][send_key] = {
+            "key": send_key,
+            "planet_id": pid,
+            "coords": coords,
+            "eta": float(eta or 0),
+            "metal": int(add["metal"]),
+            "crystal": int(add["crystal"]),
+            "deuterium": int(add["deuterium"]),
+        }
+        account.pending_transports = pending
+        return send_key
+
+    return mutate_account(_apply, save=True)
 
 
 def _coords_parts(coords: str) -> tuple[int, int, int]:

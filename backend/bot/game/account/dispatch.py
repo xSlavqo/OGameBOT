@@ -521,12 +521,16 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
         next_step = _next_build_step(planet, pending)
     next_cost = {key: int(next_step.get(key) or 0) for key in _RES}
     skip_code = ""
+    from backend.bot.game.fleet_watch.pending_transports import planet_needs_sync
+
     if is_hub:
         skip_code = "hub"
     elif hub is None:
         skip_code = "brak_huba"
     elif not _dispatch_on(planet.id):
         skip_code = "wylaczona"
+    elif planet_needs_sync(planet.id):
+        skip_code = "needs_sync"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
     elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
@@ -602,7 +606,7 @@ def _row_from_planet(planet: Planet, hub: HubPlace | None) -> dict[str, Any]:
 
 def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
     """Unix: kiedy ruszyć z huba, by dolecieć 60 s przed końcem kolejki."""
-    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki", "wylaczona"):
+    if is_hub or skip_code in ("hub", "brak_huba", "autobudowa", "brak_paczki", "wylaczona", "needs_sync"):
         return 0.0
     wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
     return time.time() + wait
