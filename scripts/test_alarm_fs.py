@@ -442,6 +442,61 @@ def test_fleet_not_ready_on_movement() -> None:
     assert here2 is True
 
 
+def test_send_uses_send_all_ships() -> None:
+    """Alarm FS woła send_fleet z całą flotą (#sendall)."""
+    from unittest.mock import patch
+
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    _use_temp_account()
+    reset_alarm_fs_state()
+    captured: dict = {}
+
+    def fake_send(page, **kwargs):
+        captured.update(kwargs)
+
+    plan = {
+        "event_id": "atk-sendall",
+        "object_id": "11",
+        "object": dict(PLANET_A),
+        "arrival_time": int(time.time()) + 600,
+    }
+    objects = [PLANET_A, MOON_A]
+    scan = {"shipsOnPlanet": [{"id": 203, "number": 10}]}
+    target = {
+        "id": "91",
+        "name": "Dom (k)",
+        "galaxy": 1,
+        "system": 10,
+        "position": 8,
+        "coords": "1:10:8",
+        "is_moon": True,
+        "speed_percent": 100,
+        "flight_s": 12,
+    }
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.open_fleet_page"),
+        patch.object(alarm_mod, "human_delay"),
+        patch.object(alarm_mod, "_wait_fleet_ships", return_value=True),
+        patch.object(alarm_mod, "scan_fleetdispatch", return_value=scan),
+        patch.object(alarm_mod, "pick_fs_target", return_value=target),
+        patch.object(alarm_mod, "send_fleet", side_effect=fake_send),
+        patch.object(alarm_mod, "mark_handled"),
+        patch.object(alarm_mod, "_notify"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+    ):
+        alarm_mod._execute_plan(_Page(), plan, objects)
+
+    assert captured.get("send_all_ships") is True, captured
+    assert captured.get("max_cargo_dkm") is True, captured
+    reset_alarm_fs_state()
+
+
 def test_flee_now_when_late() -> None:
     now = 1_000_000
     flee_at, lead_s = roll_flee_at(
@@ -503,8 +558,9 @@ def main() -> None:
     test_no_second_moon_alert()
     test_flee_now_when_late()
     test_fleet_not_ready_on_movement()
+    test_send_uses_send_all_ships()
     test_web_panel_free_port()
-    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, restart planu, brak księżyca, Flota, WWW")
+    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, restart planu, brak księżyca, Flota, sendall, WWW")
 
 
 if __name__ == "__main__":

@@ -205,6 +205,7 @@ def send_fleet(
     cargo: dict[str, int] | None = None,
     expedition_hours: int | None = None,
     max_cargo_dkm: bool = False,
+    send_all_ships: bool = False,
 ) -> None:
     """Jedna flota. Po Wyślij gra wraca na fleet1."""
     from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
@@ -215,13 +216,15 @@ def send_fleet(
         human_delay(0.6, 0.2)
 
     _ensure_fleet1(page, open_fleet_page)
-    reset = page.locator("#resetall")
-    if reset.count() and reset.first.is_visible():
-        human_click(reset.first, dismiss=False, scroll=True)
-        human_delay(0.45, 0.15)
+    _reset_fleet_form(page)
 
-    fill_ships(page, ships)
-    human_delay(0.6, 0.2)
+    if send_all_ships:
+        _click_send_all(page)
+        if _continue_to_fleet2_off(page):
+            raise RuntimeError("brak_statkow")
+    else:
+        fill_ships(page, ships)
+        human_delay(0.6, 0.2)
     click_continue_to_fleet2(page)
 
     if not _pick_slbox(page, galaxy, system, position, target_type):
@@ -241,6 +244,42 @@ def send_fleet(
         set_expedition_hours(page, expedition_hours)
     click_send_fleet(page)
     _wait_fleet1(page)
+
+
+def _reset_fleet_form(page) -> None:
+    """Wyczyść fleet1 przez #resetall (retry i start wysyłki)."""
+    reset = page.locator("a#resetall")
+    if reset.count() == 0:
+        reset = page.locator("#resetall")
+    if reset.count() and reset.first.is_visible():
+        human_click(reset.first, dismiss=False, scroll=True)
+        human_delay(0.45, 0.15)
+
+
+def _click_send_all(page) -> None:
+    """Klik „Wybierz wszystkie statki” zamiast wpisywania każdego typu."""
+    loc = page.locator("a#sendall")
+    if loc.count() == 0:
+        loc = page.locator("#sendall")
+    if loc.count() == 0 or not loc.first.is_visible():
+        raise RuntimeError("brak #sendall")
+    human_click(loc.first, dismiss=False, scroll=True)
+    human_delay(0.6, 0.2)
+    deadline = time.time() + 8.0
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        if not _continue_to_fleet2_off(page):
+            return
+        time.sleep(0.2)
+
+
+def _continue_to_fleet2_off(page) -> bool:
+    """True gdy Dalej nadal ma klasę off (brak wybranych statków)."""
+    btn = page.locator("#continueToFleet2")
+    if btn.count() == 0:
+        return True
+    cls = btn.first.get_attribute("class") or ""
+    return "off" in cls.split()
 
 
 def fill_ships(page, composition: dict[int, int]) -> None:

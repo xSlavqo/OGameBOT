@@ -758,12 +758,18 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
                 target_type=3,
                 speed_percent=int(target["speed_percent"]),
                 max_cargo_dkm=True,
+                send_all_ships=True,
             )
             last_exc = None
             break
         except StopRequested:
             raise
         except Exception as exc:
+            if "brak_statkow" in str(exc):
+                logger.info("Alarm FS: %s — brak statków do ewakuacji.", name)
+                _notify(f"Alarm FS: {name} — brak statków do ewakuacji.")
+                mark_handled(eid, no_ships=True)
+                return
             last_exc = exc
             logger.debug("Alarm FS: próba %s/%s — %s", attempt, _SEND_TRIES, exc)
             if attempt < _SEND_TRIES:

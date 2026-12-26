@@ -318,6 +318,41 @@ def test_empty_moon_not_rescanned_every_tick() -> None:
         reset_hub_sweep_state()
 
 
+def test_send_uses_send_all_ships() -> None:
+    """Zwózka woła send_fleet z całą flotą (#sendall), ładunek DKM bez zmian."""
+    from unittest.mock import patch
+
+    from backend.bot.game.fleet import hub_sweep as sweep_mod
+
+    captured: dict = {}
+
+    def fake_send(page, **kwargs):
+        captured.update(kwargs)
+
+    plan = {
+        "moon_id": MOON_A,
+        "hub_id": MOON_B,
+        "ships": {202: 2, 203: 8},
+        "ships_n": 10,
+        "galaxy": 1,
+        "system": 20,
+        "position": 4,
+        "origin_name": "A (k)",
+        "dest_name": "B (k)",
+    }
+    with (
+        patch.object(sweep_mod, "send_fleet", side_effect=fake_send),
+        patch.object(sweep_mod, "_scan_moon", return_value=True),
+        patch.object(sweep_mod, "_notify_sweep"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+    ):
+        ok = sweep_mod._send_sweep(object(), plan)
+
+    assert ok is True
+    assert captured.get("send_all_ships") is True, captured
+    assert captured.get("max_cargo_dkm") is True, captured
+
+
 def test_keep_one_fleet_slot() -> None:
     snap = _save_settings()
     try:
@@ -341,7 +376,8 @@ def main() -> None:
     test_no_duplicate_deploy()
     test_keep_one_fleet_slot()
     test_empty_moon_not_rescanned_every_tick()
-    print("OK: zwózka A→B, skip manual/off/FS/alarm/duplikat/1 slot, pusty księżyc raz")
+    test_send_uses_send_all_ships()
+    print("OK: zwózka A→B, skip manual/off/FS/alarm/duplikat/1 slot, pusty księżyc raz, sendall")
 
 
 if __name__ == "__main__":

@@ -456,18 +456,27 @@ def _send_sweep(page, plan: dict[str, Any]) -> bool:
     ships = {int(k): int(v) for k, v in (plan.get("ships") or {}).items() if int(v or 0) > 0}
     if not origin_id or not ships:
         return False
-    send_fleet(
-        page,
-        origin_id=origin_id,
-        ships=ships,
-        galaxy=int(plan.get("galaxy") or 0),
-        system=int(plan.get("system") or 0),
-        position=int(plan.get("position") or 0),
-        mission=4,
-        target_type=3,
-        speed_percent=100,
-        max_cargo_dkm=True,
-    )
+    try:
+        send_fleet(
+            page,
+            origin_id=origin_id,
+            ships=ships,
+            galaxy=int(plan.get("galaxy") or 0),
+            system=int(plan.get("system") or 0),
+            position=int(plan.get("position") or 0),
+            mission=4,
+            target_type=3,
+            speed_percent=100,
+            max_cargo_dkm=True,
+            send_all_ships=True,
+        )
+    except StopRequested:
+        raise
+    except Exception as exc:
+        if "brak_statkow" in str(exc):
+            logger.info("Zwózka: %s — brak statków", origin_id)
+            return False
+        raise
     try:
         from backend.bot.game.fleet_watch.watcher import refresh_eventlist_now
 
