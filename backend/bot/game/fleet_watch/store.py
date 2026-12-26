@@ -247,11 +247,16 @@ def _planned_dispatch_starts(account, now: float | None = None) -> list[float] |
         for row in dispatch.values():
             if not isinstance(row, dict) or row.get("is_hub"):
                 continue
-            send_at = float(row.get("send_at") or 0)
-            if send_at <= 0 and row.get("can_send"):
-                send_at = moment
-            if send_at > 0:
-                starts.append(send_at)
+            pack_rows = [row]
+            follow = row.get("followup")
+            if isinstance(follow, dict):
+                pack_rows.append(follow)
+            for pack in pack_rows:
+                send_at = float(pack.get("send_at") or 0)
+                if send_at <= 0 and pack.get("can_send"):
+                    send_at = moment
+                if send_at > 0:
+                    starts.append(send_at)
         return starts
     except Exception:
         return None

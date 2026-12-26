@@ -745,6 +745,7 @@ def _row_from_planet(
         "hub_id": hub.id if hub is not None else "",
         "skip_code": skip_code,
         "skip": skip_code,
+        "pack_kind": "build",
         "dispatch_on": (not is_hub) and _dispatch_on(planet.id),
         "can_send": (not is_hub) and skip_code == "",
         "send_at": _send_at(skip_code, timing_remain, eta_s, is_hub, now=moment),
@@ -800,6 +801,63 @@ def _assign_queue_ranks(rows: list[dict[str, Any]]) -> None:
         row["rank_total"] = total
 
 
+def _clone_dispatch_row(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    out["orders"] = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
+    out.pop("followup", None)
+    return out
+
+
+def _fill_research_fields(
+    row: dict[str, Any],
+    *,
+    r_label: str,
+    need_r: dict[str, int],
+    remain_r: float,
+    idle: bool,
+    moment: float,
+) -> None:
+    row["research_label"] = r_label
+    row["research_metal"] = int(need_r["metal"])
+    row["research_crystal"] = int(need_r["crystal"])
+    row["research_deuterium"] = int(need_r["deuterium"])
+    row["research_remain_s"] = 0.0 if idle else float(remain_r)
+    row["research_end_at"] = 0.0 if idle or remain_r <= 0 else moment + float(remain_r)
+    row["lab_idle"] = bool(idle)
+
+
+def _apply_research_timing(
+    row: dict[str, Any],
+    *,
+    send: dict[str, int],
+    send_at: float,
+    moment: float,
+    pack_kind: str,
+    r_label: str,
+) -> None:
+    send_n = int(send["metal"]) + int(send["crystal"]) + int(send["deuterium"])
+    skip = str(row.get("skip_code") or "")
+    if skip in ("hub", "brak_huba", "wylaczona", "needs_sync"):
+        pass
+    elif send_n <= 0:
+        skip = "brak_paczki"
+    elif send_at > moment + 1.0:
+        skip = "za_wczesnie"
+    else:
+        skip = ""
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+    row["purpose"] = "research"
+    row["pack_kind"] = pack_kind
+    row["skip_code"] = skip
+    row["skip"] = skip
+    row["can_send"] = skip == "" and send_n > 0
+    row["send_at"] = 0.0 if skip in ("hub", "brak_huba", "wylaczona", "needs_sync", "brak_paczki") else float(send_at)
+    if r_label:
+        row["next_label"] = r_label
+
+
 def apply_lab_research(
     account: Account,
     row: dict[str, Any],
@@ -808,9 +866,8 @@ def apply_lab_research(
     now: float | None = None,
 ) -> None:
     """
-    Lab: budowa zostaje przy zwykłej paczce (raz, mag, za_wczesnie).
-    Dokładamy tylko brak na następny klik badania. Ponad mag może iść tylko badanie.
-    Gdy badanie zjada zapas budowy — dokładamy brakującą resztę tej samej paczki.
+    Lab: dosył na badanie ma własny termin (od razu albo 60 s przed końcem badania).
+    Nie czeka na koniec budowy. W tym samym oknie — wspólna paczka; inaczej osobny wiersz.
     """
     del hub
     from backend.bot.game.account.locks import research_blocked_until
@@ -819,11 +876,12 @@ def apply_lab_research(
         job_cost,
         lab_id,
         lab_idle,
-        need_now,
+        next_job,
         research_click_on,
         research_remain_s,
     )
 
+    row.setdefault("pack_kind", "build")
     if not research_click_on(account):
         return
     moment = time.time() if now is None else float(now)
@@ -840,7 +898,7 @@ def apply_lab_research(
         return
 
     eta_s = float(row.get("eta_s") or 0)
-    job = need_now(account, eta_s=eta_s)
+    job = next_job(account)
     local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
     build_cost = {key: int(row.get(f"cost_{key}") or 0) for key in _RES}
     if not _autobuild_on(planet.id):
@@ -853,12 +911,13 @@ def apply_lab_research(
         for key in _RES:
             need_r[key] = int(cost[key])
         kind = "+5" if str(job.get("kind")) == "plus5" else "+1"
-        r_label = f"{job.get('name') or job.get('id')} {kind}"
+        to_level = int(job.get("to") or 0)
+        name = str(job.get("name") or job.get("id") or "")
+        r_label = f"{name} {to_level} {kind}".strip() if to_level else f"{name} {kind}".strip()
 
-    row["research_label"] = r_label
-    row["research_metal"] = int(need_r["metal"])
-    row["research_crystal"] = int(need_r["crystal"])
-    row["research_deuterium"] = int(need_r["deuterium"])
+    remain_r = research_remain_s(account, now=moment)
+    idle = lab_idle(account)
+    _fill_research_fields(row, r_label=r_label, need_r=need_r, remain_r=remain_r, idle=idle, moment=moment)
     row["build_need_metal"] = int(build_cost["metal"])
     row["build_need_crystal"] = int(build_cost["crystal"])
     row["build_need_deuterium"] = int(build_cost["deuterium"])
@@ -868,15 +927,12 @@ def apply_lab_research(
 
     leftover = _sub_stock(local, need_r)
     lack_r = {key: max(0, int(need_r[key]) - int(local[key])) for key in _RES}
-    # Kradzież = kupka starczała na paczkę budowy, a po badaniu już nie.
     covers_build = _autobuild_on(planet.id) and _covers(local, build_cost) and _has_cost(build_cost)
     steal = covers_build and any(int(leftover[key]) < int(build_cost[key]) for key in _RES)
     research_cargo = any(lack_r[key] > 0 for key in _RES) or steal
     if not research_cargo:
         return
 
-    remain_r = research_remain_s(account)
-    idle = lab_idle(account)
     if idle:
         r_send_at = moment
     else:
@@ -884,40 +940,84 @@ def apply_lab_research(
         r_send_at = moment + wait
     b_send_at = float(row.get("send_at") or 0)
     b_skip = str(row.get("skip_code") or "")
-    build_window = b_skip not in ("za_wczesnie", "hub", "brak_huba", "wylaczona", "autobudowa")
+    build_ready = b_skip not in ("za_wczesnie", "hub", "brak_huba", "wylaczona", "autobudowa", "brak_paczki")
     similar = False
-    if build_window:
+    if b_skip not in ("hub", "brak_huba", "wylaczona", "autobudowa"):
         if r_send_at > 0 and b_send_at > 0:
             similar = abs(r_send_at - b_send_at) <= max(eta_s, float(_SAME_FLIGHT_S))
-        else:
+        elif build_ready and idle:
             similar = True
-    combine = steal or similar or (idle and build_window)
+    combine = steal or similar
 
-    send = {key: 0 for key in _RES}
     if combine:
-        for key in _RES:
-            send[key] = max(0, int(need_r[key]) + int(build_cost[key]) - int(local[key]))
+        send = {key: max(0, int(need_r[key]) + int(build_cost[key]) - int(local[key])) for key in _RES}
+        send_at = r_send_at
+        if b_send_at > 0:
+            send_at = min(r_send_at, b_send_at) if r_send_at > 0 else b_send_at
+        if idle or (build_ready and r_send_at <= moment + 1.0):
+            send_at = moment
+        _apply_research_timing(
+            row,
+            send=send,
+            send_at=send_at,
+            moment=moment,
+            pack_kind="both",
+            r_label=r_label,
+        )
+        return
+
+    research_send = dict(lack_r)
+    research_row = _clone_dispatch_row(row)
+    research_row["orders"] = []
+    research_row["n"] = 0
+    research_row["seconds"] = 0
+    research_row["cost_metal"] = 0
+    research_row["cost_crystal"] = 0
+    research_row["cost_deuterium"] = 0
+    _fill_research_fields(
+        research_row,
+        r_label=r_label,
+        need_r=need_r,
+        remain_r=remain_r,
+        idle=idle,
+        moment=moment,
+    )
+    research_row["build_need_metal"] = 0
+    research_row["build_need_crystal"] = 0
+    research_row["build_need_deuterium"] = 0
+    _apply_research_timing(
+        research_row,
+        send=research_send,
+        send_at=r_send_at,
+        moment=moment,
+        pack_kind="research",
+        r_label=r_label,
+    )
+
+    build_row = _clone_dispatch_row(row)
+    build_row["pack_kind"] = "build"
+    build_row["purpose"] = ""
+    build_row["research_separate"] = True
+    _fill_research_fields(
+        build_row,
+        r_label=r_label,
+        need_r=need_r,
+        remain_r=remain_r,
+        idle=idle,
+        moment=moment,
+    )
+
+    research_first = True
+    if b_send_at > 0 and r_send_at > b_send_at + 1.0:
+        research_first = False
+    if research_first:
+        follow = build_row
+        row.clear()
+        row.update(research_row)
+        row["followup"] = follow
     else:
-        send = dict(lack_r)
-
-    row["metal"] = int(send["metal"])
-    row["crystal"] = int(send["crystal"])
-    row["deuterium"] = int(send["deuterium"])
-    row["purpose"] = "research"
-
-    send_n = send["metal"] + send["crystal"] + send["deuterium"]
-    skip = str(row.get("skip_code") or "")
-    if send_n <= 0:
-        skip = "brak_paczki"
-    elif skip in ("", "brak_paczki", "za_wczesnie", "autobudowa"):
-        skip = ""
-    row["skip_code"] = skip
-    row["skip"] = skip
-    row["can_send"] = skip == "" and send_n > 0
-    if idle or r_send_at <= b_send_at or b_send_at <= 0 or not combine:
-        row["send_at"] = r_send_at if r_send_at > 0 else moment
-    if r_label:
-        row["next_label"] = r_label
+        row["followup"] = research_row
+        row["pack_kind"] = "build"
 
 
 def preview_all(
@@ -968,7 +1068,12 @@ def plan_dispatch(
         dispatch[str(pid)] = packed
     flying_all = set(flying or [])
     flying_all |= flying_dests_from_pending(account)
-    packed_rows = list(dispatch.values())
+    packed_rows: list[dict[str, Any]] = []
+    for packed in dispatch.values():
+        packed_rows.append(packed)
+        follow = packed.get("followup")
+        if isinstance(follow, dict):
+            packed_rows.append(follow)
     for packed in packed_rows:
         dest = coords_key(
             f"{int(packed.get('galaxy') or 0)}:{int(packed.get('system') or 0)}:{int(packed.get('position') or 0)}"
@@ -1152,7 +1257,16 @@ def dispatch_board(
             row["skip_code"] = "tam_w_locie"
             row["skip"] = "tam_w_locie"
             row["can_send"] = False
+        follow = row.get("followup")
         rows.append(row)
+        if isinstance(follow, dict):
+            extra = dict(follow)
+            extra.pop("followup", None)
+            if extra.get("can_send") and dest in flying:
+                extra["skip_code"] = "tam_w_locie"
+                extra["skip"] = "tam_w_locie"
+                extra["can_send"] = False
+            rows.append(extra)
     _assign_queue_ranks(rows)
     rows.sort(key=_queue_sort_key)
     stock = hub_stock(account, hub)

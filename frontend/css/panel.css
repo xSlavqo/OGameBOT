@@ -2746,53 +2746,60 @@ dd.alert {
   background: transparent;
 }
 
-.dispatch-config {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  margin: 0 0 0.55rem;
-  padding: 0.55rem 0.7rem 0.6rem;
-  background: #161b28;
-  border: 1px solid #2a3144;
-  border-radius: 10px;
-}
-
-.dispatch-config-row {
+.dispatch-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.4rem 0.7rem;
+  align-items: center;
+  gap: 0.3rem 0.65rem;
+  margin-bottom: 0.4rem;
 }
 
-.dispatch-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  min-width: 7.5rem;
-  font-size: 0.68rem;
+.dispatch-toolbar h2 {
+  margin: 0;
+}
+
+.dispatch-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: 0.74rem;
   color: var(--muted);
 }
 
-.dispatch-field-hub {
-  flex: 1 1 12rem;
-  min-width: 11rem;
-}
-
-.dispatch-field select {
-  width: 100%;
+.dispatch-inline select,
+#dispatch-hub-select,
+#hub-mode-select {
+  width: auto;
+  max-width: 260px;
+  min-width: 8.5rem;
   border: 1px solid #3a4258;
   border-radius: 6px;
-  padding: 0.28rem 0.4rem;
+  padding: 0.18rem 0.35rem;
   background: #121722;
   color: var(--text);
-  font-size: 0.8rem;
+  font-size: 0.76rem;
+}
+
+#hub-mode-select {
+  max-width: 8.5rem;
+  min-width: 6.2rem;
+}
+
+.dispatch-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  margin: 0 0 0.5rem;
+  padding: 0.32rem 0.55rem;
 }
 
 .dispatch-check {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding-bottom: 0.28rem;
+  padding-bottom: 0;
   font-size: 0.75rem;
   color: var(--muted);
   cursor: pointer;
@@ -2809,12 +2816,6 @@ dd.alert {
 .dispatch-check.is-disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.dispatch-config-stats {
-  align-items: center;
-  padding-top: 0.15rem;
-  border-top: 1px solid #2a3144;
 }
 
 .dispatch-stat {
@@ -2837,9 +2838,9 @@ dd.alert {
 }
 
 .dispatch-reserve {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
   margin-left: auto;
   font-size: 0.68rem;
   color: var(--muted);
@@ -2864,10 +2865,6 @@ dd.alert {
   background: #121722;
   color: var(--text);
   font-size: 0.78rem;
-}
-
-.dispatch-config .hint {
-  margin: 0;
 }
 
 .dispatch-board {
@@ -2956,6 +2953,11 @@ dd.alert {
   color: #c5d4e8;
 }
 
+.dispatch-pill.is-badania {
+  background: rgba(120, 92, 186, 0.32);
+  color: #d2c4f5;
+}
+
 .dispatch-pill.is-pilne {
   background: rgba(196, 149, 58, 0.28);
   color: #f0c56e;
@@ -2997,11 +2999,16 @@ dd.alert {
   font-weight: 650;
 }
 
+.dispatch-research,
 .dispatch-pack {
   margin-top: 0.22rem;
   font-size: 0.74rem;
   color: var(--text);
   line-height: 1.35;
+}
+
+.dispatch-research {
+  color: #d2c4f5;
 }
 
 .dispatch-pack .sat {

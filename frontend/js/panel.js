@@ -1779,6 +1779,8 @@ function fillExpoHomeSelect(planets) {
 }
 
 function fillDispatchHubSelect(planets) {
+  const sel = document.getElementById("dispatch-hub-select");
+  if (sel && document.activeElement === sel) return;
   fillPlanetMoonSelect("dispatch-hub-select", dispatchHubPlanetId, planets);
 }
 
@@ -1959,17 +1961,34 @@ function fmtDispatchWait(ts) {
 }
 
 function dispatchPrioRank(row) {
+  const kind = dispatchPackKind(row);
+  if (kind === "research" || kind === "both") return 0;
   const p = String(row.priority || "");
   if (p === "pilne") return 0;
   if (p === "wysokie") return 1;
   return 2;
 }
 
+function dispatchPackKind(row) {
+  const kind = String((row && row.pack_kind) || "");
+  if (kind === "research" || kind === "both" || kind === "build") return kind;
+  if (String((row && row.purpose) || "") === "research" && String((row && row.research_label) || "").trim()) {
+    return Array.isArray(row.orders) && row.orders.length ? "both" : "research";
+  }
+  return "build";
+}
+
 function dispatchPrioPill(row) {
+  const kind = dispatchPackKind(row);
   const p = String(row.priority || "");
-  if (p === "pilne") return `<span class="dispatch-pill is-pilne">PILNE</span>`;
-  if (p === "wysokie") return `<span class="dispatch-pill is-goni">GONI</span>`;
-  return `<span class="dispatch-pill is-zwykly">ZWYKŁY</span>`;
+  const bits = [];
+  if (kind === "research" || kind === "both") {
+    bits.push(`<span class="dispatch-pill is-badania">BADANIA</span>`);
+  }
+  if (p === "pilne") bits.push(`<span class="dispatch-pill is-pilne">PILNE</span>`);
+  else if (p === "wysokie") bits.push(`<span class="dispatch-pill is-goni">GONI</span>`);
+  else bits.push(`<span class="dispatch-pill is-zwykly">ZWYKŁY</span>`);
+  return bits.join("");
 }
 
 function dispatchShortBuild(order) {
@@ -2011,7 +2030,22 @@ function dispatchIsSat(order) {
   return id === 212 || role === "sat" || /^satelit/i.test(label);
 }
 
-function dispatchPackLine(row) {
+function dispatchResearchLine(row) {
+  const label = String(row.research_label || "").trim();
+  if (!label) return "";
+  const cost = fmtDispatchMkd(row.research_metal, row.research_crystal, row.research_deuterium);
+  const endAt = Number(row.research_end_at) || 0;
+  const idle = !!row.lab_idle;
+  let when = "";
+  if (idle) when = "lab wolny";
+  else if (endAt) when = `koniec badania ${formatClockHm(endAt)}`;
+  else if (Number(row.research_remain_s) > 0) when = `koniec badania za ${fmtDispatchDur(row.research_remain_s)}`;
+  const bits = [`Badania: ${label}`, cost];
+  if (when) bits.push(when);
+  return `<div class="dispatch-research">${esc(bits.join(" · "))}</div>`;
+}
+
+function dispatchBuildLine(row) {
   const orders = Array.isArray(row.orders) ? row.orders : [];
   const builds = [];
   let sats = 0;
@@ -2025,13 +2059,32 @@ function dispatchPackLine(row) {
   }
   const n = Number(row.n) || builds.length;
   const work = Number(row.seconds) || 0;
-  const head = n
-    ? `Paczka (${n} bud.${work ? ` · ${fmtDispatchDur(work)}` : ""}): `
-    : "Paczka: ";
   const list = builds.length ? builds.join(" → ") : dispatchShortBuild({ label: row.next_label });
   const satTxt = sats ? ` <span class="sat">[+${sats} sat.]</span>` : "";
   if (!list && !sats) return "";
-  return `<div class="dispatch-pack">${esc(head + (list || "—"))}${satTxt}</div>`;
+  const head = n
+    ? `Budowy: Paczka (${n} bud.${work ? ` · ${fmtDispatchDur(work)}` : ""}): `
+    : "Budowy: ";
+  const cost = fmtDispatchMkd(
+    row.build_need_metal || row.cost_metal,
+    row.build_need_crystal || row.cost_crystal,
+    row.build_need_deuterium || row.cost_deuterium
+  );
+  return `<div class="dispatch-pack">${esc(head + (list || "—"))}${satTxt} · ${esc(cost)}</div>`;
+}
+
+function dispatchPackLine(row) {
+  const kind = dispatchPackKind(row);
+  const parts = [];
+  if (kind === "research" || kind === "both" || (String(row.research_label || "").trim() && !row.research_separate)) {
+    const line = dispatchResearchLine(row);
+    if (line) parts.push(line);
+  }
+  if (kind !== "research") {
+    const line = dispatchBuildLine(row);
+    if (line) parts.push(line);
+  }
+  return parts.join("");
 }
 
 function dispatchFlyingArrive(row) {
@@ -2125,7 +2178,15 @@ function dispatchFlightLine(row) {
   } else if (row.can_send && eta) {
     bits.push(`dolot ${formatClockHm(Date.now() / 1000 + eta)}`);
   }
-  if (row.queue_running && Number(row.remain_s) > 0) {
+  const kind = dispatchPackKind(row);
+  if (kind === "research") {
+    if (row.lab_idle) bits.push("lab wolny");
+    else bits.push("minutę przed końcem obecnego badania");
+  } else if (kind === "both") {
+    if (row.lab_idle) bits.push("badania: lab wolny");
+    else bits.push("badania: minutę przed końcem obecnego badania");
+    if (row.queue_running && Number(row.remain_s) > 0) bits.push("budowy w tej samej paczce");
+  } else if (row.queue_running && Number(row.remain_s) > 0) {
     bits.push("minutę przed końcem obecnej budowy");
   } else if (row.can_send || code === "za_wczesnie") {
     bits.push("kolejka pusta");
@@ -2197,11 +2258,36 @@ function fillDispatchHubStock(hub) {
   poolEl.title = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
 }
 
+function dispatchConfigBusy() {
+  const pane = document.getElementById("pane-dispatch");
+  const el = document.activeElement;
+  if (!pane || !el || !pane.contains(el)) return false;
+  if (el.closest(".dispatch-toolbar") || el.closest(".dispatch-summary")) return true;
+  return el.matches("select, input[data-setting]");
+}
+
+function dispatchBoardBusy() {
+  const box = document.getElementById("dispatch-board");
+  const el = document.activeElement;
+  return !!(box && el && box.contains(el));
+}
+
+function captureDispatchScroll() {
+  const pane = document.getElementById("pane-dispatch");
+  return pane ? pane.scrollTop : 0;
+}
+
+function restoreDispatchScroll(top) {
+  const pane = document.getElementById("pane-dispatch");
+  if (pane) pane.scrollTop = top;
+}
+
 function renderDispatchBoard(data) {
   const box = document.getElementById("dispatch-board");
   if (!box) return;
   const hub = data && data.hub;
   fillDispatchHubStock(hub);
+  if (dispatchBoardBusy()) return;
   const rows = Array.isArray(data && data.rows) ? data.rows.filter((row) => row && !row.is_hub) : [];
   if (!rows.length) {
     box.innerHTML = '<p class="hint">Brak planet na koncie.</p>';
@@ -2239,6 +2325,7 @@ function renderDispatchBoard(data) {
 }
 
 async function refreshDispatch() {
+  const scroll = captureDispatchScroll();
   try {
     const data = await (await fetch("/api/account/dispatch")).json();
     const flying =
@@ -2252,6 +2339,7 @@ async function refreshDispatch() {
       }
     }
     renderDispatchBoard(data);
+    restoreDispatchScroll(scroll);
   } catch (_) {
     /* ignore */
   }
@@ -2560,7 +2648,11 @@ function fillSettingsForm(values) {
   const sel = document.getElementById("expo-home-select");
   if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
   const hubSel = document.getElementById("dispatch-hub-select");
-  if (hubSel && dispatchHubPlanetId) hubSel.value = dispatchHubPlanetId;
+  if (hubSel && dispatchHubPlanetId && document.activeElement !== hubSel) hubSel.value = dispatchHubPlanetId;
+  const hubModeSel = document.getElementById("hub-mode-select");
+  if (hubModeSel && document.activeElement === hubModeSel) {
+    /* zostaw wybór użytkownika w trakcie edycji */
+  }
   syncHubSweepUi();
 }
 
@@ -2711,7 +2803,7 @@ function openSettings() {
     const sel = document.getElementById("expo-home-select");
     if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
     const hubSel = document.getElementById("dispatch-hub-select");
-    if (hubSel && dispatchHubPlanetId) hubSel.value = dispatchHubPlanetId;
+    if (hubSel && dispatchHubPlanetId && document.activeElement !== hubSel) hubSel.value = dispatchHubPlanetId;
   }
 }
 

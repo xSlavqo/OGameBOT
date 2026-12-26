@@ -314,7 +314,16 @@ def _recompute_row_send(row: dict[str, Any]) -> None:
         work += max(1, int(step.get("seconds") or 0))
     local = {key: int(row.get(f"local_{key}") or 0) for key in _RES}
     send = {key: max(0, int(cost[key]) - int(local[key])) for key in _RES}
-    if str(row.get("purpose") or "") == "research":
+    kind = str(row.get("pack_kind") or "")
+    if kind == "research" or (str(row.get("purpose") or "") == "research" and kind != "both" and not orders):
+        need_r = {
+            "metal": int(row.get("research_metal") or 0),
+            "crystal": int(row.get("research_crystal") or 0),
+            "deuterium": int(row.get("research_deuterium") or 0),
+        }
+        send = {key: max(0, int(need_r[key]) - int(local[key])) for key in _RES}
+        cost = dict(need_r)
+    elif kind == "both" or str(row.get("purpose") or "") == "research":
         need_r = {
             "metal": int(row.get("research_metal") or 0),
             "crystal": int(row.get("research_crystal") or 0),
@@ -469,8 +478,16 @@ def planned_arrivals(
     }
     ready_rows: list[tuple[str, dict[str, Any]]] = []
     later_rows: list[tuple[str, dict[str, Any]]] = []
+    flat: list[tuple[str, dict[str, Any]]] = []
     for pid, row in (dispatch or {}).items():
-        if not isinstance(row, dict) or row.get("is_hub"):
+        if not isinstance(row, dict):
+            continue
+        flat.append((str(row.get("planet_id") or pid), row))
+        follow = row.get("followup")
+        if isinstance(follow, dict):
+            flat.append((str(follow.get("planet_id") or pid), follow))
+    for pid, row in flat:
+        if row.get("is_hub"):
             continue
         skip = _row_skip(row)
         if skip in blocked:
@@ -495,7 +512,8 @@ def planned_arrivals(
         else:
             arrive = moment + max(0.0, eta_s)
             when = "now"
-        out[str(pid)] = [
+        bucket = out.setdefault(str(pid), [])
+        bucket.append(
             {
                 "at": arrive,
                 "arrive_at": arrive,
@@ -508,7 +526,7 @@ def planned_arrivals(
                 "label": "Dosył",
                 "planet_id": str(pid),
             }
-        ]
+        )
     return out
 
 
@@ -529,9 +547,17 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             row["purpose"] = ""
             continue
         pid = str(row.get("planet_id") or "")
-        is_lab = bool(lab) and pid == lab
-        row["purpose"] = "research" if is_lab else ""
-        row["priority"] = priority_for(pid, catching, research=is_lab)
+        kind = str(row.get("pack_kind") or "")
+        is_research = kind in ("research", "both") or (
+            bool(lab) and pid == lab and str(row.get("purpose") or "") == "research"
+        )
+        if is_research:
+            row["purpose"] = "research"
+            row["priority"] = priority_for(pid, catching, research=True)
+        else:
+            if str(row.get("purpose") or "") == "research" and kind == "build":
+                row["purpose"] = ""
+            row["priority"] = priority_for(pid, catching, research=False)
     pool = hub_pool(account, hub)
     ships = hub_free_transporters(account, hub)
     ranked = sorted(

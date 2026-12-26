@@ -180,7 +180,15 @@ def _run_dispatch(context) -> None:
 
     preview = (plan_account(account) or {}).get("dispatch") or {}
     todo = []
+    flat_rows = []
     for row in preview.values():
+        if not isinstance(row, dict):
+            continue
+        flat_rows.append(row)
+        follow = row.get("followup")
+        if isinstance(follow, dict):
+            flat_rows.append(follow)
+    for row in flat_rows:
         if not row.get("can_send"):
             continue
         dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
@@ -207,7 +215,7 @@ def _run_dispatch(context) -> None:
         flying=sorted(flying),
         rows=[
             dispatch_row_audit(row, flying=flying)
-            for row in preview.values()
+            for row in flat_rows
             if not row.get("is_hub")
         ],
     )
@@ -225,11 +233,20 @@ def _run_dispatch(context) -> None:
             float(r.get("send_at") or 0),
         )
     )
+    seen_dest: set[str] = set()
+    uniq = []
+    for row in todo:
+        dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
+        if dest in seen_dest:
+            continue
+        seen_dest.add(dest)
+        uniq.append(row)
+    todo = uniq
     if not todo:
         _log_skip("brak paczki do wysłania")
         ready = [
             dispatch_row_audit(row, flying=flying)
-            for row in preview.values()
+            for row in flat_rows
             if row.get("can_send")
         ]
         if ready:

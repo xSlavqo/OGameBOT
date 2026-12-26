@@ -364,55 +364,50 @@
           </div>
         </section>
 
-        <section id="pane-dispatch" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
-          <header class="settings-head pane-head">
+        <section id="pane-dispatch" class="tab-pane expo-panel dispatch-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
+          <header class="settings-head pane-head dispatch-toolbar">
             <h2>Dosył</h2>
+            <label class="dispatch-inline">
+              Hub
+              <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
+                <option value="">— wybierz —</option>
+              </select>
+            </label>
+            <label class="dispatch-inline">
+              Tryb huba
+              <select id="hub-mode-select" data-setting="hub_mode">
+                <option value="auto">auto</option>
+                <option value="manual">ręczny</option>
+              </select>
+            </label>
+            <label class="dispatch-check">
+              <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
+              zwózka na hub
+            </label>
+            <label class="dispatch-check">
+              <input type="checkbox" data-setting="dispatch_enabled" />
+              włączone
+            </label>
+            <label class="dispatch-reserve">
+              Zapas
+              <span class="dispatch-reserve-inputs">
+                <span>M <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" title="zapas metalu" /></span>
+                <span>K <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" title="zapas kryształu" /></span>
+                <span>D <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" /></span>
+              </span>
+            </label>
           </header>
-          <section class="dispatch-config" aria-label="Dosył">
-            <div class="dispatch-config-row">
-              <label class="dispatch-field dispatch-field-hub">
-                Hub
-                <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
-                  <option value="">— wybierz —</option>
-                </select>
-              </label>
-              <label class="dispatch-field">
-                Tryb huba
-                <select id="hub-mode-select" data-setting="hub_mode">
-                  <option value="auto">auto</option>
-                  <option value="manual">ręczny</option>
-                </select>
-              </label>
-              <label class="dispatch-check">
-                <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
-                zwózka na hub
-              </label>
-              <label class="dispatch-check">
-                <input type="checkbox" data-setting="dispatch_enabled" />
-                włączone
-              </label>
+          <div class="dispatch-summary panel-card" title="Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.">
+            <div class="dispatch-stat">
+              <span class="k">W hubie</span>
+              <span class="v" id="dispatch-hub-stock">—</span>
             </div>
-            <div class="dispatch-config-row dispatch-config-stats">
-              <div class="dispatch-stat">
-                <span class="k">W hubie</span>
-                <span class="v" id="dispatch-hub-stock">—</span>
-              </div>
-              <div class="dispatch-stat">
-                <span class="k">Dostępna pula</span>
-                <span class="v" id="dispatch-hub-pool">—</span>
-              </div>
-              <label class="dispatch-reserve">
-                Zapas
-                <span class="dispatch-reserve-inputs">
-                  <span>M <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" title="zapas metalu" /></span>
-                  <span>K <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" title="zapas kryształu" /></span>
-                  <span>D <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" /></span>
-                </span>
-              </label>
+            <div class="dispatch-stat">
+              <span class="k">Dostępna pula</span>
+              <span class="v" id="dispatch-hub-pool">—</span>
             </div>
-            <p class="hint">Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.</p>
-            <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
-          </section>
+          </div>
+          <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
         </section>
 
         <section id="pane-calc" class="tab-pane calc-panel" role="tabpanel" aria-labelledby="tab-calc" data-tab="calc" hidden>

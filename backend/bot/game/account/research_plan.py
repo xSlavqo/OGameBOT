@@ -291,10 +291,23 @@ def research_reqs_ok(
     return True
 
 
+def researches_after_queue(account: Any) -> dict[int, int]:
+    """Poziomy badań po zejściu aktualnej kolejki gry (kolejny klik)."""
+    levels = {int(item_id): int(account.research(int(item_id)) or 0) for item_id in RESEARCH}
+    for row in account.research_queue or []:
+        item_id = _int(row.get("id"))
+        to_level = _int(row.get("to"))
+        if item_id not in RESEARCH or to_level <= 0:
+            continue
+        levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+    return levels
+
+
 def pick_auto_job(account: Any) -> dict[str, Any] | None:
     """
     Najtańsze +1 po koszcie 3:2:1, przy remisie krótszy czas.
     Tylko gdy ręczna kolejka jest pusta i auto_research_enabled.
+    Pomija badanie, które już leci w kolejce gry — wtedy bierze następny klik.
     """
     from backend.bot.core.state.settings import settings
 
@@ -306,17 +319,18 @@ def pick_auto_job(account: Any) -> dict[str, Any] | None:
     caps = auto_max_levels()
     hours_cap = auto_max_hours()
     msbn_cap = msbn_auto_cap(account)
+    after = researches_after_queue(account)
     best: tuple[float, int, int, dict[str, Any]] | None = None
     for item_id in RESEARCH:
         cap = int(caps.get(int(item_id), 0) or 0)
         if cap <= 0:
             continue
-        current = account.research(int(item_id))
+        current = int(after.get(int(item_id), 0) or 0)
         if current >= cap:
             continue
         if int(item_id) == _IRN and current >= msbn_cap:
             continue
-        if not research_reqs_ok(account, int(item_id)):
+        if not research_reqs_ok(account, int(item_id), levels=after):
             continue
         job = {
             "id": int(item_id),
