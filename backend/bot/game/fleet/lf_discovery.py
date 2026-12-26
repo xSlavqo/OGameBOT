@@ -398,7 +398,7 @@ def tick_lf_discovery(context) -> None:
                 "last_run_at": now,
             }
         )
-        logger.info("Odkrycia FŻ: brak Pionierów — pauza 30 min")
+        logger.notify("Odkrycia FŻ: brak Pionierów — pauza 30 min", kind="warn")
         return
 
     page = find_game_page(context)
@@ -476,7 +476,11 @@ def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
                 "cooldown_until": time.time() + _COOLDOWN_S,
             }
         )
-        logger.info("Odkrycia FŻ: 0 Pionierów na %s — pauza 30 min", origin_id)
+        logger.notify(
+            "Odkrycia FŻ: 0 Pionierów na %s — pauza 30 min",
+            origin_id,
+            kind="warn",
+        )
         return
 
     state = load_state()
@@ -600,6 +604,14 @@ def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
             origin_label(account, origin_id),
             arrow,
             systems_txt,
+            kind="discovery",
+            fields={
+                "Źródło": origin_label(account, origin_id),
+                "Loty": str(sent),
+                "Kierunek": arrow,
+                "Układy": systems_txt,
+                "Licznik": f"{done} / {limit}" if limit else str(done),
+            },
         )
     else:
         logger.info(

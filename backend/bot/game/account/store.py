@@ -53,25 +53,25 @@ def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
         if isinstance(old, dict) and old:
             account.hub_stock = copy_hub_stock(old)
             changed = True
-            logger.info("Migracja: hub_stock.json → account.json")
+            logger.debug("Migracja: hub_stock.json → account.json")
     if "pending_transports" not in raw:
         old = load_file(PENDING_LEGACY_PATH)
         if isinstance(old, dict) and old:
             account.pending_transports = copy_pending_transports(old)
             changed = True
-            logger.info("Migracja: pending_transports.json → account.json")
+            logger.debug("Migracja: pending_transports.json → account.json")
     if "fleet_slots" not in raw:
         old = load_file(FLEET_SLOTS_LEGACY_PATH)
         if isinstance(old, dict) and old:
             account.fleet_slots = copy_fleet_slots(old)
             changed = True
-            logger.info("Migracja: fleet_slots.json → account.json")
+            logger.debug("Migracja: fleet_slots.json → account.json")
     if "dispatch_last" not in raw:
         old = load_file(DISPATCH_LAST_LEGACY_PATH)
         if isinstance(old, dict) and old:
             account.dispatch_last = copy_dispatch_last(old)
             changed = True
-            logger.info("Migracja: dispatch_last.json → account.json")
+            logger.debug("Migracja: dispatch_last.json → account.json")
     return changed
 
 
@@ -93,7 +93,7 @@ def _read_from_disk() -> Account:
         if moons_migrated or missing_moons:
             hid = str((account.hub_stock or {}).get("id") or "")
             if hid:
-                logger.info("Migracja: moon_stocks / hub_stock → moons[%s]", hid)
+                logger.debug("Migracja: moon_stocks / hub_stock → moons[%s]", hid)
     disk_had_moons = isinstance(raw.get("moons"), dict) and bool(raw.get("moons"))
     _drop_unused_legacy_files(account, disk_had_moons=disk_had_moons)
     return account
@@ -278,7 +278,7 @@ def correct_planet_stocks(
                 bar_d,
             )
         else:
-            logger.info(
+            logger.debug(
                 "Pasek sync %s: OK (ΔM=%+d ΔK=%+d ΔD=%+d) → M=%s K=%s D=%s",
                 name,
                 d_m,
@@ -357,7 +357,7 @@ def tick_resource_bar(context) -> dict[str, Any]:
 
     _next_bar_at = now + next_gap
     pid = str((data or {}).get("id") or fallback)
-    logger.info("Pasek sync: następny za %.0f s", next_gap)
+    logger.debug("Pasek sync: następny za %.0f s", next_gap)
     return {
         "ok": True,
         "reason": "corrected",

@@ -56,18 +56,38 @@ def create_app(runner: Any) -> FastAPI:
         }
 
     @app.get("/api/logs")
-    def logs(tail: int = 400) -> dict[str, Any]:
-        """Ogon logs/bot.log do popupu w panelu."""
+    def logs(tail: int = 400, mode: str = "events") -> dict[str, Any]:
+        """Ogon logu do zakładki Logi. mode: events | errors | debug."""
         from backend.bot.core.state.settings import PROJECT_DIR
 
-        path = PROJECT_DIR / "logs" / "bot.log"
+        kind = str(mode or "events").strip().lower()
+        files = {
+            "events": "ui.log",
+            "errors": "errors.log",
+            "debug": "bot.log",
+        }
+        if kind not in files:
+            kind = "events"
+        path = PROJECT_DIR / "logs" / files[kind]
         limit = max(50, min(int(tail or 400), 2000))
         if not path.is_file():
-            return {"ok": True, "lines": [], "text": "", "path": str(path)}
+            return {
+                "ok": True,
+                "lines": [],
+                "text": "",
+                "path": str(path),
+                "mode": kind,
+            }
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            return {"ok": False, "lines": [], "text": "", "error": str(exc)}
+            return {
+                "ok": False,
+                "lines": [],
+                "text": "",
+                "error": str(exc),
+                "mode": kind,
+            }
         lines = text.splitlines()
         if len(lines) > limit:
             lines = lines[-limit:]
@@ -76,6 +96,7 @@ def create_app(runner: Any) -> FastAPI:
             "lines": lines,
             "text": "\n".join(lines),
             "path": str(path),
+            "mode": kind,
         }
 
     @app.post("/api/control/start")

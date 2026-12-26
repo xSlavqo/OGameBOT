@@ -1,10 +1,10 @@
 """
 Logger bota — plik + panel (Discord później).
 
-  debug / info  → plik
-  notify        → plik + panel (notice)
-  warning       → plik; user=True → też panel
-  error         → plik + panel
+  debug / info  → bot.log
+  notify        → bot.log + ui.log + panel (notice)
+  warning       → bot.log + errors.log; user=True → też panel
+  error         → bot.log + errors.log + ui.log + panel
 """
 
 from __future__ import annotations
@@ -14,19 +14,29 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
 from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from backend.bot.core.state.settings import PROJECT_DIR
 
 _LOG_DIR = PROJECT_DIR / "logs"
 _LOG_FILE = _LOG_DIR / "bot.log"
+_ERRORS_FILE = _LOG_DIR / "errors.log"
+_UI_FILE = _LOG_DIR / "ui.log"
 
 _FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 _TS_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]")
 
+_BOT_MAX_BYTES = 10 * 1024 * 1024
+_BOT_BACKUPS = 5
+_ERRORS_MAX_BYTES = 10 * 1024 * 1024
+_ERRORS_BACKUPS = 5
+_UI_MAX_BYTES = 5 * 1024 * 1024
+_UI_BACKUPS = 3
+
+# dispatch_audit.log nadal używa starej retencji 48 h
 _RETENTION = timedelta(hours=48)
 _PRUNE_EVERY_RECORDS = 40
 _PRUNE_EVERY_SEC = 120.0
@@ -41,6 +51,8 @@ class _SafeStreamHandler(logging.StreamHandler):
 
 
 class RetentionFileHandler(logging.Handler):
+    """Stary handler z retencją 48 h — zostaje dla dispatch_audit.log."""
+
     def __init__(self, path: Path, level: int = logging.DEBUG) -> None:
         super().__init__(level=level)
         self._path = path
@@ -135,27 +147,81 @@ class _UserFacingFilter(logging.Filter):
         return is_user_facing(record)
 
 
+class _MinLevelFilter(logging.Filter):
+    def __init__(self, min_level: int) -> None:
+        super().__init__()
+        self._min_level = int(min_level)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= self._min_level
+
+
+def make_rotating_handler(
+    path: Path,
+    *,
+    level: int,
+    max_bytes: int,
+    backup_count: int,
+) -> RotatingFileHandler:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        path,
+        maxBytes=int(max_bytes),
+        backupCount=int(backup_count),
+        encoding="utf-8",
+    )
+    handler.setLevel(level)
+    handler.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT))
+    return handler
+
+
+def attach_file_handlers(target: logging.Logger, log_dir: Path) -> dict[str, RotatingFileHandler]:
+    """Trzy pliki: bot.log (DEBUG+), errors.log (WARNING+), ui.log (INFO+)."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    bot = make_rotating_handler(
+        log_dir / "bot.log",
+        level=logging.DEBUG,
+        max_bytes=_BOT_MAX_BYTES,
+        backup_count=_BOT_BACKUPS,
+    )
+    errors = make_rotating_handler(
+        log_dir / "errors.log",
+        level=logging.WARNING,
+        max_bytes=_ERRORS_MAX_BYTES,
+        backup_count=_ERRORS_BACKUPS,
+    )
+    ui = make_rotating_handler(
+        log_dir / "ui.log",
+        level=logging.INFO,
+        max_bytes=_UI_MAX_BYTES,
+        backup_count=_UI_BACKUPS,
+    )
+    ui.addFilter(_MinLevelFilter(logging.INFO))
+    target.addHandler(bot)
+    target.addHandler(errors)
+    target.addHandler(ui)
+    return {"bot": bot, "errors": errors, "ui": ui}
+
+
+def _exc_info_if_active() -> bool:
+    return sys.exc_info()[0] is not None
+
+
 class BotLogger:
     def __init__(self) -> None:
         _LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._logger = logging.getLogger("ogamebot")
         self._logger.setLevel(logging.DEBUG)
         self._logger.propagate = False
-        self._error_screenshot_hooks: list[Callable[..., None]] = []
-        self._file_handler: RetentionFileHandler | None = None
+        self._file_handlers: dict[str, RotatingFileHandler] = {}
 
         if not self._logger.handlers:
-            formatter = logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT)
-
-            file_handler = RetentionFileHandler(_LOG_FILE, level=logging.DEBUG)
-            file_handler.setFormatter(formatter)
-            self._logger.addHandler(file_handler)
-            self._file_handler = file_handler
+            self._file_handlers = attach_file_handlers(self._logger, _LOG_DIR)
 
             console = _SafeStreamHandler(sys.stdout)
             console.setLevel(logging.INFO)
             console.addFilter(_UserFacingFilter())
-            console.setFormatter(formatter)
+            console.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT))
             self._logger.addHandler(console)
 
     def attach_handler(self, handler: logging.Handler) -> None:
@@ -167,12 +233,12 @@ class BotLogger:
     def detach_handler(self, handler: logging.Handler) -> None:
         self._logger.removeHandler(handler)
 
-    def on_error_screenshot(self, hook: Callable[..., None]) -> None:
-        self._error_screenshot_hooks.append(hook)
-
     def prune_logs(self) -> None:
-        if self._file_handler is not None:
-            self._file_handler.prune_now()
+        for handler in self._file_handlers.values():
+            try:
+                handler.flush()
+            except Exception:
+                pass
 
     def debug(self, message: str, *args: object) -> None:
         self._logger.debug(message, *args)
@@ -189,8 +255,9 @@ class BotLogger:
         *args: object,
         ping: bool = False,
         kind: str = "",
+        fields: dict | None = None,
     ) -> None:
-        """kind (wave / loot / daily / warn / alert) → kolorowy embed na Discordzie."""
+        """kind → kolorowy embed na Discordzie. Pliki i panel zapisują zawsze."""
         prefix = "[USER] "
         msg = str(message)
         if not msg.startswith("[USER]"):
@@ -202,6 +269,7 @@ class BotLogger:
                 "user_notify": True,
                 "discord_ping": bool(ping),
                 "discord_kind": str(kind or ""),
+                "discord_fields": dict(fields or {}),
             },
         )
         try:
@@ -216,25 +284,37 @@ class BotLogger:
             pass
 
     def warning(self, message: str, *args: object, user: bool = False) -> None:
+        extra = None
         if user:
-            self._logger.warning(message, *args, extra={"user_facing": True})
-            return
-        self._logger.warning(message, *args)
+            extra = {"user_facing": True, "discord_kind": "warn"}
+        self._logger.warning(
+            message,
+            *args,
+            extra=extra,
+            exc_info=_exc_info_if_active(),
+        )
 
-    def error(self, message: str, *args: object) -> None:
-        self._logger.error(message, *args)
+    def error(self, message: str, *args: object, ping: bool = False) -> None:
+        self._logger.error(
+            message,
+            *args,
+            extra={
+                "discord_kind": "error",
+                "discord_ping": bool(ping),
+            },
+            exc_info=_exc_info_if_active(),
+        )
 
-    def notify_screenshot(self, path: Path, caption: str = "") -> None:
-        for hook in self._error_screenshot_hooks:
-            try:
-                hook(path, caption)
-            except TypeError:
-                try:
-                    hook(path)
-                except Exception:
-                    pass
-            except Exception:
-                pass
+    def exception(self, message: str, *args: object, ping: bool = False) -> None:
+        self._logger.error(
+            message,
+            *args,
+            extra={
+                "discord_kind": "error",
+                "discord_ping": bool(ping),
+            },
+            exc_info=True,
+        )
 
 
 logger = BotLogger()

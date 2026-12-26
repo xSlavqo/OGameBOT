@@ -1,4 +1,4 @@
-"""Most Discord — powiadomienia (notify / error) na kanał OGame."""
+"""Most Discord — każde powiadomienie jako kolorowy Embed."""
 
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ import discord
 from backend.bot.core.state.json_io import load_file
 from backend.bot.log import logger
 from backend.bot.log.logger import is_user_facing
+from backend.integrations.discord.embeds import (
+    build_embed_spec,
+    discord_kind_allowed,
+    normalize_kind,
+)
 
 _DIR = Path(__file__).resolve().parent
 _CONFIG_PATH = _DIR / "config.json"
@@ -36,22 +41,10 @@ _LEVELS = {
     "ERROR": logging.ERROR,
 }
 
-_QueueItem = tuple[str, str | Path]
-
 _ALLOW_EVERYONE = discord.AllowedMentions(everyone=True)
 _NO_MENTIONS = discord.AllowedMentions.none()
 
-# notify(kind=...) → kolor paska embeda
-_KIND_COLORS = {
-    "wave": 0x3498DB,
-    "loot": 0x2ECC71,
-    "daily": 0xF1C40F,
-    "warn": 0xE67E22,
-    "alert": 0xE74C3C,
-}
-
 _started = False
-_mail_queue: queue.Queue[_QueueItem] | None = None
 
 
 def _ensure_config() -> None:
@@ -78,28 +71,53 @@ def _load_config() -> dict[str, Any]:
     return cfg
 
 
-def send_game_mail(text: str, *, ping: bool = True) -> bool:
-    """Wyślij na kanał mail (albo logi, gdy brak mail_channel_id)."""
-    global _mail_queue
-    if _mail_queue is None:
-        logger.warning("discord: mail — bot jeszcze nie wystartował / wyłączony")
-        return False
-    body = str(text or "").strip()
-    if not body:
-        return False
-    if ping:
-        body = f"@everyone\n{body}"
-    try:
-        _mail_queue.put_nowait(("mail", body[:1900]))
-        return True
-    except Exception:
-        logger.warning("discord: mail — nie udało się dodać do kolejki")
-        return False
+def spec_to_embed(spec: dict[str, Any]) -> discord.Embed:
+    embed = discord.Embed(
+        title=str(spec.get("title") or "System"),
+        description=str(spec.get("description") or "—"),
+        color=int(spec.get("color") or 0x64748B),
+    )
+    for field in spec.get("fields") or []:
+        if not isinstance(field, dict):
+            continue
+        embed.add_field(
+            name=str(field.get("name") or "—")[:256],
+            value=str(field.get("value") or "—")[:1024],
+            inline=bool(field.get("inline", True)),
+        )
+    footer = str(spec.get("footer") or "").strip()
+    if footer:
+        embed.set_footer(text=footer[:2048])
+    return embed
+
+
+def record_to_embed_spec(record: logging.LogRecord) -> dict[str, Any] | None:
+    """LogRecord → spec embeda. None = nie wysyłaj na Discord."""
+    if not is_user_facing(record):
+        return None
+    raw_kind = str(getattr(record, "discord_kind", "") or "")
+    is_error = record.levelno >= logging.ERROR
+    kind = normalize_kind(raw_kind, is_error=is_error)
+    if record.levelno >= logging.WARNING and not raw_kind and not is_error:
+        kind = "warn"
+    if not discord_kind_allowed(kind):
+        return None
+    ping = bool(getattr(record, "discord_ping", False))
+    fields = getattr(record, "discord_fields", None)
+    if not isinstance(fields, dict):
+        fields = {}
+    return build_embed_spec(
+        kind,
+        record.getMessage(),
+        fields=fields,
+        ping=ping,
+        is_error=is_error,
+    )
 
 
 def start_discord_bot() -> bool:
     """Uruchom Discord w tle + handler logów. False = wyłączony / zły config."""
-    global _started, _mail_queue
+    global _started
     if _started:
         return True
 
@@ -112,10 +130,6 @@ def start_discord_bot() -> bool:
         channel_id = int(cfg["log_channel_id"] or 0)
     except (TypeError, ValueError):
         channel_id = 0
-    try:
-        mail_channel_id = int(cfg["mail_channel_id"] or 0)
-    except (TypeError, ValueError):
-        mail_channel_id = 0
 
     if not token or channel_id <= 0:
         logger.warning(
@@ -127,38 +141,17 @@ def start_discord_bot() -> bool:
     min_level = _LEVELS.get(str(cfg.get("min_level") or "INFO").upper(), logging.INFO)
     if min_level > logging.INFO:
         min_level = logging.INFO
-    msg_queue: queue.Queue[_QueueItem] = queue.Queue()
-    _mail_queue = msg_queue
+    msg_queue: queue.Queue[dict[str, Any]] = queue.Queue()
 
     class _DiscordLogHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             try:
-                if not is_user_facing(record):
+                spec = record_to_embed_spec(record)
+                if spec is None:
                     return
-                text = self.format(record)
-                if record.levelno >= logging.ERROR and "screenshot:" in text:
-                    return
-                if getattr(record, "discord_mail", False):
-                    return
-                want_ping = record.levelno >= logging.ERROR or bool(
-                    getattr(record, "discord_ping", False)
-                )
-                kind = str(getattr(record, "discord_kind", "") or "")
-                if kind in _KIND_COLORS:
-                    body = record.getMessage().replace("[USER] ", "", 1)
-                    msg_queue.put_nowait(("embed", (body[:3900], kind, want_ping)))
-                    return
-                if want_ping:
-                    text = f"@everyone\n{text}"
-                msg_queue.put_nowait(("log", text[:1900]))
+                msg_queue.put_nowait(spec)
             except Exception:
                 self.handleError(record)
-
-    def _enqueue_screenshot(path: Path, caption: str = "") -> None:
-        try:
-            msg_queue.put_nowait(("screen", (path, str(caption or ""))))
-        except Exception:
-            pass
 
     intents = discord.Intents.default()
     intents.message_content = True
@@ -182,62 +175,21 @@ def start_discord_bot() -> bool:
             logger.error("discord: nie znaleziono kanału logów id=%s", channel_id)
             return
 
-        mail_channel = None
-        if mail_channel_id > 0:
-            mail_channel = await _resolve_channel(mail_channel_id)
-            if mail_channel is None:
-                logger.warning(
-                    "discord: brak kanału mail id=%s — maile → logi",
-                    mail_channel_id,
-                )
-
         logger.debug("discord | ready channel=%s", channel_id)
 
         while not client.is_closed():
             try:
-                kind, item = msg_queue.get_nowait()
+                spec = msg_queue.get_nowait()
             except queue.Empty:
                 await asyncio.sleep(0.4)
                 continue
             try:
-                if kind == "screen":
-                    path: Path | None = None
-                    caption = ""
-                    if isinstance(item, tuple) and item:
-                        path = item[0] if isinstance(item[0], Path) else None
-                        if len(item) > 1:
-                            caption = str(item[1] or "")
-                    elif isinstance(item, Path):
-                        path = item
-                    if path is not None and path.is_file():
-                        text = caption.strip() or f"screenshot: {path.stem}"
-                        await log_channel.send(
-                            content=text[:1900],
-                            file=discord.File(path),
-                            allowed_mentions=_NO_MENTIONS,
-                        )
-                    continue
-
-                if kind == "embed":
-                    body, color_kind, ping = item
-                    await log_channel.send(
-                        content="@everyone" if ping else None,
-                        embed=discord.Embed(
-                            description=body,
-                            color=_KIND_COLORS[color_kind],
-                        ),
-                        allowed_mentions=_ALLOW_EVERYONE if ping else _NO_MENTIONS,
-                    )
-                    continue
-
-                text = str(item)
-                target = log_channel
-                if kind == "mail":
-                    target = mail_channel or log_channel
-                mentions = (
-                    _ALLOW_EVERYONE if "@everyone" in text else _NO_MENTIONS
+                ping = bool(spec.get("ping"))
+                await log_channel.send(
+                    content="@everyone" if ping else None,
+                    embed=spec_to_embed(spec),
+                    allowed_mentions=_ALLOW_EVERYONE if ping else _NO_MENTIONS,
                 )
-                await target.send(text, allowed_mentions=mentions)
             except Exception:
                 logger.warning("discord: nie udało się wysłać wiadomości na kanał")
 
@@ -250,7 +202,6 @@ def start_discord_bot() -> bool:
     handler = _DiscordLogHandler()
     handler.setLevel(min_level)
     logger.attach_handler(handler)
-    logger.on_error_screenshot(_enqueue_screenshot)
 
     threading.Thread(target=_run, name="discord-ogame", daemon=True).start()
     _started = True

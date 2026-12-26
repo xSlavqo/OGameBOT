@@ -127,6 +127,7 @@ async function refreshStatus() {
 
 let logsPollTimer = null;
 let logsStickBottom = true;
+let logsMode = "events";
 const TAB_STORAGE_KEY = "ogamebot_active_tab";
 const KNOWN_TABS = [
   "overview",
@@ -193,20 +194,48 @@ function closeLogs() {
   }
 }
 
+function logLineClass(line) {
+  const text = String(line || "");
+  if (/\bERROR\b/.test(text)) return "log-error";
+  if (/\bWARNING\b/.test(text)) return "log-warning";
+  if (text.includes("[USER]")) return "log-user";
+  if (/\bDEBUG\b/.test(text)) return "log-debug";
+  return "log-info";
+}
+
+function renderLogLines(lines) {
+  return (lines || [])
+    .map((line) => `<span class="log-line ${logLineClass(line)}">${esc(line)}</span>`)
+    .join("\n");
+}
+
+function setLogsMode(mode) {
+  const next = String(mode || "events");
+  logsMode = next === "errors" || next === "debug" ? next : "events";
+  document.querySelectorAll(".logs-mode-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-logs-mode") === logsMode);
+  });
+  logsStickBottom = true;
+  refreshLogs();
+}
+
 async function refreshLogs() {
   const body = document.getElementById("logs-body");
   if (!body) return;
   try {
-    const data = await (await fetch("/api/logs?tail=500")).json();
-    const text = (data && data.text) || (data.lines || []).join("\n") || "";
+    const data = await (await fetch(`/api/logs?tail=500&mode=${encodeURIComponent(logsMode)}`)).json();
+    const lines = Array.isArray(data && data.lines)
+      ? data.lines
+      : String((data && data.text) || "").split("\n");
+    const html = renderLogLines(lines);
     const nearBottom =
       body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     if (logsStickBottom || nearBottom) {
-      body.textContent = text;
+      body.innerHTML = html;
       body.scrollTop = body.scrollHeight;
       logsStickBottom = true;
     } else {
-      body.textContent = text;
+      body.innerHTML = html;
     }
   } catch (err) {
     body.textContent = "Nie udało się wczytać logów.";
@@ -2726,7 +2755,13 @@ document.getElementById("calc-ships-clear").addEventListener("click", () => {
 
 document.getElementById("logs-clear-view").addEventListener("click", () => {
   const body = document.getElementById("logs-body");
-  if (body) body.textContent = "";
+  if (body) body.innerHTML = "";
+});
+
+document.querySelectorAll(".logs-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setLogsMode(btn.getAttribute("data-logs-mode"));
+  });
 });
 
 document.getElementById("logs-body").addEventListener("scroll", () => {

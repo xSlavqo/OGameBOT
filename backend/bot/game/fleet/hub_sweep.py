@@ -354,7 +354,15 @@ def _notify_sweep(plan: dict[str, Any]) -> None:
     )
     logger.info(msg)
     try:
-        logger.notify(msg)
+        logger.notify(
+            msg,
+            kind="dispatch",
+            fields={
+                "Statki": str(int(plan.get("ships_n") or 0)),
+                "Z": str(plan.get("origin_name") or plan.get("moon_id") or "—"),
+                "Na": str(plan.get("dest_name") or plan.get("hub_id") or "—"),
+            },
+        )
     except Exception as exc:
         logger.debug("zwózka discord: %s", exc)
 

@@ -29,6 +29,26 @@ from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
 
 _retry_at = 0.0
+_block_log_why = ""
+_block_log_until = 0.0
+_block_log_at = 0.0
+_BLOCK_LOG_GAP_S = 5.0 * 60.0
+
+
+def _log_research_blocked(why: str, until: float, now: float) -> None:
+    """DEBUG, tylko przy zmianie powodu/czasu albo max raz na 5 min."""
+    global _block_log_why, _block_log_until, _block_log_at
+    same = str(why or "") == _block_log_why and abs(float(until) - _block_log_until) < 1.0
+    if same and (now - _block_log_at) < _BLOCK_LOG_GAP_S:
+        return
+    _block_log_why = str(why or "")
+    _block_log_until = float(until)
+    _block_log_at = float(now)
+    logger.debug(
+        "Autobadanie: start wstrzymany (%s) do %.0f",
+        why,
+        until,
+    )
 
 
 def _covers_cost(planet, cost: dict[str, int]) -> bool:
@@ -140,11 +160,7 @@ def tick_autoresearch(context) -> dict[str, Any]:
     research = planned.get("research") or {}
     blocked_until, blocked_why = research_blocked_until(account, now)
     if blocked_until > now + 1e-6:
-        logger.info(
-            "Autobadanie: start wstrzymany (%s) do %.0f",
-            blocked_why,
-            blocked_until,
-        )
+        _log_research_blocked(blocked_why, blocked_until, now)
         if blocked_why == "laby_w_planie":
             return {"ok": True, "reason": "laby_w_planie"}
         return {"ok": True, "reason": "lab_building"}

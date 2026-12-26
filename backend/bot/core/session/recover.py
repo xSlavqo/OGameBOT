@@ -37,9 +37,9 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
     set_recovering(True)
     control.set_state(STATE_RUNNING, "odzyskiwanie sesji")
     if reason:
-        logger.notify("Sesja utracona (%s) — odzyskuję", reason)
+        logger.notify("Sesja utracona (%s) — odzyskuję", reason, kind="system")
     else:
-        logger.notify("Sesja utracona — odzyskuję")
+        logger.notify("Sesja utracona — odzyskuję", kind="system")
 
     with session_check_suppressed():
         try:
@@ -50,7 +50,7 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
                 if ok:
                     _close_all_other_tabs(ctx)
                     control.clear_notice()
-                    logger.notify("Sesja: wróciłem przez lobby")
+                    logger.notify("Sesja: wróciłem przez lobby", kind="system")
                     return ctx, True
 
             # 2) Nowa karta lobby, stare zamknij
@@ -61,17 +61,17 @@ def recover_lost_session(context, *, reason: str = "") -> tuple[object, bool]:
                 if ok:
                     _close_all_other_tabs(ctx)
                     control.clear_notice()
-                    logger.notify("Sesja: wróciłem przez nową kartę lobby")
+                    logger.notify("Sesja: wróciłem przez nową kartę lobby", kind="system")
                     return ctx, True
             except Exception as exc:
                 logger.warning("Sesja: świeże lobby nie wyszło — %s", exc)
 
             # 3) Full restart Chrome
-            logger.notify("Sesja: restartuję Chrome od zera")
+            logger.notify("Sesja: restartuję Chrome od zera", kind="system")
             ctx, ok = _full_chrome_restart(old_context=context)
             if ok:
                 control.clear_notice()
-                logger.notify("Sesja: wróciłem po restarcie Chrome")
+                logger.notify("Sesja: wróciłem po restarcie Chrome", kind="system")
                 return ctx, True
 
             logger.error("Sesja: odzysk nieudany")

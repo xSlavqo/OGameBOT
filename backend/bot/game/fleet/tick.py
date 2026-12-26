@@ -251,7 +251,13 @@ def _run_dispatch(context) -> None:
         _busy = False
         _next_at = time.time() + random.uniform(12.0, 22.0)
         if sent:
-            logger.notify("Dosył: wysłano %s paczek z %s", sent, hub.name)
+            logger.notify(
+                "Dosył: wysłano %s paczek z %s",
+                sent,
+                hub.name,
+                kind="dispatch",
+                fields={"Paczki": str(sent), "Hub": str(hub.name or hub.id)},
+            )
 
 
 def _refresh_hub_after_send(page, origin_id: str) -> None:

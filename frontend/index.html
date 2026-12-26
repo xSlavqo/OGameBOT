@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs77" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs80" />
 </head>
 <body>
   <div class="layout">
@@ -554,8 +554,15 @@
         <section id="pane-logs" class="tab-pane logs-panel" role="tabpanel" aria-labelledby="tab-logs" data-tab="logs" hidden>
           <header class="settings-head pane-head">
             <h2 id="logs-title">Logi</h2>
-            <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
           </header>
+          <div class="logs-toolbar" role="toolbar" aria-label="Filtr logów">
+            <div class="logs-mode-toggle" role="tablist" aria-label="Tryb logów">
+              <button type="button" class="logs-mode-btn is-active" data-logs-mode="events">Zdarzenia</button>
+              <button type="button" class="logs-mode-btn" data-logs-mode="errors">Błędy</button>
+              <button type="button" class="logs-mode-btn" data-logs-mode="debug">Debug</button>
+            </div>
+            <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+          </div>
           <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
         </section>
 
@@ -593,6 +600,55 @@
                   </label>
                   <label>Hasło
                     <input type="password" data-setting="account_password" autocomplete="current-password" />
+                  </label>
+                </div>
+              </section>
+
+              <section class="settings-group discord-notify-card" data-group="discord">
+                <h3>Powiadomienia Discord</h3>
+                <p class="hint">Filtry dotyczą tylko kanału Discord. Logi na dysku i w zakładce Logi zapisują się zawsze. Alarm ATAK / FS jest zawsze włączony.</p>
+                <div class="discord-notify-list">
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_expeditions" checked />
+                    <span>
+                      <b>Ekspedycje</b>
+                      <small>fala, łup fali, podsumowanie dnia</small>
+                    </span>
+                  </label>
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_discovery" checked />
+                    <span>
+                      <b>Odkrycia FŻ</b>
+                      <small>wysłane loty Form Życia</small>
+                    </span>
+                  </label>
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_dispatch" checked />
+                    <span>
+                      <b>Dosył / Hub</b>
+                      <small>paczki, zwózka, zmiana huba, doloty</small>
+                    </span>
+                  </label>
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_system" checked />
+                    <span>
+                      <b>System</b>
+                      <small>logowanie, start/stop, Chrome, sesja</small>
+                    </span>
+                  </label>
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_warnings" checked />
+                    <span>
+                      <b>Ostrzeżenia</b>
+                      <small>sloty, transportery, F5, brak Pionierów</small>
+                    </span>
+                  </label>
+                  <label class="discord-notify-row">
+                    <input type="checkbox" data-setting="discord_notify_errors" checked />
+                    <span>
+                      <b>Błędy</b>
+                      <small>awarie bota; szczegóły w logs/errors.log</small>
+                    </span>
                   </label>
                 </div>
               </section>
@@ -635,6 +691,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs77"></script>
+  <script src="/js/panel.js?v=tabs80"></script>
 </body>
 </html>

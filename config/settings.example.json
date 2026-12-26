@@ -76,5 +76,11 @@
   "alarm_fs_lead_max_m": 7,
   "alarm_fs_max_flight_h": 5.0,
   "bot_autostart_on_gui_launch": true,
-  "bot_autostart_delay_s": 1
+  "bot_autostart_delay_s": 1,
+  "discord_notify_expeditions": true,
+  "discord_notify_discovery": true,
+  "discord_notify_dispatch": true,
+  "discord_notify_system": true,
+  "discord_notify_warnings": true,
+  "discord_notify_errors": true
 }

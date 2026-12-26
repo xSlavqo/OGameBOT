@@ -25,8 +25,9 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 ## Discord
 
 - `backend/integrations/discord/config.json` (poza gitem, wzór: `config.example.json`)
-- na kanał idą `notify` / `error` / `warning(user=True)`
-- `notify(kind=...)` → kolorowy embed: fala (niebieski), łup fali (zielony), podsumowanie dnia (złoty), ostrzeżenie (pomarańczowy), atak (czerwony)
+- na kanał idą wyłącznie kolorowe embedy (`notify` / `error` / `warning(user=True)`)
+- kategorie: fala/łup/dzień, odkrycia FŻ, dosył/hub, system, ostrzeżenie, błąd; ATAK/FS zawsze
+- filtry `discord_notify_*` w Ustawieniach; logi na dysku niezależne od Discorda
 
 ## Cursor My Machines (worker)
 

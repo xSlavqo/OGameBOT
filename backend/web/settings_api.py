@@ -66,6 +66,12 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "alarm_fs_max_flight_h",
     "bot_autostart_on_gui_launch",
     "bot_autostart_delay_s",
+    "discord_notify_expeditions",
+    "discord_notify_discovery",
+    "discord_notify_dispatch",
+    "discord_notify_system",
+    "discord_notify_warnings",
+    "discord_notify_errors",
 )
 
 
@@ -155,6 +161,12 @@ def get_settings_payload() -> dict[str, Any]:
         "alarm_fs_max_flight_h": float(settings.alarm_fs_max_flight_h or 5.0),
         "bot_autostart_on_gui_launch": bool(settings.bot_autostart_on_gui_launch),
         "bot_autostart_delay_s": int(settings.bot_autostart_delay_s or 1),
+        "discord_notify_expeditions": bool(getattr(settings, "discord_notify_expeditions", True)),
+        "discord_notify_discovery": bool(getattr(settings, "discord_notify_discovery", True)),
+        "discord_notify_dispatch": bool(getattr(settings, "discord_notify_dispatch", True)),
+        "discord_notify_system": bool(getattr(settings, "discord_notify_system", True)),
+        "discord_notify_warnings": bool(getattr(settings, "discord_notify_warnings", True)),
+        "discord_notify_errors": bool(getattr(settings, "discord_notify_errors", True)),
     }
     return {
         "ok": True,
@@ -359,5 +371,15 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "hub_auto_sweep_enabled":
         settings.hub_auto_sweep_enabled = as_bool(raw, True)
+        return
+    if key in (
+        "discord_notify_expeditions",
+        "discord_notify_discovery",
+        "discord_notify_dispatch",
+        "discord_notify_system",
+        "discord_notify_warnings",
+        "discord_notify_errors",
+    ):
+        setattr(settings, key, as_bool(raw, True))
         return
     raise ValueError("nieobsługiwany klucz")

@@ -22,6 +22,41 @@ _RECENT_MAX = 2000
 
 SHIP_LABELS = {sid: meta["short"] for sid, meta in SHIP_META.items()}
 
+
+def coords_position(coords: Any) -> int:
+    """Pozycja z 'G:S:P' albo '[G:S:P]'. 0 gdy brak."""
+    text = str(coords or "").strip().strip("[]").replace(" ", "")
+    parts = text.split(":")
+    if len(parts) < 3:
+        return 0
+    try:
+        return int(parts[2])
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_expedition_coords(coords: Any) -> bool:
+    """Raport ekspedycji — tylko pozycja 16."""
+    return coords_position(coords) == 16
+
+
+def is_lf_junk_report(report: dict[str, Any] | None) -> bool:
+    """Stare odkrycia FŻ: unknown z pozycji 1–15."""
+    if not isinstance(report, dict):
+        return False
+    result = str(report.get("result") or "").strip() or "unknown"
+    pos = coords_position(report.get("coords"))
+    return result == "unknown" and 1 <= pos <= 15
+
+
+def keep_expedition_report(report: dict[str, Any] | None) -> bool:
+    """Do statystyk / expo_reports: pozycja :16 i nie śmieć FŻ."""
+    if not isinstance(report, dict):
+        return False
+    if is_lf_junk_report(report):
+        return False
+    return is_expedition_coords(report.get("coords"))
+
 _lock = threading.RLock()
 _reports: list[dict[str, Any]] = []
 _by_id: set[str] = set()
@@ -32,6 +67,8 @@ def add_if_new(report: dict[str, Any]) -> bool:
     """Dopisz raport jeśli msg_id nowe. Zwraca True gdy zapisano."""
     msg_id = str(report.get("msg_id") or "").strip()
     if not msg_id:
+        return False
+    if not keep_expedition_report(report):
         return False
     with _lock:
         _ensure_loaded()
@@ -134,6 +171,7 @@ def aggregate_stats(
         rows = [dict(r) for r in (reports if reports is not None else _reports)]
 
     now = float(now_ts if now_ts is not None else time.time())
+    rows = [r for r in rows if keep_expedition_report(r)]
     filtered = filter_by_period(rows, period, now_ts=now)
 
     by_result: dict[str, int] = {}
@@ -297,6 +335,7 @@ def _ensure_loaded() -> None:
     rows = raw.get("reports") if isinstance(raw, dict) else None
     cleaned: list[dict[str, Any]] = []
     seen: set[str] = set()
+    dropped = 0
     if isinstance(rows, list):
         for row in rows:
             if not isinstance(row, dict):
@@ -304,12 +343,17 @@ def _ensure_loaded() -> None:
             msg_id = str(row.get("msg_id") or "").strip()
             if not msg_id or msg_id in seen:
                 continue
+            if not keep_expedition_report(row):
+                dropped += 1
+                continue
             seen.add(msg_id)
             cleaned.append(_normalize(row))
     _reports.clear()
     _reports.extend(cleaned[:_RECENT_MAX])
     _rebuild_ids()
     _loaded = True
+    if dropped:
+        _persist()
 
 
 def _rebuild_ids() -> None:

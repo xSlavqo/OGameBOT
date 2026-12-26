@@ -9,6 +9,7 @@ _MT = "202"
 _DT = "203"
 _EMPTY_VALUE = 1_000_000.0
 _HYSTERESIS = 2.0
+_last_hub_notify_id = ""
 
 
 def hub_mode_of(settings: Any) -> str:
@@ -280,12 +281,32 @@ def _mark_hub_needs_sync(account: Any, hub_id: str) -> None:
     account.pending_transports = pending
 
 
+def reset_hub_notify_state() -> None:
+    """Testy: zapomnij ostatni notify huba."""
+    global _last_hub_notify_id
+    _last_hub_notify_id = ""
+
+
 def _notify_hub_switch(old_id: str, new_id: str) -> None:
+    global _last_hub_notify_id
     from backend.bot.log import logger
 
-    logger.info("Hub: przełączono %s → %s", old_id or "—", new_id)
+    dest = str(new_id or "").strip()
+    prev = str(old_id or "").strip()
+    if not dest or dest == prev:
+        return
+    if dest == _last_hub_notify_id:
+        return
+    _last_hub_notify_id = dest
+    logger.info("Hub: przełączono %s → %s", prev or "—", dest)
     try:
-        logger.notify("Hub: aktywny księżyc %s (było %s)", new_id, old_id or "—")
+        logger.notify(
+            "Hub: aktywny księżyc %s (było %s)",
+            dest,
+            prev or "—",
+            kind="dispatch",
+            fields={"Nowy hub": dest, "Poprzedni": prev or "—"},
+        )
     except Exception:
         pass
 

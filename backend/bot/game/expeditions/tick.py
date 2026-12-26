@@ -115,6 +115,20 @@ def _wave_snapshot() -> dict[str, Any]:
     }
 
 
+def wave_started_label() -> str:
+    """Godzina startu fali; po restarcie dociąga z Account gdy RAM jest puste."""
+    global _wave_started_at
+    if not _wave_started_at:
+        from backend.bot.game.account.model import copy_expedition_state
+        from backend.bot.game.account.store import load_account
+
+        state = copy_expedition_state(load_account().expedition_state)
+        _wave_started_at = float(state.get("wave_started_at") or 0)
+    if _wave_started_at:
+        return time.strftime("%H:%M", time.localtime(_wave_started_at))
+    return "?"
+
+
 def persist_wave_state_to_account() -> None:
     """Zapisz stan fali do Account.expedition_state."""
     global _last_wave_saved
@@ -223,7 +237,10 @@ def _tick_expeditions_body(context) -> None:
 
     # test / dogonienie: skan historii wiadomości ekspo (flaga wyłącza się po skanie)
     if force_msg_scan:
-        logger.notify("Ekspo msg: ręczny skan historii (expedition_scan_messages_now)")
+        logger.notify(
+            "Ekspo msg: ręczny skan historii (expedition_scan_messages_now)",
+            kind="system",
+        )
         try:
             _scan_wave_reports(context)
         finally:
@@ -383,6 +400,7 @@ def _tick_expeditions_body(context) -> None:
                 "Ekspo: %s/%s — uzupełnię wolne sloty za chwilę",
                 sent,
                 planned,
+                kind="warn",
             )
         else:
             _fill_remaining = False
@@ -495,6 +513,7 @@ def _block_no_astro() -> None:
         logger.notify(
             "Ekspo: brak slotów na Flocie — sprawdzę za %.0f min",
             mins,
+            kind="warn",
         )
         _no_astro_logged = True
     else:
@@ -525,6 +544,7 @@ def _check_slots_vs_eventlist(page, scan: dict[str, Any]) -> bool:
         logger.notify(
             "Ekspo: sloty %s, eventlista 0 — F5, kolejna próba za 5 min",
             slots_used,
+            kind="warn",
         )
         control.set_state(STATE_RUNNING, "ekspo sloty ≠ lista — F5")
         try:
@@ -568,7 +588,7 @@ def _scan_wave_reports(context) -> None:
         added = scan_expedition_reports(page)
         _reports_scanned_for_wave = True
         if added:
-            label = time.strftime("%H:%M", time.localtime(_wave_started_at)) if _wave_started_at else "?"
+            label = wave_started_label()
             stats = aggregate_stats(added)
             logger.notify(
                 "**Łup fali %s** (%s raportów)\n%s",
@@ -610,6 +630,7 @@ def _run_wave(page) -> tuple[int, int]:
     global _reports_scanned_for_wave, _reports_ready_at, _wave_started_at
     if not _fill_remaining or not _wave_started_at:
         _wave_started_at = time.time()
+        persist_wave_state_to_account()
     _reports_scanned_for_wave = False
     _reports_ready_at = None
 
@@ -669,7 +690,7 @@ def _run_wave(page) -> tuple[int, int]:
 
     expo_free = max(0, maximum - used)
     if expo_free <= 0:
-        logger.notify("Ekspo: brak wolnych slotów %s/%s", used, maximum)
+        logger.notify("Ekspo: brak wolnych slotów %s/%s", used, maximum, kind="warn")
         return 0, 0
 
     fleet_used = int(scan.get("fleetCount") or 0)
@@ -685,6 +706,7 @@ def _run_wave(page) -> tuple[int, int]:
                 "Ekspo: flota pełna %s/%s — nie wysyłam",
                 fleet_used,
                 fleet_max,
+                kind="warn",
             )
             return 0, 0
         free = min(expo_free, fleet_free)
@@ -708,7 +730,7 @@ def _run_wave(page) -> tuple[int, int]:
         send_explorer=bool(settings.expedition_send_explorer),
     )
     if ship_modes.get("transporterSmall") == "off" and ship_modes.get("transporterLarge") == "off":
-        logger.notify("Ekspo: włącz MT lub DT (×1 albo równo)")
+        logger.notify("Ekspo: włącz MT lub DT (×1 albo równo)", kind="warn")
         return 0, 0
     from backend.bot.game.account.store import apply_player_class, load_account
 
@@ -737,7 +759,7 @@ def _run_wave(page) -> tuple[int, int]:
     )
     if use_cap and fleets:
         first = fleets[0]
-        logger.notify(
+        logger.debug(
             "Ekspo cap: %s DT + %s MT na flotę (klasa=%s eco=%s)",
             int(first.get(203) or 0),
             int(first.get(202) or 0),
@@ -752,7 +774,7 @@ def _run_wave(page) -> tuple[int, int]:
         leftover.get(203) or 0,
     )
     if not fleets:
-        logger.notify("Ekspo: za mało dozwolonych transporterów na planecie")
+        logger.notify("Ekspo: za mało dozwolonych transporterów na planecie", kind="warn")
         return 0, 0
     logger.debug(
         "ekspo podział: modes=%s free=%s → pierwsza=%s ostatnia=%s",
@@ -871,7 +893,7 @@ def _run_wave(page) -> tuple[int, int]:
     if sent > 0:
         logger.notify(
             "**Fala %s** — wysłano %s/%s ekspedycji%s",
-            time.strftime("%H:%M", time.localtime(_wave_started_at)),
+            wave_started_label(),
             sent,
             planned,
             _return_window_text(),

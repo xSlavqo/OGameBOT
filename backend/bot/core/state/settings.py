@@ -142,6 +142,13 @@ _DEFAULTS: dict[str, Any] = {
     # Autostart bota przy uruchomieniu panelu / tray
     "bot_autostart_on_gui_launch": True,
     "bot_autostart_delay_s": 1,
+    # Discord: kategorie powiadomień (alert ATAK/FS zawsze włączony)
+    "discord_notify_expeditions": True,
+    "discord_notify_discovery": True,
+    "discord_notify_dispatch": True,
+    "discord_notify_system": True,
+    "discord_notify_warnings": True,
+    "discord_notify_errors": True,
 }
 
 _ensured = False

@@ -54,7 +54,10 @@ def bootstrap_game_session(context) -> tuple[object, bool]:
     while True:
         clicked = click_play_on_universe(page)
         if clicked == "maintenance":
-            logger.notify("Konserwacja serwera — czekam 10 min, potem odświeżam lobby")
+            logger.notify(
+                "Konserwacja serwera — czekam 10 min, potem odświeżam lobby",
+                kind="system",
+            )
             control.set_notice("Konserwacja serwera — czekam 10 min")
             _wait_with_stop(10 * 60)
             try:
@@ -124,7 +127,7 @@ def _finish_game_session(context, game) -> tuple[object, bool]:
         prefix = host.split(".")[0]  # s278-pl
         if prefix and prefix != str(settings.universe_host or ""):
             settings.universe_host = prefix
-            logger.notify("Uniwersum host: %s (z URL)", prefix)
+            logger.notify("Uniwersum host: %s (z URL)", prefix, kind="system")
 
     if not verify_ingame_logged_in(game):
         logger.error("Sesja: brak nicka w grze — niepewne logowanie")
@@ -132,7 +135,7 @@ def _finish_game_session(context, game) -> tuple[object, bool]:
         return context, False
 
     nick = read_ingame_player_name(game) or "?"
-    logger.notify("Zalogowany w grze jako %s (%s)", nick, host or "?")
+    logger.notify("Zalogowany w grze jako %s (%s)", nick, host or "?", kind="system")
     control.clear_notice()
     # Bez bring_to_front — własne loty / zwykły start nie wyciągają okna na wierzch.
     return context, True
@@ -175,7 +178,7 @@ def wait_until_logged_in(page, *, poll_s: float = 2.0) -> bool:
         return True
 
     control.set_notice("Konto wylogowane — zaloguj się w Chrome")
-    logger.notify("Konto wylogowane — czekam na „Moje konto”")
+    logger.notify("Konto wylogowane — czekam na „Moje konto”", kind="system")
 
     while True:
         control.raise_if_hard_stop()
@@ -187,7 +190,7 @@ def wait_until_logged_in(page, *, poll_s: float = 2.0) -> bool:
             pass
         if is_lobby_logged_in(page):
             control.clear_notice()
-            logger.notify("Konto zalogowane w lobby")
+            logger.notify("Konto zalogowane w lobby", kind="system")
             human_delay(1.2, 0.4)
             return True
         time.sleep(max(0.5, float(poll_s)))

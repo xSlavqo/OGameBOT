@@ -2482,6 +2482,53 @@ dd.alert {
   flex-shrink: 0;
 }
 
+.logs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  margin: 0.15rem 0 0;
+  padding: 0.35rem 0.45rem;
+  background: #161b28;
+  border: 1px solid #2a3144;
+  border-radius: 10px;
+}
+
+.logs-mode-toggle {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+
+.logs-mode-btn {
+  background: #242a3a;
+  color: #c5d4e8;
+  border: 1px solid #3a455c;
+  border-radius: 999px;
+  padding: 0.18rem 0.6rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.logs-mode-btn.is-active {
+  background: rgba(56, 120, 210, 0.22);
+  color: #e8eaf0;
+  border-color: rgba(88, 150, 230, 0.55);
+}
+
+.logs-toolbar .btn {
+  flex: 0 0 auto;
+  background: #242a3a;
+  color: #c5d4e8;
+  border: 1px solid #3a455c;
+  border-radius: 999px;
+  padding: 0.18rem 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
 .logs-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -2497,6 +2544,31 @@ dd.alert {
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
+  color: #d5dbe8;
+}
+
+.logs-body .log-line {
+  display: block;
+}
+
+.logs-body .log-error {
+  color: #e08a8a;
+}
+
+.logs-body .log-warning {
+  color: #d4b56a;
+}
+
+.logs-body .log-user {
+  color: #e8eaf0;
+  font-weight: 700;
+}
+
+.logs-body .log-debug {
+  color: #7d8699;
+}
+
+.logs-body .log-info {
   color: #d5dbe8;
 }
 
@@ -2860,6 +2932,49 @@ dd.alert {
   margin: 0 0 0.55rem;
   font-size: 0.88rem;
   font-weight: 650;
+}
+
+.discord-notify-card {
+  background: #161b28;
+  border-color: #2a3144;
+}
+
+.discord-notify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.discord-notify-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid #2a3144;
+  border-radius: 8px;
+  background: #121722;
+  cursor: pointer;
+}
+
+.discord-notify-row input {
+  margin-top: 0.15rem;
+}
+
+.discord-notify-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.discord-notify-row b {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.discord-notify-row small {
+  font-size: 0.7rem;
+  color: var(--muted);
 }
 
 .settings-grid {

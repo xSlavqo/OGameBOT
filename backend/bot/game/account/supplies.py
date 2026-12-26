@@ -508,7 +508,7 @@ def tick_live_page(context) -> dict[str, Any]:
     _last_live_at = now
     account_after = load_account()
     planet_after = account_after.planet(pid)
-    logger.info(
+    logger.debug(
         "Live → %s view=%s budynki=%s active=%s eco=×%s hourly=%s",
         pid,
         view or "—",

@@ -320,7 +320,7 @@ def kill_chrome_cdp() -> None:
         return
 
     for pid in sorted(pids):
-        logger.notify("Chrome: zabijam PID %s (port %s)", pid, port)
+        logger.notify("Chrome: zabijam PID %s (port %s)", pid, port, kind="system")
         try:
             if sys.platform == "win32":
                 subprocess.run(

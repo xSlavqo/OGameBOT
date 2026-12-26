@@ -14,7 +14,7 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.core.control import control
 from backend.bot.game.expeditions.compose import SHIP_META
-from backend.bot.game.expeditions.reports import add_many
+from backend.bot.game.expeditions.reports import add_many, is_expedition_coords
 from backend.bot.log import logger
 
 _SHIP_SHORT = {sid: meta["short"] for sid, meta in SHIP_META.items()}
@@ -90,15 +90,25 @@ def scan_expedition_reports(page) -> list[dict[str, Any]]:
         return []
 
     parsed: list[dict[str, Any]] = []
+    skipped_lf = 0
     for item in raw_list:
         if not isinstance(item, dict):
             continue
         row = _parse_raw_item(item)
-        if row:
-            parsed.append(row)
+        if not row:
+            continue
+        if not is_expedition_coords(row.get("coords")):
+            skipped_lf += 1
+            continue
+        parsed.append(row)
 
     added = add_many(parsed)
-    logger.debug("ekspo msg: %s na stronie, +%s nowych", len(parsed), len(added))
+    logger.debug(
+        "ekspo msg: %s na stronie, +%s nowych, pominięte FŻ/nie-16: %s",
+        len(parsed),
+        len(added),
+        skipped_lf,
+    )
     return added
 
 

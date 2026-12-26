@@ -29,7 +29,7 @@ class BotRunner:
 
                 run_bot()
             except Exception as exc:
-                logger.error("wątek bota: %s", exc)
+                logger.error("wątek bota: %s", exc, ping=True)
                 logger.error("wątek bota traceback:\n%s", traceback.format_exc())
                 control.set_state(STATE_ERROR, str(exc))
 

@@ -56,7 +56,7 @@ def run_bot() -> None:
                 return
 
             control.set_state(STATE_RUNNING, "w grze — podgląd flot")
-            logger.notify("W grze — podgląd flot aktywny")
+            logger.notify("W grze — podgląd flot aktywny", kind="system")
             try:
                 from backend.bot.game.account.officers import tick_officers
 
@@ -65,10 +65,10 @@ def run_bot() -> None:
                 logger.debug("officers start — %s", exc)
             _loop_until_stop(context)
     except StopRequested as exc:
-        logger.notify("Bot zatrzymany: %s", exc.reason)
+        logger.notify("Bot zatrzymany: %s", exc.reason, kind="system")
         control.set_state(STATE_STOPPED, exc.reason)
     except Exception as exc:
-        logger.error("bot padł: %s", exc)
+        logger.error("bot padł: %s", exc, ping=True)
         logger.error("bot padł traceback:\n%s", traceback.format_exc())
         control.set_state(STATE_ERROR, str(exc))
     finally:

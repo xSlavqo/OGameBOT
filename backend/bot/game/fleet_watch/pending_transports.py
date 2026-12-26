@@ -242,8 +242,13 @@ def reconcile_startup(fleets: list[dict[str, Any]]) -> None:
         logger.notify(
             "Dolot offline: %s — wymuszam sync paska (nie dopisuję ładunku)",
             label,
+            kind="dispatch",
         )
-    logger.notify("Start: zaległy dolot, sync planet: %s", ", ".join(names))
+    logger.notify(
+        "Start: zaległy dolot, sync planet: %s",
+        ", ".join(names),
+        kind="dispatch",
+    )
 
 
 def remove_transport_on(account: Account, key: str) -> bool:
@@ -322,7 +327,7 @@ def tick_stale_landing_sync(context) -> dict[str, Any]:
     if not is_game_url(url):
         return {"ok": False, "reason": "not_on_game"}
     pid = pids[0]
-    logger.notify("Sync po dolocie offline: wchodzę na planetę %s", pid)
+    logger.notify("Sync po dolocie offline: wchodzę na planetę %s", pid, kind="dispatch")
     switch_home_planet(page, pid)
     if planet_needs_sync(pid):
         from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar

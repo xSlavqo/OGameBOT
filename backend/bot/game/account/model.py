@@ -294,7 +294,7 @@ class Planet:
         nxt["paid"] = True
         nxt["start"] = moment
         nxt["end"] = moment + float(info["seconds"])
-        logger.info(
+        logger.debug(
             "Kolejka start %s: %s %s paid=True (−M %s −K %s −D %s)",
             self.name or self.id,
             nxt.get("name") or item_id,
