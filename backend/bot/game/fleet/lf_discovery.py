@@ -23,7 +23,9 @@ from backend.bot.game.account.model import copy_lf_discovery_state
 from backend.bot.game.expeditions.ui import switch_home_planet
 from backend.bot.game.nav.left import go_to_galaxy
 from backend.bot.game.fleet_watch.store import (
+    count_own_fleet_used,
     count_own_mission,
+    discovery_slot_limits,
     get_surplus_discovery_slots,
     own_mission_dest_coords,
 )
@@ -33,6 +35,7 @@ _PATHFINDER = "219"
 _MAX_SYSTEMS_PER_TICK = 5
 _MAX_SYSTEM = 499
 _COOLDOWN_S = 30.0 * 60.0
+_WAVE_COOLDOWN_S = 180.0
 _CURSOR_TTL_S = 24.0 * 3600.0
 _DISCOVER_SEL = (
     'div.planetDiscoverIcons.planetDiscoverDefault '
@@ -264,6 +267,13 @@ def flip_dir(direction: str) -> str:
     return "left" if str(direction) != "left" else "right"
 
 
+def live_slots_block_send(live_used: int, live_max: int, cap_used: int) -> bool:
+    """True gdy Galaktyka pokazuje za dużo zajętych slotów albo brak odczytu."""
+    if int(live_used) < 0 or int(live_max) <= 0:
+        return True
+    return int(live_used) >= int(cap_used)
+
+
 def parse_discovery_count(text: str) -> tuple[int, int]:
     """Z napisu 'Odkrycia: 108 / 400' albo tooltipa '(108 / 400)'."""
     match = _COUNT_RE.search(str(text or ""))
@@ -363,6 +373,14 @@ def tick_lf_discovery(context) -> None:
         _next_at = now + random.uniform(8.0, 14.0)
         return
 
+    used_now = count_own_fleet_used()
+    wave_used = int(state.get("wave_fleet_used") or 0)
+    if wave_used > 0 and used_now >= wave_used:
+        save_state({"status": "czeka_na_powrot", "last_run_at": now})
+        _log_skip("sloty nie spadły po fali (%s >= %s)", used_now, wave_used)
+        _next_at = now + random.uniform(8.0, 14.0)
+        return
+
     to_send = get_surplus_discovery_slots(account, settings)
     if to_send <= 0:
         save_state({"status": "brak_slotow", "last_run_at": now})
@@ -396,7 +414,7 @@ def tick_lf_discovery(context) -> None:
     _busy = True
     try:
         control.set_state(STATE_RUNNING, "odkrycia Form Życia")
-        _run_wave(page, account, origin_id, to_send)
+        _run_wave(page, account, origin_id, to_send, settings)
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:
         raise
@@ -408,7 +426,7 @@ def tick_lf_discovery(context) -> None:
         _next_at = time.time() + random.uniform(6.0, 12.0)
 
 
-def _run_wave(page, account, origin_id: str, to_send: int) -> None:
+def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
     now = time.time()
     galaxy, system = origin_galaxy_system(account, origin_id)
     if galaxy <= 0 or system <= 0:
@@ -469,6 +487,7 @@ def _run_wave(page, account, origin_id: str, to_send: int) -> None:
     cursor = clamp_system(cursor)
 
     flying_dests = own_mission_dest_coords(18)
+    limits = discovery_slot_limits(account, settings)
     sent = 0
     visited: list[int] = []
     current = cursor
@@ -501,12 +520,24 @@ def _run_wave(page, account, origin_id: str, to_send: int) -> None:
         if pathfinders < 1:
             break
 
+        live_used, live_max = _read_galaxy_slots(page)
+        cap_used = live_max - 1 - int(limits["unsent_expo_slots"]) - int(limits["dispatch_reserve"])
+        if live_slots_block_send(live_used, live_max, cap_used):
+            logger.info(
+                "Odkrycia FŻ: sloty Galaktyki %s/%s (limit %s) — stop",
+                live_used,
+                live_max,
+                cap_used,
+            )
+            break
+
         sent_here, exhausted = _send_in_system(
             page,
             galaxy=galaxy,
             system=current,
             want=to_send - sent,
             flying_dests=flying_dests,
+            cap_used=cap_used,
         )
         sent += sent_here
         pathfinders = max(0, pathfinders - sent_here)
@@ -531,8 +562,21 @@ def _run_wave(page, account, origin_id: str, to_send: int) -> None:
     else:
         state["left_system"] = saved
     if sent > 0:
+        try:
+            from backend.bot.game.fleet_watch import refresh_eventlist_now
+
+            refresh_eventlist_now(page)
+        except Exception as exc:
+            logger.debug("odkrycia FŻ eventlista: %s", exc)
         state["next_dir"] = flip_dir(direction)
-        state["status"] = "ok"
+        state["status"] = "czeka_na_powrot"
+        state["cooldown_until"] = time.time() + _WAVE_COOLDOWN_S
+        live_used, _live_max = _read_galaxy_slots(page)
+        snap_used = count_own_fleet_used()
+        if live_used >= 0:
+            state["wave_fleet_used"] = max(live_used, snap_used)
+        else:
+            state["wave_fleet_used"] = snap_used
     elif limit > 0 and done >= limit:
         state["status"] = "limit_osiagniety"
         state["cooldown_until"] = time.time() + _COOLDOWN_S
@@ -557,12 +601,6 @@ def _run_wave(page, account, origin_id: str, to_send: int) -> None:
             arrow,
             systems_txt,
         )
-        try:
-            from backend.bot.game.fleet_watch import refresh_eventlist_now
-
-            refresh_eventlist_now(page)
-        except Exception as exc:
-            logger.debug("odkrycia FŻ eventlista: %s", exc)
     else:
         logger.info(
             "Odkrycia FŻ: 0 lotów z %s, kierunek %s, układy %s",
@@ -668,7 +706,35 @@ def _read_galaxy_header(page) -> dict[str, int]:
         pathfinders = max(0, int(page.evaluate("() => window.__ogameLfPathfinders || 0") or 0))
     except Exception:
         pathfinders = 0
-    return {"done": done, "limit": limit, "pathfinders": pathfinders}
+    slot_used, slot_max = _read_galaxy_slots(page)
+    return {
+        "done": done,
+        "limit": limit,
+        "pathfinders": pathfinders,
+        "slot_used": slot_used,
+        "slot_max": slot_max,
+    }
+
+
+def _read_galaxy_slots(page) -> tuple[int, int]:
+    """Żywe sloty z nagłówka Galaktyki: #slotUsed / #slotValue."""
+    used = -1
+    maximum = 0
+    deadline = time.time() + 4.0
+    while time.time() < deadline:
+        try:
+            used_txt = str(page.locator("#slotUsed").inner_text(timeout=1000) or "")
+            max_txt = str(page.locator("#slotValue").inner_text(timeout=1000) or "")
+            used_digits = re.sub(r"[^\d]", "", used_txt)
+            max_digits = re.sub(r"[^\d]", "", max_txt)
+            used = int(used_digits) if used_digits != "" else -1
+            maximum = int(max_digits) if max_digits != "" else 0
+        except Exception:
+            used, maximum = -1, 0
+        if used >= 0 and maximum > 0:
+            return used, maximum
+        time.sleep(0.2)
+    return used, maximum
 
 
 def _current_galaxy_system(page) -> tuple[int, int]:
@@ -747,6 +813,7 @@ def _send_in_system(
     system: int,
     want: int,
     flying_dests: set[str],
+    cap_used: int,
 ) -> tuple[int, bool]:
     """Klikaj aktywne ikony odkryć. Zwraca (wysłane, czy układ wyczerpany)."""
     sent = 0
@@ -754,6 +821,15 @@ def _send_in_system(
     while sent < want:
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
+        live_used, live_max = _read_galaxy_slots(page)
+        if live_slots_block_send(live_used, live_max, cap_used):
+            logger.info(
+                "Odkrycia FŻ: przed klikiem sloty %s/%s (limit %s) — stop",
+                live_used,
+                live_max,
+                cap_used,
+            )
+            return sent, False
         buttons = page.locator(_DISCOVER_SEL)
         try:
             total = buttons.count()

@@ -57,10 +57,7 @@ def get_free_fleet_slots(
     slots = get_slots()
     maximum = int(slots.get("fleet_max") or 0) if fleet_max is None else int(fleet_max or 0)
     if fleet_used is None:
-        used = 0
-        for fleet in get_snapshot().get("fleets") or []:
-            if fleet.get("is_own", True):
-                used += 1
+        used = count_own_fleet_used()
     else:
         used = max(0, int(fleet_used or 0))
     if maximum <= 0:
@@ -69,12 +66,54 @@ def get_free_fleet_slots(
     return max(0, free - max(0, int(reserve_fs or 0)))
 
 
-def _own_active_fleets() -> list[dict[str, Any]]:
+def _counts_as_own_slot(fleet: dict[str, Any]) -> bool:
+    """Własny slot: zwykła własna flota albo odkrycie FŻ (OGame: przyjazny)."""
+    if fleet.get("is_own", True):
+        return True
+    from backend.bot.game.fleet_watch.trip_memory import is_life_search
+
+    return is_life_search(fleet)
+
+
+def _own_unique_flights() -> list[dict[str, Any]]:
+    """
+    Jedna pozycja na lot. TAM + POWRÓT (to samo data-id / kotwica) = 1 slot.
+    """
+    from backend.bot.game.fleet_watch.trip_memory import group_own_fleets, is_life_search
+
     rows: list[dict[str, Any]] = []
     for fleet in get_snapshot().get("fleets") or []:
-        if fleet.get("is_own", True):
-            rows.append(fleet)
-    return rows
+        if not _counts_as_own_slot(fleet):
+            continue
+        row = dict(fleet)
+        if is_life_search(row):
+            row["is_own"] = True
+        rows.append(row)
+
+    groups, order, _foreign = group_own_fleets(rows)
+    out: list[dict[str, Any]] = []
+    for key in order:
+        group = groups.get(key) or {}
+        outs = list(group.get("outs") or [])
+        ret = group.get("ret")
+        if outs:
+            item = dict(outs[0])
+            item["return_flight"] = False
+        elif ret is not None:
+            item = dict(ret)
+        else:
+            continue
+        out.append(item)
+    return out
+
+
+def _own_active_fleets() -> list[dict[str, Any]]:
+    return _own_unique_flights()
+
+
+def count_own_fleet_used() -> int:
+    """Ile slotów floty zajmują własne loty (TAM+POWRÓT liczone raz)."""
+    return len(_own_unique_flights())
 
 
 def count_own_mission(mission_type: int) -> int:
@@ -107,14 +146,28 @@ def get_surplus_discovery_slots(account, settings) -> int:
     Poprzednia fala musi wrócić w całości. Zostaje 1 slot na Alarm FS,
     niewysłane ekspo i rezerwa dosyłu (min. 2, albo % planet).
     """
-    import math
-
     if count_own_mission(18) > 0:
         return 0
 
+    limits = discovery_slot_limits(account, settings)
+    surplus = (
+        int(limits["fleet_max"])
+        - int(limits["fleet_used"])
+        - 1
+        - int(limits["unsent_expo_slots"])
+        - int(limits["dispatch_reserve"])
+    )
+    cap = max(0, int(getattr(settings, "lf_discovery_max_slots", 8) or 0))
+    return max(0, min(surplus, cap))
+
+
+def discovery_slot_limits(account, settings) -> dict[str, int]:
+    """Limity fali odkryć: max, zajęte, niewysłane ekspo, rezerwa dosyłu."""
+    import math
+
     slots = get_slots()
     fleet_max = int(slots.get("fleet_max") or 0)
-    fleet_used = len(_own_active_fleets())
+    fleet_used = count_own_fleet_used()
     expedition_max = int(slots.get("expedition_max") or 0)
     expedition_used = count_own_mission(15)
 
@@ -134,10 +187,14 @@ def get_surplus_discovery_slots(account, settings) -> int:
     planets_n = len(getattr(account, "planets", None) or {})
     pct_reserve = max(2, int(math.ceil(planets_n * pct / 100.0))) if planets_n else 2
     dispatch_reserve = max(pending_dispatch_slots, pct_reserve)
-
-    surplus = fleet_max - fleet_used - 1 - unsent_expo_slots - dispatch_reserve
-    cap = max(0, int(getattr(settings, "lf_discovery_max_slots", 8) or 0))
-    return max(0, min(surplus, cap))
+    cap_used = max(0, fleet_max - 1 - unsent_expo_slots - dispatch_reserve)
+    return {
+        "fleet_max": fleet_max,
+        "fleet_used": fleet_used,
+        "unsent_expo_slots": unsent_expo_slots,
+        "dispatch_reserve": dispatch_reserve,
+        "cap_used": cap_used,
+    }
 
 
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
@@ -1351,7 +1408,7 @@ def _make_trip(
         "phase": phase,
         "layout": "round_trip",
         "relation": relation,
-        "is_own": relation == "own",
+        "is_own": relation == "own" or mission == 18,
         "player_name": str(base.get("player_name") or ""),
         "origin_name": origin_name,
         "origin_coords": origin_coords,

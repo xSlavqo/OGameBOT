@@ -22,11 +22,13 @@ from backend.bot.game.fleet.lf_discovery import (
     cursors_need_reset,
     flip_dir,
     init_cursors,
+    live_slots_block_send,
     parse_discovery_count,
     resolve_discovery_origin,
     step_system,
 )
 from backend.bot.game.fleet_watch import store as fleet_store
+from backend.bot.game.fleet_watch.parser import parse_event_fleets_from_html
 
 HUB = "moon-hub"
 OTHER_MOON = "moon-b"
@@ -138,6 +140,90 @@ def test_wave_blocks_when_mission_18_flying() -> None:
     _set_fleets([{"mission_type": 18, "dest_coords": "3:101:4"}])
     live = store.load_account()
     assert fleet_store.get_surplus_discovery_slots(live, _cfg()) == 0
+
+
+def _pair_rows(
+    *,
+    start_id: int,
+    mission_type: int,
+    dest: str,
+    is_own: bool,
+    relation: str,
+) -> list[dict]:
+    now = int(time.time()) + 600
+    common = {
+        "mission_type": mission_type,
+        "is_own": is_own,
+        "relation": relation,
+        "origin_coords": "3:99:8",
+        "dest_coords": dest,
+        "arrival_time": now,
+        "mission_title": (
+            "Przyjazna flota | Wyszukaj formy życia"
+            if mission_type == 18
+            else "Własna flota | Ekspedycja"
+        ),
+    }
+    outbound = dict(common)
+    outbound["event_id"] = str(start_id)
+    outbound["return_flight"] = False
+    back = dict(common)
+    back["event_id"] = str(start_id + 1)
+    back["return_flight"] = True
+    back["arrival_time"] = now + 300
+    return [outbound, back]
+
+
+def test_mission_18_friendly_pairs_count_as_slots() -> None:
+    html = """
+    <tr class="eventFleet" id="eventRow-11" data-mission-type="18" data-return-flight="false" data-arrival-time="1999999999">
+      <td class="missionFleet"><img data-tooltip-title="Przyjazna flota | Wyszukaj formy życia"></td>
+      <td class="destCoords"><a>[3:98:1]</a></td>
+    </tr>
+    """
+    parsed = parse_event_fleets_from_html(html)
+    assert parsed and int(parsed[0].get("mission_type") or 0) == 18
+    assert parsed[0].get("is_own") is True
+
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
+
+    rows: list[dict] = []
+    for i in range(9):
+        rows.extend(
+            _pair_rows(
+                start_id=100 + i * 2,
+                mission_type=15,
+                dest="3:100:16",
+                is_own=True,
+                relation="own",
+            )
+        )
+    for i in range(8):
+        rows.extend(
+            _pair_rows(
+                start_id=200 + i * 2,
+                mission_type=18,
+                dest=f"3:98:{i + 1}",
+                is_own=False,
+                relation="friendly",
+            )
+        )
+    with fleet_store._lock:
+        fleet_store._snapshot["fleets"] = rows
+        fleet_store._snapshot["updated_at"] = time.time()
+        fleet_store._snapshot["source"] = "memory"
+
+    live = store.load_account()
+    assert fleet_store.count_own_mission(18) == 8
+    assert fleet_store.count_own_fleet_used() == 17
+    snap = fleet_store.get_live_snapshot()
+    assert int((snap.get("counts") or {}).get("fleet_used") or 0) == 17
+    assert fleet_store.get_surplus_discovery_slots(live, _cfg()) == 0
+    assert live_slots_block_send(24, 25, 21) is True
+    assert live_slots_block_send(10, 25, 21) is False
+    assert live_slots_block_send(-1, 25, 21) is True
 
 
 def test_surplus_scales_reserve_and_caps() -> None:
@@ -325,6 +411,7 @@ def test_state_survives_reload() -> None:
 
 def main() -> None:
     test_wave_blocks_when_mission_18_flying()
+    test_mission_18_friendly_pairs_count_as_slots()
     test_surplus_scales_reserve_and_caps()
     test_resolve_origin_auto_and_manual()
     test_cursors_alternate_bounds_and_ttl()

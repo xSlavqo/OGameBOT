@@ -164,6 +164,9 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
     cargo = _parse_cargo_from_tip(tip)
     title = str(raw.get("mission_title") or "")
     relation = _parse_relation(title, str(raw.get("countdown_class") or ""))
+    # OGame: własne odkrycia FŻ mają tytuł „Przyjazna flota | Wyszukaj formy życia”.
+    if mission == 18:
+        relation = "own"
     label = _mission_label(mission, returning, title, relation)
     event_id = str(raw.get("id") or "").replace("eventRow-", "")
     dest_name = _best_name(raw.get("dest_name"), raw.get("dest_name_full"))

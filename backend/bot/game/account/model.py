@@ -1494,6 +1494,7 @@ def blank_lf_discovery_state() -> dict[str, Any]:
         "status": "",
         "cooldown_until": 0.0,
         "last_run_at": 0.0,
+        "wave_fleet_used": 0,
     }
 
 
@@ -1515,6 +1516,7 @@ def copy_lf_discovery_state(raw: Any) -> dict[str, Any]:
     data["status"] = str(raw.get("status") or "")
     data["cooldown_until"] = _float(raw.get("cooldown_until"))
     data["last_run_at"] = _float(raw.get("last_run_at"))
+    data["wave_fleet_used"] = max(0, _int(raw.get("wave_fleet_used")))
     return data
 
 
