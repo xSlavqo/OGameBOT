@@ -17,7 +17,7 @@ from backend.bot.game.account.dispatch import (
     outbound_transport_dests,
     plan_dispatch,
 )
-from backend.bot.game.account.hub_resolve import get_active_hub_id
+from backend.bot.game.account.hub_resolve import get_active_hub_id, planet_hub_fed
 from backend.bot.game.account.incoming import flying_dests_from_pending, merge_incoming
 from backend.bot.game.account.research_plan import lab_status
 from backend.bot.game.account.schedule import request_and_schedule
@@ -100,6 +100,7 @@ def plan_schedule(
                 planet,
                 now=now,
                 limit=max(1, int(limit)),
+                hub_fed=planet_hub_fed(planet, account),
             )
     finally:
         clear_plan_drops()

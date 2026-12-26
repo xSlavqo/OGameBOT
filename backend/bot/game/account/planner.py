@@ -37,6 +37,8 @@ from backend.bot.game.calc.sim import Clock
 
 _STORAGE = {"metal": 22, "crystal": 23, "deuterium": 24}
 _STORAGE_NAME = {22: "metalu", 23: "kryształu", 24: "deuteru"}
+# Przy dosyle z huba nie licz wielodniowego zbierania z kopalń — hub dowiezie.
+_HUB_WAIT_CAP_S = 2 * 3600.0
 _GUARD = 400
 # Hamulec pętli pakietów — anty-hang (oś może wyjść poza 24 h, aż min. 5 budynków).
 _PACK_GUARD = 5000
@@ -362,6 +364,7 @@ class _Sim:
         self.fleet_over_cap = {
             key for key in _RES if int(caps.get(key) or 0) > 0 and int(stock.get(key) or 0) > int(caps.get(key) or 0)
         }
+        self.hub_fed = False
         drops = _planet_drops(planet, moment)
         self.clock = Clock(stock, pot, caps, drops, t=moment)
         self.active: list[dict[str, Any]] = []
@@ -502,16 +505,42 @@ def _over_cap_key(clock: Clock, cost: dict[str, int]) -> str | None:
     return None
 
 
+def _hub_over_cap_skip(sim: _Sim, cost: dict[str, int]) -> set[str]:
+    """Przy dosyle z huba koszt > cap nie wymusza magazynu — hub przeleje na 1 budynek."""
+    if not sim.hub_fed:
+        return set()
+    skip: set[str] = set()
+    for key in _RES:
+        cap = int(sim.clock.caps.get(key) or 0)
+        need = int(cost.get(key) or 0)
+        if cap > 0 and need > cap:
+            skip.add(key)
+    return skip
+
+
+def _hub_capped_wait_s(wait_s: float, hub_fed: bool) -> float:
+    """Przy hub_fed czekanie na kopalnie max 2 h — resztę dowiezie hub."""
+    wait = float(wait_s)
+    if not hub_fed:
+        return wait
+    if wait == float("inf") or wait > _HUB_WAIT_CAP_S:
+        return float(_HUB_WAIT_CAP_S)
+    return max(0.0, wait)
+
+
 def _natural_overflow_key(
     clock: Clock,
     cost: dict[str, int],
     duration_s: float,
     skip: set[str] | None = None,
+    *,
+    hub_fed: bool = False,
 ) -> str | None:
     """
     Mag, gdy w oknie czekanie+budowa kupka dobije 95% capu.
     Po dropie kosztu luz → None (eko bez magu).
     Kupka już > cap (dolot) albo skip z startu planety → ten surowiec pomijany.
+    hub_fed: czekanie na własne kopalnie max 2 h.
     """
     skip = skip or set()
     caps: dict[str, int] = {}
@@ -525,7 +554,7 @@ def _natural_overflow_key(
         # Nad capem = dolot / stara kupka, nie naturalne zapełnienie — mag nie z tego.
         over = key in skip or (cap > 0 and have > cap)
         caps[key] = 0 if over else cap
-    wait = _wait_to_afford_s(stock, rates, cost)
+    wait = _hub_capped_wait_s(_wait_to_afford_s(stock, rates, cost), hub_fed)
     return _overflow_res_in_window(stock, rates, caps, cost, wait, duration_s)
 
 
@@ -725,7 +754,9 @@ def _mag_before_overflow(
             elif _afford(probe, spend):
                 at = probe.t
         if at is not None:
-            probe.advance_to(min(float(at), limit))
+            wait_s = max(0.0, float(at) - probe.t)
+            wait_s = _hub_capped_wait_s(wait_s, sim.hub_fed)
+            probe.advance_to(min(probe.t + wait_s, limit))
         if _afford(probe, spend):
             probe.drop(spend)
     if float(build_s) > 0:
@@ -827,8 +858,9 @@ def _try_mag(
 def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
     """
     Pakiet ROI: saty równolegle z kopalnią (jeden drop w tej samej sekundzie).
-    Najpierw wydatek z kupki (oś: płasko + drop). Mag: koszt > cap, brakuje
-    surowca na capie, albo okno czekanie+budowa dobije 95% (nie gdy kupka > cap).
+    Najpierw wydatek z kupki (oś: płasko + drop). Mag: cap < 24 h produkcji,
+    okno czekanie+budowa dobije 95% (nie gdy kupka > cap). Koszt > cap tylko
+    bez dosyłu z huba.
     """
     sats = [s for s in pack if str(s.get("kind") or "") == "ship"]
     buildings = [s for s in pack if str(s.get("kind") or "building") != "ship"]
@@ -880,16 +912,19 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             wait_need = sim.clock.seconds_to_afford(need)
             if wait_need is None:
                 wait_need = 0.0 if _afford(sim.clock, need) else 24 * 3600.0
-            late = _mag_before_overflow(sim, spend=need, build_s=build_s)
+            skip_over = set(sim.fleet_over_cap) | _hub_over_cap_skip(sim, need)
+            late = _mag_before_overflow(sim, spend=need, build_s=build_s, skip=skip_over)
             if late:
                 if _try_mag(sim, late, why=mag_why(late, "overflow"), wait=True):
                     continue
             overflow = _natural_overflow_key(
-                sim.clock, need, build_s, skip=sim.fleet_over_cap
+                sim.clock, need, build_s, skip=skip_over, hub_fed=sim.hub_fed
             )
-            mag_key, mag_why_txt = first_insert(sim.clock, need, overflow_key=overflow)
+            mag_key, mag_why_txt = first_insert(
+                sim.clock, need, overflow_key=overflow, hub_fed=sim.hub_fed
+            )
             if mag_key:
-                wait = _over_cap_key(sim.clock, need) == mag_key
+                wait = (not sim.hub_fed) and _over_cap_key(sim.clock, need) == mag_key
                 if _try_mag(sim, mag_key, why=mag_why_txt, wait=wait):
                     continue
                 if wait and not _afford(sim.clock, need):
@@ -900,7 +935,7 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             else:
                 blocker = _blocker(sim.clock, need)
                 hit = _wait_afford(sim, need, locked=False)
-                if hit:
+                if hit and not sim.hub_fed:
                     if _try_mag(sim, hit):
                         continue
             if not _afford(sim.clock, need):
@@ -931,16 +966,19 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             wait_need = sim.clock.seconds_to_afford(need)
             if wait_need is None:
                 wait_need = 0.0 if _afford(sim.clock, need) else 24 * 3600.0
-            late = _mag_before_overflow(sim, spend=need, build_s=build_s)
+            skip_over = set(sim.fleet_over_cap) | _hub_over_cap_skip(sim, need)
+            late = _mag_before_overflow(sim, spend=need, build_s=build_s, skip=skip_over)
             if late:
                 if _try_mag(sim, late, why=mag_why(late, "overflow"), wait=True):
                     continue
             overflow = _natural_overflow_key(
-                sim.clock, need, build_s, skip=sim.fleet_over_cap
+                sim.clock, need, build_s, skip=skip_over, hub_fed=sim.hub_fed
             )
-            mag_key, mag_why_txt = first_insert(sim.clock, need, overflow_key=overflow)
+            mag_key, mag_why_txt = first_insert(
+                sim.clock, need, overflow_key=overflow, hub_fed=sim.hub_fed
+            )
             if mag_key:
-                wait = _over_cap_key(sim.clock, need) == mag_key
+                wait = (not sim.hub_fed) and _over_cap_key(sim.clock, need) == mag_key
                 if _try_mag(sim, mag_key, why=mag_why_txt, wait=wait):
                     continue
                 if wait and not _afford(sim.clock, need):
@@ -951,7 +989,7 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             else:
                 blocker = _blocker(sim.clock, need)
                 hit = _wait_afford(sim, need, locked=False)
-                if hit:
+                if hit and not sim.hub_fed:
                     if _try_mag(sim, hit):
                         continue
             if not _afford(sim.clock, need):
@@ -962,9 +1000,16 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
     return True
 
 
-def _seed_sim(planet: Planet, moment: float, *, unlimited: bool = False) -> _Sim:
+def _seed_sim(
+    planet: Planet,
+    moment: float,
+    *,
+    unlimited: bool = False,
+    hub_fed: bool = False,
+) -> _Sim:
     sim = _Sim(planet, moment)
     sim.unlimited = bool(unlimited)
+    sim.hub_fed = bool(hub_fed)
     _run_locked_sats(sim)
 
     paid = [
@@ -1020,10 +1065,16 @@ def _next_pack(planet: Planet, sim: _Sim) -> list[dict[str, Any]]:
     return roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)
 
 
-def plan_orders(planet: Planet, moment: float, *, limit: int | None = None) -> list[dict[str, Any]]:
+def plan_orders(
+    planet: Planet,
+    moment: float,
+    *,
+    limit: int | None = None,
+    hub_fed: bool = False,
+) -> list[dict[str, Any]]:
     """Zlecenia: 24 h sufit gdy jest min. 5 budynków; inaczej dłużej."""
     del limit
-    sim = _seed_sim(planet, moment, unlimited=False)
+    sim = _seed_sim(planet, moment, unlimited=False, hub_fed=hub_fed)
     _ensure_storage_hours(sim)
     packs = 0
     while packs < _PACK_GUARD and not _past_ceiling(sim):
@@ -1040,9 +1091,11 @@ def plan_build_window(
     planet: Planet,
     moment: float,
     window_s: float = 6 * 3600,
+    *,
+    hub_fed: bool = False,
 ) -> list[dict[str, Any]]:
     """Budowy pod rząd (slot tylko), aż suma czasów ≥ okno. Surowce jakby były."""
-    sim = _seed_sim(planet, moment, unlimited=True)
+    sim = _seed_sim(planet, moment, unlimited=True, hub_fed=hub_fed)
     _ensure_storage_hours(sim)
     packs = 0
     need = max(1.0, float(window_s))

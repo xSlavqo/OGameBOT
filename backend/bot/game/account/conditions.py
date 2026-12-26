@@ -5,12 +5,9 @@ Każdy: stan + koszt celu → nic | surowiec magazynu do +1.
 
 from __future__ import annotations
 
-from typing import Any
-
 from backend.bot.game.calc.roi import (
     _STORAGE_HOURS,
     storage_hours_short,
-    storage_needed,
 )
 from backend.bot.game.calc.sim import Clock
 
@@ -25,22 +22,6 @@ def over_cap_key(clock: Clock, cost: dict[str, int]) -> str | None:
         cap = int(clock.caps.get(key) or 0)
         need = int(cost.get(key) or 0)
         if cap > 0 and need > cap:
-            return key
-    return None
-
-
-def half_cap_key(clock: Clock, cost: dict[str, int]) -> str | None:
-    """3: koszt > 50% cap."""
-    ids = storage_needed(
-        {},
-        cost,
-        caps={key: int(clock.caps.get(key) or 0) for key in _RES},
-    )
-    if not ids:
-        return None
-    item_id = int(ids[0])
-    for key, iid in _STORAGE.items():
-        if iid == item_id:
             return key
     return None
 
@@ -95,8 +76,6 @@ def mag_why(key: str, kind: str) -> str:
     name = _STORAGE_NAME[_STORAGE[key]]
     if kind == "over":
         return f"magazyn {name} — koszt > cap"
-    if kind == "half":
-        return f"magazyn {name} — koszt > 50% cap"
     if kind == "hours":
         return f"magazyn {name} — cap < {int(_STORAGE_HOURS)} h produkcji"
     if kind == "overflow":
@@ -109,14 +88,13 @@ def first_insert(
     cost: dict[str, int],
     *,
     overflow_key: str | None = None,
+    hub_fed: bool = False,
 ) -> tuple[str | None, str]:
-    """Mag: koszt vs cap, potem przepełnienie w oknie tej budowy, potem 24 h od zera."""
-    key = over_cap_key(clock, cost)
-    if key:
-        return key, mag_why(key, "over")
-    key = half_cap_key(clock, cost)
-    if key:
-        return key, mag_why(key, "half")
+    """Mag: koszt vs cap (bez huba), potem przepełnienie w oknie, potem 24 h."""
+    if not hub_fed:
+        key = over_cap_key(clock, cost)
+        if key:
+            return key, mag_why(key, "over")
     if overflow_key:
         return overflow_key, mag_why(overflow_key, "overflow")
     key = hours_short_key(clock)

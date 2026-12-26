@@ -507,34 +507,6 @@ def storage_hours_short(
     return need
 
 
-def storage_needed(
-    levels: dict[Any, Any],
-    next_cost: dict[str, Any] | None = None,
-    *,
-    potential: dict[str, int] | None = None,
-    stock: dict[str, int] | None = None,
-    horizon_h: float = _STORAGE_HOURS,
-    caps: dict[str, int] | None = None,
-) -> list[int]:
-    """
-    Magazyn do +1, gdy next_cost > 50% pojemności (da się zebrać / zmieścić koszt).
-    Cap < 24 h produkcji — osobno `storage_hours_short`.
-    """
-    del potential, stock, horizon_h
-    levels = _copy_levels(levels)
-    caps = dict(caps) if caps is not None else _caps_from_levels(levels)
-    need: list[int] = []
-    if not next_cost:
-        return need
-    for item_id, key in _STORAGE.items():
-        cap = caps[key]
-        if cap <= 0:
-            continue
-        if int(next_cost.get(key) or 0) > 0.5 * cap:
-            need.append(item_id)
-    return need
-
-
 def _wait_to_afford_s(
     stock: dict[str, int],
     potential: dict[str, int],
@@ -681,7 +653,7 @@ def enrich_scheme_storage(
     potential_of=None,
 ) -> list[dict[str, Any]]:
     """
-    Na każdy slot: ROI eko → mag gdy cap < 24 h produkcji, koszt > 50% cap,
+    Na każdy slot: ROI eko → mag gdy cap < 24 h produkcji
     albo okno wait+budowa przepełni cap.
 
     Mag: sim do complete przy STARYM capie, potem większy cap i znowu to eko.
@@ -778,18 +750,7 @@ def enrich_scheme_storage(
                 )
                 continue
 
-            # (1) koszt vs 50% cap
-            urgent = storage_needed(state, cost, caps=cap_now)
-            if urgent:
-                item_id = urgent[0]
-                append_storage(
-                    item_id,
-                    f"magazyn {_STORAGE_NAME[item_id]} — "
-                    f"koszt następnej budowy > 50% pojemności",
-                )
-                continue
-
-            # (2) overflow w oknie eko / energii
+            # (1) overflow w oknie eko / energii
             if sim_stock is not None:
                 wait = _wait_to_afford_s(sim_stock, pot, cost)
                 hit = _overflow_res_in_window(
@@ -1460,7 +1421,7 @@ def best_scheme(
         if len(pack_steps) < len(best["steps"]):
             break
 
-    # Magazyny (24 h produkcji / 50% cap / overflow) dokłada planer i scheme_from_planet.
+    # Magazyny (24 h produkcji / overflow) dokłada planer i scheme_from_planet.
     steps = steps[:limit]
 
     return {
@@ -1479,7 +1440,7 @@ def scheme_from_planet(
     limit: int = _SCHEME_LIMIT,
     enrich_storage: bool = True,
 ) -> dict[str, Any]:
-    """Planeta → best_scheme; ROI dokłada magazyny (24 h produkcji / 50% cap / overflow)."""
+    """Planeta → best_scheme; ROI dokłada magazyny (24 h produkcji / overflow)."""
     account = planet.account
     tmax = int(planet.temperature_max or 0)
     owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)

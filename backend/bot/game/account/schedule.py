@@ -58,7 +58,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v31_ogame_locks"
+_SCHED_LOGIC = "build_seq_v33_hub_wait_cap"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -470,9 +470,19 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(int(research_busy_until(account, now))),
             str(int(shipyard_busy_until(planet, now))),
             str(int(shipyard_blocked_until(planet, now)[0])),
+            str(int(_hub_fed_flag(planet))),
             _SCHED_LOGIC,
         ]
     )
+
+
+def _hub_fed_flag(planet: Planet, hub_fed: bool | None = None) -> bool:
+    """Dosył z huba: z argumentu albo z ustawień konta."""
+    if hub_fed is not None:
+        return bool(hub_fed)
+    from backend.bot.game.account.hub_resolve import planet_hub_fed
+
+    return planet_hub_fed(planet)
 
 
 def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
@@ -1471,6 +1481,7 @@ def schedule_scheme(
     *,
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
+    hub_fed: bool | None = None,
 ) -> dict[str, Any]:
     """Układ zaleceń ROI na osi: kolejka ≤5, lock ogona po przerwie ≥ _GAP_SEC."""
     moment = time.time() if now is None else float(now)
@@ -1497,7 +1508,7 @@ def schedule_scheme(
     else:
         from backend.bot.game.account.simulate import simulate
 
-        fresh = simulate(planet, moment, limit=limit)
+        fresh = simulate(planet, moment, limit=limit, hub_fed=_hub_fed_flag(planet, hub_fed))
         orders = _apply_drift(str(planet.id), finger, moment, fresh)
         _persist_plan_cache()
     painted = _simulate_orders(planet, moment, orders)
@@ -1575,6 +1586,7 @@ def request_and_schedule(
     *,
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
+    hub_fed: bool | None = None,
 ) -> dict[str, Any]:
     """Planeta: zegar + ROI + planer; bez budów godzina startu stoi."""
     moment = time.time() if now is None else float(now)
@@ -1595,7 +1607,13 @@ def request_and_schedule(
         if pack:
             scheme = dict(scheme)
             scheme["next_pack"] = pack
-    return schedule_scheme(planet, scheme, now=moment, limit=limit)
+    return schedule_scheme(
+        planet,
+        scheme,
+        now=moment,
+        limit=limit,
+        hub_fed=_hub_fed_flag(planet, hub_fed),
+    )
 
 
 _MIN_FREE_SLOTS = 3
