@@ -37,6 +37,7 @@ from backend.bot.game.fleet_watch import (
     refresh_eventlist_now,
     save_fleet_slots,
 )
+from backend.bot.game.fleet_watch.store import get_free_fleet_slots
 from backend.bot.game.expeditions.daily import tick_daily_summary
 from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
@@ -65,10 +66,80 @@ _NO_ASTRO_MAX_S = 35.0 * 60.0
 _reports_scanned_for_wave = False
 _reports_scan_busy = False
 _reports_ready_at: float | None = None
+_wave_state_loaded = False
+_last_wave_saved: dict[str, Any] | None = None
+
+
+def _blank_wave_globals() -> None:
+    global _wave_started_at, _resend_ready_at, _wave_busy, _fill_remaining
+    global _slots_blocked_until, _wait_until_seen_expo
+    _wave_started_at = 0.0
+    _resend_ready_at = None
+    _wave_busy = False
+    _fill_remaining = False
+    _slots_blocked_until = 0.0
+    _wait_until_seen_expo = False
+
+
+def load_wave_state_from_account() -> None:
+    """Po restarcie: wczytaj falę z Account.expedition_state."""
+    global _wave_started_at, _resend_ready_at, _wave_busy, _fill_remaining
+    global _slots_blocked_until, _wait_until_seen_expo, _wave_state_loaded
+    from backend.bot.game.account.model import copy_expedition_state
+    from backend.bot.game.account.store import load_account
+
+    state = copy_expedition_state(load_account().expedition_state)
+    _wave_started_at = float(state.get("wave_started_at") or 0)
+    ready = state.get("resend_ready_at")
+    _resend_ready_at = float(ready) if ready not in (None, "", 0, 0.0) else None
+    _fill_remaining = bool(state.get("fill_remaining"))
+    _slots_blocked_until = float(state.get("slots_blocked_until") or 0)
+    _wait_until_seen_expo = bool(state.get("wait_until_seen_expo"))
+    # wave_busy to blokada procesu — po restarcie dokończ falę, nie trzymaj locka.
+    if bool(state.get("wave_busy")):
+        _fill_remaining = True
+        _wave_busy = False
+    else:
+        _wave_busy = False
+    _wave_state_loaded = True
+
+
+def _wave_snapshot() -> dict[str, Any]:
+    return {
+        "wave_started_at": float(_wave_started_at or 0),
+        "wave_busy": bool(_wave_busy),
+        "resend_ready_at": float(_resend_ready_at) if _resend_ready_at else None,
+        "fill_remaining": bool(_fill_remaining),
+        "slots_blocked_until": float(_slots_blocked_until or 0),
+        "wait_until_seen_expo": bool(_wait_until_seen_expo),
+    }
+
+
+def persist_wave_state_to_account() -> None:
+    """Zapisz stan fali do Account.expedition_state."""
+    global _last_wave_saved
+    from backend.bot.game.account.store import mutate_account
+
+    snapshot = _wave_snapshot()
+    if snapshot == _last_wave_saved:
+        return
+
+    def _apply(account) -> bool:
+        account.expedition_state = dict(snapshot)
+        return True
+
+    mutate_account(_apply, save=True)
+    _last_wave_saved = dict(snapshot)
+
+
+def _ensure_wave_state() -> None:
+    if not _wave_state_loaded:
+        load_wave_state_from_account()
 
 
 def get_expedition_timer() -> dict[str, Any]:
     """Dla panelu: faza cyklu ekspo + następny termin."""
+    _ensure_wave_state()
     now = time.time()
     if _wave_busy:
         return {"phase": "sending", "next_at": None}
@@ -93,15 +164,25 @@ def get_expedition_timer() -> dict[str, Any]:
 
 def expeditions_busy() -> bool:
     """Fala wysyłki albo skan raportów — nie wchodź wtedy w Badania."""
+    _ensure_wave_state()
     return bool(_wave_busy or _reports_scan_busy)
 
 
 def expedition_fill_remaining() -> bool:
     """True gdy fala urwała się i bot dokończy wolne sloty ekspo."""
+    _ensure_wave_state()
     return bool(_fill_remaining)
 
 
 def tick_expeditions(context) -> None:
+    _ensure_wave_state()
+    try:
+        _tick_expeditions_body(context)
+    finally:
+        persist_wave_state_to_account()
+
+
+def _tick_expeditions_body(context) -> None:
     """
     Co tick silnika:
     - gdy wszystkie ekspo na 0sek. → eventbox (3–10 s, ponowienia) → przerwa resend,
@@ -594,7 +675,11 @@ def _run_wave(page) -> tuple[int, int]:
     fleet_used = int(scan.get("fleetCount") or 0)
     fleet_max = int(scan.get("maxFleetCount") or 0)
     if fleet_max > 0:
-        fleet_free = max(0, fleet_max - fleet_used)
+        fleet_free = get_free_fleet_slots(
+            fleet_max=fleet_max,
+            fleet_used=fleet_used,
+            reserve_fs=1,
+        )
         if fleet_free <= 0:
             logger.notify(
                 "Ekspo: flota pełna %s/%s — nie wysyłam",

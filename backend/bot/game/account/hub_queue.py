@@ -203,6 +203,7 @@ def _expo_slots_for_reserve() -> int:
     used = 0
     try:
         from backend.bot.game.fleet_watch import get_live_snapshot
+        from backend.bot.game.fleet_watch.store import get_slots
 
         snap = get_live_snapshot() or {}
         expo_max = int((snap.get("counts") or {}).get("expedition_max") or 0)
@@ -214,15 +215,10 @@ def _expo_slots_for_reserve() -> int:
             if str(trip.get("phase") or "") == "done":
                 continue
             used += 1
+        if expo_max <= 0:
+            expo_max = int(get_slots().get("expedition_max") or 0)
     except Exception:
         expo_max = 0
-    if expo_max <= 0:
-        try:
-            from backend.bot.game.fleet_watch.store import _slots
-
-            expo_max = int((_slots or {}).get("expedition_max") or 0)
-        except Exception:
-            expo_max = 0
     return max(0, expo_max - used)
 
 

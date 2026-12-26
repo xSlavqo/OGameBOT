@@ -15,8 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from backend.bot.core.state.json_io import load_file, save_file_atomic
-from backend.bot.core.state.settings import PROJECT_DIR, settings
+from backend.bot.core.state.settings import settings
 from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.account.locks import building_blocked_until, shipyard_blocked_until
 from backend.bot.game.account.model import Account, Planet
@@ -30,7 +29,6 @@ from backend.bot.game.calc.roi import _wait_to_afford_s
 _RES = ("metal", "crystal", "deuterium")
 _SOLAR = 4
 _SAT = 212
-_LAST_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
 # Przylot minutę przed zejściem ostatniego budynku z kolejki.
 _ARRIVE_LEAD_S = 60
 
@@ -407,8 +405,10 @@ def _queue_running(planet: Planet, now: float | None = None) -> bool:
 
 
 def _load_last_packs() -> dict[str, Any]:
-    raw = load_file(_LAST_PATH)
-    return raw if isinstance(raw, dict) else {}
+    from backend.bot.game.account.model import copy_dispatch_last
+    from backend.bot.game.account.store import load_account
+
+    return copy_dispatch_last(load_account().dispatch_last)
 
 
 def remember_dispatch_pack(planet_id: str, orders: list[dict[str, Any]] | None) -> None:
@@ -432,9 +432,16 @@ def remember_dispatch_pack(planet_id: str, orders: list[dict[str, Any]] | None) 
                 "label": str(row.get("label") or _item_name(iid, to_level)),
             }
         )
-    data = _load_last_packs()
-    data[pid] = {"orders": eco, "sent_at": time.time()}
-    save_file_atomic(_LAST_PATH, data)
+    from backend.bot.game.account.model import copy_dispatch_last
+    from backend.bot.game.account.store import mutate_account
+
+    def _apply(account: Account) -> bool:
+        data = copy_dispatch_last(account.dispatch_last)
+        data[pid] = {"orders": eco, "sent_at": time.time()}
+        account.dispatch_last = data
+        return True
+
+    mutate_account(_apply, save=True)
 
 
 def _queue_row_label(row: dict[str, Any]) -> str:

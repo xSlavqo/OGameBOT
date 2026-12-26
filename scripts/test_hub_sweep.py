@@ -97,9 +97,8 @@ def _use_temp() -> None:
     with fleet_store._lock:
         fleet_store._snapshot["fleets"] = []
         fleet_store._snapshot["updated_at"] = 0
-        fleet_store._slots["fleet_max"] = 10
-        fleet_store._slots["expedition_max"] = 5
-        fleet_store._slots_loaded = True
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=10, expedition_max=5)
     reset_hub_sweep_state()
     reset_alarm_fs_state()
 

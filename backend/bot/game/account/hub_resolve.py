@@ -31,12 +31,11 @@ def _account_or_load(account: Any) -> Any:
 
 
 def stock_value_321(row: dict[str, Any] | None) -> float:
-    """Wartość 3:2:1: metal + 1.5×kryształ + 3×deuter."""
+    """Wartość 3:2:1 — ta sama funkcja co metal_eq w kalkulatorze."""
+    from backend.bot.game.calc.roi import metal_eq
+
     data = row or {}
-    metal = float(data.get("metal") or 0)
-    crystal = float(data.get("crystal") or 0)
-    deuterium = float(data.get("deuterium") or 0)
-    return metal + 1.5 * crystal + 3.0 * deuterium
+    return metal_eq(data.get("metal") or 0, data.get("crystal") or 0, data.get("deuterium") or 0)
 
 
 def _cargo_ships(row: dict[str, Any] | None) -> int:
@@ -221,10 +220,9 @@ def observe_hub_fs_from_fleets(fleets: list[dict[str, Any]] | None) -> bool:
 def _live_fleets() -> list[dict[str, Any]]:
     """Surowa eventlista z pamięci — bez get_live_snapshot (tam jest expo home)."""
     try:
-        from backend.bot.game.fleet_watch import store as fleet_store
+        from backend.bot.game.fleet_watch.store import get_snapshot
 
-        with fleet_store._lock:
-            return [dict(row) for row in (fleet_store._snapshot.get("fleets") or [])]
+        return list(get_snapshot().get("fleets") or [])
     except Exception:
         return []
 

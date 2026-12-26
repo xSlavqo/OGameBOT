@@ -10,13 +10,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from pathlib import Path
 from typing import Any
-
-from backend.bot.core.state.json_io import load_file, save_file_atomic
-
-_PROJECT = Path(__file__).resolve().parents[4]
-_SLOTS_PATH = _PROJECT / "runtime" / "fleet_slots.json"
 
 _lock = threading.RLock()
 # Dolot już zszedł z eventlisty, a planeta jeszcze nie była odczytana.
@@ -26,46 +20,77 @@ _snapshot: dict[str, Any] = {
     "source": "empty",
     "fleets": [],
 }
-# limity ze strony Flota (scan_fleetdispatch) — 0 = jeszcze nie zeskanowane
-_slots: dict[str, int] = {
-    "fleet_max": 0,
-    "expedition_max": 0,
-}
-_slots_loaded = False
 
 
-def _load_slots_file() -> None:
-    global _slots_loaded
-    if _slots_loaded:
-        return
-    _slots_loaded = True
-    raw = load_file(_SLOTS_PATH)
-    if not isinstance(raw, dict):
-        return
-    fm = int(raw.get("fleet_max") or 0)
-    em = int(raw.get("expedition_max") or 0)
-    if fm > 0:
-        _slots["fleet_max"] = fm
-    if em > 0:
-        _slots["expedition_max"] = em
+def get_snapshot() -> dict[str, Any]:
+    """Surowa eventlista z pamięci — bez tras i expo home."""
+    with _lock:
+        return {
+            "updated_at": float(_snapshot.get("updated_at") or 0),
+            "source": str(_snapshot.get("source") or "empty"),
+            "fleets": [dict(row) for row in (_snapshot.get("fleets") or [])],
+        }
+
+
+def get_slots() -> dict[str, int]:
+    """Limity floty / ekspo z Account.fleet_slots."""
+    from backend.bot.game.account.model import copy_fleet_slots
+    from backend.bot.game.account.store import load_account
+
+    return copy_fleet_slots(load_account().fleet_slots)
+
+
+def get_fleet_key(fleet: dict[str, Any]) -> str:
+    return _fleet_key(fleet)
+
+
+def get_free_fleet_slots(
+    *,
+    fleet_max: int | None = None,
+    fleet_used: int | None = None,
+    reserve_fs: int = 1,
+) -> int:
+    """
+    Wolne sloty floty po rezerwie na FS.
+    Domyślnie: max z Account, zajęte = własne loty na eventliście.
+    """
+    slots = get_slots()
+    maximum = int(slots.get("fleet_max") or 0) if fleet_max is None else int(fleet_max or 0)
+    if fleet_used is None:
+        used = 0
+        for fleet in get_snapshot().get("fleets") or []:
+            if fleet.get("is_own", True):
+                used += 1
+    else:
+        used = max(0, int(fleet_used or 0))
+    if maximum <= 0:
+        return 0
+    free = max(0, maximum - used)
+    return max(0, free - max(0, int(reserve_fs or 0)))
 
 
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
-    """Zapamiętaj max slotów floty / ekspo po skanie fleetdispatch."""
-    _load_slots_file()
-    with _lock:
-        fm = int(fleet_max or 0)
-        em = int(expedition_max or 0)
-        if fm > 0:
-            _slots["fleet_max"] = fm
-        if em > 0:
-            _slots["expedition_max"] = em
-        data = {
-            "fleet_max": int(_slots["fleet_max"] or 0),
-            "expedition_max": int(_slots["expedition_max"] or 0),
-        }
-    if data["fleet_max"] or data["expedition_max"]:
-        save_file_atomic(_SLOTS_PATH, data)
+    """Zapamiętaj max slotów floty / ekspo w Account po skanie fleetdispatch."""
+    from backend.bot.game.account.model import copy_fleet_slots
+    from backend.bot.game.account.store import mutate_account
+
+    fm = int(fleet_max or 0)
+    em = int(expedition_max or 0)
+
+    def _apply(account) -> bool:
+        slots = copy_fleet_slots(account.fleet_slots)
+        changed = False
+        if fm > 0 and slots["fleet_max"] != fm:
+            slots["fleet_max"] = fm
+            changed = True
+        if em > 0 and slots["expedition_max"] != em:
+            slots["expedition_max"] = em
+            changed = True
+        if changed:
+            account.fleet_slots = slots
+        return changed
+
+    mutate_account(_apply, save=True)
 
 
 # ostatnie liczniki z fetchEventBox
@@ -599,10 +624,9 @@ def get_live_snapshot() -> dict[str, Any]:
     expedition_used = sum(
         1 for t in own_active if int(t.get("mission_type") or 0) == 15
     )
-    _load_slots_file()
-    with _lock:
-        fleet_max = int(_slots.get("fleet_max") or 0)
-        expedition_max = int(_slots.get("expedition_max") or 0)
+    slots = get_slots()
+    fleet_max = int(slots.get("fleet_max") or 0)
+    expedition_max = int(slots.get("expedition_max") or 0)
 
     kinds = _own_mission_kind_counts(trips)
 

@@ -61,47 +61,13 @@ def _norm_coords(text: Any) -> str:
     return str(text or "").strip().strip("[]").replace(" ", "")
 
 
-def _fleet_key(fleet: dict[str, Any]) -> str:
-    eid = str(fleet.get("event_id") or "").strip()
-    if eid:
-        return f"e:{eid}"
-    return "|".join(
-        [
-            str(int(fleet.get("mission_type") or 0)),
-            str(fleet.get("origin_coords") or ""),
-            str(fleet.get("dest_coords") or ""),
-            str(int(fleet.get("arrival_time") or 0)),
-        ]
-    )
-
-
 def _raw_fleets() -> list[dict[str, Any]]:
     try:
-        from backend.bot.game.fleet_watch import store as fleet_store
+        from backend.bot.game.fleet_watch.store import get_snapshot
 
-        with fleet_store._lock:
-            return [dict(row) for row in (fleet_store._snapshot.get("fleets") or [])]
+        return list(get_snapshot().get("fleets") or [])
     except Exception:
         return []
-
-
-def _fleet_slot_counts() -> tuple[int, int]:
-    """(fleet_max, used). used = własne loty na eventliście."""
-    fleet_max = 0
-    try:
-        from backend.bot.game.fleet_watch import store as fleet_store
-
-        fleet_store._load_slots_file()
-        with fleet_store._lock:
-            fleet_max = int(fleet_store._slots.get("fleet_max") or 0)
-            fleets = list(fleet_store._snapshot.get("fleets") or [])
-    except Exception:
-        fleets = _raw_fleets()
-    used = 0
-    for fleet in fleets:
-        if fleet.get("is_own", True):
-            used += 1
-    return fleet_max, used
 
 
 def observe_expo_returns(
@@ -116,6 +82,8 @@ def observe_expo_returns(
     """
     moment = time.time() if now is None else float(now)
     index = moons if moons is not None else own_moon_index()
+    from backend.bot.game.fleet_watch.store import get_fleet_key
+
     live_keys: set[str] = set()
     for fleet in fleets or []:
         if not isinstance(fleet, dict):
@@ -131,7 +99,7 @@ def observe_expo_returns(
             continue
         if fleet.get("dest_moon") is False:
             continue
-        key = _fleet_key(fleet)
+        key = get_fleet_key(fleet)
         live_keys.add(key)
         _expo_returns[key] = {
             "moon_id": dest_id,
@@ -236,16 +204,20 @@ def plan_hub_sweeps(
     if hub_id not in index and hub_id not in moons_map:
         return []
 
-    if fleet_max is None or fleet_used is None:
-        slot_max, slot_used = _fleet_slot_counts()
-        if fleet_max is None:
-            fleet_max = slot_max
-        if fleet_used is None:
-            fleet_used = slot_used
+    from backend.bot.game.fleet_watch.store import get_free_fleet_slots, get_slots
+
+    if fleet_max is None:
+        fleet_max = int(get_slots().get("fleet_max") or 0)
     fleet_max_i = int(fleet_max or 0)
-    fleet_used_i = int(fleet_used or 0)
-    free_slots = fleet_max_i - fleet_used_i if fleet_max_i > 0 else 0
-    slots_ok = fleet_max_i > 0 and free_slots > 1
+    if fleet_used is None:
+        free_after_fs = get_free_fleet_slots(fleet_max=fleet_max_i, reserve_fs=1)
+    else:
+        free_after_fs = get_free_fleet_slots(
+            fleet_max=fleet_max_i,
+            fleet_used=int(fleet_used or 0),
+            reserve_fs=1,
+        )
+    slots_ok = fleet_max_i > 0 and free_after_fs > 0
 
     observe_expo_returns(fleets, now=moment, moons=index)
 

@@ -23,24 +23,6 @@ def hub_id() -> str:
     return get_active_hub_id(load_account(), settings)
 
 
-def _hub_is_moon() -> bool:
-    hid = hub_id()
-    if not hid:
-        return False
-    from backend.bot.game.account.store import load_account
-
-    account = load_account()
-    if account.moon(hid) is not None:
-        return True
-    return hid in own_moon_index(account)
-
-
-def load_hub_bar() -> dict[str, Any]:
-    from backend.bot.game.account.store import load_account
-
-    return copy_hub_stock(load_account().hub_stock)
-
-
 def _hub_row(account: Account) -> dict[str, Any]:
     return copy_hub_stock(account.hub_stock)
 

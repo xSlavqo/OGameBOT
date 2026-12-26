@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -13,6 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+from backend.bot.game.account import store
 
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.planner import plan_orders
@@ -341,6 +344,27 @@ def _free_port() -> int:
 def test_web_panel_starts_on_free_port() -> None:
     from backend.web.app import create_app
     import uvicorn
+
+    folder = Path(tempfile.mkdtemp(prefix="ogame-storage-web-"))
+    path = folder / "account.json"
+    path.write_text(
+        json.dumps(
+            {
+                "player_name": "MagTest",
+                "planets": {},
+                "pending_transports": {"transports": {}, "needs_sync": []},
+                "moons": {},
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    store.ACCOUNT_PATH = path
+    store.HUB_STOCK_LEGACY_PATH = folder / "hub_stock.json"
+    store.PENDING_LEGACY_PATH = folder / "pending_transports.json"
+    store.FLEET_SLOTS_LEGACY_PATH = folder / "fleet_slots.json"
+    store.DISPATCH_LAST_LEGACY_PATH = folder / "dispatch_last.json"
+    store.reset_account_memory()
 
     class Dummy:
         is_alive = False

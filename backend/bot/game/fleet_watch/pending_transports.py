@@ -101,7 +101,7 @@ def _drop_provisional(trans: dict[str, Any], planet_id: str, coords: str) -> Non
 def persist_from_fleets(fleets: list[dict[str, Any]]) -> None:
     """Dopisz / odśwież TAM z ładunkiem (eventlista albo skan po wysyłce)."""
     from backend.bot.game.account.store import mutate_account
-    from backend.bot.game.fleet_watch.store import _fleet_key, _resource_drop
+    from backend.bot.game.fleet_watch.store import _resource_drop, get_fleet_key
 
     def _apply(account: Account) -> bool:
         data = _pending(account)
@@ -113,7 +113,7 @@ def persist_from_fleets(fleets: list[dict[str, Any]]) -> None:
             drop = _resource_drop(fleet)
             if drop is None or drop.get("moon"):
                 continue
-            key = str(_fleet_key(fleet) or "").strip()
+            key = str(get_fleet_key(fleet) or "").strip()
             if not key:
                 continue
             pid = _planet_id_on_account(account, str(drop.get("coords") or ""))
@@ -144,7 +144,7 @@ def persist_from_fleets(fleets: list[dict[str, Any]]) -> None:
 def merge_pending_into_fleets(fleets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Gdy dymka nie ma w DOM, weź ładunek z konta — śledzenie w RAM jak przed restartem."""
     from backend.bot.game.account.store import load_account
-    from backend.bot.game.fleet_watch.store import _fleet_key
+    from backend.bot.game.fleet_watch.store import get_fleet_key
 
     trans = (load_account().pending_transports or {}).get("transports") or {}
     if not trans:
@@ -152,7 +152,7 @@ def merge_pending_into_fleets(fleets: list[dict[str, Any]]) -> list[dict[str, An
     out: list[dict[str, Any]] = []
     for fleet in fleets or []:
         row = dict(fleet)
-        key = str(_fleet_key(row) or "").strip()
+        key = str(get_fleet_key(row) or "").strip()
         saved = trans.get(key) if key else None
         cargo = row.get("cargo") if isinstance(row.get("cargo"), dict) else {}
         has = any(int(cargo.get(k) or 0) > 0 for k in cargo)
@@ -173,7 +173,7 @@ def reconcile_startup(fleets: list[dict[str, Any]]) -> None:
     """
     global _startup_done
     from backend.bot.game.account.store import load_account, mutate_account
-    from backend.bot.game.fleet_watch.store import _fleet_key
+    from backend.bot.game.fleet_watch.store import get_fleet_key
 
     if _startup_done:
         return
@@ -194,7 +194,7 @@ def reconcile_startup(fleets: list[dict[str, Any]]) -> None:
             if still_flying:
                 return False
         _startup_done = True
-        live = {str(_fleet_key(f) or "") for f in live_rows}
+        live = {str(get_fleet_key(f) or "") for f in live_rows}
         live.discard("")
         sync = list(data.get("needs_sync") or [])
         stale: list[dict[str, Any]] = []

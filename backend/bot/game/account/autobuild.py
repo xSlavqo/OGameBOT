@@ -10,6 +10,7 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.state import settings
+from backend.bot.game.account.constants import FACILITY_IDS, SUPPLY_IDS
 from backend.bot.game.account.locks import building_blocked_until, shipyard_blocked_until
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.queue_flags import planet_queue_enabled
@@ -23,8 +24,8 @@ from backend.bot.game.account.supplies import (
 from backend.bot.game.nav.left import go_to_facilities, go_to_overview, go_to_supplies
 from backend.bot.log import logger
 
-_SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
-_FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
+_SUPPLY_IDS = SUPPLY_IDS
+_FACILITY_IDS = FACILITY_IDS
 _MIN_FREE = 3
 # Jedna wizyta onboardingu na raz — bez skakania co pół sekundy.
 _onboard_until = 0.0

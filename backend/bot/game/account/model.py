@@ -1020,6 +1020,12 @@ class Account:
         self.pending_transports: dict[str, Any] = blank_pending_transports()
         # Plany Alarmowego FS: event_id → okno ucieczki (przeżywa restart).
         self.alarm_fs_plans: dict[str, dict[str, Any]] = {}
+        # Limity slotów z Floty (dawniej runtime/fleet_slots.json).
+        self.fleet_slots: dict[str, int] = blank_fleet_slots()
+        # Ostatnie paczki dosyłu (dawniej runtime/dispatch_last.json).
+        self.dispatch_last: dict[str, Any] = {}
+        # Stan fali ekspo — restart nie gubi przerwy / fill_remaining.
+        self.expedition_state: dict[str, Any] = blank_expedition_state()
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -1114,6 +1120,9 @@ class Account:
             "hub_fs_eta_ts": float(self.hub_fs_eta_ts or 0) or None,
             "pending_transports": copy_pending_transports(self.pending_transports),
             "alarm_fs_plans": copy_alarm_fs_plans(self.alarm_fs_plans),
+            "fleet_slots": copy_fleet_slots(self.fleet_slots),
+            "dispatch_last": copy_dispatch_last(self.dispatch_last),
+            "expedition_state": copy_expedition_state(self.expedition_state),
         }
 
     @classmethod
@@ -1157,6 +1166,9 @@ class Account:
         sync_hub_stock_from_moons(account)
         account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
         account.alarm_fs_plans = copy_alarm_fs_plans(raw.get("alarm_fs_plans"))
+        account.fleet_slots = copy_fleet_slots(raw.get("fleet_slots"))
+        account.dispatch_last = copy_dispatch_last(raw.get("dispatch_last"))
+        account.expedition_state = copy_expedition_state(raw.get("expedition_state"))
         return account
 
     def advance(self, now: float) -> None:
@@ -1209,6 +1221,21 @@ class Account:
 
 def blank_pending_transports() -> dict[str, Any]:
     return {"transports": {}, "needs_sync": []}
+
+
+def blank_fleet_slots() -> dict[str, int]:
+    return {"fleet_max": 0, "expedition_max": 0}
+
+
+def blank_expedition_state() -> dict[str, Any]:
+    return {
+        "wave_started_at": 0.0,
+        "wave_busy": False,
+        "resend_ready_at": None,
+        "fill_remaining": False,
+        "slots_blocked_until": 0.0,
+        "wait_until_seen_expo": False,
+    }
 
 
 def copy_hub_stock(raw: Any) -> dict[str, Any]:
@@ -1422,6 +1449,44 @@ def copy_alarm_fs_plans(raw: Any) -> dict[str, dict[str, Any]]:
             item["object"] = dict(obj)
         out[eid] = item
     return out
+
+
+def copy_fleet_slots(raw: Any) -> dict[str, int]:
+    data = raw if isinstance(raw, dict) else {}
+    return {
+        "fleet_max": max(0, _int(data.get("fleet_max"))),
+        "expedition_max": max(0, _int(data.get("expedition_max"))),
+    }
+
+
+def copy_dispatch_last(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, Any] = {}
+    for key, row in raw.items():
+        pid = str(key or "").strip()
+        if not pid or not isinstance(row, dict):
+            continue
+        item = dict(row)
+        orders = item.get("orders")
+        if isinstance(orders, list):
+            item["orders"] = [dict(step) for step in orders if isinstance(step, dict)]
+        out[pid] = item
+    return out
+
+
+def copy_expedition_state(raw: Any) -> dict[str, Any]:
+    data = blank_expedition_state()
+    if not isinstance(raw, dict) or not raw:
+        return data
+    data["wave_started_at"] = _float(raw.get("wave_started_at"))
+    data["wave_busy"] = bool(raw.get("wave_busy"))
+    ready = raw.get("resend_ready_at")
+    data["resend_ready_at"] = _float(ready) if ready not in (None, "", 0, 0.0) else None
+    data["fill_remaining"] = bool(raw.get("fill_remaining"))
+    data["slots_blocked_until"] = _float(raw.get("slots_blocked_until"))
+    data["wait_until_seen_expo"] = bool(raw.get("wait_until_seen_expo"))
+    return data
 
 
 def copy_pending_transports(raw: Any) -> dict[str, Any]:

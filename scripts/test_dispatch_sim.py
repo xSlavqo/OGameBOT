@@ -221,6 +221,7 @@ def test_expo_reserve_trim_and_malo_statkow() -> None:
     assert ok2 is False
 
     account2 = _account_ships(dt=0, mt=0, hub_metal=500_000)
+    _use_temp(account2)
     rows = [
         {
             "planet_id": COL_A,

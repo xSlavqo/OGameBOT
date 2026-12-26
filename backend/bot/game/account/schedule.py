@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any
 
+from backend.bot.game.account.constants import FACILITY_IDS, SUPPLY_IDS
 from backend.bot.game.account.build_goals import fingerprint as goals_fingerprint
 from backend.bot.game.account.locks import (
     building_blocked_until,
@@ -1715,8 +1716,8 @@ _QUEUE_MAX_VISIT = 5
 # Start z planu i wejście bota: 5 s po chwili, gdy surowce już są.
 _START_DELAY_S = 5.0
 _MINE_IDS = {1, 2, 3}
-_SUPPLY_IDS = {1, 2, 3, 4, 12, 22, 23, 24}
-_FACILITY_IDS = {14, 15, 21, 31, 33, 34, 36, 44, 45}
+_SUPPLY_IDS = SUPPLY_IDS
+_FACILITY_IDS = FACILITY_IDS
 
 
 def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:

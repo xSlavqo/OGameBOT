@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.bot.game.account import store
-from backend.bot.game.account.hub_scan import load_hub_bar, save_hub_bar
+from backend.bot.game.account.hub_scan import save_hub_bar
 from backend.bot.game.account.model import Account
 from backend.bot.game.fleet_watch import pending_transports
 from backend.bot.game.fleet_watch import store as fleet_store
@@ -134,8 +134,8 @@ def test_migration_from_legacy_files() -> None:
     assert "pending_transports" in disk
     assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 50000
     assert "e:fly" in ((disk.get("pending_transports") or {}).get("transports") or {})
-    assert paths["hub"].is_file(), "stary hub_stock.json ma zostać na dysku"
-    assert paths["pending"].is_file(), "stary pending_transports.json ma zostać na dysku"
+    assert not paths["hub"].is_file(), "po migracji moons hub_stock.json ma zniknąć"
+    assert not paths["pending"].is_file(), "po migracji pending_transports.json ma zniknąć"
 
 
 def test_migration_skips_when_fields_exist() -> None:
@@ -174,8 +174,8 @@ def test_send_is_atomic() -> None:
     disk = json.loads(paths["account"].read_text(encoding="utf-8"))
     assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 49000
     assert "send:test" in ((disk.get("pending_transports") or {}).get("transports") or {})
-    assert _file_stamp(paths["hub"]) == hub_before
-    assert _file_stamp(paths["pending"]) == pending_before
+    assert not paths["hub"].is_file()
+    assert not paths["pending"].is_file()
 
 
 def test_land_is_atomic() -> None:
@@ -215,8 +215,8 @@ def test_land_is_atomic() -> None:
     disk_res = disk_planet.get("resources") or {}
     assert int(disk_res.get("metal") or 0) == metal0 + 100
     assert "e:fly" not in ((disk.get("pending_transports") or {}).get("transports") or {})
-    assert _file_stamp(paths["hub"]) == hub_before
-    assert _file_stamp(paths["pending"]) == pending_before
+    assert not paths["hub"].is_file()
+    assert not paths["pending"].is_file()
     fleet_store._landed_transports = []
 
 
@@ -244,14 +244,14 @@ def test_no_writes_to_legacy_files() -> None:
         ]
     )
     pending_transports.remove_transport("e:fly")
-    bar = load_hub_bar()
+    bar = store.load_account().hub_stock
     assert int(bar.get("metal") or 0) == 51000
 
     live = store.load_account()
     assert int(live.hub_stock.get("metal") or 0) == 51000
     assert "e:99" in ((live.pending_transports or {}).get("transports") or {})
-    assert _file_stamp(paths["hub"]) == hub_before, "kod zapisał hub_stock.json"
-    assert _file_stamp(paths["pending"]) == pending_before, "kod zapisał pending_transports.json"
+    assert not paths["hub"].is_file(), "kod odtworzył hub_stock.json"
+    assert not paths["pending"].is_file(), "kod odtworzył pending_transports.json"
 
     hub_src = (ROOT / "backend" / "bot" / "game" / "account" / "hub_scan.py").read_text(encoding="utf-8")
     pending_src = (ROOT / "backend" / "bot" / "game" / "fleet_watch" / "pending_transports.py").read_text(
