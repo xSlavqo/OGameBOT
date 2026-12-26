@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs82" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs83" />
 </head>
 <body>
   <div class="layout">
@@ -171,13 +171,14 @@
               </label>
               <label class="lf-discovery-field">
                 Max lotów
-                <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" />
+                <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" title="Przy 25 slotach 15 = cały układ w 1 fali" />
               </label>
               <label class="lf-discovery-field">
                 Rezerwa dosyłu %
                 <input type="number" min="0" max="100" step="1" data-setting="lf_discovery_dispatch_reserve_pct" />
               </label>
             </div>
+            <p class="hint lf-discovery-hint">Przy 25 slotach 15 = cały układ w 1 fali. Bez dosyłu w 20 min rezerwa spada do 0 (zostaje 1 slot FS i niewysłane ekspo).</p>
             <div id="lf-discovery-live" class="lf-discovery-live">Odkrycia: —</div>
           </section>
           <div id="fleets-list" class="fleets-list">

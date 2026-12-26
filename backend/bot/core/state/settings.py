@@ -132,7 +132,7 @@ _DEFAULTS: dict[str, Any] = {
     # Odkrycia Form Życia (misja 18) — domyślnie wyłączone
     "lf_discovery_enabled": False,
     "lf_discovery_origin_id": "auto",
-    "lf_discovery_max_slots": 8,
+    "lf_discovery_max_slots": 15,
     "lf_discovery_dispatch_reserve_pct": 50,
     # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
     "alarm_fs_enabled": True,

@@ -41,6 +41,7 @@ _DISCOVER_SEL = (
     'div.planetDiscoverIcons.planetDiscoverDefault '
     'a.planetDiscover[data-ipi-hint="ipiDiscoverLifeform"]'
 )
+_DISCOVER_SYSTEM_SEL = "#discoverSystemBtn"
 _COUNT_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 _busy = False
@@ -272,6 +273,61 @@ def live_slots_block_send(live_used: int, live_max: int, cap_used: int) -> bool:
     if int(live_used) < 0 or int(live_max) <= 0:
         return True
     return int(live_used) >= int(cap_used)
+
+
+def live_surplus_slots(live_used: int, cap_used: int) -> int:
+    """Wolne sloty na żywo: limit fali minus zajęte z #slotUsed."""
+    if int(live_used) < 0:
+        return 0
+    return max(0, int(cap_used) - int(live_used))
+
+
+def live_allowed_sends(remaining_to_send: int, live_surplus: int) -> int:
+    """Ile lotów wolno jeszcze puścić w tej chwili."""
+    return max(0, min(int(remaining_to_send or 0), int(live_surplus or 0)))
+
+
+def system_has_own_mission_18(galaxy: int, system: int, flying_dests: set[str]) -> bool:
+    """Czy na którąś pozycję układu leci już własna misja 18."""
+    prefix = f"{int(galaxy)}:{int(system)}:"
+    for dest in flying_dests or []:
+        text = str(dest or "").replace("[", "").replace("]", "").replace(" ", "")
+        if text.startswith(prefix):
+            return True
+    return False
+
+
+def should_use_discover_system_btn(
+    purple_count: int,
+    live_allowed: int,
+    system_btn_active: bool,
+    own_mission_18_in_system: bool,
+) -> bool:
+    """1 klik #discoverSystemBtn tylko gdy cały układ mieści się w wolnych slotach."""
+    if int(purple_count or 0) <= 0:
+        return False
+    if int(purple_count) > int(live_allowed or 0):
+        return False
+    if not system_btn_active:
+        return False
+    if own_mission_18_in_system:
+        return False
+    return True
+
+
+def discover_system_btn_is_active(class_name: str, *, visible: bool, disabled_attr: str | None = None) -> bool:
+    """Przycisk układu jest klikalny: widoczny, bez disabled/off."""
+    if not visible:
+        return False
+    if disabled_attr is not None:
+        return False
+    tokens = str(class_name or "").lower().split()
+    if "disabled" in tokens or "off" in tokens:
+        return False
+    blob = str(class_name or "").lower()
+    if "disabled" in blob:
+        return False
+    return True
 
 
 def parse_discovery_count(text: str) -> tuple[int, int]:
@@ -819,7 +875,7 @@ def _send_in_system(
     flying_dests: set[str],
     cap_used: int,
 ) -> tuple[int, bool]:
-    """Klikaj aktywne ikony odkryć. Zwraca (wysłane, czy układ wyczerpany)."""
+    """Kliknij cały układ albo pojedyncze ikony. Zwraca (wysłane, czy układ wyczerpany)."""
     sent = 0
     skipped_flying = False
     while sent < want:
@@ -834,26 +890,47 @@ def _send_in_system(
                 cap_used,
             )
             return sent, False
-        buttons = page.locator(_DISCOVER_SEL)
-        try:
-            total = buttons.count()
-        except Exception:
-            total = 0
-        target = None
-        target_pos = 0
-        for i in range(total):
-            btn = buttons.nth(i)
-            pos = _button_position(btn)
-            dest = f"{int(galaxy)}:{int(system)}:{int(pos)}" if pos else ""
-            if dest and dest in flying_dests:
-                skipped_flying = True
-                continue
-            target = btn
-            target_pos = pos
-            break
-        if target is None:
+        remaining = want - sent
+        live_allowed = live_allowed_sends(
+            remaining,
+            live_surplus_slots(live_used, cap_used),
+        )
+        if live_allowed <= 0:
+            return sent, False
+        targets, skipped_here = _active_discover_targets(page, galaxy, system, flying_dests)
+        if skipped_here:
+            skipped_flying = True
+        purple_count = len(targets)
+        if purple_count <= 0:
             exhausted = not skipped_flying
             return sent, exhausted
+        own_in_system = skipped_here or system_has_own_mission_18(galaxy, system, flying_dests)
+        btn_active = _discover_system_btn_ready(page)
+        if should_use_discover_system_btn(
+            purple_count,
+            live_allowed,
+            btn_active,
+            own_in_system,
+        ):
+            sent_now = _click_discover_system(
+                page,
+                galaxy=galaxy,
+                system=system,
+                targets=targets,
+                flying_dests=flying_dests,
+                live_used_before=live_used,
+            )
+            if sent_now <= 0:
+                return sent, False
+            sent += sent_now
+            header = _read_galaxy_header(page)
+            done = int(header.get("done") or 0)
+            limit = int(header.get("limit") or 0)
+            leftover = _count_discover_buttons(page)
+            if limit > 0 and done >= limit:
+                return sent, leftover <= 0
+            return sent, leftover <= 0
+        target, _target_pos, dest = targets[0]
         try:
             human_click(target, dismiss=False, scroll=True)
         except Exception as exc:
@@ -863,7 +940,6 @@ def _send_in_system(
         if not _confirm_discovery_if_needed(page):
             logger.debug("odkrycia FŻ: brak potwierdzenia wysyłki")
             return sent, False
-        dest = f"{int(galaxy)}:{int(system)}:{int(target_pos)}" if target_pos else ""
         if dest:
             flying_dests.add(dest)
         sent += 1
@@ -880,6 +956,100 @@ def _send_in_system(
             return sent, leftover <= 0
     leftover = _count_discover_buttons(page)
     return sent, leftover <= 0
+
+
+def _active_discover_targets(
+    page,
+    galaxy: int,
+    system: int,
+    flying_dests: set[str],
+) -> tuple[list[tuple[Any, int, str]], bool]:
+    """Aktywne fioletowe ikony w układzie, bez pozycji z własną misją 18."""
+    buttons = page.locator(_DISCOVER_SEL)
+    try:
+        total = buttons.count()
+    except Exception:
+        total = 0
+    targets: list[tuple[Any, int, str]] = []
+    skipped_flying = False
+    for i in range(total):
+        btn = buttons.nth(i)
+        pos = _button_position(btn)
+        dest = f"{int(galaxy)}:{int(system)}:{int(pos)}" if pos else ""
+        if dest and dest in flying_dests:
+            skipped_flying = True
+            continue
+        targets.append((btn, pos, dest))
+    return targets, skipped_flying
+
+
+def _discover_system_btn_ready(page) -> bool:
+    """Czy na stronie widać aktywny #discoverSystemBtn."""
+    loc = page.locator(_DISCOVER_SYSTEM_SEL)
+    try:
+        if loc.count() <= 0:
+            return False
+        btn = loc.first
+        visible = bool(btn.is_visible())
+        cls = str(btn.get_attribute("class") or "")
+        disabled_attr = btn.get_attribute("disabled")
+        aria = str(btn.get_attribute("aria-disabled") or "").strip().lower()
+        if aria in ("true", "1"):
+            return False
+        return discover_system_btn_is_active(cls, visible=visible, disabled_attr=disabled_attr)
+    except Exception:
+        return False
+
+
+def _click_discover_system(
+    page,
+    *,
+    galaxy: int,
+    system: int,
+    targets: list[tuple[Any, int, str]],
+    flying_dests: set[str],
+    live_used_before: int,
+) -> int:
+    """Jeden klik #discoverSystemBtn = cały układ. Zwraca liczbę zaliczonych lotów."""
+    btn = page.locator(_DISCOVER_SYSTEM_SEL).first
+    try:
+        human_click(btn, dismiss=False, scroll=True)
+    except Exception as exc:
+        logger.debug("odkrycia FŻ układ: %s", exc)
+        return 0
+    human_delay(0.55, 0.2)
+    if not _confirm_discovery_if_needed(page):
+        logger.debug("odkrycia FŻ: brak potwierdzenia wysyłki układu")
+        return 0
+    purple_count = len(targets)
+    after_used = live_used_before
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        control.raise_if_hard_stop()
+        used, _maximum = _read_galaxy_slots(page)
+        if used >= 0:
+            after_used = used
+            if live_used_before >= 0 and used > live_used_before:
+                break
+        time.sleep(0.2)
+    sent_now = purple_count
+    if live_used_before >= 0 and after_used > live_used_before:
+        sent_now = after_used - live_used_before
+    elif _count_discover_buttons(page) >= purple_count:
+        logger.debug("odkrycia FŻ: #discoverSystemBtn nie ruszył slotów")
+        return 0
+    for _btn, pos, dest in targets:
+        if dest:
+            flying_dests.add(dest)
+        elif pos:
+            flying_dests.add(f"{int(galaxy)}:{int(system)}:{int(pos)}")
+    logger.info(
+        "Odkrycia FŻ: 1 klik układu %s:%s — %s lotów",
+        galaxy,
+        system,
+        sent_now,
+    )
+    return max(0, int(sent_now))
 
 
 def _count_discover_buttons(page) -> int:

@@ -13,6 +13,9 @@ import time
 from typing import Any
 
 _lock = threading.RLock()
+# Testy: None = czytaj plan dosyłu; lista = udawane czasy startu.
+_forced_dispatch_starts: list[float] | None = None
+_DISPATCH_LOOKAHEAD_S = 20 * 60
 # Dolot już zszedł z eventlisty, a planeta jeszcze nie była odczytana.
 _landed_transports: list[dict[str, Any]] = []
 _snapshot: dict[str, Any] = {
@@ -140,11 +143,21 @@ def own_mission_dest_coords(mission_type: int) -> set[str]:
     return out
 
 
+def set_forced_dispatch_starts(starts: list[float] | None) -> None:
+    """Testy: None = plan z gry; lista = udawane starty dosyłu (unix)."""
+    global _forced_dispatch_starts
+    if starts is None:
+        _forced_dispatch_starts = None
+        return
+    _forced_dispatch_starts = [float(x) for x in starts]
+
+
 def get_surplus_discovery_slots(account, settings) -> int:
     """
     Nadwyżka slotów na falę odkryć FŻ (misja 18).
-    Poprzednia fala musi wrócić w całości. Zostaje 1 slot na Alarm FS,
-    niewysłane ekspo i rezerwa dosyłu (min. 2, albo % planet).
+    Poprzednia fala musi wrócić w całości. Zostaje 1 slot na Alarm FS
+    i niewysłane ekspo. Rezerwa dosyłu (% planet, min. 2) tylko gdy
+    dosył leci albo startuje w ciągu 20 min; inaczej 0.
     """
     if count_own_mission(18) > 0:
         return 0
@@ -157,7 +170,7 @@ def get_surplus_discovery_slots(account, settings) -> int:
         - int(limits["unsent_expo_slots"])
         - int(limits["dispatch_reserve"])
     )
-    cap = max(0, int(getattr(settings, "lf_discovery_max_slots", 8) or 0))
+    cap = max(0, int(getattr(settings, "lf_discovery_max_slots", 15) or 0))
     return max(0, min(surplus, cap))
 
 
@@ -186,7 +199,10 @@ def discovery_slot_limits(account, settings) -> dict[str, int]:
     pct = int(getattr(settings, "lf_discovery_dispatch_reserve_pct", 50) or 0)
     planets_n = len(getattr(account, "planets", None) or {})
     pct_reserve = max(2, int(math.ceil(planets_n * pct / 100.0))) if planets_n else 2
-    dispatch_reserve = max(pending_dispatch_slots, pct_reserve)
+    if _dispatch_reserve_needed(account, pending_dispatch_slots):
+        dispatch_reserve = max(pending_dispatch_slots, pct_reserve)
+    else:
+        dispatch_reserve = 0
     cap_used = max(0, fleet_max - 1 - unsent_expo_slots - dispatch_reserve)
     return {
         "fleet_max": fleet_max,
@@ -194,7 +210,51 @@ def discovery_slot_limits(account, settings) -> dict[str, int]:
         "unsent_expo_slots": unsent_expo_slots,
         "dispatch_reserve": dispatch_reserve,
         "cap_used": cap_used,
+        "pending_dispatch_slots": pending_dispatch_slots,
     }
+
+
+def _dispatch_reserve_needed(account, pending_dispatch_slots: int, now: float | None = None) -> bool:
+    """True gdy dosył już leci albo start z planu jest w ciągu 20 min."""
+    if int(pending_dispatch_slots or 0) > 0:
+        return True
+    starts = _planned_dispatch_starts(account, now=now)
+    if starts is None:
+        return True
+    moment = time.time() if now is None else float(now)
+    horizon = moment + float(_DISPATCH_LOOKAHEAD_S)
+    for start in starts:
+        if float(start) <= horizon:
+            return True
+    return False
+
+
+def _planned_dispatch_starts(account, now: float | None = None) -> list[float] | None:
+    """Czasy startu zaplanowanych dosyłów. None = nie da się odczytać planu."""
+    if _forced_dispatch_starts is not None:
+        return list(_forced_dispatch_starts)
+    try:
+        from backend.bot.core.state.settings import settings as live_settings
+
+        if not bool(getattr(live_settings, "dispatch_enabled", False)):
+            return []
+        from backend.bot.game.account.orchestrator import plan_account
+
+        moment = time.time() if now is None else float(now)
+        painted = plan_account(account, now=moment)
+        dispatch = painted.get("dispatch") or {}
+        starts: list[float] = []
+        for row in dispatch.values():
+            if not isinstance(row, dict) or row.get("is_hub"):
+                continue
+            send_at = float(row.get("send_at") or 0)
+            if send_at <= 0 and row.get("can_send"):
+                send_at = moment
+            if send_at > 0:
+                starts.append(send_at)
+        return starts
+    except Exception:
+        return None
 
 
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:

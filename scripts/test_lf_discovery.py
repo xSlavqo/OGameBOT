@@ -20,12 +20,17 @@ from backend.bot.game.fleet.lf_discovery import (
     alarm_fs_active,
     cursor_after_wave,
     cursors_need_reset,
+    discover_system_btn_is_active,
     flip_dir,
     init_cursors,
+    live_allowed_sends,
     live_slots_block_send,
+    live_surplus_slots,
     parse_discovery_count,
     resolve_discovery_origin,
+    should_use_discover_system_btn,
     step_system,
+    system_has_own_mission_18,
 )
 from backend.bot.game.fleet_watch import store as fleet_store
 from backend.bot.game.fleet_watch.parser import parse_event_fleets_from_html
@@ -40,7 +45,7 @@ def _cfg(**extra) -> SimpleNamespace:
         "expedition_enabled": False,
         "lf_discovery_enabled": True,
         "lf_discovery_origin_id": "auto",
-        "lf_discovery_max_slots": 8,
+        "lf_discovery_max_slots": 15,
         "lf_discovery_dispatch_reserve_pct": 50,
         "hub_mode": "auto",
         "dispatch_hub_id": "",
@@ -110,6 +115,7 @@ def _use_temp(raw: dict | None = None) -> Path:
         fleet_store._snapshot["updated_at"] = 0
         fleet_store._snapshot["source"] = "empty"
     reset_alarm_fs_state()
+    fleet_store.set_forced_dispatch_starts([])
     return path
 
 
@@ -260,7 +266,7 @@ def test_wave_starts_with_expeditions_and_no_mission_18() -> None:
     assert int((live.lf_discovery_state or {}).get("wave_fleet_used") or 0) == 8
     assert fleet_store.count_own_mission(18) == 0
     assert fleet_store.count_own_fleet_used() == 9
-    # 25 − 9 − 1 FS − 0 niewysłanych ekspo − rezerwa 3 = 12, cap 8
+    # 25 − 9 − 1 FS − 0 ekspo − rezerwa 0 (brak dosyłu w 20 min) = 15, cap 8
     assert fleet_store.get_surplus_discovery_slots(live, cfg) == 8
 
 
@@ -270,6 +276,7 @@ def test_surplus_scales_reserve_and_caps() -> None:
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    fleet_store.set_forced_dispatch_starts([time.time() + 600])
     live = store.load_account()
     # 20 max − 0 zajęte − 1 FS − 0 ekspo − rezerwa 3 = 16
     assert fleet_store.get_surplus_discovery_slots(live, cfg) == 16
@@ -277,18 +284,21 @@ def test_surplus_scales_reserve_and_caps() -> None:
     _use_temp(_account_raw(10))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    fleet_store.set_forced_dispatch_starts([time.time() + 600])
     live = store.load_account()
     # 10 planet × 50% = 5 → 20 − 1 − 5 = 14
     assert fleet_store.get_surplus_discovery_slots(live, cfg) == 14
 
     # cap max lotów
     live = store.load_account()
+    fleet_store.set_forced_dispatch_starts([time.time() + 600])
     assert fleet_store.get_surplus_discovery_slots(live, _cfg(lf_discovery_max_slots=8)) == 8
 
     # niewysłane ekspo
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    fleet_store.set_forced_dispatch_starts([time.time() + 600])
     _set_fleets([{"mission_type": 15, "dest_coords": "3:100:16"}])
     live = store.load_account()
     # used 1, unsent expo 3, rezerwa 3 → 20 − 1 − 1 − 3 − 3 = 12
@@ -447,6 +457,103 @@ def test_state_survives_reload() -> None:
     assert roundtrip.lf_discovery_state["next_dir"] == "left"
 
 
+def test_no_dispatch_20min_reserve_zero_surplus_15() -> None:
+    """Brak dosyłu w 20 min: rezerwa 0, przy 25 slotach / 9 ekspo / 1 FS zostaje 15."""
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
+    fleet_store.set_forced_dispatch_starts([])
+    rows: list[dict] = []
+    for i in range(9):
+        rows.extend(
+            _pair_rows(
+                start_id=400 + i * 2,
+                mission_type=15,
+                dest="3:100:16",
+                is_own=True,
+                relation="own",
+            )
+        )
+    with fleet_store._lock:
+        fleet_store._snapshot["fleets"] = rows
+        fleet_store._snapshot["updated_at"] = time.time()
+        fleet_store._snapshot["source"] = "memory"
+    live = store.load_account()
+    cfg = _cfg(expedition_enabled=True, lf_discovery_max_slots=15)
+    limits = fleet_store.discovery_slot_limits(live, cfg)
+    assert int(limits["dispatch_reserve"]) == 0
+    assert int(limits["unsent_expo_slots"]) == 0
+    assert fleet_store.count_own_fleet_used() == 9
+    assert fleet_store.get_surplus_discovery_slots(live, cfg) == 15
+
+
+def test_dispatch_in_10min_keeps_reserve_3() -> None:
+    """Dosył za 10 min: rezerwa 50% z 6 planet = 3."""
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
+    fleet_store.set_forced_dispatch_starts([time.time() + 10 * 60])
+    live = store.load_account()
+    cfg = _cfg(lf_discovery_max_slots=15)
+    limits = fleet_store.discovery_slot_limits(live, cfg)
+    assert int(limits["dispatch_reserve"]) == 3
+
+
+def test_dispatch_after_25min_reserve_zero() -> None:
+    """Dosył za 25 min jest poza oknem 20 min → rezerwa 0."""
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=4)
+    fleet_store.set_forced_dispatch_starts([time.time() + 25 * 60])
+    live = store.load_account()
+    limits = fleet_store.discovery_slot_limits(live, _cfg())
+    assert int(limits["dispatch_reserve"]) == 0
+
+
+def test_active_dispatch_keeps_percent_reserve() -> None:
+    """Lecący dosył trzyma rezerwę nawet bez nowego startu w planie."""
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=4)
+    fleet_store.set_forced_dispatch_starts([])
+    _set_fleets([{"mission_type": 3, "dest_coords": "3:100:1"}])
+    live = store.load_account()
+    limits = fleet_store.discovery_slot_limits(live, _cfg())
+    assert int(limits["pending_dispatch_slots"]) == 1
+    assert int(limits["dispatch_reserve"]) == 3
+
+
+def test_discover_system_btn_when_purple_fits() -> None:
+    live_allowed = live_allowed_sends(15, live_surplus_slots(9, 24))
+    assert live_allowed == 15
+    assert discover_system_btn_is_active("btn_blue", visible=True) is True
+    assert should_use_discover_system_btn(8, live_allowed, True, False) is True
+    assert should_use_discover_system_btn(15, 15, True, False) is True
+
+
+def test_discover_system_btn_fallback_when_too_many() -> None:
+    live_allowed = live_allowed_sends(5, live_surplus_slots(19, 24))
+    assert live_allowed == 5
+    assert should_use_discover_system_btn(8, live_allowed, True, False) is False
+    # fallback: pojedyncze ikony do live_allowed
+    clicks = min(8, live_allowed)
+    assert clicks == 5
+
+
+def test_discover_system_btn_fallback_when_disabled() -> None:
+    assert discover_system_btn_is_active("btn_blue disabled", visible=True) is False
+    assert discover_system_btn_is_active("btn_blue off", visible=True) is False
+    assert discover_system_btn_is_active("btn_blue", visible=False) is False
+    assert should_use_discover_system_btn(6, 10, False, False) is False
+
+
+def test_discover_system_btn_skip_when_mission_18_in_system() -> None:
+    flying = {"3:101:4"}
+    assert system_has_own_mission_18(3, 101, flying) is True
+    assert system_has_own_mission_18(3, 102, flying) is False
+    assert should_use_discover_system_btn(7, 15, True, True) is False
+
+
 def main() -> None:
     test_wave_blocks_when_mission_18_flying()
     test_mission_18_friendly_pairs_count_as_slots()
@@ -457,7 +564,15 @@ def main() -> None:
     test_cursor_stays_until_system_cleared()
     test_stop_on_limit_pathfinders_and_alarm()
     test_state_survives_reload()
-    print("OK: odkrycia FŻ — sloty, Pionierzy, kursory, alarm, ekspo nie blokują fali, account.json")
+    test_no_dispatch_20min_reserve_zero_surplus_15()
+    test_dispatch_in_10min_keeps_reserve_3()
+    test_dispatch_after_25min_reserve_zero()
+    test_active_dispatch_keeps_percent_reserve()
+    test_discover_system_btn_when_purple_fits()
+    test_discover_system_btn_fallback_when_too_many()
+    test_discover_system_btn_fallback_when_disabled()
+    test_discover_system_btn_skip_when_mission_18_in_system()
+    print("OK: odkrycia FŻ — 17/17 sloty, rezerwa dosyłu, #discoverSystemBtn, kursory, account.json")
 
 
 if __name__ == "__main__":

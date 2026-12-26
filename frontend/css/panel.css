@@ -3417,6 +3417,12 @@ dd.alert {
   padding: 0.22rem 0.35rem;
 }
 
+.lf-discovery-hint {
+  margin: 0.28rem 0 0;
+  font-size: 0.66rem;
+  line-height: 1.3;
+}
+
 .lf-discovery-live {
   margin-top: 0.32rem;
   color: #c5d0e6;

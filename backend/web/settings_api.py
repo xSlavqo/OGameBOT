@@ -151,7 +151,7 @@ def get_settings_payload() -> dict[str, Any]:
         "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
         "lf_discovery_enabled": bool(getattr(settings, "lf_discovery_enabled", False)),
         "lf_discovery_origin_id": str(getattr(settings, "lf_discovery_origin_id", "auto") or "auto"),
-        "lf_discovery_max_slots": int(getattr(settings, "lf_discovery_max_slots", 8) or 8),
+        "lf_discovery_max_slots": int(getattr(settings, "lf_discovery_max_slots", 15) or 15),
         "lf_discovery_dispatch_reserve_pct": int(
             getattr(settings, "lf_discovery_dispatch_reserve_pct", 50) or 50
         ),
@@ -292,7 +292,7 @@ def _apply_one(key: str, raw: Any) -> None:
         settings.lf_discovery_origin_id = text
         return
     if key == "lf_discovery_max_slots":
-        settings.lf_discovery_max_slots = max(1, min(25, int(raw or 8)))
+        settings.lf_discovery_max_slots = max(1, min(25, int(raw or 15)))
         return
     if key == "lf_discovery_dispatch_reserve_pct":
         settings.lf_discovery_dispatch_reserve_pct = max(0, min(100, int(raw or 50)))
