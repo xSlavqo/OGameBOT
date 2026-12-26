@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs69" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs70" />
 </head>
 <body>
   <div class="layout">
@@ -48,17 +48,37 @@
           <span class="side-task-label">Ekspedycje</span>
           <input type="checkbox" data-setting="expedition_enabled" checked />
         </label>
+        <label class="side-task" title="Ucieczka floty przed atakiem, ACS albo niszczeniem">
+          <span class="side-task-label">Alarmowy FS</span>
+          <input type="checkbox" data-setting="alarm_fs_enabled" checked />
+        </label>
         <label class="side-task" title="Wysyłka paczek surowców z wybranego huba">
           <span class="side-task-label">Dosył</span>
           <input type="checkbox" data-setting="dispatch_enabled" />
+        </label>
+        <label class="side-task" title="Zaznaczone = auto, odznaczone = ręczny hub">
+          <span class="side-task-label">Auto-hub</span>
+          <input type="checkbox" id="hub-mode-side" data-setting="hub_mode" checked />
+        </label>
+        <label class="side-task" id="hub-sweep-side" title="Stacjonuj z nieaktywnych księżyców na hub">
+          <span class="side-task-label">Zwózka na hub</span>
+          <input type="checkbox" id="hub-auto-sweep-side" data-setting="hub_auto_sweep_enabled" checked />
         </label>
         <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
           <span class="side-task-label">Autobudowa</span>
           <input type="checkbox" data-setting="autobuild_enabled" />
         </label>
         <label class="side-task" title="Plan badań: +1 / +5 przy wolnym labie">
-          <span class="side-task-label">Autobadania</span>
+          <span class="side-task-label">Badania (kolejka)</span>
           <input type="checkbox" data-setting="autoresearch_enabled" />
+        </label>
+        <label class="side-task" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1">
+          <span class="side-task-label">Dobór 3:2:1</span>
+          <input type="checkbox" data-setting="auto_research_enabled" />
+        </label>
+        <label class="side-task" title="Planeta labu ma priorytet pilne w kolejce huba">
+          <span class="side-task-label">Dosył badań</span>
+          <input type="checkbox" data-setting="research_hub_enabled" />
         </label>
       </section>
 
@@ -539,6 +559,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs69"></script>
+  <script src="/js/panel.js?v=tabs70"></script>
 </body>
 </html>

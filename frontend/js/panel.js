@@ -1948,9 +1948,25 @@ function settingsHint(text, kind) {
 }
 
 function setExpoEnabledUi(on) {
-  document.querySelectorAll('[data-setting="expedition_enabled"]').forEach((cb) => {
-    cb.checked = Boolean(on);
-  });
+  setSettingUi("expedition_enabled", Boolean(on));
+}
+
+function hubModeIsAuto(value) {
+  return String(value || "auto").trim().toLowerCase() !== "manual";
+}
+
+function setSettingUi(key, value) {
+  if (!key) return;
+  for (const el of document.querySelectorAll(`[data-setting="${key}"]`)) {
+    if (el.type === "checkbox") {
+      el.checked = key === "hub_mode" ? hubModeIsAuto(value) : Boolean(value);
+    } else if (value != null && typeof value !== "object") {
+      el.value = String(value);
+    }
+  }
+  if (key === "hub_mode" || key === "hub_auto_sweep_enabled") {
+    syncHubSweepUi();
+  }
 }
 
 function collectExpoShipModes() {
@@ -2037,7 +2053,7 @@ function fillSettingsForm(values) {
     const key = el.getAttribute("data-setting");
     if (!key || !(key in v)) continue;
     if (el.type === "checkbox") {
-      el.checked = Boolean(v[key]);
+      el.checked = key === "hub_mode" ? hubModeIsAuto(v[key]) : Boolean(v[key]);
     } else if (v[key] != null && typeof v[key] === "object") {
       continue;
     } else {
@@ -2067,12 +2083,21 @@ function fillSettingsForm(values) {
   syncHubSweepUi();
 }
 
+function hubModeNow() {
+  const sel = document.getElementById("hub-mode-select");
+  if (sel && sel.value) return String(sel.value);
+  const side = document.getElementById("hub-mode-side");
+  if (side) return side.checked ? "auto" : "manual";
+  return "auto";
+}
+
 function syncHubSweepUi() {
-  const mode = document.getElementById("hub-mode-select");
-  const box = document.getElementById("hub-auto-sweep");
-  if (!box) return;
-  const manual = mode && String(mode.value || "") === "manual";
-  box.disabled = Boolean(manual);
+  const manual = hubModeNow() === "manual";
+  document.querySelectorAll('[data-setting="hub_auto_sweep_enabled"]').forEach((box) => {
+    box.disabled = Boolean(manual);
+    const row = box.closest(".side-task, label");
+    if (row) row.classList.toggle("is-disabled", Boolean(manual));
+  });
 }
 
 async function patchSettings(patch) {
@@ -2095,8 +2120,8 @@ async function patchSettings(patch) {
       if ("research_lab_planet_id" in patch) {
         researchPlanetId = String(patch.research_lab_planet_id || "");
       }
-      if ("expedition_enabled" in patch) {
-        setExpoEnabledUi(Boolean(patch.expedition_enabled));
+      for (const key of Object.keys(patch)) {
+        setSettingUi(key, patch[key]);
       }
     } else {
       const msg = (data && data.message) || "błąd zapisu";
@@ -2113,6 +2138,9 @@ function readSettingValue(el) {
   const key = el.getAttribute("data-setting");
   if (!key) return null;
   if (el.type === "checkbox") {
+    if (key === "hub_mode") {
+      return { key, value: el.checked ? "auto" : "manual" };
+    }
     return { key, value: Boolean(el.checked) };
   }
   if (el.type === "number") {
@@ -2128,6 +2156,7 @@ function scheduleSettingSave(el) {
   const { key, value } = parsed;
   const prev = settingsDebounce.get(key);
   if (prev) clearTimeout(prev);
+  setSettingUi(key, value);
   const delay = el.type === "checkbox" || el.tagName === "SELECT" ? 0 : 350;
   const timer = setTimeout(() => {
     settingsDebounce.delete(key);
@@ -2137,9 +2166,6 @@ function scheduleSettingSave(el) {
     }
     if (key === "dispatch_hub_id") {
       dispatchHubPlanetId = String(value || "");
-    }
-    if (key === "hub_mode") {
-      syncHubSweepUi();
     }
     patchSettings(body);
   }, delay);
