@@ -404,6 +404,10 @@ def _tick_expeditions_body(context) -> None:
             )
         else:
             _fill_remaining = False
+        if sent <= 0:
+            delay = random.uniform(60.0, 90.0)
+            _wake_ready_at = time.time() + delay
+            logger.debug("ekspo: pusta próba — kolejna za %.0fs", delay)
 
 
 def _handle_return_confirm(context) -> None:
@@ -628,6 +632,13 @@ def _between_fleets_pause() -> None:
 def _run_wave(page) -> tuple[int, int]:
     """Wysyła falę; zwraca (wysłane, zaplanowane)."""
     global _reports_scanned_for_wave, _reports_ready_at, _wave_started_at
+    from backend.bot.game.fleet_watch.store import get_slots
+
+    fleet_max = int(get_slots().get("fleet_max") or 0)
+    if fleet_max > 0 and get_free_fleet_slots(reserve_fs=1) <= 0:
+        logger.debug("ekspo: brak wolnego slotu floty (rezerwa FS) — nie otwieram Floty")
+        return 0, 0
+
     if not _fill_remaining or not _wave_started_at:
         _wave_started_at = time.time()
         persist_wave_state_to_account()

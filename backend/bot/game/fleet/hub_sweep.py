@@ -32,8 +32,10 @@ from backend.bot.game.fleet.send import scan_fleetdispatch, send_fleet
 from backend.bot.log import logger
 
 _COOLDOWN_S = 180.0
+_EMPTY_SCAN_COOLDOWN_S = 10.0 * 60.0
 _busy = False
 _expo_returns: dict[str, dict[str, Any]] = {}
+_moon_arrivals: dict[str, dict[str, Any]] = {}
 _needs_scan: set[str] = set()
 _last_attempt: dict[str, float] = {}
 
@@ -42,6 +44,7 @@ def reset_hub_sweep_state() -> None:
     """Testy: wyczyść pamięć powrotów, skanów i cooldownu."""
     global _busy
     _expo_returns.clear()
+    _moon_arrivals.clear()
     _needs_scan.clear()
     _last_attempt.clear()
     _busy = False
@@ -119,6 +122,50 @@ def observe_expo_returns(
             continue
         _needs_scan.add(moon_id)
         logger.info("Zwózka: powrót ekspo na księżyc %s — skan floty/surki", moon_id)
+    observe_moon_arrivals(fleets, now=moment, moons=index)
+    return set(_needs_scan)
+
+
+def observe_moon_arrivals(
+    fleets: list[dict[str, Any]] | None,
+    *,
+    now: float | None = None,
+    moons: dict[str, dict[str, Any]] | None = None,
+) -> set[str]:
+    """Własna flota dolatuje na księżyc → ten księżyc znów do skanu."""
+    moment = time.time() if now is None else float(now)
+    index = moons if moons is not None else own_moon_index()
+    from backend.bot.game.fleet_watch.store import get_fleet_key
+
+    live_keys: set[str] = set()
+    for fleet in fleets or []:
+        if not isinstance(fleet, dict):
+            continue
+        if not fleet.get("is_own", True):
+            continue
+        dest_id = moon_id_at_coords(_norm_coords(fleet.get("dest_coords")), index)
+        if not dest_id:
+            continue
+        if fleet.get("dest_moon") is False:
+            continue
+        key = get_fleet_key(fleet)
+        live_keys.add(key)
+        _moon_arrivals[key] = {
+            "moon_id": dest_id,
+            "arrival_time": float(fleet.get("arrival_time") or 0),
+        }
+
+    for key, row in list(_moon_arrivals.items()):
+        if key in live_keys:
+            continue
+        arrival = float(row.get("arrival_time") or 0)
+        moon_id = str(row.get("moon_id") or "").strip()
+        del _moon_arrivals[key]
+        if not moon_id:
+            continue
+        if arrival > 0 and moment + 2 < arrival:
+            continue
+        _needs_scan.add(moon_id)
     return set(_needs_scan)
 
 
@@ -168,9 +215,16 @@ def _deploy_already_flying(
     return False
 
 
-def _ships_known(row: dict[str, Any] | None) -> bool:
-    ships = (row or {}).get("ships")
-    return isinstance(ships, dict)
+def _moon_already_scanned(row: dict[str, Any] | None) -> bool:
+    """Pusty ships=={} nie znaczy „nigdy nie skanowany” — liczy się scanned_at."""
+    data = row or {}
+    scanned_at = float(data.get("scanned_at") or 0)
+    if scanned_at > 0:
+        return True
+    ships = data.get("ships")
+    if isinstance(ships, dict) and any(int(v or 0) > 0 for v in ships.values()):
+        return True
+    return False
 
 
 def plan_hub_sweeps(
@@ -235,7 +289,16 @@ def plan_hub_sweeps(
         row = moon_stock_row(account, moon_id)
         ships = movable_ships(row.get("ships") if isinstance(row, dict) else None)
 
-        if moon_id in _needs_scan or not _ships_known(row):
+        scanned_at = float((row or {}).get("scanned_at") or 0)
+        need_scan = moon_id in _needs_scan or not _moon_already_scanned(row)
+        if (
+            not need_scan
+            and scanned_at > 0
+            and not ships
+            and (moment - scanned_at) < _EMPTY_SCAN_COOLDOWN_S
+        ):
+            continue
+        if need_scan:
             out.append(
                 {
                     "action": "scan",
@@ -322,8 +385,29 @@ def _scan_moon(page, moon_id: str) -> bool:
         ),
         scan.get("shipsOnPlanet"),
     )
+    _stamp_moon_scanned(moon_id)
     mark_moon_scanned(moon_id)
     return True
+
+
+def _stamp_moon_scanned(moon_id: str) -> None:
+    """Po skanie (także 0 statków) zapisz scanned_at, żeby nie wracać co tick."""
+    from backend.bot.game.account.store import mutate_account
+
+    pid = str(moon_id or "").strip()
+    if not pid:
+        return
+
+    def _apply(account: Any) -> bool:
+        row = moon_stock_row(account, pid) or {"id": pid}
+        if float(row.get("scanned_at") or 0) <= 0:
+            row["scanned_at"] = time.time()
+        if not isinstance(row.get("ships"), dict):
+            row["ships"] = {}
+        write_moon_stock(account, pid, row)
+        return True
+
+    mutate_account(_apply, save=True)
 
 
 def _zero_moon_after_send(moon_id: str, ships: dict[int, int]) -> None:

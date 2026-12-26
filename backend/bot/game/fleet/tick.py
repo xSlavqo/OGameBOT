@@ -33,6 +33,7 @@ from backend.bot.game.fleet_watch import (
     refresh_eventlist_now,
     save_fleet_slots,
 )
+from backend.bot.game.fleet_watch.store import get_free_fleet_slots, get_slots
 from backend.bot.log import logger
 
 _RES = ("metal", "crystal", "deuterium")
@@ -236,6 +237,12 @@ def _run_dispatch(context) -> None:
         _next_at = now + random.uniform(18.0, 28.0)
         return
 
+    fleet_max = int(get_slots().get("fleet_max") or 0)
+    if fleet_max > 0 and get_free_fleet_slots(reserve_fs=1) <= 0:
+        _log_skip("brak wolnego slotu floty (rezerwa FS)")
+        _next_at = now + random.uniform(60.0, 90.0)
+        return
+
     _busy = True
     sent = 0
     try:
@@ -249,7 +256,10 @@ def _run_dispatch(context) -> None:
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     finally:
         _busy = False
-        _next_at = time.time() + random.uniform(12.0, 22.0)
+        if sent > 0:
+            _next_at = time.time() + random.uniform(12.0, 22.0)
+        else:
+            _next_at = time.time() + random.uniform(60.0, 90.0)
         if sent:
             logger.notify(
                 "Dosył: wysłano %s paczek z %s",

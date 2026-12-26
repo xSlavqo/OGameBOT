@@ -277,6 +277,47 @@ def test_no_duplicate_deploy() -> None:
         _restore_settings(snap)
 
 
+def test_empty_moon_not_rescanned_every_tick() -> None:
+    """Pusty księżyc po pierwszym skanie nie wraca na Flotę co tick."""
+    snap = _save_settings()
+    try:
+        settings.hub_mode = "auto"
+        settings.hub_auto_sweep_enabled = True
+        _use_temp()
+        now = time.time()
+
+        def _empty(account: Account) -> bool:
+            moon = account.moons.get(MOON_A)
+            if moon is None:
+                return False
+            moon.ships = {}
+            moon.scanned_at = 0.0
+            return True
+
+        store.mutate_account(_empty, save=True)
+        live = store.load_account()
+        first = [row for row in _plan(live, now=now) if row.get("moon_id") == MOON_A]
+        assert first and first[0].get("action") == "scan", first
+
+        def _stamp(account: Account) -> bool:
+            moon = account.moons.get(MOON_A)
+            if moon is None:
+                return False
+            moon.ships = {}
+            moon.scanned_at = now
+            return True
+
+        store.mutate_account(_stamp, save=True)
+        live = store.load_account()
+        again = [row for row in _plan(live, now=now + 1) if row.get("moon_id") == MOON_A]
+        assert again == [], again
+        later = [row for row in _plan(live, now=now + 30) if row.get("moon_id") == MOON_A]
+        assert later == [], later
+    finally:
+        _restore_settings(snap)
+        reset_hub_sweep_state()
+
+
 def test_keep_one_fleet_slot() -> None:
     snap = _save_settings()
     try:
@@ -299,7 +340,8 @@ def main() -> None:
     test_no_sweep_when_alarm_on_moon()
     test_no_duplicate_deploy()
     test_keep_one_fleet_slot()
-    print("OK: zwózka A→B, skip manual/off/FS/alarm/duplikat/1 slot")
+    test_empty_moon_not_rescanned_every_tick()
+    print("OK: zwózka A→B, skip manual/off/FS/alarm/duplikat/1 slot, pusty księżyc raz")
 
 
 if __name__ == "__main__":
