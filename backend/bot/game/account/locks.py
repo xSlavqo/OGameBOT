@@ -48,14 +48,14 @@ def _row_active(row: dict[str, Any], index: int, now: float) -> bool:
 
 
 def research_busy_until(account: Any, now: float) -> float:
-    """Koniec aktywnego badania (research_ends_at). Brak badania → `now`."""
+    """Koniec aktywnego badania (research_ends_at). Brak badania → 0."""
     moment = float(now)
-    until = moment
+    until = 0.0
     for row in getattr(account, "research_queue", None) or []:
         if not isinstance(row, dict):
             continue
         end = _float(row.get("end"))
-        if end > until:
+        if end > moment and end > until:
             until = end
     return until
 
@@ -80,9 +80,9 @@ def any_lab_building_until(account: Any, now: float) -> float:
 
 
 def shipyard_busy_until(planet: Any, now: float) -> float:
-    """Koniec całej kolejki stoczni (nie tylko satelity 212). Pusta → `now`."""
+    """Koniec całej kolejki stoczni (nie tylko satelity 212). Pusta → 0."""
     moment = float(now)
-    until = moment
+    until = 0.0
     for row in getattr(planet, "ship_queue", None) or []:
         if not isinstance(row, dict):
             continue
@@ -95,7 +95,7 @@ def shipyard_busy_until(planet: Any, now: float) -> float:
         if end <= 0:
             until = max(until, moment + 1.0)
             continue
-        if end > until:
+        if end > moment and end > until:
             until = end
     return until
 
@@ -161,7 +161,7 @@ def shipyard_blocked_until(planet: Any, now: float) -> tuple[float, str]:
             reason = "budowa nanitów" if item_id == _NANITE else "budowa stoczni"
     if until > moment:
         return until, reason
-    return moment, ""
+    return 0.0, ""
 
 
 def lab_in_build_queue(account: Any) -> bool:

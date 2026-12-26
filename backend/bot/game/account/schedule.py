@@ -1442,6 +1442,83 @@ def _delay_new_starts(orders: list[dict[str, Any]], moment: float) -> list[dict[
     return out
 
 
+def _first_unpaid_building(orders: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for row in orders:
+        if row.get("paid") or row.get("queued") or row.get("why") in ("in_game", "queue_plan"):
+            continue
+        if str(row.get("kind") or "building") == "ship":
+            continue
+        if int(row.get("item_id") or 0) == 212:
+            continue
+        return row
+    return None
+
+
+def _stock_covers_order(planet: Planet, row: dict[str, Any]) -> bool:
+    stock = (
+        planet.stock_free_of_queue()
+        if hasattr(planet, "stock_free_of_queue")
+        else {
+            "metal": int(planet.metal),
+            "crystal": int(planet.crystal),
+            "deuterium": int(planet.deuterium),
+        }
+    )
+    return all(int(stock.get(key) or 0) >= int(row.get(key) or 0) for key in _RES)
+
+
+def _snap_ready_first_start(
+    planet: Planet,
+    orders: list[dict[str, Any]],
+    moment: float,
+) -> list[dict[str, Any]]:
+    """
+    Pusta kolejka, brak blokady i pełne surowce teraz:
+    start pierwszego budynku nie ucieka o +5 s przy każdym przeliczeniu.
+    """
+    if list(planet.build_queue or []):
+        return orders
+    first = _first_unpaid_building(orders)
+    if first is None:
+        return orders
+    item_id = int(first.get("item_id") or 0)
+    if item_id:
+        until, _reason = building_blocked_until(planet.account, planet, item_id, moment)
+        if until > moment + 1e-6:
+            return orders
+    if not _stock_covers_order(planet, first):
+        return orders
+    out: list[dict[str, Any]] = []
+    snapped = False
+    want_to = int(first.get("to_level") or 0)
+    for row in orders:
+        item = dict(row)
+        same = (
+            not snapped
+            and not item.get("paid")
+            and str(item.get("kind") or "building") != "ship"
+            and int(item.get("item_id") or 0) == item_id
+            and int(item.get("to_level") or 0) == want_to
+        )
+        if same:
+            start = float(item.get("start_at") or moment)
+            if start > moment:
+                shift = start - moment
+                item["start_at"] = moment
+                for key in ("complete_at", "idle_from", "idle_to"):
+                    if item.get(key) is None:
+                        continue
+                    item[key] = float(item[key]) - shift
+                item["start_h"] = 0.0
+                if item.get("complete_at") is not None:
+                    item["complete_h"] = round(
+                        (float(item["complete_at"]) - moment) / 3600.0, 6
+                    )
+            snapped = True
+        out.append(item)
+    return out
+
+
 def _paid_as_orders(planet: Planet, moment: float) -> list[dict[str, Any]]:
     """Aktywna budowa z gry na listę zleceń (koszt 0 — już zdjęty w pasku)."""
     out: list[dict[str, Any]] = []
@@ -1515,6 +1592,7 @@ def schedule_scheme(
     # Paid z gry poza dryfem — sztywne czasy z DOM.
     # Nowe kroki: start 5 s po realnym czasie surowców.
     planned = _delay_new_starts(list(painted["orders"]), moment)
+    planned = _snap_ready_first_start(planet, planned, moment)
     all_orders = _paid_as_orders(planet, moment) + planned
     build_n = 0
     for row in all_orders:

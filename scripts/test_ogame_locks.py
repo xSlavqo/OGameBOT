@@ -27,7 +27,11 @@ from backend.bot.game.account.locks import (
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.planner import plan_orders
 from backend.bot.game.account.research_plan import lab_status, need_now
-from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
+from backend.bot.game.account.schedule import (
+    _scheme_fingerprint,
+    pick_visit_batch,
+    request_and_schedule,
+)
 
 LAB = 31
 NANITE = 15
@@ -461,6 +465,58 @@ def _free_port() -> int:
     return port
 
 
+def test_idle_busy_until_keeps_plan_fingerprint() -> None:
+    """Wolny lab i stocznia: busy_until=0, odcisk planu stoi między sekundami."""
+    now = time.time()
+    acc = _account({"p1": _planet("p1", name="Idle", goals=[{"id": LAB, "to": 9}])})
+    planet = acc.planet("p1")
+    assert research_busy_until(acc, now) == 0
+    assert shipyard_busy_until(planet, now) == 0
+    finger1 = _scheme_fingerprint(planet, 10)
+    time.sleep(1.1)
+    later = time.time()
+    assert research_busy_until(acc, later) == 0
+    assert shipyard_busy_until(planet, later) == 0
+    finger2 = _scheme_fingerprint(planet, 10)
+    assert finger1 == finger2, (finger1, finger2)
+
+
+def test_ready_lab_does_not_escape_start_delay() -> None:
+    """Pusta kolejka + pełna kupka (jak kielbaskowo / Lab 17): po 2 tickach da się kliknąć."""
+    now = time.time()
+    acc = _account(
+        {
+            "p1": _planet(
+                "p1",
+                name="kielbaskowo",
+                goals=[{"id": LAB, "to": 18}],
+                metal=13_300_000,
+                lab=16,
+            )
+        }
+    )
+    planet = acc.planet("p1")
+    planet.snap_stocks(13_280_000, 26_380_000, 13_220_000, at=now)
+    planet.recalc()
+    painted1 = request_and_schedule(planet, now=now)
+    first1 = _first_building(list(painted1.get("orders") or []))
+    assert first1 is not None, painted1.get("orders")
+    assert int(first1.get("item_id") or 0) == LAB, first1
+    assert int(first1.get("to_level") or 0) == 17, first1
+    assert float(first1.get("start_at") or 0) <= now + 1e-6, first1
+
+    later = now + 2.0
+    painted2 = request_and_schedule(planet, now=later)
+    first2 = _first_building(list(painted2.get("orders") or []))
+    assert first2 is not None, painted2.get("orders")
+    start2 = float(first2.get("start_at") or 0)
+    assert start2 <= later + 1e-6, (start2, later, first2)
+    batch = pick_visit_batch(planet, list(painted2.get("orders") or []), now=later)
+    built_ids = [int(row.get("item_id") or 0) for row in (batch.get("buildings") or [])]
+    assert batch.get("ok"), batch
+    assert LAB in built_ids, batch
+
+
 def test_web_panel_starts_on_free_port() -> None:
     from backend.web.app import create_app
     import uvicorn
@@ -495,6 +551,8 @@ def main() -> None:
     test_nanite_or_yard_delays_sats()
     test_robot_factory_independent_of_shipyard()
     test_dispatch_packs_mine_while_lab_skipped()
+    test_idle_busy_until_keeps_plan_fingerprint()
+    test_ready_lab_does_not_escape_start_delay()
     test_web_panel_starts_on_free_port()
     print("OK: 4 blokady OGame, schedule/dispatch/autobuild/research, panel WWW")
 
