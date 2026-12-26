@@ -457,7 +457,8 @@ def _hub_has_pack(scan: dict[str, Any], cargo: dict[str, int]) -> bool:
     }
     reserve = hub_reserve()
     for key in _RES:
-        if stock[key] - int(reserve.get(key) or 0) < int(cargo.get(key) or 0):
+        avail = max(0, stock[key] - int(reserve.get(key) or 0))
+        if avail < int(cargo.get(key) or 0):
             return False
     return True
 

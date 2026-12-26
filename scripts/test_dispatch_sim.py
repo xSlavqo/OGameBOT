@@ -517,6 +517,34 @@ def test_plan_cache_stable_across_seconds() -> None:
         _restore_hub()
 
 
+def test_hub_has_pack_clamps_reserve_when_stock_below() -> None:
+    """Gdy D na hubie < Zapas D, paczka bez deuteru i tak może lecieć."""
+    from backend.bot.core.state.settings import settings
+    from backend.bot.game.fleet.tick import _hub_has_pack
+
+    old = {
+        "dispatch_reserve_metal": settings.dispatch_reserve_metal,
+        "dispatch_reserve_crystal": settings.dispatch_reserve_crystal,
+        "dispatch_reserve_deuterium": settings.dispatch_reserve_deuterium,
+    }
+    try:
+        settings.dispatch_reserve_metal = 0
+        settings.dispatch_reserve_crystal = 0
+        settings.dispatch_reserve_deuterium = 10_000_000
+        scan = {
+            "metalOnPlanet": 100_000_000,
+            "crystalOnPlanet": 50_000_000,
+            "deuteriumOnPlanet": 7_000_000,
+        }
+        pack_mk = {"metal": 25_000_000, "crystal": 10_000_000, "deuterium": 0}
+        pack_d = {"metal": 25_000_000, "crystal": 10_000_000, "deuterium": 1_000_000}
+        assert _hub_has_pack(scan, pack_mk) is True, pack_mk
+        assert _hub_has_pack(scan, pack_d) is False, pack_d
+    finally:
+        for key, value in old.items():
+            setattr(settings, key, value)
+
+
 def test_web_dispatch_endpoint() -> None:
     account = _account_ships(dt=40, mt=10, hub_metal=400_000)
     _use_temp(account)
@@ -555,6 +583,7 @@ def main() -> None:
     test_two_pass_planned_arrivals()
     test_future_planned_arrival_on_axis_and_charts()
     test_plan_cache_stable_across_seconds()
+    test_hub_has_pack_clamps_reserve_when_stock_below()
     test_web_dispatch_endpoint()
     print("OK: pakowanie 2h/80%/max5, DT ekspo, planned_arrivals, cache planu, panel WWW")
 
