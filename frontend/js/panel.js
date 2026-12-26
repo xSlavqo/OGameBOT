@@ -126,6 +126,7 @@ let logsPollTimer = null;
 let logsStickBottom = true;
 const TAB_STORAGE_KEY = "ogamebot_active_tab";
 const KNOWN_TABS = [
+  "overview",
   "fleets",
   "charts",
   "planets",
@@ -137,20 +138,21 @@ const KNOWN_TABS = [
   "logs",
   "settings",
 ];
-let activeTab = "fleets";
+let activeTab = "overview";
 let planetsObjectsSelectedId = "";
+let planetsObjectsMoonId = "";
 
 function readSavedTab() {
   try {
     const raw = String(localStorage.getItem(TAB_STORAGE_KEY) || "");
     if (KNOWN_TABS.includes(raw)) return raw;
   } catch (_) {}
-  return "fleets";
+  return "overview";
 }
 
 function saveActiveTab(id) {
   try {
-    localStorage.setItem(TAB_STORAGE_KEY, String(id || "fleets"));
+    localStorage.setItem(TAB_STORAGE_KEY, String(id || "overview"));
   } catch (_) {}
 }
 
@@ -2232,11 +2234,12 @@ function openSettings() {
 function closeSettings() {}
 
 function showTab(id) {
-  const next = KNOWN_TABS.includes(String(id || "")) ? String(id) : "fleets";
+  const next = KNOWN_TABS.includes(String(id || "")) ? String(id) : "overview";
   const prev = activeTab;
   if (next === prev) {
     if (next === "charts") resizePlanetsCharts();
     saveActiveTab(next);
+    highlightRightRail();
     return;
   }
   activeTab = next;
@@ -2276,6 +2279,7 @@ function showTab(id) {
   if (next === "research") {
     openResearchTab();
   }
+  highlightRightRail();
 }
 
 function resizePlanetsCharts() {
@@ -2287,6 +2291,16 @@ function resizePlanetsCharts() {
 window.addEventListener("resize", () => {
   if (isChartsTab()) resizePlanetsCharts();
 });
+
+if (typeof ResizeObserver !== "undefined") {
+  const chartsBody = document.getElementById("planets-body");
+  if (chartsBody) {
+    const chartsResizeObs = new ResizeObserver(() => {
+      if (isChartsTab()) resizePlanetsCharts();
+    });
+    chartsResizeObs.observe(chartsBody);
+  }
+}
 
 async function ensurePlanetsObjectTab() {
   if (!planetsAccount) {
@@ -2455,10 +2469,9 @@ document.getElementById("logs-body").addEventListener("scroll", () => {
     body.scrollHeight - body.scrollTop - body.clientHeight < 40;
 });
 
-document.getElementById("planets-list").addEventListener("click", (ev) => {
-  const card = ev.target.closest("[data-planet-id]");
-  if (!card) return;
-  planetsObjectsSelectedId = String(card.getAttribute("data-planet-id") || "");
+function selectPlanetsObject(planetId) {
+  planetsObjectsMoonId = "";
+  planetsObjectsSelectedId = String(planetId || "");
   document.querySelectorAll("#planets-list .planet-card").forEach((el) => {
     el.classList.toggle(
       "is-selected",
@@ -2470,6 +2483,13 @@ document.getElementById("planets-list").addEventListener("click", (ev) => {
     planetsFollowActive = false;
     planetsSelectedId = planetsObjectsSelectedId;
   }
+  highlightRightRail();
+}
+
+document.getElementById("planets-list").addEventListener("click", (ev) => {
+  const card = ev.target.closest("[data-planet-id]");
+  if (!card) return;
+  selectPlanetsObject(card.getAttribute("data-planet-id"));
 });
 
 /** Id planet z wyłączonym klikaniem kolejki (plan i tak się liczy). */
@@ -5290,9 +5310,75 @@ function objectLevelRows(map, asLevel) {
   );
 }
 
+function moonStockTitle(moonId) {
+  const stocks = (rightRailAccount && rightRailAccount.moon_stocks) ||
+    (planetsAccount && planetsAccount.moon_stocks) ||
+    {};
+  const row = stocks[String(moonId || "")] || {};
+  const ships = row.ships || {};
+  const mt = ships["202"] != null ? ships["202"] : ships[202];
+  const dt = ships["203"] != null ? ships["203"] : ships[203];
+  const bits = [
+    `M ${fmtNum(row.metal)}`,
+    `K ${fmtNum(row.crystal)}`,
+    `D ${fmtNum(row.deuterium)}`,
+  ];
+  if (mt != null || dt != null) {
+    bits.push(`MT ${fmtNum(mt)}`, `DT ${fmtNum(dt)}`);
+  }
+  return bits.join(" · ");
+}
+
+function renderMoonObjectDetail(moonId) {
+  const box = document.getElementById("planet-object-detail");
+  if (!box) return;
+  const mid = String(moonId || "");
+  const snapPlanets = Array.isArray(rightRailPlanets) ? rightRailPlanets : [];
+  let moon = null;
+  let parent = null;
+  for (const p of snapPlanets) {
+    if (p && p.moon && String(p.moon.planet_id || "") === mid) {
+      moon = p.moon;
+      parent = p;
+      break;
+    }
+  }
+  const account = planetsAccount || rightRailAccount || {};
+  const stocks = (account.moon_stocks || {})[mid] || {};
+  const ships = stocks.ships || {};
+  const coords = moon
+    ? String(moon.coords || (parent && parent.coords) || "?")
+    : "?";
+  const name = (moon && moon.name) || (parent && parent.name) || "Księżyc";
+  const hubId = String(account.active_hub_id || "");
+  const fsId = String(account.hub_fs_target_id || "");
+  const fsEta = Number(account.hub_fs_eta_ts || 0);
+  const badges = [];
+  if (hubId && hubId === mid) badges.push("HUB");
+  if (fsId === mid && fsEta > Date.now() / 1000) badges.push("FS →");
+  box.innerHTML =
+    `<article class="planet-detail object-detail">` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(name)} <span class="muted">[${escText(coords)}] księżyc</span></span>` +
+    (badges.length ? `<span class="muted">${escText(badges.join(" · "))}</span>` : "") +
+    `</h3>` +
+    `<div class="object-kpi-grid">` +
+    `<div class="object-kpi is-metal"><span class="k">Metal</span><span class="v">${fmtNum(stocks.metal)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi is-crystal"><span class="k">Kryształ</span><span class="v">${fmtNum(stocks.crystal)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi is-deut"><span class="k">Deuter</span><span class="v">${fmtNum(stocks.deuterium)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi"><span class="k">MT / DT</span><span class="v">${fmtNum(ships["202"] != null ? ships["202"] : ships[202])} / ${fmtNum(ships["203"] != null ? ships["203"] : ships[203])}</span><span class="s">transportery, jeśli znane</span></div>` +
+    `</div>` +
+    `<p class="hint">Księżyc z paska. Kupka z ostatniego skanu huba.</p>` +
+    `</article>`;
+}
+
 function renderPlanetObjectDetail(planetId, opts) {
   const box = document.getElementById("planet-object-detail");
   if (!box) return;
+  if (planetsObjectsMoonId) {
+    renderMoonObjectDetail(planetsObjectsMoonId);
+    return;
+  }
   const force = !!(opts && opts.force);
   if (!force && planetGoalFormBusy()) return;
   readBuildGoalDraft(box);
@@ -5516,8 +5602,12 @@ document.getElementById("planets-body").addEventListener("click", (ev) => {
   }
   planetsFollowActive = false;
   planetsSelectedId = nextId;
-  if (nextId && nextId !== "__all__") planetsObjectsSelectedId = String(nextId);
+  if (nextId && nextId !== "__all__") {
+    planetsObjectsSelectedId = String(nextId);
+    planetsObjectsMoonId = "";
+  }
   renderPlanetsMenu(planetsAccount);
+  highlightRightRail();
 });
 let researchBoardData = null;
 let researchPlanetId = "";
@@ -6028,6 +6118,7 @@ document.getElementById("research-planet-list").addEventListener("click", (ev) =
   const pid = String(card.getAttribute("data-research-planet") || "");
   if (!pid || pid === String(researchPlanetId)) return;
   setResearchLabPlanet(pid);
+  highlightRightRail();
 });
 
 document.getElementById("research-board").addEventListener("change", (ev) => {
@@ -6087,17 +6178,304 @@ document.getElementById("research-board").addEventListener("click", (ev) => {
   }
 });
 
+let rightRailPlanets = [];
+let rightRailAccount = null;
+let rightRailSig = "";
+
+function shortRailEta(endTs) {
+  const left = Math.max(0, Math.floor(Number(endTs) - Date.now() / 1000));
+  if (left <= 0) return "";
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${left}s`;
+}
+
+function accountPlanetById(account, planetId) {
+  const planets = (account && account.planets) || {};
+  const id = String(planetId || "");
+  if (planets[id]) return planets[id];
+  return Object.values(planets).find((p) => String(p.id) === id) || null;
+}
+
+function planetBuildEta(accountPlanet, watchPlanet) {
+  const queue = (accountPlanet && accountPlanet.build_queue) || [];
+  const now = Date.now() / 1000;
+  let end = 0;
+  let name = "";
+  for (const row of queue) {
+    const rowEnd = Number(row && row.end) || 0;
+    if (rowEnd > now && rowEnd >= end) {
+      end = rowEnd;
+      name = String((row && row.name) || "");
+    }
+  }
+  if (!name && watchPlanet && watchPlanet.building && watchPlanet.building !== true) {
+    name = String(watchPlanet.building);
+  }
+  const busy = Boolean(name) || Boolean(watchPlanet && watchPlanet.building);
+  return { busy, name, eta: end > now ? shortRailEta(end) : "" };
+}
+
+function pendingHubFlight(account, planetId, coords) {
+  const trans = ((account && account.pending_transports) || {}).transports || {};
+  const now = Date.now() / 1000;
+  const pid = String(planetId || "");
+  const keyCoords = String(coords || "");
+  for (const row of Object.values(trans)) {
+    if (!row || typeof row !== "object") continue;
+    const eta = Number(row.eta || row.at || 0);
+    if (eta && eta <= now) continue;
+    if (pid && String(row.planet_id || "") === pid) return row;
+    if (keyCoords && String(row.coords || "") === keyCoords) return row;
+  }
+  return null;
+}
+
+function railSelectedPlanetId() {
+  if (planetsObjectsMoonId) return "";
+  if (isResearchTab()) return String(researchPlanetId || "");
+  if (isChartsTab() && planetsSelectedId && planetsSelectedId !== "__all__") {
+    return String(planetsSelectedId);
+  }
+  return String(planetsObjectsSelectedId || "");
+}
+
+function highlightRightRail() {
+  const list = document.getElementById("right-planets-list");
+  if (!list) return;
+  const selectedPlanet = railSelectedPlanetId();
+  const selectedMoon = String(planetsObjectsMoonId || "");
+  list.querySelectorAll(".right-planet-row").forEach((row) => {
+    const pid = String(row.getAttribute("data-planet-id") || "");
+    row.classList.toggle("is-selected", Boolean(selectedPlanet) && pid === selectedPlanet);
+  });
+  list.querySelectorAll(".right-moon-btn").forEach((btn) => {
+    const mid = String(btn.getAttribute("data-moon-id") || "");
+    btn.classList.toggle("is-selected", Boolean(selectedMoon) && mid === selectedMoon);
+  });
+}
+
+function rightRailSignature(planets, account) {
+  const pausedA = Array.from(autobuildPausedIds).sort().join(",");
+  const pausedD = Array.from(dispatchPausedIds).sort().join(",");
+  const hub = String((account && account.active_hub_id) || "");
+  const fs = String((account && account.hub_fs_target_id) || "");
+  const fsEta = Number((account && account.hub_fs_eta_ts) || 0) > Date.now() / 1000 ? "1" : "0";
+  const rows = (planets || [])
+    .filter((p) => !p.is_moon)
+    .map((p) => {
+      const moon = p.moon || {};
+      const acc = accountPlanetById(account, p.planet_id);
+      const build = planetBuildEta(acc, p);
+      const flight = pendingHubFlight(account, p.planet_id, p.coords);
+      return [
+        p.planet_id,
+        p.name,
+        p.coords,
+        p.img,
+        moon.planet_id || "",
+        moon.img || "",
+        build.busy ? "1" : "0",
+        build.name,
+        flight ? "1" : "0",
+      ].join(":");
+    })
+    .join("|");
+  return [pausedA, pausedD, hub, fs, fsEta, rows].join("#");
+}
+
+function renderRightPlanetsRail(planetsData, account) {
+  const list = document.getElementById("right-planets-list");
+  const limitEl = document.getElementById("right-rail-limit");
+  if (!list) return;
+  const planets = Array.isArray(planetsData && planetsData.planets)
+    ? planetsData.planets
+    : Array.isArray(planetsData)
+      ? planetsData
+      : [];
+  rightRailPlanets = planets;
+  if (account) rightRailAccount = account;
+  const used = (planetsData && planetsData.used) || planets.filter((p) => !p.is_moon).length;
+  const max = (planetsData && planetsData.max) || used;
+  if (limitEl) limitEl.textContent = used || max ? `${used}/${max}` : "—";
+
+  const rows = planets.filter((p) => !p.is_moon);
+  if (!rows.length) {
+    if (list.dataset.empty !== "1") {
+      list.innerHTML = '<p class="fleets-empty">Brak planet</p>';
+      list.dataset.empty = "1";
+      rightRailSig = "";
+    }
+    return;
+  }
+  list.dataset.empty = "0";
+
+  const sig = rightRailSignature(planets, rightRailAccount);
+  const scroll = list.scrollTop;
+  if (sig !== rightRailSig) {
+    rightRailSig = sig;
+    list.innerHTML = rows
+      .map((p) => {
+        const pid = String(p.planet_id || p.id || "");
+        const moon = p.moon;
+        const mid = moon ? String(moon.planet_id || "") : "";
+        const acc = accountPlanetById(rightRailAccount, pid);
+        const paused = !planetBuildOn(pid) || !planetDispatchOn(pid);
+        const img = p.img
+          ? `<img src="${esc(p.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+          : `<span class="right-planet-ph" aria-hidden="true"></span>`;
+        let moonHtml = "";
+        if (moon && mid) {
+          const moonImg = moon.img
+            ? `<img src="${esc(moon.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
+            : `<span class="right-moon-ph" aria-hidden="true"></span>`;
+          const hubId = String((rightRailAccount && rightRailAccount.active_hub_id) || "");
+          const fsId = String((rightRailAccount && rightRailAccount.hub_fs_target_id) || "");
+          const fsEta = Number((rightRailAccount && rightRailAccount.hub_fs_eta_ts) || 0);
+          const badges = [];
+          if (hubId && hubId === mid) {
+            badges.push('<span class="right-moon-badge is-hub">HUB</span>');
+          }
+          if (fsId === mid && fsEta > Date.now() / 1000) {
+            badges.push('<span class="right-moon-badge is-fs">FS →</span>');
+          }
+          moonHtml =
+            `<div class="right-moon-wrap">` +
+            `<button type="button" class="right-moon-btn" data-moon-id="${esc(mid)}" data-parent-id="${esc(pid)}" title="${esc(moonStockTitle(mid))}">` +
+            moonImg +
+            `</button>` +
+            badges.join("") +
+            `</div>`;
+        }
+        return (
+          `<article class="right-planet-row${paused ? " is-paused" : ""}" data-planet-id="${esc(pid)}">` +
+          `<button type="button" class="right-planet-main" data-rail-planet="${esc(pid)}">` +
+          img +
+          `<span class="right-planet-meta">` +
+          `<span class="right-planet-name">${esc(p.name || "?")}</span>` +
+          `<span class="right-planet-coords">[${esc(p.coords || "?")}]</span>` +
+          `</span></button>` +
+          moonHtml +
+          `<div class="right-planet-status" data-rail-status="${esc(pid)}"></div>` +
+          `</article>`
+        );
+      })
+      .join("");
+    list.scrollTop = scroll;
+  }
+
+  for (const p of rows) {
+    const pid = String(p.planet_id || p.id || "");
+    const statusEl = list.querySelector(`[data-rail-status="${pid}"]`);
+    if (!statusEl) continue;
+    const acc = accountPlanetById(rightRailAccount, pid);
+    const build = planetBuildEta(acc, p);
+    const flight = pendingHubFlight(rightRailAccount, pid, p.coords);
+    const paused = !planetBuildOn(pid) || !planetDispatchOn(pid);
+    const bits = [];
+    if (build.busy) {
+      const label = build.name ? esc(build.name) : "budowa";
+      bits.push(`<span>${label}${build.eta ? " · " + esc(build.eta) : ""}</span>`);
+    } else {
+      bits.push('<span class="idle-key" title="kolejka wolna">🔧</span>');
+    }
+    if (flight) {
+      const eta = shortRailEta(flight.eta || flight.at);
+      bits.push(`<span class="hub-in">hub${eta ? " · " + esc(eta) : ""}</span>`);
+    }
+    if (paused) bits.push('<span class="right-pause-badge">pauza</span>');
+    statusEl.innerHTML = bits.join("");
+    const moonBtn = list.querySelector(`.right-moon-btn[data-moon-id="${(p.moon && p.moon.planet_id) || ""}"]`);
+    if (moonBtn && p.moon) moonBtn.title = moonStockTitle(p.moon.planet_id);
+  }
+  highlightRightRail();
+}
+
+async function refreshRightPlanetsRail() {
+  try {
+    const [planetsData, account] = await Promise.all([
+      fetch("/api/planets", { cache: "no-store" }).then((r) => r.json()),
+      fetch("/api/account", { cache: "no-store" }).then((r) => r.json()),
+    ]);
+    renderRightPlanetsRail(planetsData, account);
+  } catch (_) {
+    /* pasek może poczekać na kolejne odświeżenie */
+  }
+}
+
+async function selectPlanetFromRail(planetId) {
+  const pid = String(planetId || "");
+  if (!pid) return;
+  planetsObjectsMoonId = "";
+  if (isPlanetsTab()) {
+    selectPlanetsObject(pid);
+    return;
+  }
+  if (isChartsTab()) {
+    planetsFollowActive = false;
+    planetsSelectedId = pid;
+    planetsObjectsSelectedId = pid;
+    if (!planetsAccount) {
+      try {
+        await refreshPlanetsData({ withSchedule: true });
+      } catch (_) {}
+    }
+    if (planetsAccount) renderPlanetsMenu(planetsAccount);
+    highlightRightRail();
+    return;
+  }
+  if (isResearchTab()) {
+    await setResearchLabPlanet(pid);
+    highlightRightRail();
+    return;
+  }
+  planetsObjectsSelectedId = pid;
+  showTab("planets");
+  await ensurePlanetsObjectTab();
+  selectPlanetsObject(pid);
+}
+
+async function openMoonFromRail(moonId, parentId) {
+  const mid = String(moonId || "");
+  if (!mid) return;
+  planetsObjectsMoonId = mid;
+  if (parentId) planetsObjectsSelectedId = String(parentId);
+  if (!isPlanetsTab()) showTab("planets");
+  await ensurePlanetsObjectTab();
+  renderMoonObjectDetail(mid);
+  highlightRightRail();
+}
+
+document.getElementById("right-planets-rail").addEventListener("click", (ev) => {
+  const moonBtn = ev.target.closest("[data-moon-id]");
+  if (moonBtn) {
+    openMoonFromRail(
+      moonBtn.getAttribute("data-moon-id"),
+      moonBtn.getAttribute("data-parent-id")
+    );
+    return;
+  }
+  const planetBtn = ev.target.closest("[data-rail-planet]");
+  if (!planetBtn) return;
+  selectPlanetFromRail(planetBtn.getAttribute("data-rail-planet"));
+});
+
 bindSettingsAutosave();
 loadSettings().then(() => {
   refreshPlanets();
+  refreshRightPlanetsRail();
 });
 showTab(readSavedTab());
 refreshStatus();
 refreshFleets();
 refreshPlanets();
+refreshRightPlanetsRail();
 setInterval(refreshStatus, 1000);
 setInterval(refreshFleets, 1000);
 setInterval(refreshPlanets, 1000);
+setInterval(refreshRightPlanetsRail, 1000);
 setInterval(() => {
   if (activeTab === "dispatch") refreshDispatch();
 }, 2000);

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs70" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs71" />
 </head>
 <body>
   <div class="layout">
@@ -40,46 +40,62 @@
 
       <section class="side-tasks" aria-label="Zadania">
         <h2 class="side-tasks-title">Zadania</h2>
-        <label class="side-task" title="Start bota po otwarciu panelu">
-          <span class="side-task-label">Autostart</span>
-          <input type="checkbox" data-setting="bot_autostart_on_gui_launch" checked />
-        </label>
-        <label class="side-task">
-          <span class="side-task-label">Ekspedycje</span>
-          <input type="checkbox" data-setting="expedition_enabled" checked />
-        </label>
-        <label class="side-task" title="Ucieczka floty przed atakiem, ACS albo niszczeniem">
-          <span class="side-task-label">Alarmowy FS</span>
-          <input type="checkbox" data-setting="alarm_fs_enabled" checked />
-        </label>
-        <label class="side-task" title="Wysyłka paczek surowców z wybranego huba">
-          <span class="side-task-label">Dosył</span>
-          <input type="checkbox" data-setting="dispatch_enabled" />
-        </label>
-        <label class="side-task" title="Zaznaczone = auto, odznaczone = ręczny hub">
-          <span class="side-task-label">Auto-hub</span>
-          <input type="checkbox" id="hub-mode-side" data-setting="hub_mode" checked />
-        </label>
-        <label class="side-task" id="hub-sweep-side" title="Stacjonuj z nieaktywnych księżyców na hub">
-          <span class="side-task-label">Zwózka na hub</span>
-          <input type="checkbox" id="hub-auto-sweep-side" data-setting="hub_auto_sweep_enabled" checked />
-        </label>
-        <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
-          <span class="side-task-label">Autobudowa</span>
-          <input type="checkbox" data-setting="autobuild_enabled" />
-        </label>
-        <label class="side-task" title="Plan badań: +1 / +5 przy wolnym labie">
-          <span class="side-task-label">Badania (kolejka)</span>
-          <input type="checkbox" data-setting="autoresearch_enabled" />
-        </label>
-        <label class="side-task" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1">
-          <span class="side-task-label">Dobór 3:2:1</span>
-          <input type="checkbox" data-setting="auto_research_enabled" />
-        </label>
-        <label class="side-task" title="Planeta labu ma priorytet pilne w kolejce huba">
-          <span class="side-task-label">Dosył badań</span>
-          <input type="checkbox" data-setting="research_hub_enabled" />
-        </label>
+
+        <div class="side-task-group">
+          <h3 class="side-task-group-title">Flota i FS</h3>
+          <label class="side-task">
+            <span class="side-task-label">Ekspedycje</span>
+            <input type="checkbox" data-setting="expedition_enabled" checked />
+          </label>
+          <label class="side-task" title="Ucieczka floty przed atakiem, ACS albo niszczeniem">
+            <span class="side-task-label">Alarmowy FS</span>
+            <input type="checkbox" data-setting="alarm_fs_enabled" checked />
+          </label>
+        </div>
+
+        <div class="side-task-group">
+          <h3 class="side-task-group-title">Hub i dosył</h3>
+          <label class="side-task" title="Wysyłka paczek surowców z wybranego huba">
+            <span class="side-task-label">Dosył</span>
+            <input type="checkbox" data-setting="dispatch_enabled" />
+          </label>
+          <label class="side-task" title="Zaznaczone = auto, odznaczone = ręczny hub">
+            <span class="side-task-label">Auto-hub</span>
+            <input type="checkbox" id="hub-mode-side" data-setting="hub_mode" checked />
+          </label>
+          <label class="side-task" id="hub-sweep-side" title="Stacjonuj z nieaktywnych księżyców na hub">
+            <span class="side-task-label">Zwózka na hub</span>
+            <input type="checkbox" id="hub-auto-sweep-side" data-setting="hub_auto_sweep_enabled" checked />
+          </label>
+        </div>
+
+        <div class="side-task-group">
+          <h3 class="side-task-group-title">Rozwój</h3>
+          <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
+            <span class="side-task-label">Autobudowa</span>
+            <input type="checkbox" data-setting="autobuild_enabled" />
+          </label>
+          <label class="side-task" title="Plan badań: +1 / +5 przy wolnym labie">
+            <span class="side-task-label">Badania (kolejka)</span>
+            <input type="checkbox" data-setting="autoresearch_enabled" />
+          </label>
+          <label class="side-task" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1">
+            <span class="side-task-label">Dobór 3:2:1</span>
+            <input type="checkbox" data-setting="auto_research_enabled" />
+          </label>
+          <label class="side-task" title="Planeta labu ma priorytet pilne w kolejce huba">
+            <span class="side-task-label">Dosył badań</span>
+            <input type="checkbox" data-setting="research_hub_enabled" />
+          </label>
+        </div>
+
+        <div class="side-task-group">
+          <h3 class="side-task-group-title">System</h3>
+          <label class="side-task" title="Start bota po otwarciu panelu">
+            <span class="side-task-label">Autostart</span>
+            <input type="checkbox" data-setting="bot_autostart_on_gui_launch" checked />
+          </label>
+        </div>
       </section>
 
       <button type="button" id="research-scan-now-side" class="btn research-scan-btn btn-side-scan" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
@@ -94,7 +110,8 @@
 
     <main class="main-stage" aria-label="Panel">
       <div class="chrome-tabs" role="tablist" aria-label="Karty">
-        <button type="button" class="chrome-tab is-active" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="true" aria-controls="pane-fleets">Floty</button>
+        <button type="button" class="chrome-tab is-active" role="tab" id="tab-overview" data-tab="overview" aria-selected="true" aria-controls="pane-overview">Overview</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="false" aria-controls="pane-fleets">Floty</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-charts" data-tab="charts" aria-selected="false" aria-controls="pane-charts">Wykresy</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">Planety</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-research" data-tab="research" aria-selected="false" aria-controls="pane-research">Badania</button>
@@ -107,7 +124,17 @@
       </div>
 
       <div class="tab-panes">
-        <section id="pane-fleets" class="tab-pane fleets-panel is-active" role="tabpanel" aria-labelledby="tab-fleets" data-tab="fleets">
+        <section id="pane-overview" class="tab-pane overview-panel is-active" role="tabpanel" aria-labelledby="tab-overview" data-tab="overview">
+          <header class="settings-head pane-head">
+            <h2>Overview</h2>
+          </header>
+          <div id="overview-empire-bar" class="overview-empire-bar" aria-label="Pasek imperium"></div>
+          <div id="overview-grid" class="overview-grid">
+            <p class="fleets-empty">Podgląd imperium — wypełnimy w Etapie 2.</p>
+          </div>
+        </section>
+
+        <section id="pane-fleets" class="tab-pane fleets-panel" role="tabpanel" aria-labelledby="tab-fleets" data-tab="fleets" hidden>
           <header class="fleets-head">
             <div class="fleets-title-row">
               <h2>Ruch floty</h2>
@@ -556,9 +583,19 @@
         </section>
       </div>
     </main>
+
+    <aside id="right-planets-rail" class="right-planets-rail" aria-label="Pasek planet">
+      <header class="right-rail-head">
+        <h2>Planety</h2>
+        <span id="right-rail-limit" class="right-rail-limit">—</span>
+      </header>
+      <div id="right-planets-list" class="right-planets-list">
+        <p class="fleets-empty">Brak planet</p>
+      </div>
+    </aside>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs70"></script>
+  <script src="/js/panel.js?v=tabs71"></script>
 </body>
 </html>
