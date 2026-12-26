@@ -34,6 +34,7 @@ from backend.bot.game.fleet.alarm_fs import (
     sync_alarm_plans,
 )
 from backend.bot.game.nav.left import _already_here
+from backend.bot.game.fleet.send import cargo_field_needs_fill
 from backend.bot.game.fleet.send import plan_load_dkm as plan_load_dkm_send
 
 PLANET_A = {
@@ -271,6 +272,17 @@ def test_cargo_priority_dkm() -> None:
     assert loaded3["crystal"] == 40_000
     assert loaded3["metal"] == 10_500
     assert plan_load_dkm_send(stock, cargo_cap=12_000, fuel=500) == loaded
+
+
+def test_skip_zero_cargo_fields() -> None:
+    """Zero nie ruszamy, gdy pole jest puste albo już 0. Niezerowe zeroujemy."""
+    assert cargo_field_needs_fill(0, "") is False
+    assert cargo_field_needs_fill(0, "0") is False
+    assert cargo_field_needs_fill(0, " 0 ") is False
+    assert cargo_field_needs_fill(0, "0.000") is False
+    assert cargo_field_needs_fill(0, "1.200") is True
+    assert cargo_field_needs_fill(8500, "") is True
+    assert cargo_field_needs_fill(8500, "0") is True
 
 
 def test_plan_survives_account_reload() -> None:
@@ -552,6 +564,7 @@ def main() -> None:
     test_ignore_spy_and_returns()
     test_pick_target_and_speed()
     test_cargo_priority_dkm()
+    test_skip_zero_cargo_fields()
     test_cancel_when_attack_gone()
     test_plan_survives_account_reload()
     test_pause_expo_and_dispatch()

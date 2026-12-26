@@ -565,9 +565,27 @@ def _fill_cargo(page, cargo: dict[str, int]) -> None:
     total = want["metal"] + want["crystal"] + want["deuterium"]
     if room > 0 and total > room:
         raise RuntimeError("ładunek większy niż ładownia")
-    _fill_input(page, "#metal", str(want["metal"]))
-    _fill_input(page, "#crystal", str(want["crystal"]))
-    _fill_input(page, "#deuterium", str(want["deuterium"]))
+    selectors = {"metal": "#metal", "crystal": "#crystal", "deuterium": "#deuterium"}
+    for key in _RES:
+        amount = int(want[key])
+        sel = selectors[key]
+        if not cargo_field_needs_fill(amount, _input_value(page, sel)):
+            continue
+        _fill_input(page, sel, str(amount))
+
+
+def cargo_field_needs_fill(amount: int, current: str) -> bool:
+    """True gdy pole trzeba kliknąć i wpisać. Zero w pustym albo zerowym polu pomijamy."""
+    if int(amount or 0) > 0:
+        return True
+    return not _cargo_shown_zero(current)
+
+
+def _cargo_shown_zero(current: str) -> bool:
+    raw = str(current or "").strip().replace("\u00a0", "").replace(" ", "").replace(".", "")
+    if raw == "":
+        return True
+    return raw.isdigit() and int(raw) == 0
 
 
 def _fill_input(page, selector: str, value: str) -> None:
