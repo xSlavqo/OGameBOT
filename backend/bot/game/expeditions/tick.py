@@ -532,7 +532,10 @@ def _run_wave(page) -> tuple[int, int]:
     _reports_scanned_for_wave = False
     _reports_ready_at = None
 
-    home_id = str(settings.expedition_home_planet_id or "").strip()
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+    from backend.bot.game.account.store import load_account
+
+    home_id = get_active_expedition_home_id(load_account(), settings)
     if home_id:
         switch_home_planet(page, home_id)
         human_delay(0.8, 0.3)
@@ -543,6 +546,30 @@ def _run_wave(page) -> tuple[int, int]:
         fleet_max=int(scan.get("maxFleetCount") or 0),
         expedition_max=int(scan.get("maxExpeditionCount") or 0),
     )
+    try:
+        from backend.bot.game.account.hub_resolve import pid_is_own_moon
+        from backend.bot.game.account.hub_scan import save_from_fleet_scan
+        from backend.bot.game.account.hub_queue import remember_hub_ships
+        from backend.bot.game.account.dispatch import HubPlace
+
+        origin = str(scan.get("originPlanetId") or home_id or "").strip()
+        if origin:
+            save_from_fleet_scan(scan, origin)
+            if pid_is_own_moon(origin):
+                remember_hub_ships(
+                    HubPlace(
+                        id=origin,
+                        name=origin,
+                        galaxy=0,
+                        system=0,
+                        position=0,
+                        is_moon=True,
+                        planet_id="",
+                    ),
+                    scan.get("shipsOnPlanet"),
+                )
+    except Exception:
+        pass
 
     if not _check_slots_vs_eventlist(page, scan):
         return 0, 0

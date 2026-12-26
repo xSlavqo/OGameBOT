@@ -21,7 +21,11 @@ from backend.bot.game.account.dispatch import (
     outbound_transport_dests,
     remember_dispatch_pack,
 )
-from backend.bot.game.account.hub_resolve import get_active_hub_id
+from backend.bot.game.account.hub_resolve import (
+    get_active_expedition_home_id,
+    get_active_hub_id,
+    hub_in_flight,
+)
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
 from backend.bot.game.fleet.send import pack_transports, scan_fleetdispatch, send_fleet
 from backend.bot.game.fleet_watch import (
@@ -50,8 +54,11 @@ def same_dispatch_expo_hub() -> bool:
     """Hub dosyłu i start ekspo to ten sam obiekt."""
     if not bool(settings.dispatch_enabled) or not bool(settings.expedition_enabled):
         return False
-    hub = get_active_hub_id(None, settings)
-    home = str(settings.expedition_home_planet_id or "").strip()
+    from backend.bot.game.account.store import load_account
+
+    account = load_account()
+    hub = get_active_hub_id(account, settings)
+    home = get_active_expedition_home_id(account, settings)
     return bool(hub) and hub == home
 
 
@@ -104,8 +111,14 @@ def _run_dispatch(context) -> None:
 
     if not bool(settings.dispatch_enabled):
         return
-    hub_id = get_active_hub_id(None, settings)
+    from backend.bot.game.account.store import load_account
+
+    account_now = load_account()
+    hub_id = get_active_hub_id(account_now, settings)
     if not hub_id:
+        return
+    if hub_in_flight(account_now):
+        _log_skip("hub w locie FS — czekam na lądowanie")
         return
     if _busy:
         return

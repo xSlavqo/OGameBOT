@@ -123,7 +123,11 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
     if hub is None:
         return empty, False
     if bool(getattr(hub, "is_moon", False)):
-        raw = (getattr(account, "hub_stock", None) or {}).get("ships")
+        from backend.bot.game.account.model import moon_stock_row
+
+        raw = moon_stock_row(account, str(getattr(hub, "id", "") or "")).get("ships")
+        if not isinstance(raw, dict):
+            raw = (getattr(account, "hub_stock", None) or {}).get("ships")
         if not isinstance(raw, dict):
             parent = str(getattr(hub, "planet_id", "") or "")
             planet = account.planet(parent) if parent else None
@@ -140,10 +144,11 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
 
 
 def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
-    """Skan Floty huba → DT/MT w Account (planter czyta stąd)."""
+    """Skan Floty huba → statki w Account (planter czyta DT/MT stąd)."""
     if hub is None:
         return
     stock = {_MT: 0, _DT: 0}
+    all_ships: dict[str, int] = {}
     for row in ships_on_planet or []:
         if not isinstance(row, dict):
             continue
@@ -152,17 +157,26 @@ def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
             n = int(row.get("number") or 0)
         except (TypeError, ValueError):
             continue
+        if sid <= 0:
+            continue
+        all_ships[str(sid)] = max(0, n)
         if sid in (_MT, _DT):
             stock[sid] = max(0, n)
+    all_ships[str(_MT)] = stock[_MT]
+    all_ships[str(_DT)] = stock[_DT]
     from backend.bot.game.account.store import mutate_account
 
     def _apply(account: Account) -> bool:
+        hid = str(getattr(hub, "id", "") or "").strip()
         if bool(getattr(hub, "is_moon", False)):
-            bar = dict(account.hub_stock or {})
-            bar["ships"] = {str(_MT): stock[_MT], str(_DT): stock[_DT]}
-            account.hub_stock = bar
+            from backend.bot.game.account.model import moon_stock_row, write_moon_stock
+
+            bar = moon_stock_row(account, hid) or dict(account.hub_stock or {})
+            bar["id"] = hid or str(bar.get("id") or "")
+            bar["ships"] = dict(all_ships)
+            write_moon_stock(account, hid or str(bar.get("id") or ""), bar)
             return True
-        planet = account.planet(str(getattr(hub, "id", "") or ""))
+        planet = account.planet(hid)
         if planet is None:
             return False
         planet.ships[str(_MT)] = stock[_MT]
@@ -177,7 +191,10 @@ def _same_expo_hub(hub: Any | None) -> bool:
         return False
     if not bool(settings.dispatch_enabled) or not bool(settings.expedition_enabled):
         return False
-    home = str(settings.expedition_home_planet_id or "").strip()
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+    from backend.bot.game.account.store import load_account
+
+    home = get_active_expedition_home_id(load_account(), settings)
     hid = str(getattr(hub, "id", "") or "").strip()
     parent = str(getattr(hub, "planet_id", "") or "").strip()
     return bool(home) and home in {hid, parent}

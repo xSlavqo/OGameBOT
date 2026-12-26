@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs67" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs69" />
 </head>
 <body>
   <div class="layout">
@@ -276,6 +276,17 @@
                 <option value="">— wybierz —</option>
               </select>
             </label>
+            <label class="expo-home-select-wrap">
+              Tryb huba
+              <select id="hub-mode-select" data-setting="hub_mode">
+                <option value="auto">auto</option>
+                <option value="manual">ręczny</option>
+              </select>
+            </label>
+            <label class="expo-enabled-wrap">
+              <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
+              zwózka na hub
+            </label>
             <p class="hint">Kolejka: badania (pilne) → goniąca → średni. 1 lot TAM na planetę. Paczka: 1 budynek; więcej tylko gdy ten jest krótszy niż lot. Zapas zostaje na hubie.</p>
             <div class="dispatch-hub-bar">
               <div class="dispatch-hub-now">
@@ -528,6 +539,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs67"></script>
+  <script src="/js/panel.js?v=tabs69"></script>
 </body>
 </html>

@@ -2064,6 +2064,15 @@ function fillSettingsForm(values) {
   if (sel && expoHomePlanetId) sel.value = expoHomePlanetId;
   const hubSel = document.getElementById("dispatch-hub-select");
   if (hubSel && dispatchHubPlanetId) hubSel.value = dispatchHubPlanetId;
+  syncHubSweepUi();
+}
+
+function syncHubSweepUi() {
+  const mode = document.getElementById("hub-mode-select");
+  const box = document.getElementById("hub-auto-sweep");
+  if (!box) return;
+  const manual = mode && String(mode.value || "") === "manual";
+  box.disabled = Boolean(manual);
 }
 
 async function patchSettings(patch) {
@@ -2128,6 +2137,9 @@ function scheduleSettingSave(el) {
     }
     if (key === "dispatch_hub_id") {
       dispatchHubPlanetId = String(value || "");
+    }
+    if (key === "hub_mode") {
+      syncHubSweepUi();
     }
     patchSettings(body);
   }, delay);

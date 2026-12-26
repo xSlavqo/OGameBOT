@@ -14,7 +14,11 @@ from backend.bot.game.account.model import (
     Account,
     Planet,
     copy_hub_stock,
+    copy_moon_stocks,
     copy_pending_transports,
+    migrate_hub_stock_into_moon_stocks,
+    sync_hub_stock_from_moons,
+    write_moon_stock,
 )
 from backend.bot.game.account.origin import apply_origin
 from backend.bot.log import logger
@@ -55,8 +59,16 @@ def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
 def _read_from_disk() -> Account:
     raw = load_file(ACCOUNT_PATH) or {}
     account = Account.from_dict(raw) if raw else Account()
-    if _migrate_legacy_into(account, raw):
+    migrated = _migrate_legacy_into(account, raw)
+    moons_migrated = migrate_hub_stock_into_moon_stocks(account)
+    sync_hub_stock_from_moons(account)
+    missing_moons = "moon_stocks" not in raw
+    if migrated or moons_migrated or missing_moons:
         save_file_atomic(ACCOUNT_PATH, account.to_dict())
+        if moons_migrated or missing_moons:
+            hid = str((account.hub_stock or {}).get("id") or "")
+            if hid:
+                logger.info("Migracja: hub_stock → moon_stocks[%s]", hid)
     return account
 
 
@@ -567,9 +579,11 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
             if remove_transport_on(live, key):
                 changed = True
         try:
-            from backend.bot.game.account.hub_scan import apply_hub_landed_on
+            from backend.bot.game.account.hub_scan import apply_all_moon_landed_on, apply_hub_landed_on
 
             if apply_hub_landed_on(live, hub_box.get("hub")):
+                changed = True
+            if apply_all_moon_landed_on(live):
                 changed = True
         except Exception:
             pass
@@ -617,6 +631,10 @@ def import_origin_export(export: dict[str, Any]) -> Account:
             planet.prev_bar_at = 0.0
         # Origin nie rusza huba ani TAM w locie — to osobny stan konta.
         account.hub_stock = copy_hub_stock(previous.hub_stock)
+        account.moon_stocks = copy_moon_stocks(previous.moon_stocks)
+        account.active_hub_id = previous.active_hub_id
+        account.hub_fs_target_id = previous.hub_fs_target_id
+        account.hub_fs_eta_ts = previous.hub_fs_eta_ts
         account.pending_transports = copy_pending_transports(previous.pending_transports)
         return account
 
@@ -650,12 +668,16 @@ def record_sent_delivery(
 
     def _apply(account: Account) -> str:
         if hub_is_moon:
-            stock = copy_hub_stock(account.hub_stock)
+            from backend.bot.game.account.model import moon_stock_row
+
+            stock = moon_stock_row(account, hid) if hid else copy_hub_stock(account.hub_stock)
+            if not stock:
+                stock = copy_hub_stock(account.hub_stock)
             if hid and (not stock.get("id") or str(stock.get("id") or "") == hid):
                 stock["id"] = hid or str(stock.get("id") or "")
                 for name in _RES:
                     stock[name] = max(0, int(stock.get(name) or 0) - int(add[name]))
-                account.hub_stock = stock
+                write_moon_stock(account, hid or str(stock.get("id") or ""), stock)
         else:
             planet = account.planet(hid) if hid else None
             if planet is not None:

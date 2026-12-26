@@ -174,6 +174,12 @@ def _loop_until_stop(context) -> None:
             context = _safe_tick(context, "alarm_fs", tick_alarm_fs)
         except Exception as exc:
             logger.debug("alarm fs — %s", exc)
+        try:
+            from backend.bot.game.fleet.hub_sweep import tick_hub_sweep
+
+            context = _safe_tick(context, "hub_sweep", tick_hub_sweep)
+        except Exception as exc:
+            logger.debug("zwózka hub — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
         from backend.bot.game.fleet.tick import tick_dispatch
 

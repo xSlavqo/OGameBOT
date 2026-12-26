@@ -40,6 +40,8 @@
   "expedition_home_planet_id": "",
   "dispatch_enabled": false,
   "dispatch_hub_id": "",
+  "hub_mode": "auto",
+  "hub_auto_sweep_enabled": true,
   "dispatch_paused_planets": [],
   "dispatch_pack_horizon_m": 120,
   "dispatch_pack_storage_pct": 80,

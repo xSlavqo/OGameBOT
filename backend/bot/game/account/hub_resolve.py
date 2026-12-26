@@ -2,13 +2,418 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
+
+_MT = "202"
+_DT = "203"
+_EMPTY_VALUE = 1_000_000.0
+_HYSTERESIS = 2.0
+
+
+def hub_mode_of(settings: Any) -> str:
+    mode = str(getattr(settings, "hub_mode", "auto") or "auto").strip().lower()
+    if mode == "manual":
+        return "manual"
+    return "auto"
+
+
+def _manual_hub_id(settings: Any) -> str:
+    return str(getattr(settings, "dispatch_hub_id", "") or "").strip()
+
+
+def _account_or_load(account: Any) -> Any:
+    if account is not None:
+        return account
+    from backend.bot.game.account.store import load_account
+
+    return load_account()
+
+
+def stock_value_321(row: dict[str, Any] | None) -> float:
+    """Wartość 3:2:1: metal + 1.5×kryształ + 3×deuter."""
+    data = row or {}
+    metal = float(data.get("metal") or 0)
+    crystal = float(data.get("crystal") or 0)
+    deuterium = float(data.get("deuterium") or 0)
+    return metal + 1.5 * crystal + 3.0 * deuterium
+
+
+def _cargo_ships(row: dict[str, Any] | None) -> int:
+    ships = (row or {}).get("ships")
+    if not isinstance(ships, dict):
+        return 0
+    mt = int(ships.get(_MT) or ships.get(202) or 0)
+    dt = int(ships.get(_DT) or ships.get(203) or 0)
+    return max(0, mt) + max(0, dt)
+
+
+def hub_in_flight(account: Any, now: float | None = None) -> bool:
+    """True gdy FS księżyc→księżyc jeszcze leci (przed ETA)."""
+    if account is None:
+        return False
+    target = str(getattr(account, "hub_fs_target_id", "") or "").strip()
+    eta = getattr(account, "hub_fs_eta_ts", None)
+    if not target or eta in (None, "", 0, 0.0):
+        return False
+    moment = time.time() if now is None else float(now)
+    return moment < float(eta)
+
+
+def own_moon_index() -> dict[str, dict[str, Any]]:
+    """moon_id → {coords, name, parent_id} z paska planet."""
+    try:
+        from backend.bot.game.planet_watch.store import get_planets_snapshot
+
+        rows = list(get_planets_snapshot(incoming=False).get("planets") or [])
+    except Exception:
+        rows = []
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        moon = row.get("moon")
+        if not isinstance(moon, dict):
+            continue
+        mid = str(moon.get("planet_id") or "").strip()
+        if not mid:
+            continue
+        coords = str(moon.get("coords") or row.get("coords") or "").strip().strip("[]").replace(" ", "")
+        out[mid] = {
+            "id": mid,
+            "coords": coords,
+            "name": str(moon.get("name") or row.get("name") or mid),
+            "parent_id": str(row.get("planet_id") or "").strip(),
+        }
+    return out
+
+
+def moon_id_at_coords(coords: str, moons: dict[str, dict[str, Any]] | None = None) -> str:
+    want = str(coords or "").strip().strip("[]").replace(" ", "")
+    if not want:
+        return ""
+    index = moons if moons is not None else own_moon_index()
+    for mid, row in index.items():
+        if str(row.get("coords") or "") == want:
+            return str(mid)
+    return ""
+
+
+def pid_is_own_moon(pid: str, account: Any = None) -> bool:
+    moon_id = str(pid or "").strip()
+    if not moon_id:
+        return False
+    if moon_id in own_moon_index():
+        return True
+    acc = account
+    if acc is None:
+        try:
+            acc = _account_or_load(None)
+        except Exception:
+            acc = None
+    if acc is None:
+        return False
+    stocks = getattr(acc, "moon_stocks", None) or {}
+    if moon_id in stocks:
+        return True
+    hub = getattr(acc, "hub_stock", None) or {}
+    if str(hub.get("id") or "") == moon_id:
+        return True
+    if getattr(acc, "planet", None) and acc.planet(moon_id) is not None:
+        return False
+    return False
+
+
+def remember_hub_fs(target_id: str, eta_ts: float) -> None:
+    """Zapisz cel i ETA FS księżyc→księżyc w Account."""
+    dest = str(target_id or "").strip()
+    eta = float(eta_ts or 0)
+    if not dest or eta <= 0:
+        return
+    from backend.bot.game.account.store import mutate_account
+
+    def _apply(account: Any) -> bool:
+        account.hub_fs_target_id = dest
+        account.hub_fs_eta_ts = eta
+        return True
+
+    mutate_account(_apply, save=True)
+
+
+def observe_hub_fs_from_fleets(fleets: list[dict[str, Any]] | None) -> bool:
+    """
+    Własny Stacjonuj (misja 4) między dwoma własnymi księżycami
+    → hub_fs_target_id + hub_fs_eta_ts.
+    """
+    moons = own_moon_index()
+    if not moons:
+        return False
+    best_eta = 0.0
+    best_dest = ""
+    now = time.time()
+    for fleet in fleets or []:
+        if not isinstance(fleet, dict):
+            continue
+        if not fleet.get("is_own", True):
+            continue
+        if int(fleet.get("mission_type") or 0) != 4:
+            continue
+        if fleet.get("return_flight"):
+            continue
+        if not fleet.get("origin_moon") or not fleet.get("dest_moon"):
+            continue
+        origin_id = moon_id_at_coords(str(fleet.get("origin_coords") or ""), moons)
+        dest_id = moon_id_at_coords(str(fleet.get("dest_coords") or ""), moons)
+        if not origin_id or not dest_id or origin_id == dest_id:
+            continue
+        arrival = float(fleet.get("arrival_time") or 0)
+        if arrival <= 0:
+            continue
+        if arrival < now - 5:
+            continue
+        if arrival >= best_eta:
+            best_eta = arrival
+            best_dest = dest_id
+    if not best_dest:
+        return False
+    remember_hub_fs(best_dest, best_eta)
+    return True
+
+
+def _live_fleets() -> list[dict[str, Any]]:
+    """Surowa eventlista z pamięci — bez get_live_snapshot (tam jest expo home)."""
+    try:
+        from backend.bot.game.fleet_watch import store as fleet_store
+
+        with fleet_store._lock:
+            return [dict(row) for row in (fleet_store._snapshot.get("fleets") or [])]
+    except Exception:
+        return []
+
+
+def _fs_still_listed(target_id: str, fleets: list[dict[str, Any]] | None = None) -> bool:
+    dest = str(target_id or "").strip()
+    if not dest:
+        return False
+    moons = own_moon_index()
+    dest_coords = str((moons.get(dest) or {}).get("coords") or "")
+    rows = fleets if fleets is not None else _live_fleets()
+    for fleet in rows:
+        if not isinstance(fleet, dict):
+            continue
+        if not fleet.get("is_own", True):
+            continue
+        if int(fleet.get("mission_type") or 0) != 4:
+            continue
+        if fleet.get("return_flight"):
+            continue
+        if dest_coords:
+            got = str(fleet.get("dest_coords") or "").strip().strip("[]").replace(" ", "")
+            if got == dest_coords and fleet.get("dest_moon"):
+                return True
+        elif fleet.get("dest_moon") and fleet.get("origin_moon"):
+            return True
+    return False
+
+
+def _copy_hub_state(src: Any, dst: Any) -> None:
+    if dst is None or src is None or dst is src:
+        return
+    from backend.bot.game.account.model import copy_hub_stock, copy_moon_stocks, copy_pending_transports
+
+    dst.active_hub_id = getattr(src, "active_hub_id", None)
+    dst.hub_fs_target_id = getattr(src, "hub_fs_target_id", None)
+    dst.hub_fs_eta_ts = getattr(src, "hub_fs_eta_ts", None)
+    dst.hub_stock = copy_hub_stock(getattr(src, "hub_stock", None))
+    dst.moon_stocks = copy_moon_stocks(getattr(src, "moon_stocks", None))
+    dst.pending_transports = copy_pending_transports(getattr(src, "pending_transports", None))
+
+
+def _mark_hub_needs_sync(account: Any, hub_id: str) -> None:
+    pid = str(hub_id or "").strip()
+    if not pid:
+        return
+    from backend.bot.game.account.model import copy_pending_transports
+
+    pending = copy_pending_transports(getattr(account, "pending_transports", None))
+    sync = list(pending.get("needs_sync") or [])
+    if pid not in sync:
+        sync.append(pid)
+    pending["needs_sync"] = sync
+    account.pending_transports = pending
+
+
+def _notify_hub_switch(old_id: str, new_id: str) -> None:
+    from backend.bot.log import logger
+
+    logger.info("Hub: przełączono %s → %s", old_id or "—", new_id)
+    try:
+        logger.notify("Hub: aktywny księżyc %s (było %s)", new_id, old_id or "—")
+    except Exception:
+        pass
+
+
+def _switch_active_hub(account: Any, new_id: str, *, reason: str) -> None:
+    from backend.bot.game.account.model import sync_hub_stock_from_moons
+
+    dest = str(new_id or "").strip()
+    if not dest:
+        return
+    old = str(getattr(account, "active_hub_id", "") or "").strip()
+    account.active_hub_id = dest
+    account.hub_fs_target_id = None
+    account.hub_fs_eta_ts = None
+    sync_hub_stock_from_moons(account)
+    _mark_hub_needs_sync(account, dest)
+    if old and old != dest:
+        _notify_hub_switch(old, dest)
+    elif not old:
+        from backend.bot.log import logger
+
+        logger.info("Hub: aktywny %s (%s)", dest, reason)
+
+
+def _pick_fallback_hub(account: Any, current: str, settings: Any) -> str:
+    stocks = getattr(account, "moon_stocks", None) or {}
+    cur = str(current or "").strip()
+    sync = ((getattr(account, "pending_transports", None) or {}).get("needs_sync") or [])
+    if cur and cur in {str(x) for x in sync}:
+        return cur
+    if not isinstance(stocks, dict) or not stocks:
+        return _manual_hub_id(settings) or current
+
+    ranked: list[tuple[float, int, str]] = []
+    for mid, row in stocks.items():
+        pid = str(mid or "").strip()
+        if not pid or not isinstance(row, dict):
+            continue
+        ranked.append((stock_value_321(row), _cargo_ships(row), pid))
+    if not ranked:
+        return _manual_hub_id(settings) or current
+    ranked.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    best_val, best_ships, best_id = ranked[0]
+
+    cur = str(current or "").strip()
+    if not cur or cur not in stocks:
+        return best_id or _manual_hub_id(settings)
+
+    cur_row = stocks.get(cur) if isinstance(stocks.get(cur), dict) else {}
+    cur_val = stock_value_321(cur_row)
+    cur_ships = _cargo_ships(cur_row)
+    if best_id == cur:
+        return cur
+    if cur_val < _EMPTY_VALUE and best_val > 0:
+        return best_id
+    if cur_val > 0 and best_val >= _HYSTERESIS * cur_val:
+        return best_id
+    if best_val == cur_val and best_ships > cur_ships:
+        return best_id
+    return cur
+
+
+def _persist_resolve(account: Any, settings: Any, now: float) -> str:
+    from backend.bot.game.account.store import load_account, mutate_account
+
+    observe_hub_fs_from_fleets(_live_fleets())
+
+    def _apply(live: Any) -> str:
+        current = str(getattr(live, "active_hub_id", "") or "").strip()
+        if not current:
+            current = str((getattr(live, "hub_stock", None) or {}).get("id") or "").strip()
+        if not current:
+            current = _manual_hub_id(settings)
+
+        target = str(getattr(live, "hub_fs_target_id", "") or "").strip()
+        eta = getattr(live, "hub_fs_eta_ts", None)
+        eta_f = float(eta or 0)
+        if target and eta_f > 0:
+            listed = _fs_still_listed(target)
+            if now < eta_f:
+                if not str(getattr(live, "active_hub_id", "") or "").strip() and current:
+                    live.active_hub_id = current
+                return str(live.active_hub_id or current)
+            # Po ETA: wylądował, albo lot zniknął z eventlisty.
+            del listed
+            _switch_active_hub(live, target, reason="FS")
+            return target
+
+        picked = _pick_fallback_hub(live, current, settings)
+        if not picked:
+            picked = _manual_hub_id(settings)
+        old = str(getattr(live, "active_hub_id", "") or "").strip()
+        if picked and picked != old:
+            if old:
+                _switch_active_hub(live, picked, reason="3:2:1")
+            else:
+                live.active_hub_id = picked
+                from backend.bot.game.account.model import sync_hub_stock_from_moons
+
+                sync_hub_stock_from_moons(live)
+        elif picked and not old:
+            live.active_hub_id = picked
+        return str(live.active_hub_id or picked or "")
+
+    hid = mutate_account(_apply, save=True)
+    live = load_account()
+    _copy_hub_state(live, account)
+    return str(hid or "")
 
 
 def get_active_hub_id(account: Any, settings: Any) -> str:
     """
     Id huba do planu i wysyłki.
-    Na razie: ustawiony dispatch_hub_id. Auto-wybór po FS — osobny krok później.
+    manual: dispatch_hub_id z ustawień.
+    auto: FS księżyc→księżyc, potem fallback 3:2:1 z histerezą.
+    """
+    if hub_mode_of(settings) == "manual":
+        return _manual_hub_id(settings)
+    acc = _account_or_load(account)
+    hid = _persist_resolve(acc, settings, time.time())
+    if account is not None:
+        _copy_hub_state(acc, account)
+    return hid
+
+
+def _id_is_moon(hub_id: str, account: Any) -> bool:
+    hid = str(hub_id or "").strip()
+    if not hid:
+        return False
+    if hid in own_moon_index():
+        return True
+    if account is not None and getattr(account, "planet", None) and account.planet(hid) is not None:
+        return False
+    stocks = getattr(account, "moon_stocks", None) or {} if account is not None else {}
+    if hid in stocks:
+        return True
+    hub = getattr(account, "hub_stock", None) or {} if account is not None else {}
+    return str(hub.get("id") or "") == hid
+
+
+def get_active_expedition_home_id(account: Any, settings: Any) -> str:
+    """W auto: aktywny hub gdy to księżyc. W manual: expedition_home_planet_id."""
+    if hub_mode_of(settings) == "manual":
+        return str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+    acc = _account_or_load(account)
+    hub = get_active_hub_id(acc, settings)
+    if hub and _id_is_moon(hub, acc):
+        return hub
+    return str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+
+
+def planet_hub_fed(planet: Any, account: Any = None) -> bool:
+    """
+    Planeta dostaje dosył z huba: dosył włączony, aktywny hub inny niż ta planeta,
+    planeta nie jest w dispatch_paused_planets.
     """
     del account
-    return str(getattr(settings, "dispatch_hub_id", "") or "").strip()
+    from backend.bot.core.state.settings import settings
+
+    if not bool(settings.dispatch_enabled):
+        return False
+    hub_id = get_active_hub_id(getattr(planet, "account", None), settings)
+    if not hub_id:
+        return False
+    if str(getattr(planet, "id", "") or "") == str(hub_id):
+        return False
+    paused = settings.dispatch_paused_planets or []
+    return str(getattr(planet, "id", "") or "") not in {str(x) for x in paused}

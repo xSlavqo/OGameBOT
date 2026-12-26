@@ -849,7 +849,14 @@ class Account:
         self.bar_synced_at = 0.0
         self.bar_interval_s = 180
         # Kupka huba-księżyca (dawniej runtime/hub_stock.json).
+        # Zawsze kopia moon_stocks[active_hub_id] — stare odczyty hub_stock działają.
         self.hub_stock: dict[str, Any] = {}
+        # Kupki per księżyc: klucz = moon_id, wartość = ten sam kształt co hub_stock.
+        self.moon_stocks: dict[str, dict[str, Any]] = {}
+        # Auto-hub: aktywny księżyc + FS księżyc→księżyc (trwałe w account.json).
+        self.active_hub_id: str | None = None
+        self.hub_fs_target_id: str | None = None
+        self.hub_fs_eta_ts: float | None = None
         # Lecące TAM + planety do syncu paska (dawniej runtime/pending_transports.json).
         self.pending_transports: dict[str, Any] = blank_pending_transports()
 
@@ -893,6 +900,10 @@ class Account:
                 pid: dict(row) for pid, row in self.archived_planets.items()
             },
             "hub_stock": copy_hub_stock(self.hub_stock),
+            "moon_stocks": copy_moon_stocks(self.moon_stocks),
+            "active_hub_id": self.active_hub_id or "",
+            "hub_fs_target_id": self.hub_fs_target_id or "",
+            "hub_fs_eta_ts": float(self.hub_fs_eta_ts or 0) or None,
             "pending_transports": copy_pending_transports(self.pending_transports),
         }
 
@@ -929,6 +940,13 @@ class Account:
             if isinstance(planet_raw, dict):
                 account.archived_planets[str(pid)] = dict(planet_raw)
         account.hub_stock = copy_hub_stock(raw.get("hub_stock"))
+        account.moon_stocks = copy_moon_stocks(raw.get("moon_stocks"))
+        account.active_hub_id = _opt_id(raw.get("active_hub_id"))
+        account.hub_fs_target_id = _opt_id(raw.get("hub_fs_target_id"))
+        eta = raw.get("hub_fs_eta_ts")
+        account.hub_fs_eta_ts = _float(eta) if eta not in (None, "", 0, 0.0) else None
+        migrate_hub_stock_into_moon_stocks(account)
+        sync_hub_stock_from_moons(account)
         account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
         return account
 
@@ -997,6 +1015,91 @@ def copy_hub_stock(raw: Any) -> dict[str, Any]:
     if isinstance(ships, dict):
         row["ships"] = {str(key): _int(value) for key, value in ships.items()}
     return row
+
+
+def copy_moon_stocks(raw: Any) -> dict[str, dict[str, Any]]:
+    """Kopia mapy księżyc → HubStock."""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, row in raw.items():
+        pid = str(key or "").strip()
+        if not pid:
+            continue
+        copied = copy_hub_stock(row)
+        if not copied:
+            continue
+        copied["id"] = str(copied.get("id") or pid)
+        out[pid] = copied
+    return out
+
+
+def _opt_id(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    return text or None
+
+
+def migrate_hub_stock_into_moon_stocks(account: Account) -> bool:
+    """Stary account.json: jeden hub_stock → moon_stocks[hub_id]."""
+    if account.moon_stocks:
+        return False
+    stock = copy_hub_stock(account.hub_stock)
+    hid = str(stock.get("id") or "").strip()
+    if not hid or not stock:
+        return False
+    account.moon_stocks[hid] = stock
+    if not account.active_hub_id:
+        account.active_hub_id = hid
+    return True
+
+
+def moon_stock_row(account: Account, moon_id: str) -> dict[str, Any]:
+    """Kupka jednego księżyca. Pusty dict gdy jeszcze nie było skanu."""
+    pid = str(moon_id or "").strip()
+    if not pid:
+        return {}
+    row = (account.moon_stocks or {}).get(pid)
+    if isinstance(row, dict) and row:
+        return copy_hub_stock(row)
+    hub = copy_hub_stock(account.hub_stock)
+    if str(hub.get("id") or "") == pid:
+        return hub
+    return {}
+
+
+def write_moon_stock(account: Account, moon_id: str, row: dict[str, Any]) -> None:
+    """Zapisz kupkę księżyca i zsynchronizuj hub_stock, gdy to aktywny hub."""
+    pid = str(moon_id or "").strip()
+    if not pid:
+        return
+    stock = copy_hub_stock(row)
+    stock["id"] = pid
+    if not isinstance(account.moon_stocks, dict):
+        account.moon_stocks = {}
+    account.moon_stocks[pid] = stock
+    active = str(account.active_hub_id or "").strip()
+    hub_id = str((account.hub_stock or {}).get("id") or "").strip()
+    if pid == active or (not active and pid == hub_id) or pid == hub_id:
+        account.hub_stock = copy_hub_stock(stock)
+
+
+def sync_hub_stock_from_moons(account: Account) -> None:
+    """hub_stock = moon_stocks[active_hub_id], żeby stare odczyty nie padły."""
+    hid = str(account.active_hub_id or "").strip()
+    if not hid:
+        hid = str((account.hub_stock or {}).get("id") or "").strip()
+    if not hid:
+        return
+    row = (account.moon_stocks or {}).get(hid)
+    if isinstance(row, dict) and row:
+        account.hub_stock = copy_hub_stock(row)
+        account.hub_stock["id"] = hid
+        return
+    hub = copy_hub_stock(account.hub_stock)
+    if hub and str(hub.get("id") or "") == hid:
+        if not isinstance(account.moon_stocks, dict):
+            account.moon_stocks = {}
+        account.moon_stocks[hid] = hub
 
 
 def copy_pending_transports(raw: Any) -> dict[str, Any]:

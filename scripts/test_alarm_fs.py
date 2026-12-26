@@ -267,8 +267,10 @@ def test_pause_expo_and_dispatch() -> None:
     reset_alarm_fs_state()
     old_home = str(settings.expedition_home_planet_id or "")
     old_on = bool(settings.alarm_fs_enabled)
+    old_mode = str(getattr(settings, "hub_mode", "auto") or "auto")
     try:
         settings.alarm_fs_enabled = True
+        settings.hub_mode = "manual"
         settings.expedition_home_planet_id = "11"
         objects = [PLANET_A, MOON_A, PLANET_B]
         now = int(time.time())
@@ -295,6 +297,7 @@ def test_pause_expo_and_dispatch() -> None:
     finally:
         settings.expedition_home_planet_id = old_home
         settings.alarm_fs_enabled = old_on
+        settings.hub_mode = old_mode
         reset_alarm_fs_state()
 
 

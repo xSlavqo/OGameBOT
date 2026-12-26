@@ -61,7 +61,10 @@ def expeditions_paused_by_alarm() -> bool:
         return False
     if not _attacked_ids:
         return False
-    home = str(settings.expedition_home_planet_id or "").strip()
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+    from backend.bot.game.account.store import load_account
+
+    home = get_active_expedition_home_id(load_account(), settings)
     if home:
         return home in _attacked_ids
     return True
@@ -172,10 +175,8 @@ def own_objects(
         if parent and moon_id:
             moon_by_parent[parent] = moon
 
-    hub_ships: dict[str, int] = {}
+    moon_stocks = getattr(account, "moon_stocks", None) or {}
     hub_stock = getattr(account, "hub_stock", None) or {}
-    if isinstance(hub_stock, dict) and isinstance(hub_stock.get("ships"), dict):
-        hub_ships = {str(k): int(v or 0) for k, v in hub_stock.get("ships").items()}
 
     out: list[dict[str, Any]] = []
     planets = getattr(account, "planets", None) or {}
@@ -203,7 +204,17 @@ def own_objects(
             }
         )
         if moon_id:
-            moon_ships = hub_ships if hub_ships else {}
+            moon_row = {}
+            if isinstance(moon_stocks, dict):
+                moon_row = moon_stocks.get(moon_id) or {}
+            if not moon_row and str((hub_stock or {}).get("id") or "") == moon_id:
+                moon_row = hub_stock
+            raw_ships = moon_row.get("ships") if isinstance(moon_row, dict) else None
+            moon_ships = (
+                {str(k): int(v or 0) for k, v in raw_ships.items()}
+                if isinstance(raw_ships, dict)
+                else {}
+            )
             out.append(
                 {
                     "id": moon_id,
@@ -681,6 +692,14 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
         return
 
     mark_handled(eid)
+    if origin.get("is_moon") and target.get("is_moon"):
+        try:
+            from backend.bot.game.account.hub_resolve import remember_hub_fs
+
+            eta = time.time() + float(target.get("flight_s") or 0)
+            remember_hub_fs(str(target.get("id") or ""), eta)
+        except Exception as exc:
+            logger.debug("alarm fs hub_fs: %s", exc)
     try:
         from backend.bot.game.fleet_watch.watcher import refresh_eventlist_now
 

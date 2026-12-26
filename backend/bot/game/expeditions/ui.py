@@ -271,7 +271,10 @@ def send_one_expedition(
     """Jedna ekspo przez send_fleet (misja 15, cel :16)."""
     from backend.bot.core.state.settings import settings
 
-    oid = str(origin_id or settings.expedition_home_planet_id or "").strip() or None
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+    from backend.bot.game.account.store import load_account
+
+    oid = str(origin_id or get_active_expedition_home_id(load_account(), settings) or "").strip() or None
     send_fleet(
         page,
         origin_id=oid,

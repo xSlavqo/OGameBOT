@@ -115,6 +115,7 @@ def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live", page=None
         _snapshot["fleets"] = rows
     _alert_hostiles(prev, rows, now, page=page)
     _push_trip_memory(rows, now)
+    _observe_hub_fs(rows)
 
 
 def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
@@ -180,6 +181,16 @@ def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
         _snapshot["fleets"] = kept
     _alert_hostiles(prev, kept, now, page=page)
     _push_trip_memory(kept, now)
+    _observe_hub_fs(kept)
+
+
+def _observe_hub_fs(fleets: list[dict[str, Any]]) -> None:
+    try:
+        from backend.bot.game.account.hub_resolve import observe_hub_fs_from_fleets
+
+        observe_hub_fs_from_fleets(fleets)
+    except Exception:
+        pass
 
 
 def _alert_hostiles(
@@ -287,6 +298,17 @@ def _expo_home_moon_coords(coords: str) -> bool:
     from backend.bot.core.state.settings import settings
 
     hid = str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+    try:
+        from backend.bot.game.account.hub_resolve import hub_mode_of
+        from backend.bot.game.account.store import load_account
+
+        if hub_mode_of(settings) == "auto":
+            live = load_account()
+            auto_id = str(getattr(live, "active_hub_id", "") or "").strip()
+            if auto_id:
+                hid = auto_id
+    except Exception:
+        pass
     if not hid or not coords:
         return False
     try:

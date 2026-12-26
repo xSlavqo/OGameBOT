@@ -6,14 +6,21 @@ import time
 from typing import Any
 
 from backend.bot.core.state.settings import settings
-from backend.bot.game.account.hub_resolve import get_active_hub_id
-from backend.bot.game.account.model import Account, copy_hub_stock
+from backend.bot.game.account.hub_resolve import get_active_hub_id, own_moon_index, pid_is_own_moon
+from backend.bot.game.account.model import (
+    Account,
+    copy_hub_stock,
+    moon_stock_row,
+    write_moon_stock,
+)
 
 _RES = ("metal", "crystal", "deuterium")
 
 
 def hub_id() -> str:
-    return get_active_hub_id(None, settings)
+    from backend.bot.game.account.store import load_account
+
+    return get_active_hub_id(load_account(), settings)
 
 
 def _hub_is_moon() -> bool:
@@ -45,6 +52,10 @@ def _hub_row(account: Account) -> dict[str, Any]:
     return copy_hub_stock(account.hub_stock)
 
 
+def _moon_row(account: Account, pid: str) -> dict[str, Any]:
+    return moon_stock_row(account, pid)
+
+
 def save_hub_bar(
     pid: str,
     metal: int,
@@ -55,19 +66,19 @@ def save_hub_bar(
     storage_crystal: int | None = None,
     storage_deuterium: int | None = None,
 ) -> bool:
-    hid = hub_id()
-    if not hid or str(pid or "").strip() != hid:
+    moon_id = str(pid or "").strip()
+    if not moon_id:
         return False
     from backend.bot.game.account.store import mutate_account
 
     def _apply(account: Account) -> bool:
-        prev = _hub_row(account)
+        prev = _moon_row(account, moon_id)
         metal_i, crystal_i, deuterium_i = max(0, int(metal)), max(0, int(crystal)), max(0, int(deuterium))
         held = _hold_hub_pending(prev, metal_i, crystal_i, deuterium_i)
         if held is not None:
             metal_i, crystal_i, deuterium_i = held
         row: dict[str, Any] = {
-            "id": hid,
+            "id": moon_id,
             "metal": metal_i,
             "crystal": crystal_i,
             "deuterium": deuterium_i,
@@ -81,6 +92,7 @@ def save_hub_bar(
             "storage_deuterium": int(prev.get("storage_deuterium") or 0),
             "landed_keys": list(prev.get("landed_keys") or [])[-30:],
             "pending_lands": list(prev.get("pending_lands") or [])[-12:],
+            "ships": dict(prev.get("ships") or {}) if isinstance(prev.get("ships"), dict) else {},
         }
         if storage_metal:
             row["storage_metal"] = int(storage_metal)
@@ -88,18 +100,20 @@ def save_hub_bar(
             row["storage_crystal"] = int(storage_crystal)
         if storage_deuterium:
             row["storage_deuterium"] = int(storage_deuterium)
-        account.hub_stock = row
+        write_moon_stock(account, moon_id, row)
         return True
 
     return bool(mutate_account(_apply, save=True))
 
 
 def save_from_bar(data: dict[str, Any] | None) -> bool:
-    if not data or not _hub_is_moon():
+    if not data:
         return False
     pid = str(data.get("id") or "").strip()
     metal, crystal, deuterium = data.get("metal"), data.get("crystal"), data.get("deuterium")
     if not pid or metal is None or crystal is None or deuterium is None:
+        return False
+    if not pid_is_own_moon(pid):
         return False
 
     def _cap(key: str) -> int | None:
@@ -124,9 +138,11 @@ def save_from_bar(data: dict[str, Any] | None) -> bool:
 
 
 def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str) -> bool:
-    if not scan or not _hub_is_moon():
+    if not scan:
         return False
     origin = str(scan.get("originPlanetId") or "").strip() or str(pid or "").strip()
+    if not origin or not pid_is_own_moon(origin):
+        return False
     return save_hub_bar(
         origin,
         int(scan.get("metalOnPlanet") or 0),
@@ -228,15 +244,17 @@ def _reapply_hub_pending(row: dict[str, Any]) -> bool:
     return changed
 
 
-def apply_hub_landed_on(account: Account, hub: Any) -> bool:
-    """Dolot na księżyc huba dopisz do ostatniego skanu — bez wchodzenia na hub."""
-    if hub is None or not bool(getattr(hub, "is_moon", False)):
+def apply_moon_landed_on(account: Account, moon_id: str, coords: str) -> bool:
+    """Dolot na własny księżyc dopisz do moon_stocks[pid] — bez wchodzenia na księżyc."""
+    hid = str(moon_id or "").strip()
+    hub_c = str(coords or "").strip().strip("[]").replace(" ", "")
+    row = _moon_row(account, hid)
+    if not hid or not hub_c:
         return False
-    hid = str(getattr(hub, "id", "") or "").strip()
-    row = _hub_row(account)
-    if not hid or str(row.get("id") or "") != hid:
+    if row and str(row.get("id") or "") not in ("", hid):
         return False
-    hub_c = f"{int(hub.galaxy)}:{int(hub.system)}:{int(hub.position)}"
+    if not row:
+        row = {"id": hid, "metal": 0, "crystal": 0, "deuterium": 0}
     keys = [str(x) for x in (row.get("landed_keys") or []) if str(x)]
     scanned_at = float(row.get("scanned_at") or 0)
     metal = int(row.get("metal") or 0)
@@ -309,7 +327,7 @@ def apply_hub_landed_on(account: Account, hub: Any) -> bool:
     row["deuterium"] = max(0, deuterium)
     row["landed_keys"] = keys[-30:]
     row["pending_lands"] = pending[-12:]
-    account.hub_stock = row
+    write_moon_stock(account, hid, row)
     try:
         from backend.bot.game.account.dispatch_audit import audit
 
@@ -323,6 +341,34 @@ def apply_hub_landed_on(account: Account, hub: Any) -> bool:
     except Exception:
         pass
     return True
+
+
+def apply_hub_landed_on(account: Account, hub: Any) -> bool:
+    """Dolot na księżyc huba dopisz do ostatniego skanu — bez wchodzenia na hub."""
+    if hub is None or not bool(getattr(hub, "is_moon", False)):
+        return False
+    hid = str(getattr(hub, "id", "") or "").strip()
+    hub_c = f"{int(hub.galaxy)}:{int(hub.system)}:{int(hub.position)}"
+    return apply_moon_landed_on(account, hid, hub_c)
+
+
+def apply_all_moon_landed_on(account: Account) -> bool:
+    """Doloty transportów na każdy własny księżyc → moon_stocks[pid]."""
+    changed = False
+    moons = own_moon_index()
+    seen: set[str] = set()
+    for mid, info in moons.items():
+        seen.add(mid)
+        if apply_moon_landed_on(account, mid, str(info.get("coords") or "")):
+            changed = True
+    for mid in list((account.moon_stocks or {}).keys()):
+        if mid in seen:
+            continue
+        info = moons.get(mid) or {}
+        coords = str(info.get("coords") or "")
+        if coords and apply_moon_landed_on(account, mid, coords):
+            changed = True
+    return changed
 
 
 def apply_hub_landed(hub: Any) -> None:
@@ -339,11 +385,14 @@ def moon_hub_stock(hub: Any, account: Account | None = None) -> dict[str, int] |
     """Kupka z ostatniego skanu, gdy hub to księżyc. None = nie księżyc."""
     if hub is None or not bool(getattr(hub, "is_moon", False)):
         return None
+    hid = str(getattr(hub, "id", "") or "")
     if account is None:
-        row = load_hub_bar()
+        from backend.bot.game.account.store import load_account
+
+        row = moon_stock_row(load_account(), hid)
     else:
-        row = _hub_row(account)
-    if str(row.get("id") or "") != str(getattr(hub, "id", "") or ""):
+        row = moon_stock_row(account, hid)
+    if str(row.get("id") or "") != hid:
         return {key: 0 for key in _RES}
     return {
         "metal": int(row.get("metal") or 0),
@@ -375,7 +424,7 @@ def fleets_hub_status(
     hub = find_hub(account)
     if hub is None:
         hid = hub_id()
-        bar = _hub_row(account)
+        bar = moon_stock_row(account, hid) or _hub_row(account)
         if not hid or str(bar.get("id") or "") != hid:
             return None
         reserve = hub_reserve()
@@ -424,7 +473,7 @@ def fleets_hub_status(
     storage = {key: 0 for key in _RES}
     hourly = {key: 0 for key in _RES}
     if hub.is_moon:
-        bar = _hub_row(account)
+        bar = moon_stock_row(account, str(hub.id)) or _hub_row(account)
         if str(bar.get("id") or "") == str(hub.id):
             scanned_at = float(bar.get("scanned_at") or 0)
             for key in _RES:
@@ -476,7 +525,9 @@ def fleets_hub_status(
         ):
             out_n += 1
 
-    expo_home = str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+
+    expo_home = get_active_expedition_home_id(account, settings)
     expo_on_hub = bool(expo_home) and expo_home == str(hub.id)
     expo_n = 0
     expo_next = 0
