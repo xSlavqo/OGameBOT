@@ -599,7 +599,7 @@ function lfRaceRows(xpByRace) {
   return rows;
 }
 
-function renderLfDiscoveryCard(reports) {
+function renderLfStatsCard(reports) {
   const filtered = filterReportsByPeriod(reports, _statsPeriod);
   const stats = aggregateLfReports(filtered);
   const sizeRows = ["normal", "big", "huge"]
@@ -662,7 +662,7 @@ function renderStatsSummary(reports) {
   if (!box) return;
   const filtered = filterReportsByPeriod(reports, _statsPeriod);
   const stats = aggregateReports(filtered);
-  const lfCard = renderLfDiscoveryCard(_statsLfReports);
+  const lfCard = renderLfStatsCard(_statsLfReports);
   if (!stats.reports) {
     box.innerHTML = `<div class="stats-summary"><p class="fleets-empty">Brak raportów w tym okresie.</p>${lfCard}</div>`;
     return;

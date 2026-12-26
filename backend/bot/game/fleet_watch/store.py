@@ -740,24 +740,12 @@ def get_live_snapshot() -> dict[str, Any]:
 
     try:
         from backend.bot.game.expeditions.lf_reports import (
-            aggregate_lf_stats,
             get_recent_reports as get_recent_lf_reports,
         )
 
         recent_lf_reports = get_recent_lf_reports(300)
-        lf_stats = aggregate_lf_stats(recent_lf_reports, period="all")
     except Exception:
         recent_lf_reports = []
-        lf_stats = {
-            "period": "all",
-            "total_runs": 0,
-            "by_result": {},
-            "artifacts_total": 0,
-            "artifacts_by_size": {"normal": 0, "big": 0, "huge": 0},
-            "xp_total": 0,
-            "xp_by_race": {},
-            "ships_lost": 0,
-        }
 
     expo_slots = {
         str(t.get("dest_coords") or "")
@@ -796,7 +784,6 @@ def get_live_snapshot() -> dict[str, Any]:
         "recent_reports": recent_reports,
         "expo_stats": expo_stats,
         "recent_lf_reports": recent_lf_reports,
-        "lf_discovery": lf_stats,
         "counts": {
             "total": len(live_rows),
             "trips": len(trips),
