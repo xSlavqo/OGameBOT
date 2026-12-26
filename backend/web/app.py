@@ -142,13 +142,36 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_process_shutdown(request.app, reason="tray")
         return {"ok": ok, "message": message}
 
+    @app.get("/api/stats")
+    def stats(period: str = "all") -> dict[str, Any]:
+        """Statystyki ekspo i odkryć FŻ. period: today | week | all | …"""
+        from backend.bot.game.expeditions.lf_reports import (
+            aggregate_lf_stats,
+            get_all_reports as get_all_lf_reports,
+        )
+        from backend.bot.game.expeditions.reports import aggregate_stats, get_all_reports
+
+        p = str(period or "all").strip() or "all"
+        expo_rows = get_all_reports()
+        lf_rows = get_all_lf_reports()
+        return {
+            "ok": True,
+            "period": p,
+            "expo": aggregate_stats(expo_rows, period=p),
+            "lf_discovery": aggregate_lf_stats(lf_rows, period=p),
+            "reports": expo_rows[:300],
+            "lf_reports": lf_rows[:300],
+        }
+
     @app.post("/api/stats/clear")
     def stats_clear() -> dict[str, Any]:
-        """Wyzeruj raporty ekspo (statystyki) — np. po zmianie świata."""
+        """Wyzeruj raporty ekspo i FŻ (statystyki) — np. po zmianie świata."""
+        from backend.bot.game.expeditions.lf_reports import clear_reports as clear_lf_reports
         from backend.bot.game.expeditions.reports import clear_reports
 
         n = clear_reports()
-        return {"ok": True, "cleared": n}
+        n_lf = clear_lf_reports()
+        return {"ok": True, "cleared": n, "cleared_lf": n_lf}
 
     @app.get("/api/fleets")
     def fleets() -> dict[str, Any]:

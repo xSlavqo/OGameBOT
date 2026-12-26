@@ -6,8 +6,10 @@ import random
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.game.expeditions.lf_reports import aggregate_lf_stats, daily_lf_line
 from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
 
@@ -34,15 +36,30 @@ def tick_daily_summary() -> None:
     _send_after = None
 
     stats = aggregate_stats(period="yesterday")
+    lf_stats = aggregate_lf_stats(period="yesterday")
     save_file_atomic(STATE_PATH, {"last_day": today})
-    if int(stats.get("reports") or 0) <= 0:
+    text = build_daily_summary_text(stats, lf_stats)
+    if not text:
         return
 
-    yesterday = (datetime.now() - timedelta(days=1)).strftime("%d.%m")
-    logger.notify(
-        "**Podsumowanie %s** — %s ekspedycji\n%s",
-        yesterday,
-        stats["reports"],
-        format_loot(stats),
-        kind="daily",
-    )
+    logger.notify(text, kind="daily")
+
+
+def build_daily_summary_text(
+    stats: dict[str, Any],
+    lf_stats: dict[str, Any] | None = None,
+    *,
+    day_label: str | None = None,
+) -> str:
+    """Tekst embeda dnia: ekspo + opcjonalna linijka FŻ. Pusto gdy nic nie było."""
+    expo_n = int((stats or {}).get("reports") or 0)
+    lf_line = daily_lf_line(lf_stats or {})
+    if expo_n <= 0 and not lf_line:
+        return ""
+    yesterday = day_label or (datetime.now() - timedelta(days=1)).strftime("%d.%m")
+    lines = [f"**Podsumowanie {yesterday}** — {expo_n} ekspedycji"]
+    if expo_n > 0:
+        lines.append(format_loot(stats))
+    if lf_line:
+        lines.append(lf_line)
+    return "\n".join(lines)

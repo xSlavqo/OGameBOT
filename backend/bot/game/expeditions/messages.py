@@ -14,6 +14,8 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.core.control import control
 from backend.bot.game.expeditions.compose import SHIP_META
+from backend.bot.game.expeditions.lf_reports import add_many as add_lf_many
+from backend.bot.game.expeditions.lf_reports import parse_raw_item as parse_lf_raw_item
 from backend.bot.game.expeditions.reports import add_many, is_expedition_coords
 from backend.bot.log import logger
 
@@ -49,10 +51,11 @@ def open_expedition_messages(page) -> None:
                 logger.debug("ekspo msg: loadSubTab 22: %s", exc)
 
 
-def scan_expedition_reports(page) -> list[dict[str, Any]]:
+def scan_expedition_reports(page) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """
     Otwórz skrzynkę ekspo i odczytaj .msg.
-    Zapisuje nowe msg_id do runtime; zwraca tylko nowe raporty.
+    41 + :16 → expo_reports.json; 61 → lf_discovery_reports.json.
+    Zwraca (nowe ekspo, nowe FŻ).
     """
     control.raise_if_hard_stop()
     open_expedition_messages(page)
@@ -80,6 +83,13 @@ def scan_expedition_reports(page) -> list[dict[str, Any]]:
                     depletion: g('data-raw-depletion'),
                     size: g('data-raw-size'),
                     messagetype: g('data-raw-messagetype'),
+                    discoverytype: g('data-raw-discoverytype'),
+                    artifactsfound: g('data-raw-artifactsfound'),
+                    artifactssize: g('data-raw-artifactssize'),
+                    lifeform: g('data-raw-lifeform'),
+                    lifeformdiscovered: g('data-raw-lifeformdiscovered'),
+                    lifeformgainedexperience: g('data-raw-lifeformgainedexperience'),
+                    lifeformalreadyowned: g('data-raw-lifeformalreadyowned'),
                 });
             }
             return out;
@@ -87,29 +97,42 @@ def scan_expedition_reports(page) -> list[dict[str, Any]]:
     )
     if not isinstance(raw_list, list):
         logger.warning("ekspo msg: pusty odczyt DOM")
-        return []
+        return [], []
 
     parsed: list[dict[str, Any]] = []
-    skipped_lf = 0
+    parsed_lf: list[dict[str, Any]] = []
+    skipped_other = 0
     for item in raw_list:
         if not isinstance(item, dict):
+            continue
+        mtype = str(item.get("messagetype") or "").strip()
+        if mtype == "61":
+            lf_row = parse_lf_raw_item(item)
+            if lf_row:
+                parsed_lf.append(lf_row)
             continue
         row = _parse_raw_item(item)
         if not row:
             continue
+        if mtype and mtype != "41":
+            skipped_other += 1
+            continue
         if not is_expedition_coords(row.get("coords")):
-            skipped_lf += 1
+            skipped_other += 1
             continue
         parsed.append(row)
 
     added = add_many(parsed)
+    added_lf = add_lf_many(parsed_lf)
     logger.debug(
-        "ekspo msg: %s na stronie, +%s nowych, pominięte FŻ/nie-16: %s",
+        "ekspo msg: %s ekspo / %s FŻ na stronie, +%s / +%s nowych, pominięte: %s",
         len(parsed),
+        len(parsed_lf),
         len(added),
-        skipped_lf,
+        len(added_lf),
+        skipped_other,
     )
-    return added
+    return added, added_lf
 
 
 def all_own_expos_returning(trips: list[dict[str, Any]] | None) -> bool:

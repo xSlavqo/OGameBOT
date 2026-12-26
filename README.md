@@ -52,5 +52,6 @@ python scripts/install_startup.py
 | `runtime/fleet_trips.json` | czasy tras flot (przeżywają restart) |
 | `runtime/expo_flights.json` | własne loty ekspo (ID, skład) |
 | `runtime/expo_reports.json` | raporty ekspo (statystyki) |
+| `runtime/lf_discovery_reports.json` | raporty odkryć Form Życia (statystyki) |
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
 | `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety) |

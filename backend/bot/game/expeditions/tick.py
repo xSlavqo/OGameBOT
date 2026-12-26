@@ -39,6 +39,7 @@ from backend.bot.game.fleet_watch import (
 )
 from backend.bot.game.fleet_watch.store import get_free_fleet_slots
 from backend.bot.game.expeditions.daily import tick_daily_summary
+from backend.bot.game.expeditions.lf_reports import aggregate_lf_stats, format_lf_loot
 from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
 
@@ -589,7 +590,7 @@ def _scan_wave_reports(context) -> None:
     _reports_ready_at = None
     try:
         control.set_state(STATE_RUNNING, "odczyt raportów ekspo")
-        added = scan_expedition_reports(page)
+        added, added_lf = scan_expedition_reports(page)
         _reports_scanned_for_wave = True
         if added:
             label = wave_started_label()
@@ -600,6 +601,20 @@ def _scan_wave_reports(context) -> None:
                 len(added),
                 format_loot(stats),
                 kind="loot",
+            )
+        if added_lf:
+            lf_stats = aggregate_lf_stats(added_lf, period="all")
+            logger.notify(
+                "**Odkrycia FŻ** (%s raportów)\n%s",
+                len(added_lf),
+                format_lf_loot(lf_stats),
+                kind="discovery",
+                fields={
+                    "Loty": str(lf_stats.get("total_runs") or 0),
+                    "Artefakty": str(lf_stats.get("artifacts_total") or 0),
+                    "XP": str(lf_stats.get("xp_total") or 0),
+                    "Pioniery": str(lf_stats.get("ships_lost") or 0),
+                },
             )
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:

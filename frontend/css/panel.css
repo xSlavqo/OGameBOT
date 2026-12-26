@@ -4150,6 +4150,52 @@ dd.alert {
   gap: 0.95rem;
 }
 
+.stats-card.stats-lf {
+  margin-top: 0.95rem;
+  min-height: 0;
+  background: #161b28;
+  border-color: #2a3144;
+}
+
+.stats-lf-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.stats-lf-kpi {
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  background: #121722;
+  border: 1px solid #2a3144;
+}
+
+.stats-lf-kpi.warn .stats-hero-num {
+  color: #e08a8a;
+}
+
+.stats-lf-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.stats-chip.kind-lf-art {
+  background: #1a2233;
+  border-color: #2a3144;
+}
+
+.stats-meter.kind-lf-xp .stats-dot { background: #a855f7; }
+.stats-meter.kind-lf-xp .stats-meter-fill {
+  background: linear-gradient(90deg, #7c3aed, #c4a6ff);
+}
+
+@media (max-width: 860px) {
+  .stats-lf-kpis { grid-template-columns: 1fr 1fr; }
+}
+
 @media (max-width: 860px) {
   .stats-hero { grid-template-columns: 1fr 1fr; }
   .stats-hero-pills { grid-column: 1 / -1; }

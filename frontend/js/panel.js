@@ -317,6 +317,7 @@ function flightMetaHtml(t) {
 }
 
 let _statsReports = [];
+let _statsLfReports = [];
 let _statsPeriod = "all";
 
 const RESULT_LABELS = {
@@ -538,13 +539,132 @@ function pctBar(n, max) {
   return Math.max(0, Math.min(100, Math.round((v / m) * 100)));
 }
 
+const LF_RACE_ORDER = ["Ludzie", "Rock'talowie", "Mechy", "Kaeleshowie"];
+const LF_SIZE_LABELS = { normal: "normal", big: "big", huge: "huge" };
+
+function aggregateLfReports(reports) {
+  const byResult = { artifacts: 0, lifeform_xp: 0, ship_lost: 0, nothing: 0 };
+  const artifactsBySize = { normal: 0, big: 0, huge: 0 };
+  const xpByRace = {};
+  let artifactsTotal = 0;
+  let xpTotal = 0;
+  let shipsLost = 0;
+  for (const r of reports || []) {
+    const result = String(r.result || "nothing");
+    byResult[result] = (byResult[result] || 0) + 1;
+    const found = Number(r.artifacts_found) || 0;
+    if (found > 0 || result === "artifacts") {
+      artifactsTotal += found;
+      const size = String(r.artifacts_size || "normal").toLowerCase();
+      artifactsBySize[size] = (artifactsBySize[size] || 0) + found;
+    }
+    const xp = Number(r.xp_gained) || 0;
+    const race = String(r.lifeform_name || "").trim();
+    if (result === "lifeform_xp" || xp > 0 || race) {
+      xpTotal += xp;
+      const key = race || "?";
+      if (!xpByRace[key]) xpByRace[key] = { xp: 0, hits: 0 };
+      xpByRace[key].xp += xp;
+      xpByRace[key].hits += 1;
+    }
+    shipsLost += Number(r.ships_lost) || 0;
+  }
+  return {
+    total_runs: (reports || []).length,
+    by_result: byResult,
+    artifacts_total: artifactsTotal,
+    artifacts_by_size: artifactsBySize,
+    xp_total: xpTotal,
+    xp_by_race: xpByRace,
+    ships_lost: shipsLost,
+  };
+}
+
+function lfRaceRows(xpByRace) {
+  const rows = [];
+  const seen = new Set();
+  for (const name of LF_RACE_ORDER) {
+    const slot = xpByRace[name] || { xp: 0, hits: 0 };
+    rows.push({ name, xp: Number(slot.xp) || 0, hits: Number(slot.hits) || 0 });
+    seen.add(name);
+  }
+  for (const [name, slot] of Object.entries(xpByRace || {})) {
+    if (seen.has(name)) continue;
+    rows.push({
+      name,
+      xp: Number((slot && slot.xp) || 0),
+      hits: Number((slot && slot.hits) || 0),
+    });
+  }
+  return rows;
+}
+
+function renderLfDiscoveryCard(reports) {
+  const filtered = filterReportsByPeriod(reports, _statsPeriod);
+  const stats = aggregateLfReports(filtered);
+  const sizeRows = ["normal", "big", "huge"]
+    .map((size) => {
+      const n = Number((stats.artifacts_by_size || {})[size]) || 0;
+      return `<span class="stats-chip kind-lf-art"><span class="stats-chip-label">${esc(LF_SIZE_LABELS[size] || size)}</span><span class="stats-chip-val">${esc(fmtNum(n))}</span></span>`;
+    })
+    .join("");
+  const raceMax = Math.max(1, ...lfRaceRows(stats.xp_by_race).map((r) => r.xp));
+  const raceBlocks = lfRaceRows(stats.xp_by_race)
+    .map((row) => {
+      const p = pctBar(row.xp, raceMax);
+      return `
+        <div class="stats-meter kind-lf-xp">
+          <div class="stats-meter-head">
+            <span class="stats-dot"></span>
+            <span class="stats-meter-label">${esc(row.name)}</span>
+            <span class="stats-meter-val">${esc(fmtNum(row.xp))} XP · ${esc(row.hits)}</span>
+          </div>
+          <div class="stats-meter-track"><div class="stats-meter-fill" style="width:${p}%"></div></div>
+        </div>`;
+    })
+    .join("");
+  const emptyRuns = Number((stats.by_result || {}).nothing) || 0;
+  return `
+    <section class="stats-card stats-lf">
+      <div class="stats-card-head">
+        <h3>Odkrycia Form Życia</h3>
+        <span class="stats-card-tag">loty 61</span>
+      </div>
+      <div class="stats-lf-kpis">
+        <div class="stats-lf-kpi">
+          <div class="stats-hero-num">${esc(stats.total_runs)}</div>
+          <div class="stats-hero-cap">lotów</div>
+        </div>
+        <div class="stats-lf-kpi">
+          <div class="stats-hero-num">${esc(fmtNum(stats.artifacts_total))}</div>
+          <div class="stats-hero-cap">Artefakty</div>
+        </div>
+        <div class="stats-lf-kpi">
+          <div class="stats-hero-num">${esc(fmtNum(stats.xp_total))}</div>
+          <div class="stats-hero-cap">XP ras</div>
+        </div>
+        <div class="stats-lf-kpi">
+          <div class="stats-hero-num">${esc(emptyRuns)}</div>
+          <div class="stats-hero-cap">puste loty</div>
+        </div>
+        <div class="stats-lf-kpi warn">
+          <div class="stats-hero-num">${esc(stats.ships_lost)}</div>
+          <div class="stats-hero-cap">Pioniery utracone</div>
+        </div>
+      </div>
+      <div class="stats-lf-sizes">${sizeRows}</div>
+      <div class="stats-meters">${raceBlocks}</div>
+    </section>`;
+}
+
 function renderStatsSummary(reports) {
   const box = document.getElementById("stats-summary-body");
   if (!box) return;
   const filtered = filterReportsByPeriod(reports, _statsPeriod);
   const stats = aggregateReports(filtered);
+  const lfCard = renderLfDiscoveryCard(_statsLfReports);
   if (!stats.reports) {
-    box.innerHTML = '<p class="fleets-empty">Brak raportów w tym okresie.</p>';
+    box.innerHTML = `<div class="stats-summary"><p class="fleets-empty">Brak raportów w tym okresie.</p>${lfCard}</div>`;
     return;
   }
 
@@ -644,6 +764,7 @@ function renderStatsSummary(reports) {
           <div class="stats-meters">${shipBlocks}</div>
         </section>
       </div>
+      ${lfCard}
     </div>`;
 }
 
@@ -686,8 +807,11 @@ function renderStatsHistory(reports) {
     </div>`;
 }
 
-function renderStatsPanel(reports) {
+function renderStatsPanel(reports, lfReports) {
   _statsReports = Array.isArray(reports) ? reports : [];
+  if (lfReports !== undefined) {
+    _statsLfReports = Array.isArray(lfReports) ? lfReports : [];
+  }
   renderStatsSummary(_statsReports);
   renderStatsHistory(_statsReports);
 }
@@ -1612,7 +1736,7 @@ async function refreshFleets() {
   try {
     const data = await (await fetch("/api/fleets")).json();
     renderFleets(data);
-    renderStatsPanel(data.recent_reports || []);
+    renderStatsPanel(data.recent_reports || [], data.recent_lf_reports || []);
   } catch (err) {
     /* panel może jeszcze nie mieć danych */
   }

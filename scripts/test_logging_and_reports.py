@@ -19,6 +19,7 @@ from backend.bot.game.account.hub_resolve import (
 )
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.research_auto import _log_research_blocked
+from backend.bot.game.expeditions import lf_reports
 from backend.bot.game.expeditions import messages as expo_msg
 from backend.bot.game.expeditions import reports as expo_reports
 from backend.bot.game.expeditions import tick as expo_tick
@@ -133,6 +134,12 @@ def _use_temp_reports(rows: list[dict] | None = None) -> Path:
     expo_reports._loaded = False
     expo_reports._reports.clear()
     expo_reports._by_id.clear()
+    lf_path = folder / "lf_discovery_reports.json"
+    lf_path.write_text(json.dumps({"reports": []}, indent=2), encoding="utf-8")
+    lf_reports.REPORTS_PATH = lf_path
+    lf_reports._loaded = False
+    lf_reports._reports.clear()
+    lf_reports._by_id.clear()
     return path
 
 
@@ -148,7 +155,7 @@ def _raw_msg(msg_id: str, coords: str, result: str) -> dict:
         "date": "",
         "depletion": "0",
         "size": "0",
-        "messagetype": "18" if not coords.endswith(":16") else "15",
+        "messagetype": "18" if not coords.endswith(":16") else "41",
     }
 
 
@@ -274,7 +281,7 @@ def test_lf_reports_ignored_keep_position_16() -> None:
             _raw_msg("scan-ex", "3:99:16", "nothing"),
         ]
     )
-    added = expo_msg.scan_expedition_reports(page)
+    added, _lf_added = expo_msg.scan_expedition_reports(page)
     added_ids = {str(r.get("msg_id")) for r in added}
     assert added_ids == {"scan-ex"}, added_ids
     kept = expo_reports.get_all_reports()
