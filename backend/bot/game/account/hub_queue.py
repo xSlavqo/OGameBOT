@@ -498,11 +498,17 @@ def planned_arrivals(
         send_at = float(row.get("send_at") or 0)
         if send_at > moment + 1.0:
             arrive = send_at + max(0.0, eta_s)
+            when = "later"
         else:
             arrive = moment + max(0.0, eta_s)
+            when = "now"
         out[str(pid)] = [
             {
                 "at": arrive,
+                "arrive_at": arrive,
+                "when": when,
+                "eta_s": eta_s,
+                "send_at": send_at if when == "later" else 0.0,
                 "metal": int(row.get("metal") or 0),
                 "crystal": int(row.get("crystal") or 0),
                 "deuterium": int(row.get("deuterium") or 0),

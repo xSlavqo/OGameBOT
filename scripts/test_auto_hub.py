@@ -19,6 +19,7 @@ from backend.bot.game.account.hub_resolve import (
     get_active_hub_id,
     hub_in_flight,
     observe_hub_fs_from_fleets,
+    reconcile_active_hub,
     remember_hub_fs,
 )
 from backend.bot.game.account.hub_scan import save_hub_bar
@@ -165,6 +166,8 @@ def test_alarm_fs_in_flight_then_switch() -> None:
         save_hub_bar(MOON_B, 8_000_000, 2_000_000, 1_000_000)
         live = store.load_account()
         hid = get_active_hub_id(live, settings)
+        assert hid == MOON_A, hid
+        hid = reconcile_active_hub(settings)
         assert hid == MOON_B, hid
         live = store.load_account()
         assert live.active_hub_id == MOON_B
@@ -248,6 +251,8 @@ def test_fallback_321_hysteresis() -> None:
         live = store.load_account()
         hid = get_active_hub_id(live, settings)
         assert hid == MOON_A, f"histereza: 3M < 2×2M, zostaje A, jest {hid}"
+        hid = reconcile_active_hub(settings)
+        assert hid == MOON_A, f"reconcile histereza zostaje A, jest {hid}"
 
         def _rich_b(account: Account) -> bool:
             row = dict(account.moon_stocks.get(MOON_B) or {})
@@ -258,6 +263,8 @@ def test_fallback_321_hysteresis() -> None:
         store.mutate_account(_rich_b, save=True)
         live = store.load_account()
         hid = get_active_hub_id(live, settings)
+        assert hid == MOON_A, f"getter nie przełącza sam, jest {hid}"
+        hid = reconcile_active_hub(settings)
         assert hid == MOON_B, f"B ma ≥2× więcej 3:2:1, jest {hid}"
 
         def _empty_a(account: Account) -> bool:
@@ -281,7 +288,7 @@ def test_fallback_321_hysteresis() -> None:
 
         store.mutate_account(_empty_a, save=True)
         live = store.load_account()
-        hid = get_active_hub_id(live, settings)
+        hid = reconcile_active_hub(settings)
         assert hid == MOON_B, f"pusty hub <1M, drugi ma zasoby, jest {hid}"
     finally:
         _restore_settings(snap)
@@ -322,6 +329,61 @@ def test_manual_mode_does_not_switch() -> None:
         _restore_settings(snap)
 
 
+def test_getter_does_not_write_reconcile_writes_on_change() -> None:
+    snap = _save_settings()
+    try:
+        settings.hub_mode = "auto"
+        settings.dispatch_hub_id = MOON_A
+        path = _use_temp(
+            {
+                "player_name": "Tester",
+                "planets": {
+                    PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
+                    PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
+                },
+                "moon_stocks": {
+                    MOON_A: {
+                        "id": MOON_A,
+                        "metal": 2_000_000,
+                        "crystal": 0,
+                        "deuterium": 0,
+                        "ships": {"203": 2},
+                    },
+                    MOON_B: {
+                        "id": MOON_B,
+                        "metal": 5_000_000,
+                        "crystal": 0,
+                        "deuterium": 0,
+                        "ships": {"203": 8},
+                    },
+                },
+                "hub_stock": {"id": MOON_A, "metal": 2_000_000, "crystal": 0, "deuterium": 0},
+                "active_hub_id": MOON_A,
+            }
+        )
+        store.load_account()
+        before = path.read_text(encoding="utf-8")
+        live = store.load_account()
+        hid = get_active_hub_id(live, settings)
+        assert hid == MOON_A, hid
+        after_get = path.read_text(encoding="utf-8")
+        assert after_get == before, "get_active_hub_id zapisał account.json"
+
+        hid = reconcile_active_hub(settings)
+        assert hid == MOON_B, hid
+        after_switch = path.read_text(encoding="utf-8")
+        assert after_switch != before, "reconcile_active_hub nie zapisał zmiany huba"
+        disk = json.loads(after_switch)
+        assert str(disk.get("active_hub_id") or "") == MOON_B
+
+        hid2 = reconcile_active_hub(settings)
+        assert hid2 == MOON_B, hid2
+        after_again = path.read_text(encoding="utf-8")
+        assert after_again == after_switch, "reconcile zapisał bez realnej zmiany"
+    finally:
+        _restore_settings(snap)
+
+
 def main() -> None:
     test_migrate_hub_stock_to_moon_stocks()
     test_save_two_moon_stocks()
@@ -329,7 +391,8 @@ def main() -> None:
     test_manual_deploy_from_eventlist()
     test_fallback_321_hysteresis()
     test_manual_mode_does_not_switch()
-    print("OK: migracja moon_stocks, 2 księżyce, FS in_flight/ETA, Stacjonuj, 3:2:1, manual")
+    test_getter_does_not_write_reconcile_writes_on_change()
+    print("OK: migracja moon_stocks, 2 księżyce, FS in_flight/ETA, Stacjonuj, 3:2:1, manual, czysty getter")
 
 
 if __name__ == "__main__":

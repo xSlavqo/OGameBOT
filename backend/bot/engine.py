@@ -105,6 +105,13 @@ def _loop_until_stop(context) -> None:
             logger.debug("temperatura — %s", exc)
         context = _safe_tick(context, "fleet_watch", tick_fleet_watch)
         try:
+            from backend.bot.core.state.settings import settings
+            from backend.bot.game.account.hub_resolve import reconcile_active_hub
+
+            reconcile_active_hub(settings)
+        except Exception as exc:
+            logger.debug("reconcile hub — %s", exc)
+        try:
             from backend.bot.game.fleet_watch.pending_transports import tick_stale_landing_sync
 
             tick_stale_landing_sync(context)

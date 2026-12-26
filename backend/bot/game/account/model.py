@@ -859,6 +859,8 @@ class Account:
         self.hub_fs_eta_ts: float | None = None
         # Lecące TAM + planety do syncu paska (dawniej runtime/pending_transports.json).
         self.pending_transports: dict[str, Any] = blank_pending_transports()
+        # Plany Alarmowego FS: event_id → okno ucieczki (przeżywa restart).
+        self.alarm_fs_plans: dict[str, dict[str, Any]] = {}
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -905,6 +907,7 @@ class Account:
             "hub_fs_target_id": self.hub_fs_target_id or "",
             "hub_fs_eta_ts": float(self.hub_fs_eta_ts or 0) or None,
             "pending_transports": copy_pending_transports(self.pending_transports),
+            "alarm_fs_plans": copy_alarm_fs_plans(self.alarm_fs_plans),
         }
 
     @classmethod
@@ -948,6 +951,7 @@ class Account:
         migrate_hub_stock_into_moon_stocks(account)
         sync_hub_stock_from_moons(account)
         account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
+        account.alarm_fs_plans = copy_alarm_fs_plans(raw.get("alarm_fs_plans"))
         return account
 
     def advance(self, now: float) -> None:
@@ -1100,6 +1104,23 @@ def sync_hub_stock_from_moons(account: Account) -> None:
         if not isinstance(account.moon_stocks, dict):
             account.moon_stocks = {}
         account.moon_stocks[hid] = hub
+
+
+def copy_alarm_fs_plans(raw: Any) -> dict[str, dict[str, Any]]:
+    """Kopia planów ucieczki Alarm FS (event_id → plan)."""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, row in raw.items():
+        eid = str(key or "").strip()
+        if not eid or not isinstance(row, dict):
+            continue
+        item = dict(row)
+        obj = item.get("object")
+        if isinstance(obj, dict):
+            item["object"] = dict(obj)
+        out[eid] = item
+    return out
 
 
 def copy_pending_transports(raw: Any) -> dict[str, Any]:

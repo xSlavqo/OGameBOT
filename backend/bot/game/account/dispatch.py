@@ -273,12 +273,16 @@ def _step_lock_until(planet: Planet, step: dict[str, Any], now: float) -> float:
     return until
 
 
-def _pending_from_orders(planet: Planet, orders: list | None) -> list[dict[str, Any]]:
+def _pending_from_orders(
+    planet: Planet,
+    orders: list | None,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
     """Nieopłacone kliknięcia z wyniku schedule — dispatch sam nie liczy osi."""
     levels = _complete_paid(planet)
     sats = int(planet.ships.get("212") or 0)
     out: list[dict[str, Any]] = []
-    now = time.time()
+    moment = time.time() if now is None else float(now)
     for raw in orders or []:
         if not isinstance(raw, dict):
             continue
@@ -287,17 +291,16 @@ def _pending_from_orders(planet: Planet, orders: list | None) -> list[dict[str, 
         if int(raw.get("item_id") or 0) <= 0:
             continue
         # Lab przeskoczony na osi nie wchodzi; zablokowany krok czeka na realny start.
-        lock_until = _step_lock_until(planet, raw, now)
-        if lock_until > now + 1.0 and int(raw.get("item_id") or 0) == 31:
+        lock_until = _step_lock_until(planet, raw, moment)
+        if lock_until > moment + 1.0 and int(raw.get("item_id") or 0) == 31:
             continue
         # Aktywny wpis kolejki nie wchodzi do paczki, nawet przy starej fladze paid=false.
         skip_active = False
-        now = time.time()
         for i, qrow in enumerate(planet.build_queue or []):
             same = int(qrow.get("id") or 0) == int(raw.get("item_id") or 0) and int(
                 qrow.get("to") or 0
             ) == int(raw.get("to_level") or raw.get("to") or 0)
-            if same and hasattr(planet, "row_is_paid") and planet.row_is_paid(qrow, i, now):
+            if same and hasattr(planet, "row_is_paid") and planet.row_is_paid(qrow, i, moment):
                 skip_active = True
                 break
         if skip_active:
@@ -361,21 +364,21 @@ def _flight_eta_s(hub: HubPlace | None, dest: Planet) -> int:
     return max(0, int(row.get("seconds") or 0))
 
 
-def _slot1_row(planet: Planet) -> dict[str, Any] | None:
-    now = time.time()
+def _slot1_row(planet: Planet, now: float | None = None) -> dict[str, Any] | None:
+    moment = time.time() if now is None else float(now)
     for i, row in enumerate(planet.build_queue or []):
-        paid = planet.row_is_paid(row, i, now) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        paid = planet.row_is_paid(row, i, moment) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
         if not paid:
             continue
         end = float(row.get("end") or 0)
-        if end > now:
+        if end > moment:
             return row
     return None
 
 
-def _queue_running(planet: Planet) -> bool:
+def _queue_running(planet: Planet, now: float | None = None) -> bool:
     """True gdy w grze leci opłacony budynek z timerem."""
-    return _slot1_row(planet) is not None
+    return _slot1_row(planet, now) is not None
 
 
 def _load_last_packs() -> dict[str, Any]:
@@ -419,13 +422,14 @@ def _queue_row_label(row: dict[str, Any]) -> str:
     return _item_name(int(row.get("id") or row.get("item_id") or 0), to_level)
 
 
-def _queue_remain(planet: Planet) -> tuple[float, str]:
+def _queue_remain(planet: Planet, now: float | None = None) -> tuple[float, str]:
     """Koniec kolejki z obiektu planety — ta sama godzina co karta / oś."""
-    return planet.queue_remain(time.time())
+    moment = time.time() if now is None else float(now)
+    return planet.queue_remain(moment)
 
 
-def _slot1_label(planet: Planet) -> str:
-    row = _slot1_row(planet)
+def _slot1_label(planet: Planet, now: float | None = None) -> str:
+    row = _slot1_row(planet, now)
     if row is None:
         return ""
     name = str(row.get("name") or "").strip()
@@ -575,7 +579,9 @@ def _row_from_planet(
     *,
     orders: list | None = None,
     account: Account | None = None,
+    now: float | None = None,
 ) -> dict[str, Any]:
+    moment = time.time() if now is None else float(now)
     hourly = planet.effective_hourly() if hasattr(planet, "effective_hourly") else {}
     pot = {
         "metal": int((hourly or {}).get("metal") or 0),
@@ -595,7 +601,7 @@ def _row_from_planet(
     eta_s = _flight_eta_s(hub, planet)
     gap_s = _next_pack_gap_s(eta_s)
     local = _local_at_eta(stock, pot, caps, eta_s)
-    pending = _pending_from_orders(planet, orders)
+    pending = _pending_from_orders(planet, orders, moment)
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
     first_click = list(prefix) + ([first_eco] if first_eco is not None else [])
@@ -609,14 +615,14 @@ def _row_from_planet(
     if not steps:
         wait = 0.0
     is_hub = _is_hub_planet(planet, hub)
-    remain_s, remain_label = _queue_remain(planet)
-    queue_running = _queue_running(planet)
+    remain_s, remain_label = _queue_remain(planet, moment)
+    queue_running = _queue_running(planet, moment)
     timing_remain = remain_s if queue_running else 0.0
     lock_remain = 0.0
     if pending:
-        lock_until = _step_lock_until(planet, pending[0], time.time())
-        if lock_until > time.time() + 1.0:
-            lock_remain = lock_until - time.time()
+        lock_until = _step_lock_until(planet, pending[0], moment)
+        if lock_until > moment + 1.0:
+            lock_remain = lock_until - moment
             timing_remain = max(timing_remain, lock_remain)
     if first_click:
         next_step = {
@@ -671,7 +677,7 @@ def _row_from_planet(
         "remain_s": remain_s,
         "lock_remain_s": lock_remain,
         "queue_running": queue_running,
-        "slot1_label": remain_label or _slot1_label(planet),
+        "slot1_label": remain_label or _slot1_label(planet, moment),
         "pack_anchor": remain_label,
         "next_label": str(next_step.get("label") or ""),
         "next_metal": next_cost["metal"],
@@ -709,11 +715,17 @@ def _row_from_planet(
         "skip": skip_code,
         "dispatch_on": (not is_hub) and _dispatch_on(planet.id),
         "can_send": (not is_hub) and skip_code == "",
-        "send_at": _send_at(skip_code, timing_remain, eta_s, is_hub),
+        "send_at": _send_at(skip_code, timing_remain, eta_s, is_hub, now=moment),
     }
 
 
-def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> float:
+def _send_at(
+    skip_code: str,
+    remain_s: float,
+    eta_s: float,
+    is_hub: bool,
+    now: float | None = None,
+) -> float:
     """Unix: kiedy ruszyć z huba, by dolecieć 60 s przed końcem kolejki."""
     if is_hub or skip_code in (
         "hub",
@@ -727,7 +739,8 @@ def _send_at(skip_code: str, remain_s: float, eta_s: float, is_hub: bool) -> flo
     ):
         return 0.0
     wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
-    return time.time() + wait
+    moment = time.time() if now is None else float(now)
+    return moment + wait
 
 
 def _queue_sort_key(row: dict[str, Any]) -> tuple:
@@ -755,7 +768,13 @@ def _assign_queue_ranks(rows: list[dict[str, Any]]) -> None:
         row["rank_total"] = total
 
 
-def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hub: HubPlace | None) -> None:
+def apply_lab_research(
+    account: Account,
+    row: dict[str, Any],
+    planet: Planet,
+    hub: HubPlace | None,
+    now: float | None = None,
+) -> None:
     """
     Lab: budowa zostaje przy zwykłej paczce (raz, mag, za_wczesnie).
     Dokładamy tylko brak na następny klik badania. Ponad mag może iść tylko badanie.
@@ -775,8 +794,9 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
 
     if not research_click_on(account):
         return
-    blocked_until, _why = research_blocked_until(account, time.time())
-    if blocked_until > time.time() + 1e-6:
+    moment = time.time() if now is None else float(now)
+    blocked_until, _why = research_blocked_until(account, moment)
+    if blocked_until > moment + 1e-6:
         return
     if str(planet.id) != lab_id(account):
         return
@@ -823,14 +843,13 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
     if not research_cargo:
         return
 
-    now = time.time()
     remain_r = research_remain_s(account)
     idle = lab_idle(account)
     if idle:
-        r_send_at = now
+        r_send_at = moment
     else:
         wait = max(0.0, remain_r - eta_s - _ARRIVE_LEAD_S)
-        r_send_at = now + wait
+        r_send_at = moment + wait
     b_send_at = float(row.get("send_at") or 0)
     b_skip = str(row.get("skip_code") or "")
     build_window = b_skip not in ("za_wczesnie", "hub", "brak_huba", "wylaczona", "autobudowa")
@@ -864,7 +883,7 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
     row["skip"] = skip
     row["can_send"] = skip == "" and send_n > 0
     if idle or r_send_at <= b_send_at or b_send_at <= 0 or not combine:
-        row["send_at"] = r_send_at if r_send_at > 0 else now
+        row["send_at"] = r_send_at if r_send_at > 0 else moment
     if r_label:
         row["next_label"] = r_label
 
@@ -874,6 +893,7 @@ def preview_all(
     plans: dict[str, Any] | None = None,
     *,
     hub: HubPlace | None = None,
+    now: float | None = None,
 ) -> dict[str, dict[str, Any]]:
     """planet_id → szkic paczki z przekazanego wyniku schedule."""
     if hub is None:
@@ -883,7 +903,7 @@ def preview_all(
     for planet in account.planets.values():
         plan = plans.get(str(planet.id)) or plans.get(planet.id) or {}
         orders = list(plan.get("orders") or []) if isinstance(plan, dict) else []
-        rows.append(_row_from_planet(planet, hub, orders=orders, account=account))
+        rows.append(_row_from_planet(planet, hub, orders=orders, account=account, now=now))
     return {str(row["planet_id"]): row for row in rows}
 
 
@@ -893,6 +913,7 @@ def plan_dispatch(
     *,
     hub: HubPlace | None = None,
     flying: set[str] | None = None,
+    now: float | None = None,
 ) -> dict[str, Any]:
     """
     Plan dostaw z huba: snapshot + wynik schedule + pending/flying + aktywny hub.
@@ -903,15 +924,15 @@ def plan_dispatch(
 
     if hub is None:
         hub = find_hub(account)
-    tickets = preview_all(account, plans, hub=hub)
+    tickets = preview_all(account, plans, hub=hub, now=now)
     dispatch: dict[str, Any] = {}
     by_id = {str(p.id): p for p in account.planets.values()}
     for pid, ticket in tickets.items():
         planet = by_id.get(str(pid))
         plan = plans.get(str(pid)) or {}
-        packed = dispatch_from_plan(ticket, plan if isinstance(plan, dict) else {}, account)
+        packed = dispatch_from_plan(ticket, plan if isinstance(plan, dict) else {}, account, now=now)
         if planet is not None:
-            apply_lab_research(account, packed, planet, hub)
+            apply_lab_research(account, packed, planet, hub, now=now)
         dispatch[str(pid)] = packed
     flying_all = set(flying or [])
     flying_all |= flying_dests_from_pending(account)
@@ -947,7 +968,11 @@ def _order_card(step: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _restore_build_dispatch(row: dict[str, Any], account: Account | None = None) -> None:
+def _restore_build_dispatch(
+    row: dict[str, Any],
+    account: Account | None = None,
+    now: float | None = None,
+) -> None:
     """Paczka budowy jak w _row_from_planet: zapas na lot, 60 s przed końcem kolejki."""
     if row.get("is_hub"):
         return
@@ -983,13 +1008,14 @@ def _restore_build_dispatch(row: dict[str, Any], account: Account | None = None)
     row["skip_code"] = skip
     row["skip"] = skip
     row["can_send"] = skip == ""
-    row["send_at"] = _send_at(skip, timing_remain, eta_s, False)
+    row["send_at"] = _send_at(skip, timing_remain, eta_s, False, now=now)
 
 
 def dispatch_from_plan(
     ticket: dict[str, Any],
     plan: dict[str, Any],
     account: Account | None = None,
+    now: float | None = None,
 ) -> dict[str, Any]:
     """Paczka = te same orders co wykres / autobudowa. Hub liczy tylko brak."""
     out = dict(ticket)
@@ -999,7 +1025,7 @@ def dispatch_from_plan(
     planet = None
     if account is not None:
         planet = account.planet(str(out.get("planet_id") or ""))
-    now = time.time()
+    moment = time.time() if now is None else float(now)
     for raw in plan.get("orders") or []:
         if not isinstance(raw, dict):
             continue
@@ -1011,22 +1037,22 @@ def dispatch_from_plan(
                 same = int(qrow.get("id") or 0) == int(raw.get("item_id") or 0) and int(
                     qrow.get("to") or 0
                 ) == int(raw.get("to_level") or raw.get("to") or 0)
-                if same and planet.row_is_paid(qrow, i, now):
+                if same and planet.row_is_paid(qrow, i, moment):
                     skip_active = True
                     break
             if skip_active:
                 continue
         if planet is not None:
-            lock_until = _step_lock_until(planet, raw, now)
-            if lock_until > now + 1.0 and int(raw.get("item_id") or 0) == 31:
+            lock_until = _step_lock_until(planet, raw, moment)
+            if lock_until > moment + 1.0 and int(raw.get("item_id") or 0) == 31:
                 continue
         pending.append(dict(raw))
     if pending and planet is not None:
-        lock_until = _step_lock_until(planet, pending[0], now)
-        if lock_until > now + 1.0:
-            out["lock_remain_s"] = lock_until - now
+        lock_until = _step_lock_until(planet, pending[0], moment)
+        if lock_until > moment + 1.0:
+            out["lock_remain_s"] = lock_until - moment
     if not pending:
-        _restore_build_dispatch(out, account)
+        _restore_build_dispatch(out, account, now=moment)
         return out
     gap_s = int(out.get("gap_s") or 0)
     local = {key: int(out.get(f"local_{key}") or 0) for key in _RES}
@@ -1048,7 +1074,7 @@ def dispatch_from_plan(
     out["seconds"] = _work_s(steps)
     out["n"] = _counted_n(steps)
     # Overlay badań nie może dostać starej kwoty przy nowym koszcie paczki.
-    _restore_build_dispatch(out, account)
+    _restore_build_dispatch(out, account, now=moment)
     return out
 
 

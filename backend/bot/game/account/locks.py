@@ -18,6 +18,8 @@ _LAB = 31
 _NANITE = 15
 _YARD = 21
 _SHIPYARD_LOCK_IDS = (_NANITE, _YARD)
+# Wpis stoczni bez `end`: stała zajętość, bez `now` (fingerprint planu nie tyka).
+_SHIPYARD_OPEN_BUSY = 10**12
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -91,9 +93,9 @@ def shipyard_busy_until(planet: Any, now: float) -> float:
         if _int(row.get("quantity") or row.get("qty"), 1) < 1:
             continue
         end = _float(row.get("end"))
-        # Wpis bez końca nadal blokuje stocznię w tej chwili.
+        # Wpis bez końca nadal blokuje stocznię — stała flaga, nie `now + 1`.
         if end <= 0:
-            until = max(until, moment + 1.0)
+            until = max(until, float(_SHIPYARD_OPEN_BUSY))
             continue
         if end > moment and end > until:
             until = end

@@ -25,6 +25,7 @@ from backend.bot.game.account.hub_queue import planned_arrivals
 from backend.bot.game.account.timeline import (
     clear_plan_drops,
     clear_planned_drops,
+    set_axis_pass,
     set_plan_drops,
     set_planned_drops,
 )
@@ -82,8 +83,10 @@ def plan_schedule(
     """Tylko oś i kolejność budów — bez dosyłu i bez klikania."""
     if planned is None:
         clear_planned_drops()
+        set_axis_pass(1)
     else:
         set_planned_drops(planned)
+        set_axis_pass(2)
     set_plan_drops(incoming)
     planets: dict[str, Any] = {}
     try:
@@ -141,52 +144,58 @@ def _plan_account_body(
     inputs = collect_inputs(account, trips=trips, now=now)
     incoming = list(inputs.get("incoming") or [])
     moment = inputs.get("now")
-    planets = plan_schedule(
-        account,
-        incoming,
-        now=moment,
-        limit=limit,
-    )
-    research = lab_status(account)
-    blocked = research.get("blocked") or {}
-    for pid, row in planets.items():
-        if isinstance(row, dict):
-            row["lab_blocked"] = bool(blocked.get(str(pid)))
-    dispatch = plan_dispatch(
-        account,
-        planets,
-        hub=inputs.get("hub"),
-        flying=set(inputs.get("flying") or []),
-    )
-    planned = planned_arrivals(
-        dispatch,
-        now=moment,
-        account=account,
-        hub=inputs.get("hub"),
-    )
-    if planned:
+    try:
         planets = plan_schedule(
             account,
             incoming,
             now=moment,
             limit=limit,
-            planned=planned,
         )
+        research = lab_status(account)
+        blocked = research.get("blocked") or {}
         for pid, row in planets.items():
             if isinstance(row, dict):
                 row["lab_blocked"] = bool(blocked.get(str(pid)))
-    for pid, row in planets.items():
-        if isinstance(row, dict):
-            row["dispatch"] = dispatch.get(str(pid)) or {}
-    return {
-        "planets": planets,
-        "dispatch": dispatch,
-        "research": research,
-        "hub_id": inputs.get("hub_id") or "",
-        "incoming": incoming,
-        "planned_arrivals": planned,
-        "queue_max": 5,
-    }
+        dispatch = plan_dispatch(
+            account,
+            planets,
+            hub=inputs.get("hub"),
+            flying=set(inputs.get("flying") or []),
+            now=moment,
+        )
+        planned = planned_arrivals(
+            dispatch,
+            now=moment,
+            account=account,
+            hub=inputs.get("hub"),
+        )
+        if planned:
+            planets = plan_schedule(
+                account,
+                incoming,
+                now=moment,
+                limit=limit,
+                planned=planned,
+            )
+            for pid, row in planets.items():
+                if isinstance(row, dict):
+                    row["lab_blocked"] = bool(blocked.get(str(pid)))
+        for pid, row in planets.items():
+            if isinstance(row, dict):
+                row["dispatch"] = dispatch.get(str(pid)) or {}
+        return {
+            "planets": planets,
+            "dispatch": dispatch,
+            "research": research,
+            "hub_id": inputs.get("hub_id") or "",
+            "incoming": incoming,
+            "planned_arrivals": planned,
+            "queue_max": 5,
+        }
+    finally:
+        # Następny request_and_schedule poza orkiestratorem = przebieg 1.
+        clear_planned_drops()
+        set_axis_pass(1)
 
 
 def plan_with_hub(

@@ -472,12 +472,28 @@ def test_idle_busy_until_keeps_plan_fingerprint() -> None:
     planet = acc.planet("p1")
     assert research_busy_until(acc, now) == 0
     assert shipyard_busy_until(planet, now) == 0
-    finger1 = _scheme_fingerprint(planet, 10)
+    finger1 = _scheme_fingerprint(planet, 10, now=now)
     time.sleep(1.1)
     later = time.time()
     assert research_busy_until(acc, later) == 0
     assert shipyard_busy_until(planet, later) == 0
-    finger2 = _scheme_fingerprint(planet, 10)
+    finger2 = _scheme_fingerprint(planet, 10, now=later)
+    assert finger1 == finger2, (finger1, finger2)
+
+
+def test_shipyard_without_end_keeps_plan_fingerprint() -> None:
+    """Wpis stoczni bez end: stała zajętość, odcisk nie tyka co sekundę."""
+    now = time.time()
+    acc = _account({"p1": _planet("p1", name="Yard", goals=[{"id": LAB, "to": 9}])})
+    planet = acc.planet("p1")
+    planet.ship_queue = [{"id": DT, "name": "DT", "quantity": 3, "start": now, "end": 0, "paid": True}]
+    busy1 = shipyard_busy_until(planet, now)
+    assert busy1 > now, busy1
+    finger1 = _scheme_fingerprint(planet, 10, now=now)
+    later = now + 1.2
+    busy2 = shipyard_busy_until(planet, later)
+    assert busy2 == busy1, (busy1, busy2)
+    finger2 = _scheme_fingerprint(planet, 10, now=later)
     assert finger1 == finger2, (finger1, finger2)
 
 
@@ -552,6 +568,7 @@ def main() -> None:
     test_robot_factory_independent_of_shipyard()
     test_dispatch_packs_mine_while_lab_skipped()
     test_idle_busy_until_keeps_plan_fingerprint()
+    test_shipyard_without_end_keeps_plan_fingerprint()
     test_ready_lab_does_not_escape_start_delay()
     test_web_panel_starts_on_free_port()
     print("OK: 4 blokady OGame, schedule/dispatch/autobuild/research, panel WWW")

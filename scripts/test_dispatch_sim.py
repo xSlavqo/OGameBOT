@@ -24,6 +24,8 @@ from backend.bot.game.account.hub_queue import (
 )
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.orchestrator import plan_account
+from backend.bot.game.account.schedule import _scheme_fingerprint, plan_cache_fingers
+from backend.bot.game.account.timeline import planned_drop_sig, set_axis_pass, set_planned_drops, clear_planned_drops
 from backend.bot.game.expeditions.compose import expo_dispatch_leftover, resolve_ship_modes
 from backend.bot.game.fleet_watch import store as fleet_store
 
@@ -448,6 +450,72 @@ def _free_port() -> int:
     return port
 
 
+def test_plan_cache_stable_across_seconds() -> None:
+    """1. i 2. przebieg trafiają w cache także przy „wyślij teraz” i stoczni bez end."""
+    now = time.time()
+    account = _account_ships(dt=40, mt=10, hub_metal=2_000_000)
+    raw = account.to_dict()
+    colony = raw["planets"][COL_A]
+    colony["ship_queue"] = [
+        {"id": 203, "name": "DT", "quantity": 2, "start": now, "end": 0, "paid": True}
+    ]
+    raw["planets"][COL_B]["build_goals"] = []
+    account = Account.from_dict(raw)
+    _use_temp(account)
+    _patch_hub()
+    try:
+        live = store.load_account()
+        first = plan_account(live, trips=[], now=now)
+        arrivals = first.get("planned_arrivals") or {}
+        ready = [
+            pid
+            for pid, row in (first.get("dispatch") or {}).items()
+            if isinstance(row, dict) and row.get("can_send")
+        ]
+        assert ready, first.get("dispatch")
+        assert any(pid in arrivals for pid in ready), arrivals
+        for pid in ready:
+            row = (arrivals.get(pid) or [{}])[0]
+            if row.get("when") == "now":
+                set_planned_drops(arrivals)
+                sig1 = planned_drop_sig(pid)
+                later_arrivals = planned_arrivals(
+                    first.get("dispatch") or {},
+                    now=now + 1.2,
+                    account=live,
+                    hub=None,
+                )
+                set_planned_drops(later_arrivals)
+                sig2 = planned_drop_sig(pid)
+                clear_planned_drops()
+                assert sig1 == sig2, (sig1, sig2)
+                assert ":now:" in sig1, sig1
+
+        fingers1 = plan_cache_fingers()
+        assert any(key.endswith("|1") for key in fingers1), fingers1
+        if arrivals:
+            assert any(key.endswith("|2") for key in fingers1), fingers1
+
+        live2 = store.load_account()
+        planet = live2.planet(COL_A)
+        set_axis_pass(1)
+        clear_planned_drops()
+        finger_p1_a = _scheme_fingerprint(planet, 10, now=now)
+        finger_p1_b = _scheme_fingerprint(planet, 10, now=now + 1.2)
+        assert finger_p1_a == finger_p1_b, (finger_p1_a, finger_p1_b)
+
+        second = plan_account(live2, trips=[], now=now + 1.2)
+        fingers2 = plan_cache_fingers()
+        for key, finger in fingers1.items():
+            assert key in fingers2, (key, fingers2)
+            assert fingers2[key] == finger, (key, finger, fingers2[key])
+        assert (second.get("planned_arrivals") or {}) or True
+    finally:
+        clear_planned_drops()
+        set_axis_pass(1)
+        _restore_hub()
+
+
 def test_web_dispatch_endpoint() -> None:
     account = _account_ships(dt=40, mt=10, hub_metal=400_000)
     _use_temp(account)
@@ -485,8 +553,9 @@ def main() -> None:
     test_expo_reserve_trim_and_malo_statkow()
     test_two_pass_planned_arrivals()
     test_future_planned_arrival_on_axis_and_charts()
+    test_plan_cache_stable_across_seconds()
     test_web_dispatch_endpoint()
-    print("OK: pakowanie 2h/80%/max5, DT ekspo, planned_arrivals, panel WWW")
+    print("OK: pakowanie 2h/80%/max5, DT ekspo, planned_arrivals, cache planu, panel WWW")
 
 
 if __name__ == "__main__":

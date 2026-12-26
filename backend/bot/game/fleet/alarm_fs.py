@@ -27,23 +27,48 @@ _IMMOBILE = {212, 217}
 _SPEEDS = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
 _SEND_TRIES = 3
 
-# event_id → plan ucieczki
-_plans: dict[str, dict[str, Any]] = {}
 # obiekty z żywym atakiem (pauza ekspo / dosył)
 _attacked_ids: set[str] = set()
 _busy = False
 
 
+def _copy_plans(raw: Any) -> dict[str, dict[str, Any]]:
+    from backend.bot.game.account.model import copy_alarm_fs_plans
+
+    return copy_alarm_fs_plans(raw)
+
+
+def _load_plans() -> dict[str, dict[str, Any]]:
+    from backend.bot.game.account.store import load_account
+
+    return _copy_plans(getattr(load_account(), "alarm_fs_plans", None))
+
+
+def _save_plans(plans: dict[str, dict[str, Any]]) -> None:
+    from backend.bot.game.account.store import mutate_account
+
+    body = _copy_plans(plans)
+
+    def _apply(account: Any) -> bool:
+        account.alarm_fs_plans = _copy_plans(body)
+        return True
+
+    mutate_account(_apply, save=True)
+
+
 def reset_alarm_fs_state() -> None:
     """Testy: wyczyść plany i blokady."""
     global _busy
-    _plans.clear()
     _attacked_ids.clear()
     _busy = False
+    try:
+        _save_plans({})
+    except Exception:
+        pass
 
 
 def alarm_fs_plans() -> dict[str, dict[str, Any]]:
-    return {key: dict(row) for key, row in _plans.items()}
+    return _load_plans()
 
 
 def attacked_object_ids() -> set[str]:
@@ -499,6 +524,8 @@ def sync_alarm_plans(
     live = collect_alarm_attacks(fleets)
     live_ids: set[str] = set()
     attacked: set[str] = set()
+    plans = _load_plans()
+    changed = False
 
     for fleet in live:
         obj = match_attacked_object(fleet, objects)
@@ -509,9 +536,12 @@ def sync_alarm_plans(
             continue
         live_ids.add(eid)
         attacked.add(str(obj.get("id") or ""))
-        if eid in _plans:
-            plan = _plans[eid]
-            plan["arrival_time"] = int(fleet.get("arrival_time") or plan.get("arrival_time") or 0)
+        if eid in plans:
+            plan = plans[eid]
+            new_arrival = int(fleet.get("arrival_time") or plan.get("arrival_time") or 0)
+            if int(plan.get("arrival_time") or 0) != new_arrival:
+                plan["arrival_time"] = new_arrival
+                changed = True
             plan["object"] = dict(obj)
             continue
         flee_at, lead_s = roll_flee_at(
@@ -521,7 +551,7 @@ def sync_alarm_plans(
             lead_max_m=hi,
             rng=rng,
         )
-        _plans[eid] = {
+        plans[eid] = {
             "event_id": eid,
             "object_id": str(obj.get("id") or ""),
             "object": dict(obj),
@@ -536,6 +566,7 @@ def sync_alarm_plans(
             "no_ships": False,
             "no_target": False,
         }
+        changed = True
         logger.info(
             "Alarm FS: plan %s na %s, ucieczka za %.0fs (próg %.1f min)",
             eid,
@@ -545,16 +576,23 @@ def sync_alarm_plans(
         )
 
     cancelled: list[str] = []
-    for eid, plan in list(_plans.items()):
-        if eid in live_ids:
+    for eid, plan in list(plans.items()):
+        arrival = int(plan.get("arrival_time") or 0)
+        expired = bool(arrival) and arrival < ts
+        if eid in live_ids and not expired:
             continue
-        if plan.get("handled"):
-            _plans.pop(eid, None)
+        if plan.get("handled") or expired:
+            plans.pop(eid, None)
+            changed = True
             continue
         plan["cancelled"] = True
         cancelled.append(eid)
         logger.info("Alarm FS: atak %s zniknął — anuluję ucieczkę", eid)
-        _plans.pop(eid, None)
+        plans.pop(eid, None)
+        changed = True
+
+    if changed:
+        _save_plans(plans)
 
     _attacked_ids.clear()
     _attacked_ids.update(x for x in attacked if x)
@@ -569,7 +607,7 @@ def sync_alarm_plans(
 def due_plans(now: float | None = None) -> list[dict[str, Any]]:
     ts = float(now if now is not None else time.time())
     rows = []
-    for plan in _plans.values():
+    for plan in _load_plans().values():
         if plan.get("handled") or plan.get("cancelled"):
             continue
         if float(plan.get("flee_at") or 0) <= ts:
@@ -579,11 +617,13 @@ def due_plans(now: float | None = None) -> list[dict[str, Any]]:
 
 
 def mark_handled(event_id: str, **extra: Any) -> None:
-    plan = _plans.get(str(event_id))
+    plans = _load_plans()
+    plan = plans.get(str(event_id))
     if plan is None:
         return
     plan["handled"] = True
     plan.update(extra)
+    _save_plans(plans)
 
 
 def _ships_from_scan(scan: dict[str, Any]) -> dict[int, int]:

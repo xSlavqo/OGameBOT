@@ -43,6 +43,7 @@ from backend.bot.game.account.timeline import (
     _point,
     _potential,
     _still_growing,
+    plan_axis_pass,
     planned_drop_sig,
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
@@ -58,7 +59,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v33_hub_wait_cap"
+_SCHED_LOGIC = "build_seq_v34_stable_pass_cache"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -106,6 +107,8 @@ def _ensure_plan_cache() -> None:
             except (TypeError, ValueError):
                 continue
             key = str(pid)
+            if "|" not in key:
+                key = f"{key}|1"
             _plan_drift[key] = (finger, anchor, [dict(item) for item in template if isinstance(item, dict)])
             scheme = row.get("scheme")
             if isinstance(scheme, dict):
@@ -188,13 +191,25 @@ def _stock_allows_early_start(
     return candidate + 30 < frozen_start
 
 
+def _plan_cache_key(planet_id: str) -> str:
+    """Osobny slot 1. przebiegu (bez planned_arrivals) i 2. (z planned_arrivals)."""
+    return f"{planet_id}|{plan_axis_pass()}"
+
+
+def plan_cache_fingers() -> dict[str, str]:
+    """Testy: klucz cache → fingerprint."""
+    _ensure_plan_cache()
+    with _plan_lock:
+        return {key: hit[0] for key, hit in _plan_drift.items()}
+
+
 def _can_reuse_plan(planet: Planet, finger: str, moment: float) -> bool:
     """True = pomiń plan_orders; szablon z cache. False = pełna symulacja."""
     if _ALWAYS_RESIMULATE:
         return False
     _ensure_plan_cache()
     with _plan_lock:
-        hit = _plan_drift.get(str(planet.id))
+        hit = _plan_drift.get(_plan_cache_key(str(planet.id)))
     if hit is None or hit[0] != finger:
         return False
     if _stock_allows_early_start(planet, moment, hit):
@@ -369,12 +384,12 @@ def _paid_queue_rows(planet: Planet, moment: float) -> list[dict[str, Any]]:
     return out
 
 
-def _unpaid_queue_rows(planet: Planet) -> list[dict[str, Any]]:
+def _unpaid_queue_rows(planet: Planet, now: float | None = None) -> list[dict[str, Any]]:
     """Planowane sloty 2–5 (bez kosztu w grze)."""
-    now = time.time()
+    moment = time.time() if now is None else float(now)
     out: list[dict[str, Any]] = []
     for i, row in enumerate(planet.build_queue or []):
-        paid = planet.row_is_paid(row, i, now) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        paid = planet.row_is_paid(row, i, moment) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
         if paid:
             continue
         out.append(dict(row))
@@ -429,20 +444,20 @@ def _unpaid_as_scheme_steps(planet: Planet, unpaid: list[dict[str, Any]]) -> lis
     return steps
 
 
-def _scheme_fingerprint(planet: Planet, limit: int) -> str:
+def _scheme_fingerprint(planet: Planet, limit: int, now: float | None = None) -> str:
     """Klucz stabilności: poziomy + parametry wzoru (bez kupki surowców)."""
     levels = sorted((int(k), int(v or 0)) for k, v in planet.buildings.items())
     account = planet.account
-    now = time.time()
+    moment = time.time() if now is None else float(now)
     paid = sorted(
         (int(r.get("id") or 0), int(r.get("to") or 0), int(float(r.get("end") or 0)))
         for i, r in enumerate(planet.build_queue or [])
-        if (planet.row_is_paid(r, i, now) if hasattr(planet, "row_is_paid") else r.get("paid"))
+        if (planet.row_is_paid(r, i, moment) if hasattr(planet, "row_is_paid") else r.get("paid"))
     )
     unpaid = sorted(
         (int(r.get("id") or 0), int(r.get("to") or 0))
         for i, r in enumerate(planet.build_queue or [])
-        if not (planet.row_is_paid(r, i, now) if hasattr(planet, "row_is_paid") else r.get("paid"))
+        if not (planet.row_is_paid(r, i, moment) if hasattr(planet, "row_is_paid") else r.get("paid"))
     )
     return "|".join(
         [
@@ -467,9 +482,9 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(unpaid),
             goals_fingerprint(planet),
             planned_drop_sig(str(planet.id)),
-            str(int(research_busy_until(account, now))),
-            str(int(shipyard_busy_until(planet, now))),
-            str(int(shipyard_blocked_until(planet, now)[0])),
+            str(int(research_busy_until(account, moment))),
+            str(int(shipyard_busy_until(planet, moment))),
+            str(int(shipyard_blocked_until(planet, moment)[0])),
             str(int(_hub_fed_flag(planet))),
             _SCHED_LOGIC,
         ]
@@ -485,11 +500,11 @@ def _hub_fed_flag(planet: Planet, hub_fed: bool | None = None) -> bool:
     return planet_hub_fed(planet)
 
 
-def _cached_scheme(planet: Planet, limit: int) -> dict[str, Any]:
+def _cached_scheme(planet: Planet, limit: int, now: float | None = None) -> dict[str, Any]:
     """Cache ROI bez magazynów — mag dokłada planer (zegar)."""
     _ensure_plan_cache()
-    key = str(planet.id)
-    finger = _scheme_fingerprint(planet, limit)
+    key = _plan_cache_key(str(planet.id))
+    finger = _scheme_fingerprint(planet, limit, now=now)
     with _plan_lock:
         hit = _scheme_cache.get(key)
         if hit and hit[0] == finger:
@@ -1138,7 +1153,7 @@ def _schedule_fresh(
         row["_used"] = False
 
     paid_rows = _paid_queue_rows(planet, moment)
-    unpaid_rows = _unpaid_queue_rows(planet)
+    unpaid_rows = _unpaid_queue_rows(planet, moment)
 
     # Tylko opłacony slot z gry — kupka już po minusie w pasku.
     active: list[dict[str, Any]] = []
@@ -1563,13 +1578,14 @@ def schedule_scheme(
     """Układ zaleceń ROI na osi: kolejka ≤5, lock ogona po przerwie ≥ _GAP_SEC."""
     moment = time.time() if now is None else float(now)
     _ensure_plan_cache()
-    finger = _scheme_fingerprint(planet, limit)
+    cache_key = _plan_cache_key(str(planet.id))
+    finger = _scheme_fingerprint(planet, limit, now=moment)
     if scheme is None:
-        scheme = _cached_scheme(planet, limit)
+        scheme = _cached_scheme(planet, limit, now=moment)
 
     # Planer: zegar 1 s + ROI. Bez STOP od „brak metalu”.
     if scheme is None:
-        scheme = _cached_scheme(planet, limit)
+        scheme = _cached_scheme(planet, limit, now=moment)
     stop = None
     # DAWNEJ zawsze:
     #   fresh = plan_orders(planet, moment, limit=limit)
@@ -1579,14 +1595,14 @@ def schedule_scheme(
     hit = None
     if reuse:
         with _plan_lock:
-            hit = _plan_drift.get(str(planet.id))
+            hit = _plan_drift.get(cache_key)
     if hit is not None and hit[0] == finger:
         orders = _materialize_template(hit[1], hit[2], moment)
     else:
         from backend.bot.game.account.simulate import simulate
 
         fresh = simulate(planet, moment, limit=limit, hub_fed=_hub_fed_flag(planet, hub_fed))
-        orders = _apply_drift(str(planet.id), finger, moment, fresh)
+        orders = _apply_drift(cache_key, finger, moment, fresh)
         _persist_plan_cache()
     painted = _simulate_orders(planet, moment, orders)
     # Paid z gry poza dryfem — sztywne czasy z DOM.
@@ -1672,8 +1688,8 @@ def request_and_schedule(
     if planet.resources_at > 0 and moment > planet.resources_at:
         planet.catch_up(planet.resources_at, moment)
     _ensure_plan_cache()
-    finger = _scheme_fingerprint(planet, limit)
-    scheme = _cached_scheme(planet, limit)
+    finger = _scheme_fingerprint(planet, limit, now=moment)
+    scheme = _cached_scheme(planet, limit, now=moment)
     # next_pack tylko gdy i tak idzie pełna symulacja (inaczej best_scheme na darmo).
     if not _can_reuse_plan(planet, finger, moment):
         pack = roi_next_pack(

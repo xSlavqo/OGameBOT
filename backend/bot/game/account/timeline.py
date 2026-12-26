@@ -135,6 +135,8 @@ _planned_drops: dict[str, list[dict[str, Any]]] = {}
 # Orkiestrator ustawia scalone doloty (eventlista + pending_transports) na czas planu.
 _plan_drops: list[dict[str, Any]] | None = None
 _plan_drops_lock = threading.Lock()
+# 1 = oś bez planned_arrivals, 2 = oś z planned_arrivals. Osobny slot cache.
+_axis_pass = 1
 
 
 def set_plan_drops(rows: list[dict[str, Any]] | None) -> None:
@@ -157,16 +159,39 @@ def clear_planned_drops() -> None:
     _planned_drops.clear()
 
 
+def set_axis_pass(n: int) -> None:
+    """1 = przebieg bez planned_arrivals, 2 = z planned_arrivals."""
+    global _axis_pass
+    _axis_pass = 2 if int(n) == 2 else 1
+
+
+def plan_axis_pass() -> int:
+    return 2 if int(_axis_pass) == 2 else 1
+
+
 def planned_drop_sig(planet_id: str) -> str:
-    rows = _planned_drops.get(str(planet_id) or "", [])
+    """
+    Stabilny klucz planned_arrivals.
+    Lot „wyślij teraz”: (planet_id, now, eta_s, cargo) — bez bieżącego time.time().
+    Lot zaplanowany: stałe send_at / arrive_at.
+    """
+    pid = str(planet_id or "")
+    rows = _planned_drops.get(pid, [])
     parts = []
     for row in rows:
-        parts.append(
-            f"{int(float(row.get('at') or 0))}:"
+        cargo = (
             f"{int(row.get('metal') or 0)}:"
             f"{int(row.get('crystal') or 0)}:"
             f"{int(row.get('deuterium') or 0)}"
         )
+        when = str(row.get("when") or "")
+        eta_s = int(float(row.get("eta_s") or 0))
+        if when == "now":
+            parts.append(f"{pid}:now:{eta_s}:{cargo}")
+            continue
+        send_at = int(float(row.get("send_at") or 0))
+        arrive = int(float(row.get("arrive_at") or row.get("at") or 0))
+        parts.append(f"{pid}:at:{send_at}:{arrive}:{cargo}")
     return ",".join(parts)
 
 

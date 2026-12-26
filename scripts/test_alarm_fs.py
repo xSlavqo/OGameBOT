@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import random
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -15,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.bot.core.state.settings import settings
+from backend.bot.game.account import store
+from backend.bot.game.account.model import Account
 from backend.bot.game.calc.flight import Universe, fleet_duration_s
 from backend.bot.game.fleet.alarm_fs import (
     allowed_moon_speeds,
@@ -92,6 +96,35 @@ PLANET_C = {
     "moon_id": "93",
     "ships": {},
 }
+
+
+def _use_temp_account() -> Path:
+    folder = Path(tempfile.mkdtemp(prefix="ogame-alarm-fs-"))
+    path = folder / "account.json"
+    account = Account.from_dict(
+        {
+            "player_name": "Tester",
+            "research_plan": [],
+            "planets": {
+                "11": {
+                    "id": "11",
+                    "name": "Dom",
+                    "galaxy": 1,
+                    "system": 10,
+                    "position": 8,
+                    "buildings": {"1": 10},
+                    "resources": {"metal": 1000, "crystal": 800, "deuterium": 400, "energy": 50},
+                    "temperature_max": 20,
+                    "ships": {"203": 10},
+                }
+            },
+            "alarm_fs_plans": {},
+        }
+    )
+    path.write_text(json.dumps(account.to_dict(), indent=2), encoding="utf-8")
+    store.ACCOUNT_PATH = path
+    store.reset_account_memory()
+    return path
 
 
 def _fleet(**kwargs) -> dict:
@@ -240,7 +273,48 @@ def test_cargo_priority_dkm() -> None:
     assert plan_load_dkm_send(stock, cargo_cap=12_000, fuel=500) == loaded
 
 
+def test_plan_survives_account_reload() -> None:
+    path = _use_temp_account()
+    reset_alarm_fs_state()
+    objects = [PLANET_A, MOON_A]
+    now = int(time.time())
+    fleet = _fleet(arrival_time=now + 30 * 60)
+    first = sync_alarm_plans(
+        [fleet],
+        objects,
+        now=now,
+        rng=random.Random(7),
+        lead_min_m=3,
+        lead_max_m=7,
+    )
+    assert "atk-1" in first["plans"]
+    flee_at = float(first["plans"]["atk-1"]["flee_at"])
+    lead_s = float(first["plans"]["atk-1"]["lead_s"])
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    saved = (disk.get("alarm_fs_plans") or {}).get("atk-1") or {}
+    assert abs(float(saved.get("flee_at") or 0) - flee_at) < 1e-6, saved
+
+    store.reset_account_memory()
+    live = store.load_account()
+    reloaded = (live.alarm_fs_plans or {}).get("atk-1") or {}
+    assert abs(float(reloaded.get("flee_at") or 0) - flee_at) < 1e-6, reloaded
+
+    again = sync_alarm_plans(
+        [fleet],
+        objects,
+        now=now + 5,
+        rng=random.Random(99),
+        lead_min_m=3,
+        lead_max_m=7,
+    )
+    plan = again["plans"]["atk-1"]
+    assert abs(float(plan.get("flee_at") or 0) - flee_at) < 1e-6, plan
+    assert abs(float(plan.get("lead_s") or 0) - lead_s) < 1e-6, plan
+    reset_alarm_fs_state()
+
+
 def test_cancel_when_attack_gone() -> None:
+    _use_temp_account()
     reset_alarm_fs_state()
     objects = [PLANET_A, MOON_A]
     now = int(time.time())
@@ -264,6 +338,7 @@ def test_cancel_when_attack_gone() -> None:
 
 
 def test_pause_expo_and_dispatch() -> None:
+    _use_temp_account()
     reset_alarm_fs_state()
     old_home = str(settings.expedition_home_planet_id or "")
     old_on = bool(settings.alarm_fs_enabled)
@@ -423,12 +498,13 @@ def main() -> None:
     test_pick_target_and_speed()
     test_cargo_priority_dkm()
     test_cancel_when_attack_gone()
+    test_plan_survives_account_reload()
     test_pause_expo_and_dispatch()
     test_no_second_moon_alert()
     test_flee_now_when_late()
     test_fleet_not_ready_on_movement()
     test_web_panel_free_port()
-    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, brak księżyca, Flota, WWW")
+    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, restart planu, brak księżyca, Flota, WWW")
 
 
 if __name__ == "__main__":

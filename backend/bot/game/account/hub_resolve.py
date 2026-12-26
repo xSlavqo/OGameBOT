@@ -253,7 +253,7 @@ def _notify_hub_switch(old_id: str, new_id: str) -> None:
         pass
 
 
-def _switch_active_hub(account: Any, new_id: str, *, reason: str) -> None:
+def _switch_active_hub(account: Any, new_id: str, *, reason: str, notify: bool = True) -> None:
     from backend.bot.game.account.model import sync_hub_stock_from_moons
 
     dest = str(new_id or "").strip()
@@ -265,6 +265,8 @@ def _switch_active_hub(account: Any, new_id: str, *, reason: str) -> None:
     account.hub_fs_eta_ts = None
     sync_hub_stock_from_moons(account)
     _mark_hub_needs_sync(account, dest)
+    if not notify:
+        return
     if old and old != dest:
         _notify_hub_switch(old, dest)
     elif not old:
@@ -311,67 +313,108 @@ def _pick_fallback_hub(account: Any, current: str, settings: Any) -> str:
     return cur
 
 
-def _persist_resolve(account: Any, settings: Any, now: float) -> str:
-    from backend.bot.game.account.store import load_account, mutate_account
+def _stored_hub_id(account: Any, settings: Any) -> str:
+    current = str(getattr(account, "active_hub_id", "") or "").strip()
+    if not current:
+        current = str((getattr(account, "hub_stock", None) or {}).get("id") or "").strip()
+    if not current:
+        current = _manual_hub_id(settings)
+    return current
 
-    observe_hub_fs_from_fleets(_live_fleets())
 
-    def _apply(live: Any) -> str:
-        current = str(getattr(live, "active_hub_id", "") or "").strip()
-        if not current:
-            current = str((getattr(live, "hub_stock", None) or {}).get("id") or "").strip()
-        if not current:
-            current = _manual_hub_id(settings)
+def _hub_state_tuple(account: Any) -> tuple:
+    pending = getattr(account, "pending_transports", None) or {}
+    sync = tuple(str(x) for x in (pending.get("needs_sync") or []))
+    return (
+        str(getattr(account, "active_hub_id", "") or ""),
+        str(getattr(account, "hub_fs_target_id", "") or ""),
+        float(getattr(account, "hub_fs_eta_ts", None) or 0),
+        str((getattr(account, "hub_stock", None) or {}).get("id") or ""),
+        sync,
+    )
 
-        target = str(getattr(live, "hub_fs_target_id", "") or "").strip()
-        eta = getattr(live, "hub_fs_eta_ts", None)
-        eta_f = float(eta or 0)
-        if target and eta_f > 0:
-            listed = _fs_still_listed(target)
-            if now < eta_f:
-                if not str(getattr(live, "active_hub_id", "") or "").strip() and current:
-                    live.active_hub_id = current
-                return str(live.active_hub_id or current)
-            # Po ETA: wylądował, albo lot zniknął z eventlisty.
-            del listed
-            _switch_active_hub(live, target, reason="FS")
-            return target
 
-        picked = _pick_fallback_hub(live, current, settings)
-        if not picked:
-            picked = _manual_hub_id(settings)
-        old = str(getattr(live, "active_hub_id", "") or "").strip()
-        if picked and picked != old:
-            if old:
-                _switch_active_hub(live, picked, reason="3:2:1")
-            else:
-                live.active_hub_id = picked
-                from backend.bot.game.account.model import sync_hub_stock_from_moons
+def _apply_resolve(live: Any, settings: Any, now: float, *, notify: bool = True) -> tuple[str, bool]:
+    """Przełącz hub na żywym Account. Zwraca (id, czy stan się zmienił). Bez zapisu na dysk."""
+    before = _hub_state_tuple(live)
+    current = _stored_hub_id(live, settings)
 
-                sync_hub_stock_from_moons(live)
-        elif picked and not old:
+    target = str(getattr(live, "hub_fs_target_id", "") or "").strip()
+    eta = getattr(live, "hub_fs_eta_ts", None)
+    eta_f = float(eta or 0)
+    if target and eta_f > 0:
+        listed = _fs_still_listed(target)
+        if now < eta_f:
+            if not str(getattr(live, "active_hub_id", "") or "").strip() and current:
+                live.active_hub_id = current
+            hid = str(live.active_hub_id or current)
+            return hid, before != _hub_state_tuple(live)
+        # Po ETA: wylądował, albo lot zniknął z eventlisty.
+        del listed
+        _switch_active_hub(live, target, reason="FS", notify=notify)
+        return target, before != _hub_state_tuple(live)
+
+    picked = _pick_fallback_hub(live, current, settings)
+    if not picked:
+        picked = _manual_hub_id(settings)
+    old = str(getattr(live, "active_hub_id", "") or "").strip()
+    if picked and picked != old:
+        if old:
+            _switch_active_hub(live, picked, reason="3:2:1", notify=notify)
+        else:
             live.active_hub_id = picked
-        return str(live.active_hub_id or picked or "")
+            from backend.bot.game.account.model import sync_hub_stock_from_moons
 
-    hid = mutate_account(_apply, save=True)
-    live = load_account()
-    _copy_hub_state(live, account)
-    return str(hid or "")
+            sync_hub_stock_from_moons(live)
+    elif picked and not old:
+        live.active_hub_id = picked
+    hid = str(live.active_hub_id or picked or "")
+    return hid, before != _hub_state_tuple(live)
 
 
 def get_active_hub_id(account: Any, settings: Any) -> str:
     """
-    Id huba do planu i wysyłki.
+    Czysty odczyt id huba. Nigdy nie zapisuje account.json.
     manual: dispatch_hub_id z ustawień.
-    auto: FS księżyc→księżyc, potem fallback 3:2:1 z histerezą.
+    auto: zapisany active_hub_id; gdy pusty — fallback 3:2:1 bez zapisu.
+    Przełączenie po FS / histerezie robi reconcile_active_hub.
     """
     if hub_mode_of(settings) == "manual":
         return _manual_hub_id(settings)
     acc = _account_or_load(account)
-    hid = _persist_resolve(acc, settings, time.time())
-    if account is not None:
-        _copy_hub_state(acc, account)
-    return hid
+    current = _stored_hub_id(acc, settings)
+    if hub_in_flight(acc):
+        return current
+    if current:
+        return current
+    picked = _pick_fallback_hub(acc, current, settings)
+    return picked or _manual_hub_id(settings)
+
+
+def reconcile_active_hub(settings: Any, now: float | None = None) -> str:
+    """
+    Jedno miejsce zapisu active_hub_id: lądowanie FS albo histereza 3:2:1.
+    mutate_account(..., save=True) tylko gdy stan faktycznie się zmienił.
+    """
+    if hub_mode_of(settings) == "manual":
+        return _manual_hub_id(settings)
+    moment = time.time() if now is None else float(now)
+    observe_hub_fs_from_fleets(_live_fleets())
+
+    from backend.bot.game.account.model import Account
+    from backend.bot.game.account.store import load_account, mutate_account
+
+    live = load_account()
+    probe = Account.from_dict(live.to_dict())
+    hid, changed = _apply_resolve(probe, settings, moment, notify=False)
+    if not changed:
+        return hid or get_active_hub_id(live, settings)
+
+    def _apply(account: Any) -> str:
+        new_id, _did = _apply_resolve(account, settings, moment)
+        return str(new_id or "")
+
+    return str(mutate_account(_apply, save=True) or "")
 
 
 def _id_is_moon(hub_id: str, account: Any) -> bool:
