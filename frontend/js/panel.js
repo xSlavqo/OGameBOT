@@ -1504,6 +1504,7 @@ function renderFleets(data) {
   const sourceEl = document.getElementById("fleets-source");
   const countsEl = document.getElementById("fleets-counts");
   renderFleetsHub(data && data.hub);
+  renderLfDiscoveryCard(data);
 
   const source = data.source || "empty";
   sourceEl.textContent =
@@ -1626,6 +1627,53 @@ function fillDispatchHubSelect(planets) {
   fillPlanetMoonSelect("dispatch-hub-select", dispatchHubPlanetId, planets);
 }
 
+let lfDiscoveryOriginId = "auto";
+
+function fillLfDiscoveryOriginSelect(planets) {
+  const sel = document.getElementById("lf-discovery-origin-select");
+  if (!sel) return;
+  const prev = String(lfDiscoveryOriginId || sel.value || "auto");
+  const opts = ['<option value="auto">Auto — szukaj Pionierów</option>'];
+  for (const p of planets || []) {
+    if (p.is_moon) continue;
+    const pid = String(p.planet_id || "");
+    if (!pid) continue;
+    const label = `${p.name || "?"} [${p.coords || "?"}]`;
+    opts.push(`<option value="${esc(pid)}">${esc(label)}</option>`);
+    const moon = p.moon;
+    const mid = moon ? String(moon.planet_id || "") : "";
+    if (mid) {
+      opts.push(`<option value="${esc(mid)}">${esc(label)} (k)</option>`);
+    }
+  }
+  sel.innerHTML = opts.join("");
+  if (prev && [...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+  } else {
+    sel.value = "auto";
+  }
+}
+
+function renderLfDiscoveryCard(data) {
+  const live = document.getElementById("lf-discovery-live");
+  const statusEl = document.getElementById("lf-discovery-status");
+  if (!live) return;
+  const row = (data && data.lf_discovery) || {};
+  const done = Number(row.done_count) || 0;
+  const limit = Number(row.limit_count) || 0;
+  const count = limit > 0 ? `${done} / ${limit}` : "—";
+  const flying = Number(row.flying) || 0;
+  const origin = String(row.origin_label || "—");
+  const arrow = String(row.next_arrow || "▶");
+  const right = Number(row.right_system) || 0;
+  const left = Number(row.left_system) || 0;
+  const pf = Number(row.pathfinders) || 0;
+  const status = String(row.status || "—");
+  live.textContent =
+    `Odkrycia: ${count} · loty 18: ${flying} · ${origin} · ${arrow} L${left}/P${right} · Pioniery ${pf} · ${status}`;
+  if (statusEl) statusEl.textContent = status;
+}
+
 function fmtSendWhen(row) {
   if (!row || row.is_hub) return "—";
   const code = String(row.skip_code || row.skip || "");
@@ -1676,107 +1724,284 @@ function budN(n) {
   return `${v} budynków`;
 }
 
-function dispatchWhyHtml(row) {
-  const code = String(row.skip_code || row.skip || "");
-  const eta = Number(row.eta_s) || 0;
-  const remain = Number(row.remain_s) || 0;
-  const slot = String(row.slot1_label || "").trim();
-  const next = String(row.next_label || "").trim() || "kolejny budynek";
-  const n = Number(row.n) || 0;
-  const work = Number(row.seconds) || 0;
-  const packTxt = dispatchPackNames(row) || next;
-  const sendAt = Number(row.send_at) || 0;
-  const when = fmtSendWhen(row);
-  const sendClk = sendAt ? formatClock(sendAt) : "";
-  const arrClk = sendAt && eta ? formatClock(sendAt + eta) : "";
-  const lines = [];
-  const dec = (text) => lines.push(`<div class="dec">${esc(text)}</div>`);
-  const line = (text) => {
-    if (text) lines.push(`<div class="line">${esc(text)}</div>`);
+function fmtDispatchRes(n) {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs >= 1e9) {
+    return (v / 1e9).toLocaleString("pl-PL", { maximumFractionDigits: 2 }) + "G";
+  }
+  if (abs >= 1e6) {
+    return (v / 1e6).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + "M";
+  }
+  if (abs >= 1e3) {
+    return (v / 1e3).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + "k";
+  }
+  return fmtNum(v);
+}
+
+function fmtDispatchMkd(m, k, d) {
+  return `${fmtDispatchRes(m)} / ${fmtDispatchRes(k)} / ${fmtDispatchRes(d)}`;
+}
+
+function fmtDispatchCargo(m, k, d) {
+  const bits = [];
+  if (Number(m)) bits.push(`${fmtDispatchRes(m)} M`);
+  if (Number(k)) bits.push(`${fmtDispatchRes(k)} K`);
+  if (Number(d)) bits.push(`${fmtDispatchRes(d)} D`);
+  return bits.join(" · ") || "—";
+}
+
+function formatClockHm(ts) {
+  const n = Number(ts);
+  if (!n) return "";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("pl-PL", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function fmtDispatchDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return r ? `${m}m ${r}s` : `${m}m`;
+  return `${r}s`;
+}
+
+function fmtDispatchWait(ts) {
+  const left = Math.max(0, Math.round(Number(ts) - Date.now() / 1000));
+  if (left < 60) return `za ${left}s`;
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  if (h > 0) return `za ${h}h ${String(m).padStart(2, "0")}m`;
+  return `za ${m}m`;
+}
+
+function dispatchPrioRank(row) {
+  const p = String(row.priority || "");
+  if (p === "pilne") return 0;
+  if (p === "wysokie") return 1;
+  return 2;
+}
+
+function dispatchPrioPill(row) {
+  const p = String(row.priority || "");
+  if (p === "pilne") return `<span class="dispatch-pill is-pilne">PILNE</span>`;
+  if (p === "wysokie") return `<span class="dispatch-pill is-goni">GONI</span>`;
+  return `<span class="dispatch-pill is-zwykly">ZWYKŁY</span>`;
+}
+
+function dispatchShortBuild(order) {
+  const id = Number(order && order.item_id) || 0;
+  const raw = String((order && order.label) || "").trim();
+  const lvl = (raw.match(/(\d+)\s*$/) || [])[1] || "";
+  const names = {
+    1: "Kopalnia M",
+    2: "Kopalnia K",
+    3: "Ekstraktor D",
+    4: "Elektrownia",
+    12: "Fuzyjna",
+    14: "Roboty",
+    15: "Nanity",
+    21: "Stocznia",
+    22: "Magazyn M",
+    23: "Magazyn K",
+    24: "Zbiornik D",
+    31: "Lab",
+    33: "Terraformer",
+    34: "Depozyt",
+    41: "Baza K",
+    42: "Falanga",
+    43: "Teleporter",
+    44: "Silos",
   };
-  const wrap = () => `<div class="dispatch-why">${lines.join("")}</div>`;
+  if (names[id]) return lvl ? `${names[id]} ${lvl}` : names[id];
+  return raw
+    .replace("Kopalnia metalu", "Kopalnia M")
+    .replace("Kopalnia kryształu", "Kopalnia K")
+    .replace("Ekstraktor deuteru", "Ekstraktor D")
+    .replace("Laboratorium badawcze", "Lab");
+}
 
-  if (row.is_hub || code === "hub") {
-    dec("Hub — stąd lecą paczki");
-    line("Ta planeta nic nie dostaje");
-    return wrap();
+function dispatchIsSat(order) {
+  const id = Number(order && order.item_id) || 0;
+  const role = String((order && order.role) || "");
+  const label = String((order && order.label) || "");
+  return id === 212 || role === "sat" || /^satelit/i.test(label);
+}
+
+function dispatchPackLine(row) {
+  const orders = Array.isArray(row.orders) ? row.orders : [];
+  const builds = [];
+  let sats = 0;
+  for (const order of orders) {
+    if (dispatchIsSat(order)) {
+      sats += Math.max(1, Number(order.quantity) || 1);
+      continue;
+    }
+    const name = dispatchShortBuild(order);
+    if (name) builds.push(name);
   }
-  if (code === "brak_huba" || code === "brak huba") {
-    dec("Brak huba");
-    line("Wybierz planetę albo księżyc z listy");
-    return wrap();
+  const n = Number(row.n) || builds.length;
+  const work = Number(row.seconds) || 0;
+  const head = n
+    ? `Paczka (${n} bud.${work ? ` · ${fmtDispatchDur(work)}` : ""}): `
+    : "Paczka: ";
+  const list = builds.length ? builds.join(" → ") : dispatchShortBuild({ label: row.next_label });
+  const satTxt = sats ? ` <span class="sat">[+${sats} sat.]</span>` : "";
+  if (!list && !sats) return "";
+  return `<div class="dispatch-pack">${esc(head + (list || "—"))}${satTxt}</div>`;
+}
+
+function dispatchFlyingArrive(row) {
+  const fleets = (lastFleetsData && (lastFleetsData.fleets || lastFleetsData.trips)) || [];
+  const dest = `${row.galaxy}:${row.system}:${row.position}`;
+  for (const t of fleets) {
+    if (!t || t.return_flight) continue;
+    if (Number(t.mission_type) !== 3) continue;
+    const coords = String(t.dest_coords || "").replace(/[\[\]\s]/g, "");
+    if (coords === dest) return Number(t.arrival_time) || 0;
   }
-  if (code === "wylaczona") {
-    dec("Dosył wyłączony");
-    line("Zaznacz ptaszek, żeby dostała paczkę");
-    return wrap();
+  return 0;
+}
+
+function dispatchMissingHub(row, hub) {
+  if (!hub) return "Brak surowca w hubie";
+  const miss = [];
+  if ((Number(row.metal) || 0) > (Number(hub.pool_metal) || 0)) miss.push("metalu");
+  if ((Number(row.crystal) || 0) > (Number(hub.pool_crystal) || 0)) miss.push("kryształu");
+  if ((Number(row.deuterium) || 0) > (Number(hub.pool_deuterium) || 0)) miss.push("deuteru");
+  if (miss.length === 1) return `Brak ${miss[0]} w hubie`;
+  if (miss.length === 2) return `Brak ${miss[0]} i ${miss[1]} w hubie`;
+  if (miss.length > 2) return "Brak surowców w hubie";
+  return "Brak surowca w hubie";
+}
+
+function dispatchIdleWhy(row) {
+  const next = dispatchShortBuild({
+    label: row.next_label,
+    item_id: (Array.isArray(row.orders) && row.orders[0] && row.orders[0].item_id) || 0,
+  });
+  if (row.self_paid) {
+    const lab = next || String(row.self_paid_label || "").trim();
+    return lab ? `Sama opłaci (${lab})` : "Sama opłaci";
   }
-  if (code === "autobudowa" || code === "autobudowa wyłączona") {
-    dec("Autobudowa wyłączona");
-    line("Bez niej dosył nie jedzie");
-    return wrap();
-  }
+  return "Po locie starczy z kopalń";
+}
+
+function dispatchStatus(row, hub) {
+  const code = String(row.skip_code || row.skip || "");
+  const sendAt = Number(row.send_at) || 0;
+  const eta = Number(row.eta_s) || 0;
   if (code === "tam_w_locie" || code === "TAM w locie") {
-    dec("Transport już w drodze");
-    line(`Cel [${row.galaxy}:${row.system}:${row.position}] — następna paczka po dolocie`);
-    return wrap();
-  }
-  if (code === "pula") {
-    dec("Pula huba za mała");
-    line("Wyższe priorytety albo zapas zjadły surowce — planeta na własnym /h");
-    return wrap();
-  }
-  if (code === "malo_statkow") {
-    dec("Za mało transporterów");
-    line("Na hubie brakuje DT/MT nawet na 1 budynek — paczka czeka");
-    return wrap();
-  }
-
-  if (remain > 0 && slot) line(`Kolejka: ${slot} · ${fmtDuration(remain)}`);
-  else line("Kolejka pusta");
-
-  if (eta > 0) {
-    if (when === "teraz") line(`Lot TAM ${fmtDuration(eta)} · start teraz · dolot za ${fmtDuration(eta)}`);
-    else if (sendClk && arrClk) line(`Lot TAM ${fmtDuration(eta)} · start ${sendClk} · dolot ${arrClk}`);
-    else line(`Lot TAM ${fmtDuration(eta)}`);
-  }
-
-  if (n > 0 || packTxt) {
-    const extra = n > 1 ? ` (czas ${fmtDuration(work)} > lot)` : "";
-    line(`Paczka: ${budN(Math.max(1, n))}${extra} · ${packTxt}`);
-    line(`Koszt ${fmtMKD(row.cost_metal, row.cost_crystal, row.cost_deuterium)}`);
-  }
-
-  const split = dispatchLabSplit(row);
-  if (split) line(split);
-
-  if (code === "za_wczesnie" || code === "za wcześnie") {
-    lines.unshift(`<div class="dec">${esc(`Czeka · start ${when}`)}</div>`);
-    line("Dolot minutę przed końcem kolejki");
-    return wrap();
-  }
-  if (code === "brak_paczki" || code === "brak paczki") {
-    lines.unshift(`<div class="dec">Bez lotu</div>`);
-    if (row.self_paid) line(`${String(row.self_paid_label || next).trim()} planeta sama opłaci`);
-    else line("Po locie starczy z kopalń — dosył 0");
-    return wrap();
+    const arr = dispatchFlyingArrive(row);
+    return {
+      text: arr ? `W locie · dolot ${formatClockHm(arr)}` : "W locie",
+      kind: "fly",
+    };
   }
   if (row.can_send) {
-    const lab = String(row.purpose || "") === "research" ? "Badania (pilne) · " : "";
-    const title = when === "teraz" ? "Do wysłania teraz" : `Start ${when}`;
-    lines.unshift(`<div class="dec">${esc(lab + title)}</div>`);
-    if (row.self_paid) {
-      line(`${String(row.self_paid_label || next).trim()} planeta sama opłaci; dosył tylko brak`);
-    } else {
-      if (!split) {
-        line(`Brak na ${packTxt || next}: ${fmtMKD(row.next_metal, row.next_crystal, row.next_deuterium)}`);
-      }
-      line(`Po locie na planecie: ${fmtMKD(row.local_metal, row.local_crystal, row.local_deuterium)}`);
-    }
-    return wrap();
+    return { text: "Do wysłania teraz", kind: "now" };
   }
-  lines.unshift(`<div class="dec">${esc(code || "—")}</div>`);
-  return wrap();
+  if (code === "za_wczesnie" || code === "za wcześnie") {
+    const clk = sendAt ? formatClockHm(sendAt) : "";
+    const wait = sendAt ? fmtDispatchWait(sendAt) : "";
+    return {
+      text: clk ? `Start ${clk}${wait ? ` · ${wait}` : ""}` : "Zaplanowane",
+      kind: "wait",
+    };
+  }
+  if (code === "pula") return { text: dispatchMissingHub(row, hub), kind: "hold" };
+  if (code === "malo_statkow") return { text: "Mało DT", kind: "hold" };
+  if (code === "wylaczona") return { text: "Pauza planety", kind: "hold" };
+  if (code === "needs_sync") return { text: "Czeka na pasek", kind: "hold" };
+  if (code === "autobudowa" || code === "autobudowa wyłączona") {
+    return { text: "Autobudowa wyłączona", kind: "hold" };
+  }
+  if (code === "brak_huba" || code === "brak huba") return { text: "Brak huba", kind: "hold" };
+  if (code === "brak_paczki" || code === "brak paczki") {
+    return { text: dispatchIdleWhy(row), kind: "idle" };
+  }
+  if (eta > 0 && sendAt) {
+    return { text: `Start ${formatClockHm(sendAt)}`, kind: "wait" };
+  }
+  return { text: code || "—", kind: "hold" };
+}
+
+function dispatchFlightLine(row) {
+  const code = String(row.skip_code || row.skip || "");
+  const eta = Number(row.eta_s) || 0;
+  const sendAt = Number(row.send_at) || 0;
+  if (code === "brak_paczki" || row.is_hub) return "";
+  if (eta <= 0 && code !== "tam_w_locie") return "";
+  const bits = [];
+  if (eta > 0) bits.push(`Lot ${fmtDispatchDur(eta)}`);
+  if (code === "tam_w_locie") {
+    const arr = dispatchFlyingArrive(row);
+    if (arr) bits.push(`dolot ${formatClockHm(arr)}`);
+  } else if (sendAt && eta) {
+    bits.push(`dolot ${formatClockHm(sendAt + eta)}`);
+  } else if (row.can_send && eta) {
+    bits.push(`dolot ${formatClockHm(Date.now() / 1000 + eta)}`);
+  }
+  if (row.queue_running && Number(row.remain_s) > 0) {
+    bits.push("minutę przed końcem obecnej budowy");
+  } else if (row.can_send || code === "za_wczesnie") {
+    bits.push("kolejka pusta");
+  }
+  if (!bits.length) return "";
+  return `<div class="dispatch-flight">${esc(bits.join(" · "))}</div>`;
+}
+
+function dispatchTickHtml(row) {
+  const on = planetDispatchOn(row.planet_id);
+  return `<label class="on"><input type="checkbox" data-planet-dispatch="${esc(String(row.planet_id || ""))}"${on ? " checked" : ""} /></label>`;
+}
+
+function dispatchCardHtml(row, hub) {
+  const on = planetDispatchOn(row.planet_id);
+  const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
+  const st = dispatchStatus(row, hub);
+  const cargo = fmtDispatchCargo(row.metal, row.crystal, row.deuterium);
+  const full = fmtMKD(row.metal, row.crystal, row.deuterium);
+  return (
+    `<article class="dispatch-card${on ? "" : " is-off"}">` +
+    `<div class="dispatch-card-main">` +
+    dispatchTickHtml(row) +
+    dispatchPrioPill(row) +
+    `<span class="dispatch-name">${esc(row.name || "?")} <span class="muted">${esc(coords)}</span></span>` +
+    `<span class="dispatch-pill is-${esc(st.kind)}">${esc(st.text)}</span>` +
+    `<span class="dispatch-cargo" title="${esc(full)}">${esc(cargo)}</span>` +
+    `</div>` +
+    dispatchPackLine(row) +
+    dispatchFlightLine(row) +
+    `</article>`
+  );
+}
+
+function dispatchIdleHtml(row) {
+  const on = planetDispatchOn(row.planet_id);
+  const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
+  return (
+    `<div class="dispatch-idle${on ? "" : " is-off"}">` +
+    dispatchTickHtml(row) +
+    `<span>${esc(row.name || "?")} <span class="muted">${esc(coords)}</span> · ${esc(dispatchIdleWhy(row))}</span>` +
+    `</div>`
+  );
+}
+
+function dispatchSectionOf(row) {
+  if (!row || row.is_hub) return "";
+  const code = String(row.skip_code || row.skip || "");
+  if (code === "tam_w_locie" || code === "TAM w locie" || row.can_send) return "now";
+  if (code === "za_wczesnie" || code === "za wcześnie") return "queue";
+  if (code === "brak_paczki" || code === "brak paczki") return "idle";
+  return "hold";
 }
 
 function fillDispatchHubStock(hub) {
@@ -1786,10 +2011,14 @@ function fillDispatchHubStock(hub) {
   if (!hub) {
     stockEl.textContent = "—";
     poolEl.textContent = "—";
+    stockEl.removeAttribute("title");
+    poolEl.removeAttribute("title");
     return;
   }
-  stockEl.textContent = fmtMKD(hub.metal, hub.crystal, hub.deuterium);
-  poolEl.textContent = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
+  stockEl.textContent = fmtDispatchMkd(hub.metal, hub.crystal, hub.deuterium);
+  poolEl.textContent = fmtDispatchMkd(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
+  stockEl.title = fmtMKD(hub.metal, hub.crystal, hub.deuterium);
+  poolEl.title = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
 }
 
 function renderDispatchBoard(data) {
@@ -1797,54 +2026,55 @@ function renderDispatchBoard(data) {
   if (!box) return;
   const hub = data && data.hub;
   fillDispatchHubStock(hub);
-  const rows = Array.isArray(data && data.rows) ? data.rows : [];
+  const rows = Array.isArray(data && data.rows) ? data.rows.filter((row) => row && !row.is_hub) : [];
   if (!rows.length) {
     box.innerHTML = '<p class="hint">Brak planet na koncie.</p>';
     return;
   }
-  const head = hub
-    ? data.enabled
-      ? ""
-      : `<p class="hint">Dosył wyłączony — kolejka tylko podgląd.</p>`
-    : `<p class="hint">Brak huba — wybierz planetę albo księżyc.</p>`;
-  box.innerHTML =
-    head +
-    rows
-      .map((row) => {
-        const prio = String(row.priority || "");
-        const rank = row.is_hub
-          ? "hub"
-          : prio
-            ? prio + (row.rank ? ` #${row.rank}` : "")
-            : row.rank
-              ? `#${row.rank}`
-              : "—";
-        const pack = fmtMKD(row.metal, row.crystal, row.deuterium);
-        const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
-        const when = fmtSendWhen(row);
-        const on = row.is_hub ? true : planetDispatchOn(row.planet_id);
-        const tick = row.is_hub
-          ? `<span class="on"></span>`
-          : `<label class="on"><input type="checkbox" data-planet-dispatch="${esc(String(row.planet_id || ""))}"${on ? " checked" : ""} /></label>`;
-        return (
-          `<div class="dispatch-row${on ? "" : " is-off"}">` +
-          tick +
-          `<span class="rank">${esc(rank)}</span>` +
-          `<span>${esc(row.name || "?")} <span class="muted">${esc(coords)}</span>` +
-          dispatchWhyHtml(row) +
-          `</span>` +
-          `<span class="pack" title="ile wysłać M / K / D">` +
-          `<span class="when">${esc(when)}</span>` +
-          `${esc(pack)}</span>` +
-          `</div>`
-        );
-      })
-      .join("");
+  const nowRows = rows.filter((row) => dispatchSectionOf(row) === "now");
+  const queueRows = rows.filter((row) => dispatchSectionOf(row) === "queue");
+  const holdRows = rows.filter((row) => dispatchSectionOf(row) === "hold");
+  const idleRows = rows.filter((row) => dispatchSectionOf(row) === "idle");
+  nowRows.sort((a, b) => dispatchPrioRank(a) - dispatchPrioRank(b) || String(a.name || "").localeCompare(String(b.name || ""), "pl"));
+  queueRows.sort(
+    (a, b) =>
+      (Number(a.send_at) || 0) - (Number(b.send_at) || 0) ||
+      dispatchPrioRank(a) - dispatchPrioRank(b) ||
+      String(a.name || "").localeCompare(String(b.name || ""), "pl")
+  );
+  holdRows.sort((a, b) => dispatchPrioRank(a) - dispatchPrioRank(b) || String(a.name || "").localeCompare(String(b.name || ""), "pl"));
+  idleRows.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pl"));
+
+  const parts = [];
+  if (!hub) parts.push(`<p class="hint">Brak huba — wybierz planetę albo księżyc.</p>`);
+  else if (!data.enabled) parts.push(`<p class="hint">Dosył wyłączony — kolejka tylko podgląd.</p>`);
+
+  const section = (title, list, idle) => {
+    if (!list.length) return;
+    parts.push(`<section class="dispatch-sec"><h3 class="dispatch-sec-title">${esc(title)}</h3>`);
+    for (const row of list) parts.push(idle ? dispatchIdleHtml(row) : dispatchCardHtml(row, hub));
+    parts.push(`</section>`);
+  };
+  section("Lecą / Do wysłania teraz", nowRows, false);
+  section("Zaplanowane (kolejka startu)", queueRows, false);
+  section("Wstrzymane / Brak w hubie", holdRows, false);
+  section("Bez lotu (samodzielne)", idleRows, true);
+  box.innerHTML = parts.join("") || '<p class="hint">Brak paczek.</p>';
 }
 
 async function refreshDispatch() {
   try {
     const data = await (await fetch("/api/account/dispatch")).json();
+    const flying =
+      Array.isArray(data && data.rows) &&
+      data.rows.some((row) => String((row && row.skip_code) || "") === "tam_w_locie");
+    if (flying) {
+      try {
+        lastFleetsData = await (await fetch("/api/fleets")).json();
+      } catch (_) {
+        /* dolot weźmiemy z ostatniej listy flot */
+      }
+    }
     renderDispatchBoard(data);
   } catch (_) {
     /* ignore */
@@ -1870,6 +2100,7 @@ function renderPlanets(data) {
   const planets = Array.isArray(data.planets) ? data.planets : [];
   fillExpoHomeSelect(planets);
   fillDispatchHubSelect(planets);
+  fillLfDiscoveryOriginSelect(planets);
 
   if (!planets.length) {
     list.innerHTML = '<p class="fleets-empty">Brak planet</p>';
@@ -2086,6 +2317,9 @@ function fillSettingsForm(values) {
   }
   expoHomePlanetId = String(v.expedition_home_planet_id || "");
   dispatchHubPlanetId = String(v.dispatch_hub_id || "");
+  lfDiscoveryOriginId = String(v.lf_discovery_origin_id || "auto");
+  const lfSel = document.getElementById("lf-discovery-origin-select");
+  if (lfSel && lfDiscoveryOriginId) lfSel.value = lfDiscoveryOriginId;
   if ("research_lab_planet_id" in v && v.research_lab_planet_id) {
     researchPlanetId = String(v.research_lab_planet_id || "");
   }
@@ -2125,7 +2359,7 @@ function syncHubSweepUi() {
 }
 
 async function patchSettings(patch) {
-  const settingsOpen = activeTab === "settings" || activeTab === "expo" || activeTab === "dispatch";
+  const settingsOpen = activeTab === "settings" || activeTab === "expo" || activeTab === "dispatch" || activeTab === "fleets";
   try {
     const res = await fetch("/api/settings", {
       method: "POST",
@@ -2140,6 +2374,9 @@ async function patchSettings(patch) {
       }
       if ("dispatch_hub_id" in patch) {
         dispatchHubPlanetId = String(patch.dispatch_hub_id || "");
+      }
+      if ("lf_discovery_origin_id" in patch) {
+        lfDiscoveryOriginId = String(patch.lf_discovery_origin_id || "auto");
       }
       if ("research_lab_planet_id" in patch) {
         researchPlanetId = String(patch.research_lab_planet_id || "");
@@ -2300,6 +2537,8 @@ function showTab(id) {
   }
   if (next === "research") {
     openResearchTab();
+  } else if (prev === "research") {
+    stopResearchTick();
   }
   if (next === "overview") {
     openOverviewTab();
@@ -5664,6 +5903,7 @@ if (chartsAllBtn) {
 let researchBoardData = null;
 let researchPlanetId = "";
 let researchView = "preview";
+let researchTick = null;
 
 function researchAccountPlanets() {
   const raw = planetsAccount && planetsAccount.planets;
@@ -5993,21 +6233,217 @@ function renderResearchPlan(data) {
   box.innerHTML = researchPlanPlanetPick() + sumLine + list + cards;
 }
 
+function researchPad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function researchDayClock(ts) {
+  const d = new Date(Number(ts) * 1000);
+  if (!Number.isFinite(d.getTime())) return "—";
+  return `${researchPad2(d.getDate())}.${researchPad2(d.getMonth() + 1)}, ${researchPad2(d.getHours())}:${researchPad2(d.getMinutes())}`;
+}
+
+function researchDayClockShort(ts) {
+  const d = new Date(Number(ts) * 1000);
+  if (!Number.isFinite(d.getTime())) return "—";
+  return `${researchPad2(d.getDate())}.${researchPad2(d.getMonth() + 1)} ${researchPad2(d.getHours())}:${researchPad2(d.getMinutes())}`;
+}
+
+function researchWaitHm(ts) {
+  const left = Math.max(0, Math.floor(Number(ts) - Date.now() / 1000));
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${left}s`;
+}
+
+function researchLiveClock(endTs) {
+  const left = Math.max(0, Math.floor(Number(endTs) - Date.now() / 1000));
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  const s = left % 60;
+  if (h > 0) return `${h}:${researchPad2(m)}:${researchPad2(s)}`;
+  return `${researchPad2(m)}:${researchPad2(s)}`;
+}
+
+function researchBlockingLabs(data) {
+  const auto = (data && data.auto) || {};
+  return Array.isArray(auto.blocking_labs) ? auto.blocking_labs : [];
+}
+
+function researchHeaderNote(data) {
+  const queue = (data && data.queue) || [];
+  if (queue.length) {
+    const row = queue[0] || {};
+    const name = row.name || gameItemName(row.id);
+    const end = Number(row.end) || 0;
+    const eta = end > Date.now() / 1000 ? ` · ${researchLiveClock(end)}` : "";
+    return `${name} → ${row.to || "?"}${eta}`;
+  }
+  const labs = researchBlockingLabs(data);
+  if (labs.length) return `wstrzymane — laby (${labs.length})`;
+  const wait = String(((data && data.auto) || {}).wait || "");
+  if (wait === "czeka na Laby w planie" || wait === "czeka na budowę labu") return wait;
+  return "lab wolny";
+}
+
+function researchPlanLineHtml(row, label) {
+  const name = label || `${row.name || gameItemName(row.id) || "?"} ${row.from != null ? row.from : row.from_level}→${row.to != null ? row.to : row.to_level}`;
+  const start = Number(row.est_start);
+  const end = Number(row.est_end);
+  const startTxt = start > 0 ? planClock(start) : "—";
+  const endTxt = end > 0 ? planClock(end) : "—";
+  const dur = researchFmtTime(row.seconds);
+  const cost = `${fmtNum(row.metal)} / ${fmtNum(row.crystal)} / ${fmtNum(row.deuterium)}`;
+  const autoCls = row.autoRank ? " is-auto" : "";
+  return (
+    `<div class="research-plan-line${autoCls}">` +
+    `<span class="bp-name">${escText(name)}</span>` +
+    `<span class="bp-start">${escText(startTxt)}</span>` +
+    `<span class="bp-end">${escText(endTxt)}</span>` +
+    `<span class="bp-dur">${escText(dur)}</span>` +
+    `<span class="bp-cost">${cost}</span>` +
+    `</div>`
+  );
+}
+
+function renderResearchQueueCard(data) {
+  const statusEl = document.getElementById("research-queue-status");
+  const pillsEl = document.getElementById("research-lab-pills");
+  const tableEl = document.getElementById("research-plan-table");
+  const note = document.getElementById("research-queue-note");
+  if (note) note.textContent = researchHeaderNote(data);
+  if (!statusEl || !tableEl) return;
+  const queue = (data && data.queue) || [];
+  const auto = (data && data.auto) || {};
+  const labs = researchBlockingLabs(data);
+  const now = Date.now() / 1000;
+  if (queue.length) {
+    const row = queue[0] || {};
+    const name = row.name || gameItemName(row.id) || "Badanie";
+    const to = row.to != null ? row.to : "?";
+    const start = Number(row.start) || 0;
+    const end = Number(row.end) || 0;
+    let pct = 0;
+    if (end > start && start > 0) pct = Math.min(100, Math.max(0, ((now - start) / (end - start)) * 100));
+    const eta = end > now ? researchLiveClock(end) : "w toku";
+    statusEl.innerHTML =
+      `<span class="rq-name">${escText(name)} → ${escText(to)}</span>` +
+      `<span class="rq-eta" data-rq-end="${escText(String(end))}">${escText(eta)}</span>` +
+      `<span class="research-queue-bar" aria-hidden="true"><span data-rq-bar="1" data-rq-start="${escText(String(start))}" data-rq-end="${escText(String(end))}" style="width:${pct.toFixed(1)}%"></span></span>`;
+  } else if (labs.length) {
+    const doneAt = Number(auto.labs_done_at) || 0;
+    const when =
+      doneAt > now
+        ? `Badania ruszą ok. ${researchDayClock(doneAt)} (za ${researchWaitHm(doneAt)})`
+        : "Badania ruszą po zejściu Labów";
+    statusEl.innerHTML =
+      `<span class="research-hold-pill">Wstrzymane — Laby w planie (${labs.length} planet)</span>` +
+      `<span class="research-hold-when" data-rq-labs-done="${escText(String(doneAt))}">${escText(when)}</span>`;
+  } else {
+    const wait = String(auto.wait || "");
+    if (wait === "czeka na Laby w planie" || wait === "czeka na budowę labu") {
+      statusEl.innerHTML = `<span class="research-hold-pill">Wstrzymane — Laby w planie</span>`;
+    } else {
+      statusEl.textContent = "Lab wolny";
+    }
+  }
+  if (pillsEl) {
+    if (!labs.length) {
+      pillsEl.hidden = true;
+      pillsEl.innerHTML = "";
+    } else {
+      pillsEl.hidden = false;
+      pillsEl.innerHTML = labs
+        .map((lab) => {
+          const title = `${lab.name || "?"}: Lab ${lab.current_level}→${lab.target_level}`;
+          const end = Number(lab.est_done_at) || 0;
+          if (lab.in_queue && end > now) {
+            return `<span class="research-lab-pill-item is-live" data-rq-lab-end="${escText(String(end))}" data-rq-lab-title="${escText(title)}">${escText(title)} (trwa · ${escText(researchLiveClock(end))})</span>`;
+          }
+          const when = end > 0 ? `ok. ${researchDayClockShort(end)}` : "w planie";
+          return `<span class="research-lab-pill-item">${escText(title)} (${escText(when)})</span>`;
+        })
+        .join("");
+    }
+  }
+  const planRows = Array.isArray(data && data.plan) ? data.plan : [];
+  const cands = Array.isArray(auto.candidates) ? auto.candidates : [];
+  const lines = [];
+  planRows.forEach((row) => {
+    const label = `${row.name || gameItemName(row.id) || "?"} ${row.from}→${row.to}`;
+    lines.push(researchPlanLineHtml(row, label));
+  });
+  cands.forEach((row, i) => {
+    const label = `#${i + 1} ${row.name || gameItemName(row.id) || "?"} ${row.from_level}→${row.to_level}`;
+    lines.push(researchPlanLineHtml({ ...row, autoRank: i + 1 }, label));
+  });
+  if (!lines.length) {
+    tableEl.innerHTML = '<p class="hint">Brak zaplanowanych badań</p>';
+    return;
+  }
+  tableEl.innerHTML =
+    `<div class="build-plan-head" aria-hidden="true">` +
+    `<span class="bp-name">Co</span>` +
+    `<span class="bp-start">Start</span>` +
+    `<span class="bp-end">Koniec</span>` +
+    `<span class="bp-dur">Czas</span>` +
+    `<span class="bp-cost">M / K / D</span>` +
+    `</div>` +
+    lines.join("");
+}
+
+function tickResearchQueueCard() {
+  if (!isResearchTab()) return;
+  const now = Date.now() / 1000;
+  const note = document.getElementById("research-queue-note");
+  if (note && researchBoardData) note.textContent = researchHeaderNote(researchBoardData);
+  document.querySelectorAll("#research-queue-card [data-rq-end]").forEach((el) => {
+    const end = Number(el.getAttribute("data-rq-end") || 0);
+    if (!(end > 0) || el.hasAttribute("data-rq-bar")) return;
+    el.textContent = end > now ? researchLiveClock(end) : "w toku";
+  });
+  document.querySelectorAll("#research-queue-card [data-rq-bar]").forEach((el) => {
+    const start = Number(el.getAttribute("data-rq-start") || 0);
+    const end = Number(el.getAttribute("data-rq-end") || 0);
+    let pct = 0;
+    if (end > start && start > 0) pct = Math.min(100, Math.max(0, ((now - start) / (end - start)) * 100));
+    el.style.width = `${pct.toFixed(1)}%`;
+  });
+  document.querySelectorAll("#research-queue-card [data-rq-labs-done]").forEach((el) => {
+    const doneAt = Number(el.getAttribute("data-rq-labs-done") || 0);
+    el.textContent =
+      doneAt > now
+        ? `Badania ruszą ok. ${researchDayClock(doneAt)} (za ${researchWaitHm(doneAt)})`
+        : "Badania ruszą po zejściu Labów";
+  });
+  document.querySelectorAll("#research-queue-card [data-rq-lab-end]").forEach((el) => {
+    const end = Number(el.getAttribute("data-rq-lab-end") || 0);
+    const title = el.getAttribute("data-rq-lab-title") || "";
+    el.textContent = end > now ? `${title} (trwa · ${researchLiveClock(end)})` : `${title} (w planie)`;
+  });
+}
+
+function startResearchTick() {
+  if (researchTick) return;
+  researchTick = setInterval(tickResearchQueueCard, 1000);
+}
+
+function stopResearchTick() {
+  if (!researchTick) return;
+  clearInterval(researchTick);
+  researchTick = null;
+}
+
 function renderResearchBoard(data) {
   const box = document.getElementById("research-board");
-  const note = document.getElementById("research-queue-note");
   if (!box) return;
   researchBoardData = data;
   renderAutoResearchStatus(data);
+  renderResearchQueueCard(data);
+  startResearchTick();
   if (researchView === "plan") {
-    if (note) {
-      const queue = (data && data.queue) || [];
-      if (!queue.length) note.textContent = "lab wolny";
-      else {
-        const row = queue[0];
-        note.textContent = `${row.name || gameItemName(row.id)} → ${row.to || "?"}`;
-      }
-    }
     renderResearchPlanetList();
     renderResearchPlan(data);
     return;
@@ -6018,14 +6454,6 @@ function renderResearchBoard(data) {
       "Planeta labu z prawego paska. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).";
   }
   const queue = (data && data.queue) || [];
-  if (note) {
-    if (!queue.length) note.textContent = "lab wolny";
-    else {
-      const row = queue[0];
-      const name = row.name || gameItemName(row.id);
-      note.textContent = `${name} → ${row.to || "?"}`;
-    }
-  }
   const activeId = queue.length ? Number(queue[0].id || 0) : 0;
   const groups = (data && data.groups) || [];
   renderResearchPlanetList();
@@ -6100,6 +6528,7 @@ async function openResearchTab() {
     } catch (_) {}
   }
   if (!planetsPullSoft) startPlanetsPulls();
+  startResearchTick();
   await refreshResearchBoard();
 }
 

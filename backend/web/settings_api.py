@@ -56,6 +56,10 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "eventbox_alert_min_m",
     "eventbox_alert_max_m",
     "attack_ping_repeat_m",
+    "lf_discovery_enabled",
+    "lf_discovery_origin_id",
+    "lf_discovery_max_slots",
+    "lf_discovery_dispatch_reserve_pct",
     "alarm_fs_enabled",
     "alarm_fs_lead_min_m",
     "alarm_fs_lead_max_m",
@@ -139,6 +143,12 @@ def get_settings_payload() -> dict[str, Any]:
         "eventbox_alert_min_m": float(settings.eventbox_alert_min_m or 1),
         "eventbox_alert_max_m": float(settings.eventbox_alert_max_m or 3),
         "attack_ping_repeat_m": float(settings.attack_ping_repeat_m or 3),
+        "lf_discovery_enabled": bool(getattr(settings, "lf_discovery_enabled", False)),
+        "lf_discovery_origin_id": str(getattr(settings, "lf_discovery_origin_id", "auto") or "auto"),
+        "lf_discovery_max_slots": int(getattr(settings, "lf_discovery_max_slots", 8) or 8),
+        "lf_discovery_dispatch_reserve_pct": int(
+            getattr(settings, "lf_discovery_dispatch_reserve_pct", 50) or 50
+        ),
         "alarm_fs_enabled": bool(settings.alarm_fs_enabled),
         "alarm_fs_lead_min_m": float(settings.alarm_fs_lead_min_m or 3),
         "alarm_fs_lead_max_m": float(settings.alarm_fs_lead_max_m or 7),
@@ -261,6 +271,19 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "universe_scan_now":
         settings.universe_scan_now = as_bool(raw, False)
+        return
+    if key == "lf_discovery_enabled":
+        settings.lf_discovery_enabled = as_bool(raw, False)
+        return
+    if key == "lf_discovery_origin_id":
+        text = str(raw if raw is not None else "auto").strip() or "auto"
+        settings.lf_discovery_origin_id = text
+        return
+    if key == "lf_discovery_max_slots":
+        settings.lf_discovery_max_slots = max(1, min(25, int(raw or 8)))
+        return
+    if key == "lf_discovery_dispatch_reserve_pct":
+        settings.lf_discovery_dispatch_reserve_pct = max(0, min(100, int(raw or 50)))
         return
     if key == "alarm_fs_enabled":
         settings.alarm_fs_enabled = as_bool(raw, True)

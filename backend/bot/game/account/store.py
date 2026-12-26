@@ -19,6 +19,7 @@ from backend.bot.game.account.model import (
     copy_expedition_state,
     copy_fleet_slots,
     copy_hub_stock,
+    copy_lf_discovery_state,
     copy_pending_transports,
     migrate_hub_stock_into_moon_stocks,
     refresh_moon_views,
@@ -85,6 +86,7 @@ def _read_from_disk() -> Account:
         "fleet_slots" not in raw
         or "dispatch_last" not in raw
         or "expedition_state" not in raw
+        or "lf_discovery_state" not in raw
     )
     if migrated or moons_migrated or missing_moons or missing_runtime:
         save_file_atomic(ACCOUNT_PATH, account.to_dict())
@@ -684,6 +686,7 @@ def import_origin_export(export: dict[str, Any]) -> Account:
         account.fleet_slots = copy_fleet_slots(previous.fleet_slots)
         account.dispatch_last = copy_dispatch_last(previous.dispatch_last)
         account.expedition_state = copy_expedition_state(previous.expedition_state)
+        account.lf_discovery_state = copy_lf_discovery_state(previous.lf_discovery_state)
         return account
 
     with _lock:

@@ -191,6 +191,12 @@ def _loop_until_stop(context) -> None:
         from backend.bot.game.fleet.tick import tick_dispatch
 
         context = _safe_tick(context, "dispatch", tick_dispatch)
+        try:
+            from backend.bot.game.fleet.lf_discovery import tick_lf_discovery
+
+            context = _safe_tick(context, "lf_discovery", tick_lf_discovery)
+        except Exception as exc:
+            logger.debug("odkrycia FŻ — %s", exc)
 
         try:
             context = _tick_session_health(context)

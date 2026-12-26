@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs74" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs77" />
 </head>
 <body>
   <div class="layout">
@@ -50,6 +50,10 @@
           <label class="side-task" title="Ucieczka floty przed atakiem, ACS albo niszczeniem">
             <span class="side-task-label">Alarmowy FS</span>
             <input type="checkbox" data-setting="alarm_fs_enabled" checked />
+          </label>
+          <label class="side-task" title="Fala odkryć Form Życia z Galaktyki (misja 18)">
+            <span class="side-task-label">Odkrycia FŻ</span>
+            <input type="checkbox" data-setting="lf_discovery_enabled" />
           </label>
         </div>
 
@@ -153,6 +157,29 @@
             </div>
           </header>
           <div id="fleets-hub" class="fleets-hub" hidden></div>
+          <section id="lf-discovery-card" class="lf-discovery-card" aria-label="Odkrycia Form Życia">
+            <div class="lf-discovery-head">
+              <h3>Odkrycia Form Życia</h3>
+              <span id="lf-discovery-status" class="pill">—</span>
+            </div>
+            <div class="lf-discovery-row">
+              <label class="lf-discovery-field lf-discovery-origin">
+                Źródło
+                <select id="lf-discovery-origin-select" data-setting="lf_discovery_origin_id">
+                  <option value="auto">Auto — szukaj Pionierów</option>
+                </select>
+              </label>
+              <label class="lf-discovery-field">
+                Max lotów
+                <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" />
+              </label>
+              <label class="lf-discovery-field">
+                Rezerwa dosyłu %
+                <input type="number" min="0" max="100" step="1" data-setting="lf_discovery_dispatch_reserve_pct" />
+              </label>
+            </div>
+            <div id="lf-discovery-live" class="lf-discovery-live">Odkrycia: —</div>
+          </section>
           <div id="fleets-list" class="fleets-list">
             <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
           </div>
@@ -212,6 +239,14 @@
               <button type="button" class="research-view-btn" data-research-view="plan">Planowanie</button>
             </div>
           </header>
+          <div id="research-queue-card" class="research-queue-card panel-card" aria-label="Kolejka i plan badań">
+            <div class="research-queue-head">
+              <h3>Kolejka i plan badań</h3>
+              <div id="research-queue-status" class="research-queue-status">Lab wolny</div>
+            </div>
+            <div id="research-lab-pills" class="research-lab-pills" hidden></div>
+            <div id="research-plan-table" class="research-plan-table"></div>
+          </div>
           <p class="hint" id="research-hint">Planeta labu z prawego paska. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).</p>
           <div class="research-auto-box panel-card" id="research-auto-box">
             <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
@@ -311,46 +346,50 @@
         <section id="pane-dispatch" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
           <header class="settings-head pane-head">
             <h2>Dosył</h2>
-            <label class="expo-enabled-wrap">
-              <input type="checkbox" data-setting="dispatch_enabled" />
-              włączone
-            </label>
           </header>
-          <section class="expo-settings" aria-label="Dosył">
-            <label class="expo-home-select-wrap">
-              Hub (planeta albo księżyc)
-              <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
-                <option value="">— wybierz —</option>
-              </select>
-            </label>
-            <label class="expo-home-select-wrap">
-              Tryb huba
-              <select id="hub-mode-select" data-setting="hub_mode">
-                <option value="auto">auto</option>
-                <option value="manual">ręczny</option>
-              </select>
-            </label>
-            <label class="expo-enabled-wrap">
-              <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
-              zwózka na hub
-            </label>
-            <p class="hint">Kolejka: badania (pilne) → goniąca → średni. 1 lot TAM na planetę. Paczka: 1 budynek; więcej tylko gdy ten jest krótszy niż lot. Zapas zostaje na hubie.</p>
-            <div class="dispatch-hub-bar">
-              <div class="dispatch-hub-now">
+          <section class="dispatch-config" aria-label="Dosył">
+            <div class="dispatch-config-row">
+              <label class="dispatch-field dispatch-field-hub">
+                Hub
+                <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
+                  <option value="">— wybierz —</option>
+                </select>
+              </label>
+              <label class="dispatch-field">
+                Tryb huba
+                <select id="hub-mode-select" data-setting="hub_mode">
+                  <option value="auto">auto</option>
+                  <option value="manual">ręczny</option>
+                </select>
+              </label>
+              <label class="dispatch-check">
+                <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
+                zwózka na hub
+              </label>
+              <label class="dispatch-check">
+                <input type="checkbox" data-setting="dispatch_enabled" />
+                włączone
+              </label>
+            </div>
+            <div class="dispatch-config-row dispatch-config-stats">
+              <div class="dispatch-stat">
                 <span class="k">W hubie</span>
                 <span class="v" id="dispatch-hub-stock">—</span>
-                <span class="k">pula</span>
-                <span class="v muted" id="dispatch-hub-pool">—</span>
+              </div>
+              <div class="dispatch-stat">
+                <span class="k">Dostępna pula</span>
+                <span class="v" id="dispatch-hub-pool">—</span>
               </div>
               <label class="dispatch-reserve">
-                Zapas (zostaje)
+                Zapas
                 <span class="dispatch-reserve-inputs">
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" title="zapas metalu" />
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" title="zapas kryształu" />
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" />
+                  <span>M <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" title="zapas metalu" /></span>
+                  <span>K <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" title="zapas kryształu" /></span>
+                  <span>D <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" /></span>
                 </span>
               </label>
             </div>
+            <p class="hint">Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.</p>
             <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
           </section>
         </section>
@@ -596,6 +635,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs74"></script>
+  <script src="/js/panel.js?v=tabs77"></script>
 </body>
 </html>

@@ -69,6 +69,77 @@ def get_free_fleet_slots(
     return max(0, free - max(0, int(reserve_fs or 0)))
 
 
+def _own_active_fleets() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for fleet in get_snapshot().get("fleets") or []:
+        if fleet.get("is_own", True):
+            rows.append(fleet)
+    return rows
+
+
+def count_own_mission(mission_type: int) -> int:
+    """Ile własnych lotów danej misji jeszcze wisi na eventliście."""
+    want = int(mission_type or 0)
+    n = 0
+    for fleet in _own_active_fleets():
+        if int(fleet.get("mission_type") or 0) == want:
+            n += 1
+    return n
+
+
+def own_mission_dest_coords(mission_type: int) -> set[str]:
+    """Cele własnych lotów danej misji (G:S:P)."""
+    want = int(mission_type or 0)
+    out: set[str] = set()
+    for fleet in _own_active_fleets():
+        if int(fleet.get("mission_type") or 0) != want:
+            continue
+        dest = str(fleet.get("dest_coords") or "").strip()
+        dest = dest.replace("[", "").replace("]", "").replace(" ", "")
+        if dest:
+            out.add(dest)
+    return out
+
+
+def get_surplus_discovery_slots(account, settings) -> int:
+    """
+    Nadwyżka slotów na falę odkryć FŻ (misja 18).
+    Poprzednia fala musi wrócić w całości. Zostaje 1 slot na Alarm FS,
+    niewysłane ekspo i rezerwa dosyłu (min. 2, albo % planet).
+    """
+    import math
+
+    if count_own_mission(18) > 0:
+        return 0
+
+    slots = get_slots()
+    fleet_max = int(slots.get("fleet_max") or 0)
+    fleet_used = len(_own_active_fleets())
+    expedition_max = int(slots.get("expedition_max") or 0)
+    expedition_used = count_own_mission(15)
+
+    unsent_expo_slots = 0
+    if bool(getattr(settings, "expedition_enabled", False)):
+        unsent_expo_slots = max(0, expedition_max - expedition_used)
+
+    pending_dispatch_slots = 0
+    for fleet in _own_active_fleets():
+        if int(fleet.get("mission_type") or 0) != 3:
+            continue
+        if fleet.get("return_flight"):
+            continue
+        pending_dispatch_slots += 1
+
+    pct = int(getattr(settings, "lf_discovery_dispatch_reserve_pct", 50) or 0)
+    planets_n = len(getattr(account, "planets", None) or {})
+    pct_reserve = max(2, int(math.ceil(planets_n * pct / 100.0))) if planets_n else 2
+    dispatch_reserve = max(pending_dispatch_slots, pct_reserve)
+
+    surplus = fleet_max - fleet_used - 1 - unsent_expo_slots - dispatch_reserve
+    cap = max(0, int(getattr(settings, "lf_discovery_max_slots", 8) or 0))
+    return max(0, min(surplus, cap))
+
+
 def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
     """Zapamiętaj max slotów floty / ekspo w Account po skanie fleetdispatch."""
     from backend.bot.game.account.model import copy_fleet_slots
@@ -663,7 +734,17 @@ def get_live_snapshot() -> dict[str, Any]:
             "own_expo": kinds["expo"],
         },
         "hub": hub_status,
+        "lf_discovery": _lf_discovery_payload(),
     }
+
+
+def _lf_discovery_payload() -> dict[str, Any]:
+    try:
+        from backend.bot.game.fleet.lf_discovery import lf_discovery_panel_status
+
+        return lf_discovery_panel_status()
+    except Exception:
+        return {}
 
 
 def _own_mission_kind_counts(trips: list[dict[str, Any]]) -> dict[str, int]:

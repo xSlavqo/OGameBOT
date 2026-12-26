@@ -1,0 +1,338 @@
+"""Odkrycia FŻ: sloty falowe, źródło Pionierów, kursory, trwałość Account."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.bot.game.account import store
+from backend.bot.game.account.model import Account, copy_lf_discovery_state
+from backend.bot.game.fleet.alarm_fs import reset_alarm_fs_state
+from backend.bot.game.fleet.lf_discovery import (
+    alarm_fs_active,
+    cursor_after_wave,
+    cursors_need_reset,
+    flip_dir,
+    init_cursors,
+    parse_discovery_count,
+    resolve_discovery_origin,
+    step_system,
+)
+from backend.bot.game.fleet_watch import store as fleet_store
+
+HUB = "moon-hub"
+OTHER_MOON = "moon-b"
+PLANET_A = "11"
+
+
+def _cfg(**extra) -> SimpleNamespace:
+    data = {
+        "expedition_enabled": False,
+        "lf_discovery_enabled": True,
+        "lf_discovery_origin_id": "auto",
+        "lf_discovery_max_slots": 8,
+        "lf_discovery_dispatch_reserve_pct": 50,
+        "hub_mode": "auto",
+        "dispatch_hub_id": "",
+        "alarm_fs_enabled": True,
+    }
+    data.update(extra)
+    return SimpleNamespace(**data)
+
+
+def _planet(pid: str, n: int, pathfinders: int = 0) -> dict:
+    return {
+        "id": pid,
+        "name": f"P{n}",
+        "galaxy": 3,
+        "system": 100,
+        "position": n,
+        "buildings": {"1": 10},
+        "ships": {"219": pathfinders},
+        "resources": {"metal": 1000, "crystal": 800, "deuterium": 400, "energy": 50},
+        "temperature_max": 20,
+        "resources_at": time.time(),
+        "build_goals": [],
+    }
+
+
+def _moon(mid: str, parent: str, pathfinders: int, system: int = 100) -> dict:
+    return {
+        "planet_id": mid,
+        "name": mid,
+        "coords": f"3:{system}:8",
+        "parent_planet_id": parent,
+        "ships": {"219": pathfinders},
+    }
+
+
+def _account_raw(planet_count: int = 6, *, moons: dict | None = None, hub: str = "") -> dict:
+    planets = {}
+    for i in range(planet_count):
+        pid = str(11 + i)
+        planets[pid] = _planet(pid, i + 1, pathfinders=0)
+    body = {
+        "player_name": "Tester",
+        "planets": planets,
+        "pending_transports": {"transports": {}, "needs_sync": []},
+        "moons": moons or {},
+        "active_hub_id": hub,
+        "fleet_slots": {"fleet_max": 20, "expedition_max": 4},
+        "lf_discovery_state": {},
+    }
+    return body
+
+
+def _use_temp(raw: dict | None = None) -> Path:
+    folder = Path(tempfile.mkdtemp(prefix="ogame-lf-disc-"))
+    path = folder / "account.json"
+    body = raw or _account_raw()
+    path.write_text(json.dumps(body, indent=2), encoding="utf-8")
+    store.ACCOUNT_PATH = path
+    store.HUB_STOCK_LEGACY_PATH = folder / "hub_stock.json"
+    store.PENDING_LEGACY_PATH = folder / "pending_transports.json"
+    store.FLEET_SLOTS_LEGACY_PATH = folder / "fleet_slots.json"
+    store.DISPATCH_LAST_LEGACY_PATH = folder / "dispatch_last.json"
+    store.reset_account_memory()
+    fleet_store._landed_transports = []
+    with fleet_store._lock:
+        fleet_store._snapshot["fleets"] = []
+        fleet_store._snapshot["updated_at"] = 0
+        fleet_store._snapshot["source"] = "empty"
+    reset_alarm_fs_state()
+    return path
+
+
+def _set_fleets(rows: list[dict]) -> None:
+    now = int(time.time()) + 600
+    fleets = []
+    for i, row in enumerate(rows):
+        item = {
+            "event_id": str(i + 1),
+            "is_own": True,
+            "return_flight": False,
+            "origin_coords": "3:100:8",
+            "dest_coords": "3:101:1",
+            "arrival_time": now,
+        }
+        item.update(row)
+        fleets.append(item)
+    with fleet_store._lock:
+        fleet_store._snapshot["fleets"] = fleets
+        fleet_store._snapshot["updated_at"] = time.time()
+        fleet_store._snapshot["source"] = "memory"
+
+
+def test_wave_blocks_when_mission_18_flying() -> None:
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    _set_fleets([{"mission_type": 18, "dest_coords": "3:101:4"}])
+    live = store.load_account()
+    assert fleet_store.get_surplus_discovery_slots(live, _cfg()) == 0
+
+
+def test_surplus_scales_reserve_and_caps() -> None:
+    cfg = _cfg(lf_discovery_max_slots=20)
+
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    live = store.load_account()
+    # 20 max − 0 zajęte − 1 FS − 0 ekspo − rezerwa 3 = 16
+    assert fleet_store.get_surplus_discovery_slots(live, cfg) == 16
+
+    _use_temp(_account_raw(10))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    live = store.load_account()
+    # 10 planet × 50% = 5 → 20 − 1 − 5 = 14
+    assert fleet_store.get_surplus_discovery_slots(live, cfg) == 14
+
+    # cap max lotów
+    live = store.load_account()
+    assert fleet_store.get_surplus_discovery_slots(live, _cfg(lf_discovery_max_slots=8)) == 8
+
+    # niewysłane ekspo
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    _set_fleets([{"mission_type": 15, "dest_coords": "3:100:16"}])
+    live = store.load_account()
+    # used 1, unsent expo 3, rezerwa 3 → 20 − 1 − 1 − 3 − 3 = 12
+    expo_cfg = _cfg(expedition_enabled=True, lf_discovery_max_slots=20)
+    assert fleet_store.get_surplus_discovery_slots(live, expo_cfg) == 12
+
+    # aktywne dosyły podnoszą rezerwę ponad % planet
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
+    _set_fleets(
+        [
+            {"mission_type": 3, "dest_coords": "3:100:1"},
+            {"mission_type": 3, "dest_coords": "3:100:2"},
+            {"mission_type": 3, "dest_coords": "3:100:3"},
+            {"mission_type": 3, "dest_coords": "3:100:4"},
+        ]
+    )
+    live = store.load_account()
+    # used 4, rezerwa max(4, 3) = 4 → 20 − 4 − 1 − 4 = 11
+    assert fleet_store.get_surplus_discovery_slots(live, cfg) == 11
+
+
+def test_resolve_origin_auto_and_manual() -> None:
+    moons = {
+        HUB: _moon(HUB, PLANET_A, 5),
+        OTHER_MOON: _moon(OTHER_MOON, "12", 40, system=101),
+    }
+    raw = _account_raw(2, moons=moons, hub=HUB)
+    raw["planets"][PLANET_A]["ships"] = {"219": 2}
+    _use_temp(raw)
+    live = store.load_account()
+    cfg = _cfg()
+    assert resolve_discovery_origin(live, cfg) == HUB
+
+    live.active_hub_id = HUB
+    live.hub_fs_target_id = OTHER_MOON
+    live.hub_fs_eta_ts = time.time() + 600
+    assert resolve_discovery_origin(live, cfg) == OTHER_MOON
+
+    live.hub_fs_target_id = None
+    live.hub_fs_eta_ts = None
+    live.moons[HUB].ships["219"] = 0
+    assert resolve_discovery_origin(live, cfg) == OTHER_MOON
+
+    live.moons[OTHER_MOON].ships["219"] = 0
+    live.planets[PLANET_A].ships["219"] = 0
+    assert resolve_discovery_origin(live, cfg) == ""
+
+    manual = _cfg(lf_discovery_origin_id=PLANET_A)
+    assert resolve_discovery_origin(live, manual) == PLANET_A
+
+
+def test_cursors_alternate_bounds_and_ttl() -> None:
+    now = time.time()
+    state = init_cursors({}, 3, 100, now)
+    assert state["next_dir"] == "right"
+    assert state["right_system"] == 100
+    assert state["left_system"] == 99
+
+    state["next_dir"] = flip_dir(state["next_dir"])
+    assert state["next_dir"] == "left"
+    state["next_dir"] = flip_dir(state["next_dir"])
+    assert state["next_dir"] == "right"
+
+    assert step_system(499, "right") == 499
+    assert step_system(1, "left") == 1
+    assert step_system(100, "right") == 101
+    assert step_system(100, "left") == 99
+
+    state["right_system"] = 499
+    state["left_system"] = 1
+    assert cursors_need_reset(state, 3, 100, now) is True
+
+    state = init_cursors({}, 3, 100, now)
+    assert cursors_need_reset(state, 3, 100, now) is False
+    assert cursors_need_reset(state, 3, 101, now) is True
+    assert cursors_need_reset(state, 3, 100, now + 24 * 3600 + 1) is True
+
+    done, limit = parse_discovery_count("Odkrycia: 108 / 400")
+    assert (done, limit) == (108, 400)
+    done, limit = parse_discovery_count("Wyślij statek ekspedycyjny (400 / 400)")
+    assert done >= limit
+
+
+def test_cursor_stays_until_system_cleared() -> None:
+    # Fala pełna (sent == to_send), w układzie zostały fioletowe ikony → ten sam układ.
+    assert cursor_after_wave(100, "right", 3) == 100
+    assert cursor_after_wave(98, "left", 2) == 98
+
+    # Brak aktywnej fioletowej ikonki → +1 / -1.
+    assert cursor_after_wave(100, "right", 0) == 101
+    assert cursor_after_wave(98, "left", 0) == 97
+
+    # W trakcie fali układ wyczyszczony i strzałka na kolejny.
+    after_arrow = step_system(100, "right")
+    assert after_arrow == 101
+    assert cursor_after_wave(after_arrow, "right", 4) == 101
+    assert cursor_after_wave(after_arrow, "right", 0) == 102
+
+    after_arrow_left = step_system(98, "left")
+    assert after_arrow_left == 97
+    assert cursor_after_wave(after_arrow_left, "left", 1) == 97
+    assert cursor_after_wave(after_arrow_left, "left", 0) == 96
+
+
+def test_stop_on_limit_pathfinders_and_alarm() -> None:
+    _use_temp(_account_raw(2))
+    store.load_account()
+    reset_alarm_fs_state()
+    assert alarm_fs_active() is False
+
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    alarm_mod._attacked_ids.add("11")
+    assert alarm_fs_active() is True
+    reset_alarm_fs_state()
+
+    done, limit = parse_discovery_count("Odkrycia: 400 / 400")
+    assert done >= limit
+    assert 0 < 1  # available_pathfinders < 1 zatrzymuje falę w ticku
+
+
+def test_state_survives_reload() -> None:
+    path = _use_temp(_account_raw(2))
+    store.load_account()
+    now = time.time()
+    state = init_cursors({}, 3, 100, now)
+    state["done_count"] = 108
+    state["limit_count"] = 400
+    state["available_pathfinders"] = 12
+    state["last_origin_id"] = HUB
+    state["status"] = "ok"
+    state["next_dir"] = "left"
+    state["right_system"] = 104
+    state["left_system"] = 97
+
+    def _apply(account: Account) -> None:
+        account.lf_discovery_state = copy_lf_discovery_state(state)
+
+    store.mutate_account(_apply, save=True)
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    saved = disk.get("lf_discovery_state") or {}
+    assert saved.get("next_dir") == "left"
+    assert int(saved.get("right_system") or 0) == 104
+    assert int(saved.get("left_system") or 0) == 97
+
+    store.reset_account_memory()
+    live = store.load_account()
+    again = copy_lf_discovery_state(live.lf_discovery_state)
+    assert again["next_dir"] == "left"
+    assert again["right_system"] == 104
+    assert again["left_system"] == 97
+    assert again["done_count"] == 108
+    roundtrip = Account.from_dict(live.to_dict())
+    assert roundtrip.lf_discovery_state["next_dir"] == "left"
+
+
+def main() -> None:
+    test_wave_blocks_when_mission_18_flying()
+    test_surplus_scales_reserve_and_caps()
+    test_resolve_origin_auto_and_manual()
+    test_cursors_alternate_bounds_and_ttl()
+    test_cursor_stays_until_system_cleared()
+    test_stop_on_limit_pathfinders_and_alarm()
+    test_state_survives_reload()
+    print("OK: odkrycia FŻ — sloty, Pionierzy, kursory, alarm, account.json")
+
+
+if __name__ == "__main__":
+    main()

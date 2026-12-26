@@ -129,6 +129,11 @@ _DEFAULTS: dict[str, Any] = {
     "eventbox_alert_min_m": 1.0,
     "eventbox_alert_max_m": 3.0,
     "attack_ping_repeat_m": 3.0,
+    # Odkrycia Form Życia (misja 18) — domyślnie wyłączone
+    "lf_discovery_enabled": False,
+    "lf_discovery_origin_id": "auto",
+    "lf_discovery_max_slots": 8,
+    "lf_discovery_dispatch_reserve_pct": 50,
     # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
     "alarm_fs_enabled": True,
     "alarm_fs_lead_min_m": 3,

@@ -18,6 +18,7 @@ _MISSION_LABELS = {
     8: "Zbieraj",
     9: "Niszcz",
     15: "Ekspedycja",
+    18: "Odkrycie",
 }
 # kanoniczne nazwy w panelu + aliasy z tipa (PL/EN, bez ogonków)
 _RESOURCE_CANON: dict[str, str] = {

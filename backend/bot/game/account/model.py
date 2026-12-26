@@ -1026,6 +1026,8 @@ class Account:
         self.dispatch_last: dict[str, Any] = {}
         # Stan fali ekspo — restart nie gubi przerwy / fill_remaining.
         self.expedition_state: dict[str, Any] = blank_expedition_state()
+        # Odkrycia FŻ: kursory układów i liczniki — restart nic nie gubi.
+        self.lf_discovery_state: dict[str, Any] = blank_lf_discovery_state()
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -1123,6 +1125,7 @@ class Account:
             "fleet_slots": copy_fleet_slots(self.fleet_slots),
             "dispatch_last": copy_dispatch_last(self.dispatch_last),
             "expedition_state": copy_expedition_state(self.expedition_state),
+            "lf_discovery_state": copy_lf_discovery_state(self.lf_discovery_state),
         }
 
     @classmethod
@@ -1169,6 +1172,7 @@ class Account:
         account.fleet_slots = copy_fleet_slots(raw.get("fleet_slots"))
         account.dispatch_last = copy_dispatch_last(raw.get("dispatch_last"))
         account.expedition_state = copy_expedition_state(raw.get("expedition_state"))
+        account.lf_discovery_state = copy_lf_discovery_state(raw.get("lf_discovery_state"))
         return account
 
     def advance(self, now: float) -> None:
@@ -1473,6 +1477,45 @@ def copy_dispatch_last(raw: Any) -> dict[str, Any]:
             item["orders"] = [dict(step) for step in orders if isinstance(step, dict)]
         out[pid] = item
     return out
+
+
+def blank_lf_discovery_state() -> dict[str, Any]:
+    return {
+        "done_count": 0,
+        "limit_count": 0,
+        "available_pathfinders": 0,
+        "last_origin_id": "",
+        "origin_galaxy": 0,
+        "origin_system": 0,
+        "next_dir": "right",
+        "right_system": 0,
+        "left_system": 0,
+        "cursors_started_at": 0.0,
+        "status": "",
+        "cooldown_until": 0.0,
+        "last_run_at": 0.0,
+    }
+
+
+def copy_lf_discovery_state(raw: Any) -> dict[str, Any]:
+    data = blank_lf_discovery_state()
+    if not isinstance(raw, dict) or not raw:
+        return data
+    data["done_count"] = max(0, _int(raw.get("done_count")))
+    data["limit_count"] = max(0, _int(raw.get("limit_count")))
+    data["available_pathfinders"] = max(0, _int(raw.get("available_pathfinders")))
+    data["last_origin_id"] = str(raw.get("last_origin_id") or "").strip()
+    data["origin_galaxy"] = max(0, _int(raw.get("origin_galaxy")))
+    data["origin_system"] = max(0, _int(raw.get("origin_system")))
+    direction = str(raw.get("next_dir") or "right").strip().lower()
+    data["next_dir"] = "left" if direction == "left" else "right"
+    data["right_system"] = max(0, _int(raw.get("right_system")))
+    data["left_system"] = max(0, _int(raw.get("left_system")))
+    data["cursors_started_at"] = _float(raw.get("cursors_started_at"))
+    data["status"] = str(raw.get("status") or "")
+    data["cooldown_until"] = _float(raw.get("cooldown_until"))
+    data["last_run_at"] = _float(raw.get("last_run_at"))
+    return data
 
 
 def copy_expedition_state(raw: Any) -> dict[str, Any]:
