@@ -232,7 +232,8 @@ def plan_hub_sweeps(
     if not hub_id:
         return []
     index = moons if moons is not None else own_moon_index()
-    if hub_id not in index and hub_id not in (getattr(account, "moon_stocks", None) or {}):
+    moons_map = getattr(account, "moons", None) or {}
+    if hub_id not in index and hub_id not in moons_map:
         return []
 
     if fleet_max is None or fleet_used is None:
@@ -249,7 +250,7 @@ def plan_hub_sweeps(
     observe_expo_returns(fleets, now=moment, moons=index)
 
     out: list[dict[str, Any]] = []
-    moon_ids = set(index.keys()) | set((getattr(account, "moon_stocks", None) or {}).keys())
+    moon_ids = set(index.keys()) | set((getattr(account, "moons", None) or {}).keys())
     for moon_id in sorted(moon_ids):
         if not moon_id or moon_id == hub_id:
             continue

@@ -12,13 +12,13 @@ from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.account.model import (
     Account,
+    Moon,
     Planet,
     copy_hub_stock,
-    copy_moon_stocks,
     copy_pending_transports,
     migrate_hub_stock_into_moon_stocks,
+    refresh_moon_views,
     sync_hub_stock_from_moons,
-    write_moon_stock,
 )
 from backend.bot.game.account.origin import apply_origin
 from backend.bot.log import logger
@@ -62,13 +62,13 @@ def _read_from_disk() -> Account:
     migrated = _migrate_legacy_into(account, raw)
     moons_migrated = migrate_hub_stock_into_moon_stocks(account)
     sync_hub_stock_from_moons(account)
-    missing_moons = "moon_stocks" not in raw
+    missing_moons = "moons" not in raw or "moon_stocks" not in raw
     if migrated or moons_migrated or missing_moons:
         save_file_atomic(ACCOUNT_PATH, account.to_dict())
         if moons_migrated or missing_moons:
             hid = str((account.hub_stock or {}).get("id") or "")
             if hid:
-                logger.info("Migracja: hub_stock → moon_stocks[%s]", hid)
+                logger.info("Migracja: moon_stocks / hub_stock → moons[%s]", hid)
     return account
 
 
@@ -629,12 +629,14 @@ def import_origin_export(export: dict[str, Any]) -> Account:
             planet.landed_keys = []
             planet.pending_lands = []
             planet.prev_bar_at = 0.0
-        # Origin nie rusza huba ani TAM w locie — to osobny stan konta.
-        account.hub_stock = copy_hub_stock(previous.hub_stock)
-        account.moon_stocks = copy_moon_stocks(previous.moon_stocks)
+        # Origin nie rusza księżyców ani TAM w locie — to osobny stan konta.
+        account.moons = {
+            mid: Moon(moon.to_dict()) for mid, moon in (previous.moons or {}).items()
+        }
         account.active_hub_id = previous.active_hub_id
         account.hub_fs_target_id = previous.hub_fs_target_id
         account.hub_fs_eta_ts = previous.hub_fs_eta_ts
+        refresh_moon_views(account)
         account.pending_transports = copy_pending_transports(previous.pending_transports)
         return account
 
@@ -668,16 +670,15 @@ def record_sent_delivery(
 
     def _apply(account: Account) -> str:
         if hub_is_moon:
-            from backend.bot.game.account.model import moon_stock_row
-
-            stock = moon_stock_row(account, hid) if hid else copy_hub_stock(account.hub_stock)
-            if not stock:
-                stock = copy_hub_stock(account.hub_stock)
-            if hid and (not stock.get("id") or str(stock.get("id") or "") == hid):
-                stock["id"] = hid or str(stock.get("id") or "")
-                for name in _RES:
-                    stock[name] = max(0, int(stock.get(name) or 0) - int(add[name]))
-                write_moon_stock(account, hid or str(stock.get("id") or ""), stock)
+            moon = account.moons.get(hid) if hid else None
+            if moon is None and hid:
+                moon = Moon({"planet_id": hid, "id": hid})
+                account.moons[hid] = moon
+            if moon is not None:
+                moon.metal = max(0, int(moon.metal) - int(add["metal"]))
+                moon.crystal = max(0, int(moon.crystal) - int(add["crystal"]))
+                moon.deuterium = max(0, int(moon.deuterium) - int(add["deuterium"]))
+                refresh_moon_views(account)
         else:
             planet = account.planet(hid) if hid else None
             if planet is not None:
@@ -774,21 +775,47 @@ def sync_planets_from_watch() -> Account:
             if planet is None:
                 _restore_or_create(account, pid, name, g, s, p)
                 changed = True
-                continue
-            if name and planet.name != name:
-                planet.name = name
-                changed = True
-            if g and (planet.galaxy, planet.system, planet.position) != (g, s, p):
-                planet.galaxy = g
-                planet.system = s
-                planet.position = p
-                changed = True
+            else:
+                if name and planet.name != name:
+                    planet.name = name
+                    changed = True
+                if g and (planet.galaxy, planet.system, planet.position) != (g, s, p):
+                    planet.galaxy = g
+                    planet.system = s
+                    planet.position = p
+                    changed = True
+            moon_raw = row.get("moon") if isinstance(row, dict) else None
+            if isinstance(moon_raw, dict):
+                mid = str(moon_raw.get("planet_id") or "").strip()
+                if mid:
+                    moon_name = str(moon_raw.get("name") or name or "").strip()
+                    moon_coords = str(moon_raw.get("coords") or coords or "").strip()
+                    parent_id = str(moon_raw.get("parent_id") or pid).strip()
+                    moon = account.moons.get(mid)
+                    if moon is None:
+                        account.moons[mid] = Moon(
+                            {
+                                "planet_id": mid,
+                                "name": moon_name,
+                                "coords": moon_coords,
+                                "parent_planet_id": parent_id,
+                            }
+                        )
+                        changed = True
+                    elif moon.apply_meta(
+                        name=moon_name,
+                        coords=moon_coords,
+                        parent_planet_id=parent_id,
+                    ):
+                        changed = True
 
         # Tylko przy świeżym live — pamięć też ma pełną listę z ostatniego odczytu.
         for pid in list(account.planets):
             if pid not in seen:
                 _archive_planet(account, pid)
                 changed = True
+        if changed:
+            refresh_moon_views(account)
         return changed
 
     changed = mutate_account(_apply, save=False)

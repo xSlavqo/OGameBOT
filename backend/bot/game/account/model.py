@@ -825,6 +825,165 @@ class Planet:
         }
 
 
+class Moon:
+    """Własny księżyc konta: tożsamość z paska + kupka / statki ze skanu."""
+
+    def __init__(self, raw: dict[str, Any] | None = None) -> None:
+        data = raw if isinstance(raw, dict) else {}
+        pid = str(data.get("planet_id") or data.get("id") or "").strip()
+        self.planet_id = pid
+        self.name = str(data.get("name") or "")
+        self.coords = str(data.get("coords") or "").strip().strip("[]").replace(" ", "")
+        self.parent_planet_id = str(
+            data.get("parent_planet_id") or data.get("parent_id") or ""
+        ).strip()
+        self.metal = _int(data.get("metal"))
+        self.crystal = _int(data.get("crystal"))
+        self.deuterium = _int(data.get("deuterium"))
+        self.storage_metal = _int(data.get("storage_metal"))
+        self.storage_crystal = _int(data.get("storage_crystal"))
+        self.storage_deuterium = _int(data.get("storage_deuterium"))
+        ships = data.get("ships")
+        self.ships = (
+            {str(key): _int(value) for key, value in ships.items()}
+            if isinstance(ships, dict)
+            else {}
+        )
+        self.scanned_at = _float(data.get("scanned_at"))
+        # Pola dolotu — ten sam kształt co dawny moon_stocks (widok API).
+        self.prev_metal = _int(data.get("prev_metal"))
+        self.prev_crystal = _int(data.get("prev_crystal"))
+        self.prev_deuterium = _int(data.get("prev_deuterium"))
+        self.prev_scanned_at = _float(data.get("prev_scanned_at"))
+        keys = data.get("landed_keys") or []
+        self.landed_keys = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
+        pending = data.get("pending_lands") or []
+        self.pending_lands = (
+            [dict(item) for item in pending if isinstance(item, dict)]
+            if isinstance(pending, list)
+            else []
+        )
+
+    def apply_stock_dict(self, raw: dict[str, Any] | None) -> None:
+        """Nadpisz kupkę / skan, zostaw metadane gdy w raw ich nie ma."""
+        data = raw if isinstance(raw, dict) else {}
+        if data.get("name"):
+            self.name = str(data.get("name") or "")
+        coords = str(data.get("coords") or "").strip().strip("[]").replace(" ", "")
+        if coords:
+            self.coords = coords
+        parent = str(data.get("parent_planet_id") or data.get("parent_id") or "").strip()
+        if parent:
+            self.parent_planet_id = parent
+        if "metal" in data:
+            self.metal = _int(data.get("metal"))
+        if "crystal" in data:
+            self.crystal = _int(data.get("crystal"))
+        if "deuterium" in data:
+            self.deuterium = _int(data.get("deuterium"))
+        if "storage_metal" in data:
+            self.storage_metal = _int(data.get("storage_metal"))
+        if "storage_crystal" in data:
+            self.storage_crystal = _int(data.get("storage_crystal"))
+        if "storage_deuterium" in data:
+            self.storage_deuterium = _int(data.get("storage_deuterium"))
+        ships = data.get("ships")
+        if isinstance(ships, dict):
+            self.ships = {str(key): _int(value) for key, value in ships.items()}
+        if "scanned_at" in data:
+            self.scanned_at = _float(data.get("scanned_at"))
+        if "prev_metal" in data:
+            self.prev_metal = _int(data.get("prev_metal"))
+        if "prev_crystal" in data:
+            self.prev_crystal = _int(data.get("prev_crystal"))
+        if "prev_deuterium" in data:
+            self.prev_deuterium = _int(data.get("prev_deuterium"))
+        if "prev_scanned_at" in data:
+            self.prev_scanned_at = _float(data.get("prev_scanned_at"))
+        if "landed_keys" in data:
+            keys = data.get("landed_keys") or []
+            self.landed_keys = [str(k) for k in keys if str(k).strip()] if isinstance(keys, list) else []
+        if "pending_lands" in data:
+            pending = data.get("pending_lands") or []
+            self.pending_lands = (
+                [dict(item) for item in pending if isinstance(item, dict)]
+                if isinstance(pending, list)
+                else []
+            )
+
+    def apply_meta(self, *, name: str = "", coords: str = "", parent_planet_id: str = "") -> bool:
+        """Z paska: nazwa, koordy, rodzic. True gdy coś się zmieniło."""
+        changed = False
+        want_name = str(name or "").strip()
+        want_coords = str(coords or "").strip().strip("[]").replace(" ", "")
+        want_parent = str(parent_planet_id or "").strip()
+        if want_name and self.name != want_name:
+            self.name = want_name
+            changed = True
+        if want_coords and self.coords != want_coords:
+            self.coords = want_coords
+            changed = True
+        if want_parent and self.parent_planet_id != want_parent:
+            self.parent_planet_id = want_parent
+            changed = True
+        return changed
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "planet_id": self.planet_id,
+            "name": self.name,
+            "coords": self.coords,
+            "parent_planet_id": self.parent_planet_id,
+            "metal": int(self.metal),
+            "crystal": int(self.crystal),
+            "deuterium": int(self.deuterium),
+            "storage_metal": int(self.storage_metal),
+            "storage_crystal": int(self.storage_crystal),
+            "storage_deuterium": int(self.storage_deuterium),
+            "ships": dict(self.ships),
+            "scanned_at": float(self.scanned_at or 0),
+            "prev_metal": int(self.prev_metal),
+            "prev_crystal": int(self.prev_crystal),
+            "prev_deuterium": int(self.prev_deuterium),
+            "prev_scanned_at": float(self.prev_scanned_at or 0),
+            "landed_keys": list(self.landed_keys),
+            "pending_lands": [dict(row) for row in self.pending_lands],
+        }
+
+    def to_stock_dict(self) -> dict[str, Any]:
+        """Widok moon_stocks / hub_stock dla API i starego kodu."""
+        row = self.to_dict()
+        row["id"] = self.planet_id
+        return row
+
+
+class MoonStocksView(dict):
+    """moon_stocks jako widok na Account.moons — zapis idzie do Moon."""
+
+    def __init__(self, account: Any) -> None:
+        super().__init__()
+        self._account = account
+        self.refresh()
+
+    def refresh(self) -> None:
+        super().clear()
+        for mid, moon in (self._account.moons or {}).items():
+            super().__setitem__(str(mid), moon.to_stock_dict())
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        pid = str(key or "").strip()
+        if not pid:
+            return
+        write_moon_stock(self._account, pid, value if isinstance(value, dict) else {})
+
+    def __delitem__(self, key: Any) -> None:
+        pid = str(key or "").strip()
+        if pid in self._account.moons:
+            del self._account.moons[pid]
+        super().pop(pid, None)
+        refresh_moon_views(self._account)
+
+
 class Account:
     def __init__(self) -> None:
         self.player_id = ""
@@ -848,11 +1007,11 @@ class Account:
         # Ostatni odczyt górnego paska surowców; bar_interval_s = wylosowana przerwa do następnego.
         self.bar_synced_at = 0.0
         self.bar_interval_s = 180
-        # Kupka huba-księżyca (dawniej runtime/hub_stock.json).
-        # Zawsze kopia moon_stocks[active_hub_id] — stare odczyty hub_stock działają.
-        self.hub_stock: dict[str, Any] = {}
-        # Kupki per księżyc: klucz = moon_id, wartość = ten sam kształt co hub_stock.
-        self.moon_stocks: dict[str, dict[str, Any]] = {}
+        # Księżyce konta — źródło prawdy (tożsamość + kupka).
+        self.moons: dict[str, Moon] = {}
+        # Widoki API: moon_stocks = Account.moons, hub_stock = moons[active_hub_id].
+        self._moon_stocks_view = MoonStocksView(self)
+        self._hub_stock: dict[str, Any] = {}
         # Auto-hub: aktywny księżyc + FS księżyc→księżyc (trwałe w account.json).
         self.active_hub_id: str | None = None
         self.hub_fs_target_id: str | None = None
@@ -878,6 +1037,52 @@ class Account:
     def planet(self, planet_id: str) -> Planet | None:
         return self.planets.get(str(planet_id))
 
+    def moon(self, moon_id: str) -> Moon | None:
+        return self.moons.get(str(moon_id))
+
+    @property
+    def moon_stocks(self) -> dict[str, dict[str, Any]]:
+        return self._moon_stocks_view
+
+    @moon_stocks.setter
+    def moon_stocks(self, raw: Any) -> None:
+        stocks = copy_moon_stocks(raw)
+        kept: dict[str, Moon] = {}
+        for pid, row in stocks.items():
+            prev = self.moons.get(pid)
+            body = dict(row)
+            body.setdefault("planet_id", pid)
+            if prev is not None:
+                if not body.get("name"):
+                    body["name"] = prev.name
+                if not body.get("coords"):
+                    body["coords"] = prev.coords
+                if not body.get("parent_planet_id") and not body.get("parent_id"):
+                    body["parent_planet_id"] = prev.parent_planet_id
+            kept[pid] = Moon(body)
+        self.moons = kept
+        refresh_moon_views(self)
+
+    @property
+    def hub_stock(self) -> dict[str, Any]:
+        return self._hub_stock
+
+    @hub_stock.setter
+    def hub_stock(self, raw: Any) -> None:
+        stock = copy_hub_stock(raw)
+        self._hub_stock = stock
+        hid = str(stock.get("id") or "").strip()
+        if not hid or not stock:
+            return
+        moon = self.moons.get(hid)
+        body = dict(stock)
+        body["planet_id"] = hid
+        if moon is None:
+            self.moons[hid] = Moon(body)
+        else:
+            moon.apply_stock_dict(body)
+        refresh_moon_views(self)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "player_id": self.player_id,
@@ -901,8 +1106,9 @@ class Account:
             "archived_planets": {
                 pid: dict(row) for pid, row in self.archived_planets.items()
             },
+            "moons": {mid: moon.to_dict() for mid, moon in self.moons.items()},
             "hub_stock": copy_hub_stock(self.hub_stock),
-            "moon_stocks": copy_moon_stocks(self.moon_stocks),
+            "moon_stocks": copy_moon_stocks(moon_stocks_view(self)),
             "active_hub_id": self.active_hub_id or "",
             "hub_fs_target_id": self.hub_fs_target_id or "",
             "hub_fs_eta_ts": float(self.hub_fs_eta_ts or 0) or None,
@@ -942,12 +1148,11 @@ class Account:
         for pid, planet_raw in (raw.get("archived_planets") or {}).items():
             if isinstance(planet_raw, dict):
                 account.archived_planets[str(pid)] = dict(planet_raw)
-        account.hub_stock = copy_hub_stock(raw.get("hub_stock"))
-        account.moon_stocks = copy_moon_stocks(raw.get("moon_stocks"))
         account.active_hub_id = _opt_id(raw.get("active_hub_id"))
         account.hub_fs_target_id = _opt_id(raw.get("hub_fs_target_id"))
         eta = raw.get("hub_fs_eta_ts")
         account.hub_fs_eta_ts = _float(eta) if eta not in (None, "", 0, 0.0) else None
+        load_moons_into_account(account, raw)
         migrate_hub_stock_into_moon_stocks(account)
         sync_hub_stock_from_moons(account)
         account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
@@ -1043,17 +1248,108 @@ def _opt_id(raw: Any) -> str | None:
     return text or None
 
 
+def moon_stocks_view(account: Account) -> dict[str, dict[str, Any]]:
+    """Słownik moon_stocks z Account.moons."""
+    out: dict[str, dict[str, Any]] = {}
+    for mid, moon in (account.moons or {}).items():
+        pid = str(mid or "").strip()
+        if not pid or moon is None:
+            continue
+        out[pid] = moon.to_stock_dict()
+    return out
+
+
+def refresh_moon_views(account: Account) -> None:
+    """Odśwież widoki moon_stocks i hub_stock po zmianie Account.moons."""
+    view = getattr(account, "_moon_stocks_view", None)
+    if isinstance(view, MoonStocksView):
+        view.refresh()
+    else:
+        account._moon_stocks_view = MoonStocksView(account)
+    hid = str(account.active_hub_id or "").strip()
+    if not hid:
+        hid = str((account._hub_stock or {}).get("id") or "").strip()
+    if not hid and len(account.moons or {}) == 1:
+        hid = str(next(iter(account.moons)))
+    moon = account.moons.get(hid) if hid else None
+    if moon is not None:
+        account._hub_stock = moon.to_stock_dict()
+        return
+    if hid and isinstance(account._hub_stock, dict) and str(account._hub_stock.get("id") or "") == hid:
+        return
+    if not hid:
+        account._hub_stock = {}
+
+
+def load_moons_into_account(account: Account, raw: dict[str, Any] | None) -> bool:
+    """Wczytaj moons; stary zapis moon_stocks / hub_stock → Account.moons."""
+    data = raw if isinstance(raw, dict) else {}
+    loaded = False
+    moons_raw = data.get("moons")
+    if isinstance(moons_raw, dict) and moons_raw:
+        for key, row in moons_raw.items():
+            pid = str(key or "").strip()
+            if not pid or not isinstance(row, dict):
+                continue
+            body = dict(row)
+            body.setdefault("planet_id", pid)
+            account.moons[pid] = Moon(body)
+            loaded = True
+    if not account.moons:
+        stocks = copy_moon_stocks(data.get("moon_stocks"))
+        for pid, row in stocks.items():
+            body = dict(row)
+            body.setdefault("planet_id", pid)
+            account.moons[pid] = Moon(body)
+            loaded = True
+    if not account.moons:
+        stock = copy_hub_stock(data.get("hub_stock"))
+        hid = str(stock.get("id") or "").strip()
+        if hid and stock:
+            body = dict(stock)
+            body.setdefault("planet_id", hid)
+            account.moons[hid] = Moon(body)
+            loaded = True
+    raw_hub = copy_hub_stock(data.get("hub_stock"))
+    if raw_hub:
+        account._hub_stock = raw_hub
+    refresh_moon_views(account)
+    return loaded
+
+
+def migrate_moon_stocks_into_moons(account: Account) -> bool:
+    """Stary account w RAM: moon_stocks → moons, gdy moons jeszcze puste."""
+    if account.moons:
+        return False
+    stocks = moon_stocks_view(account) if account.moons else {}
+    if not stocks:
+        raw = getattr(account, "moon_stocks", None) or {}
+        stocks = copy_moon_stocks(raw)
+    if not stocks:
+        return False
+    for pid, row in stocks.items():
+        body = dict(row)
+        body.setdefault("planet_id", pid)
+        account.moons[pid] = Moon(body)
+    refresh_moon_views(account)
+    return True
+
+
 def migrate_hub_stock_into_moon_stocks(account: Account) -> bool:
-    """Stary account.json: jeden hub_stock → moon_stocks[hub_id]."""
-    if account.moon_stocks:
+    """Stary account.json: jeden hub_stock → moons[hub_id]."""
+    if account.moons:
+        refresh_moon_views(account)
         return False
     stock = copy_hub_stock(account.hub_stock)
     hid = str(stock.get("id") or "").strip()
     if not hid or not stock:
         return False
-    account.moon_stocks[hid] = stock
+    body = dict(stock)
+    body.setdefault("planet_id", hid)
+    account.moons[hid] = Moon(body)
     if not account.active_hub_id:
         account.active_hub_id = hid
+    refresh_moon_views(account)
     return True
 
 
@@ -1062,9 +1358,9 @@ def moon_stock_row(account: Account, moon_id: str) -> dict[str, Any]:
     pid = str(moon_id or "").strip()
     if not pid:
         return {}
-    row = (account.moon_stocks or {}).get(pid)
-    if isinstance(row, dict) and row:
-        return copy_hub_stock(row)
+    moon = account.moons.get(pid) if getattr(account, "moons", None) else None
+    if moon is not None:
+        return moon.to_stock_dict()
     hub = copy_hub_stock(account.hub_stock)
     if str(hub.get("id") or "") == pid:
         return hub
@@ -1072,38 +1368,43 @@ def moon_stock_row(account: Account, moon_id: str) -> dict[str, Any]:
 
 
 def write_moon_stock(account: Account, moon_id: str, row: dict[str, Any]) -> None:
-    """Zapisz kupkę księżyca i zsynchronizuj hub_stock, gdy to aktywny hub."""
+    """Zapisz kupkę księżyca w Account.moons i odśwież widoki API."""
     pid = str(moon_id or "").strip()
     if not pid:
         return
     stock = copy_hub_stock(row)
     stock["id"] = pid
-    if not isinstance(account.moon_stocks, dict):
-        account.moon_stocks = {}
-    account.moon_stocks[pid] = stock
-    active = str(account.active_hub_id or "").strip()
-    hub_id = str((account.hub_stock or {}).get("id") or "").strip()
-    if pid == active or (not active and pid == hub_id) or pid == hub_id:
-        account.hub_stock = copy_hub_stock(stock)
+    stock["planet_id"] = pid
+    moon = account.moons.get(pid)
+    if moon is None:
+        moon = Moon(stock)
+        account.moons[pid] = moon
+    else:
+        moon.apply_stock_dict(stock)
+        moon.planet_id = pid
+    refresh_moon_views(account)
 
 
 def sync_hub_stock_from_moons(account: Account) -> None:
-    """hub_stock = moon_stocks[active_hub_id], żeby stare odczyty nie padły."""
+    """hub_stock = moons[active_hub_id], żeby stare odczyty nie padły."""
     hid = str(account.active_hub_id or "").strip()
     if not hid:
         hid = str((account.hub_stock or {}).get("id") or "").strip()
     if not hid:
+        refresh_moon_views(account)
         return
-    row = (account.moon_stocks or {}).get(hid)
-    if isinstance(row, dict) and row:
-        account.hub_stock = copy_hub_stock(row)
-        account.hub_stock["id"] = hid
+    moon = account.moons.get(hid)
+    if moon is not None:
+        if not account.active_hub_id:
+            account.active_hub_id = hid
+        refresh_moon_views(account)
         return
     hub = copy_hub_stock(account.hub_stock)
     if hub and str(hub.get("id") or "") == hid:
-        if not isinstance(account.moon_stocks, dict):
-            account.moon_stocks = {}
-        account.moon_stocks[hid] = hub
+        body = dict(hub)
+        body.setdefault("planet_id", hid)
+        account.moons[hid] = Moon(body)
+        refresh_moon_views(account)
 
 
 def copy_alarm_fs_plans(raw: Any) -> dict[str, dict[str, Any]]:

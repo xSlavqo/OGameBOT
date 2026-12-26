@@ -27,19 +27,12 @@ def _hub_is_moon() -> bool:
     hid = hub_id()
     if not hid:
         return False
-    try:
-        from backend.bot.game.planet_watch.store import get_planets_snapshot
+    from backend.bot.game.account.store import load_account
 
-        rows = list(get_planets_snapshot(incoming=False).get("planets") or [])
-    except Exception:
-        rows = []
-    for row in rows:
-        moon = row.get("moon") if isinstance(row, dict) else None
-        if not isinstance(moon, dict):
-            continue
-        if str(moon.get("planet_id") or "").strip() == hid:
-            return True
-    return False
+    account = load_account()
+    if account.moon(hid) is not None:
+        return True
+    return hid in own_moon_index(account)
 
 
 def load_hub_bar() -> dict[str, Any]:
@@ -53,6 +46,9 @@ def _hub_row(account: Account) -> dict[str, Any]:
 
 
 def _moon_row(account: Account, pid: str) -> dict[str, Any]:
+    moon = account.moon(pid) if hasattr(account, "moon") else (account.moons or {}).get(pid)
+    if moon is not None:
+        return moon.to_stock_dict()
     return moon_stock_row(account, pid)
 
 
@@ -248,6 +244,13 @@ def apply_moon_landed_on(account: Account, moon_id: str, coords: str) -> bool:
     """Dolot na własny księżyc dopisz do moon_stocks[pid] — bez wchodzenia na księżyc."""
     hid = str(moon_id or "").strip()
     hub_c = str(coords or "").strip().strip("[]").replace(" ", "")
+    moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+    if not hub_c and moon is not None:
+        hub_c = str(moon.coords or "").strip().strip("[]").replace(" ", "")
+        if not hub_c and moon.parent_planet_id:
+            parent = account.planet(moon.parent_planet_id)
+            if parent is not None:
+                hub_c = f"{int(parent.galaxy)}:{int(parent.system)}:{int(parent.position)}"
     row = _moon_row(account, hid)
     if not hid or not hub_c:
         return False
@@ -355,18 +358,16 @@ def apply_hub_landed_on(account: Account, hub: Any) -> bool:
 def apply_all_moon_landed_on(account: Account) -> bool:
     """Doloty transportów na każdy własny księżyc → moon_stocks[pid]."""
     changed = False
-    moons = own_moon_index()
-    seen: set[str] = set()
-    for mid, info in moons.items():
-        seen.add(mid)
+    moons = account.moons or {}
+    if moons:
+        for mid, moon in moons.items():
+            coords = str(getattr(moon, "coords", "") or "")
+            if apply_moon_landed_on(account, str(mid), coords):
+                changed = True
+        return changed
+    index = own_moon_index(account)
+    for mid, info in index.items():
         if apply_moon_landed_on(account, mid, str(info.get("coords") or "")):
-            changed = True
-    for mid in list((account.moon_stocks or {}).keys()):
-        if mid in seen:
-            continue
-        info = moons.get(mid) or {}
-        coords = str(info.get("coords") or "")
-        if coords and apply_moon_landed_on(account, mid, coords):
             changed = True
     return changed
 
@@ -389,15 +390,14 @@ def moon_hub_stock(hub: Any, account: Account | None = None) -> dict[str, int] |
     if account is None:
         from backend.bot.game.account.store import load_account
 
-        row = moon_stock_row(load_account(), hid)
-    else:
-        row = moon_stock_row(account, hid)
-    if str(row.get("id") or "") != hid:
+        account = load_account()
+    moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+    if moon is None:
         return {key: 0 for key in _RES}
     return {
-        "metal": int(row.get("metal") or 0),
-        "crystal": int(row.get("crystal") or 0),
-        "deuterium": int(row.get("deuterium") or 0),
+        "metal": int(moon.metal),
+        "crystal": int(moon.crystal),
+        "deuterium": int(moon.deuterium),
     }
 
 

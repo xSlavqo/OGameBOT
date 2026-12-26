@@ -175,7 +175,7 @@ def own_objects(
     account: Any | None = None,
     watch_rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Planety z Account + księżyce z paska planet."""
+    """Planety i księżyce z Account; pasek tylko gdy Account.moons puste."""
     if account is None:
         from backend.bot.game.account.store import load_account
 
@@ -188,23 +188,27 @@ def own_objects(
         except Exception:
             watch_rows = []
 
-    moon_by_parent: dict[str, dict[str, Any]] = {}
-    for row in watch_rows or []:
-        if not isinstance(row, dict):
-            continue
-        moon = row.get("moon")
-        if not isinstance(moon, dict):
-            continue
-        parent = str(row.get("planet_id") or "").strip()
-        moon_id = str(moon.get("planet_id") or "").strip()
-        if parent and moon_id:
+    moons = getattr(account, "moons", None) or {}
+    moon_by_parent: dict[str, Any] = {}
+    for mid, moon in moons.items():
+        parent = str(getattr(moon, "parent_planet_id", "") or "").strip()
+        if parent:
             moon_by_parent[parent] = moon
-
-    moon_stocks = getattr(account, "moon_stocks", None) or {}
-    hub_stock = getattr(account, "hub_stock", None) or {}
+    if not moons:
+        for row in watch_rows or []:
+            if not isinstance(row, dict):
+                continue
+            watch_moon = row.get("moon")
+            if not isinstance(watch_moon, dict):
+                continue
+            parent = str(row.get("planet_id") or "").strip()
+            moon_id = str(watch_moon.get("planet_id") or "").strip()
+            if parent and moon_id:
+                moon_by_parent[parent] = watch_moon
 
     out: list[dict[str, Any]] = []
     planets = getattr(account, "planets", None) or {}
+    seen_moons: set[str] = set()
     for pid, planet in planets.items():
         coords = (
             int(getattr(planet, "galaxy", 0) or 0),
@@ -212,7 +216,11 @@ def own_objects(
             int(getattr(planet, "position", 0) or 0),
         )
         moon = moon_by_parent.get(str(pid))
-        moon_id = str((moon or {}).get("planet_id") or "").strip()
+        moon_id = ""
+        if moon is not None:
+            moon_id = str(
+                getattr(moon, "planet_id", None) or (moon.get("planet_id") if isinstance(moon, dict) else "") or ""
+            ).strip()
         ships = getattr(planet, "ships", None) or {}
         out.append(
             {
@@ -229,31 +237,69 @@ def own_objects(
             }
         )
         if moon_id:
-            moon_row = {}
-            if isinstance(moon_stocks, dict):
-                moon_row = moon_stocks.get(moon_id) or {}
-            if not moon_row and str((hub_stock or {}).get("id") or "") == moon_id:
-                moon_row = hub_stock
-            raw_ships = moon_row.get("ships") if isinstance(moon_row, dict) else None
+            seen_moons.add(moon_id)
+            raw_ships = getattr(moon, "ships", None) if not isinstance(moon, dict) else moon.get("ships")
             moon_ships = (
                 {str(k): int(v or 0) for k, v in raw_ships.items()}
                 if isinstance(raw_ships, dict)
                 else {}
             )
+            moon_coords = str(getattr(moon, "coords", "") or "") if not isinstance(moon, dict) else str(moon.get("coords") or "")
+            parsed = parse_coords(moon_coords) if moon_coords else (0, 0, 0)
+            mg, ms, mp = parsed if parsed != (0, 0, 0) else coords
+            moon_name = ""
+            if not isinstance(moon, dict):
+                moon_name = str(getattr(moon, "name", "") or "")
+            else:
+                moon_name = str(moon.get("name") or "")
+            if not moon_name:
+                moon_name = f"{getattr(planet, 'name', pid)} (k)"
+            elif not moon_name.endswith("(k)"):
+                moon_name = f"{moon_name} (k)"
             out.append(
                 {
                     "id": moon_id,
-                    "name": f"{getattr(planet, 'name', pid)} (k)",
-                    "galaxy": coords[0],
-                    "system": coords[1],
-                    "position": coords[2],
-                    "coords": f"{coords[0]}:{coords[1]}:{coords[2]}",
+                    "name": moon_name,
+                    "galaxy": mg,
+                    "system": ms,
+                    "position": mp,
+                    "coords": f"{mg}:{ms}:{mp}",
                     "is_moon": True,
                     "parent_id": str(pid),
                     "moon_id": "",
                     "ships": dict(moon_ships),
                 }
             )
+    for mid, moon in moons.items():
+        moon_id = str(mid or "").strip()
+        if not moon_id or moon_id in seen_moons:
+            continue
+        parent_id = str(getattr(moon, "parent_planet_id", "") or "").strip()
+        parsed = parse_coords(getattr(moon, "coords", "") or "")
+        mg, ms, mp = parsed
+        raw_ships = getattr(moon, "ships", None) or {}
+        moon_ships = (
+            {str(k): int(v or 0) for k, v in raw_ships.items()}
+            if isinstance(raw_ships, dict)
+            else {}
+        )
+        moon_name = str(getattr(moon, "name", "") or moon_id)
+        if moon_name and not moon_name.endswith("(k)"):
+            moon_name = f"{moon_name} (k)"
+        out.append(
+            {
+                "id": moon_id,
+                "name": moon_name,
+                "galaxy": mg,
+                "system": ms,
+                "position": mp,
+                "coords": f"{mg}:{ms}:{mp}" if mg and ms and mp else "",
+                "is_moon": True,
+                "parent_id": parent_id,
+                "moon_id": "",
+                "ships": dict(moon_ships),
+            }
+        )
     return out
 
 

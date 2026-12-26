@@ -60,8 +60,19 @@ def hub_in_flight(account: Any, now: float | None = None) -> bool:
     return moment < float(eta)
 
 
-def own_moon_index() -> dict[str, dict[str, Any]]:
-    """moon_id → {coords, name, parent_id} z paska planet."""
+def _planet_coords(planet: Any) -> str:
+    if planet is None:
+        return ""
+    g = int(getattr(planet, "galaxy", 0) or 0)
+    s = int(getattr(planet, "system", 0) or 0)
+    p = int(getattr(planet, "position", 0) or 0)
+    if g and s and p:
+        return f"{g}:{s}:{p}"
+    return ""
+
+
+def _watch_moon_index() -> dict[str, dict[str, Any]]:
+    """Pasek planet — tylko gdy Account.moons jeszcze puste."""
     try:
         from backend.bot.game.planet_watch.store import get_planets_snapshot
 
@@ -88,6 +99,37 @@ def own_moon_index() -> dict[str, dict[str, Any]]:
     return out
 
 
+def own_moon_index(account: Any = None) -> dict[str, dict[str, Any]]:
+    """moon_id → {coords, name, parent_id} z Account.moons; pasek tylko gdy moons puste."""
+    acc = account
+    if acc is None:
+        try:
+            acc = _account_or_load(None)
+        except Exception:
+            acc = None
+    out: dict[str, dict[str, Any]] = {}
+    moons = getattr(acc, "moons", None) or {} if acc is not None else {}
+    planets = getattr(acc, "planets", None) or {} if acc is not None else {}
+    for mid, moon in moons.items():
+        pid = str(mid or "").strip()
+        if not pid or moon is None:
+            continue
+        parent_id = str(getattr(moon, "parent_planet_id", "") or "").strip()
+        coords = str(getattr(moon, "coords", "") or "").strip().strip("[]").replace(" ", "")
+        if not coords and parent_id:
+            parent = planets.get(parent_id) if isinstance(planets, dict) else None
+            coords = _planet_coords(parent)
+        out[pid] = {
+            "id": pid,
+            "coords": coords,
+            "name": str(getattr(moon, "name", "") or pid),
+            "parent_id": parent_id,
+        }
+    if out:
+        return out
+    return _watch_moon_index()
+
+
 def moon_id_at_coords(coords: str, moons: dict[str, dict[str, Any]] | None = None) -> str:
     want = str(coords or "").strip().strip("[]").replace(" ", "")
     if not want:
@@ -103,24 +145,20 @@ def pid_is_own_moon(pid: str, account: Any = None) -> bool:
     moon_id = str(pid or "").strip()
     if not moon_id:
         return False
-    if moon_id in own_moon_index():
-        return True
     acc = account
     if acc is None:
         try:
             acc = _account_or_load(None)
         except Exception:
             acc = None
-    if acc is None:
-        return False
-    stocks = getattr(acc, "moon_stocks", None) or {}
-    if moon_id in stocks:
+    if acc is not None:
+        moons = getattr(acc, "moons", None) or {}
+        if moon_id in moons:
+            return True
+        if getattr(acc, "planet", None) and acc.planet(moon_id) is not None:
+            return False
+    if moon_id in own_moon_index(acc):
         return True
-    hub = getattr(acc, "hub_stock", None) or {}
-    if str(hub.get("id") or "") == moon_id:
-        return True
-    if getattr(acc, "planet", None) and acc.planet(moon_id) is not None:
-        return False
     return False
 
 
@@ -219,13 +257,14 @@ def _fs_still_listed(target_id: str, fleets: list[dict[str, Any]] | None = None)
 def _copy_hub_state(src: Any, dst: Any) -> None:
     if dst is None or src is None or dst is src:
         return
-    from backend.bot.game.account.model import copy_hub_stock, copy_moon_stocks, copy_pending_transports
+    from backend.bot.game.account.model import Moon, copy_pending_transports, refresh_moon_views
 
     dst.active_hub_id = getattr(src, "active_hub_id", None)
     dst.hub_fs_target_id = getattr(src, "hub_fs_target_id", None)
     dst.hub_fs_eta_ts = getattr(src, "hub_fs_eta_ts", None)
-    dst.hub_stock = copy_hub_stock(getattr(src, "hub_stock", None))
-    dst.moon_stocks = copy_moon_stocks(getattr(src, "moon_stocks", None))
+    src_moons = getattr(src, "moons", None) or {}
+    dst.moons = {str(mid): Moon(moon.to_dict()) for mid, moon in src_moons.items() if moon is not None}
+    refresh_moon_views(dst)
     dst.pending_transports = copy_pending_transports(getattr(src, "pending_transports", None))
 
 
@@ -276,12 +315,17 @@ def _switch_active_hub(account: Any, new_id: str, *, reason: str, notify: bool =
 
 
 def _pick_fallback_hub(account: Any, current: str, settings: Any) -> str:
-    stocks = getattr(account, "moon_stocks", None) or {}
+    moons = getattr(account, "moons", None) or {}
+    stocks = {
+        str(mid): moon.to_stock_dict()
+        for mid, moon in moons.items()
+        if moon is not None and str(mid or "").strip()
+    }
     cur = str(current or "").strip()
     sync = ((getattr(account, "pending_transports", None) or {}).get("needs_sync") or [])
     if cur and cur in {str(x) for x in sync}:
         return cur
-    if not isinstance(stocks, dict) or not stocks:
+    if not stocks:
         return _manual_hub_id(settings) or current
 
     ranked: list[tuple[float, int, str]] = []
@@ -421,15 +465,15 @@ def _id_is_moon(hub_id: str, account: Any) -> bool:
     hid = str(hub_id or "").strip()
     if not hid:
         return False
-    if hid in own_moon_index():
+    if account is not None:
+        moons = getattr(account, "moons", None) or {}
+        if hid in moons:
+            return True
+        if getattr(account, "planet", None) and account.planet(hid) is not None:
+            return False
+    if hid in own_moon_index(account):
         return True
-    if account is not None and getattr(account, "planet", None) and account.planet(hid) is not None:
-        return False
-    stocks = getattr(account, "moon_stocks", None) or {} if account is not None else {}
-    if hid in stocks:
-        return True
-    hub = getattr(account, "hub_stock", None) or {} if account is not None else {}
-    return str(hub.get("id") or "") == hid
+    return False
 
 
 def get_active_expedition_home_id(account: Any, settings: Any) -> str:

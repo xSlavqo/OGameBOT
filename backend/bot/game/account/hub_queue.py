@@ -77,16 +77,17 @@ def hub_stock(account: Account, hub: Any | None) -> dict[str, int]:
     empty = {key: 0 for key in _RES}
     if hub is None:
         return empty
-    from backend.bot.game.account.hub_scan import moon_hub_stock
-
-    moon = moon_hub_stock(hub, account)
-    if moon is not None:
-        return moon
-    planet = account.planet(str(getattr(hub, "id", "") or ""))
-    if planet is None:
-        parent = str(getattr(hub, "planet_id", "") or "")
-        if parent:
-            planet = account.planet(parent)
+    hid = str(getattr(hub, "id", "") or "")
+    if bool(getattr(hub, "is_moon", False)):
+        moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+        if moon is None:
+            return empty
+        return {
+            "metal": int(moon.metal),
+            "crystal": int(moon.crystal),
+            "deuterium": int(moon.deuterium),
+        }
+    planet = account.planet(hid)
     if planet is None:
         return empty
     return {
@@ -122,20 +123,12 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
     empty = {_MT: 0, _DT: 0}
     if hub is None:
         return empty, False
+    hid = str(getattr(hub, "id", "") or "")
     if bool(getattr(hub, "is_moon", False)):
-        from backend.bot.game.account.model import moon_stock_row
-
-        raw = moon_stock_row(account, str(getattr(hub, "id", "") or "")).get("ships")
-        if not isinstance(raw, dict):
-            raw = (getattr(account, "hub_stock", None) or {}).get("ships")
-        if not isinstance(raw, dict):
-            parent = str(getattr(hub, "planet_id", "") or "")
-            planet = account.planet(parent) if parent else None
-            ships = getattr(planet, "ships", None) if planet is not None else None
-        else:
-            ships = raw
+        moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+        ships = getattr(moon, "ships", None) if moon is not None else None
     else:
-        planet = account.planet(str(getattr(hub, "id", "") or ""))
+        planet = account.planet(hid)
         ships = getattr(planet, "ships", None) if planet is not None else None
     if not isinstance(ships, dict):
         return empty, False
@@ -169,12 +162,16 @@ def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
     def _apply(account: Account) -> bool:
         hid = str(getattr(hub, "id", "") or "").strip()
         if bool(getattr(hub, "is_moon", False)):
-            from backend.bot.game.account.model import moon_stock_row, write_moon_stock
+            from backend.bot.game.account.model import Moon, refresh_moon_views
 
-            bar = moon_stock_row(account, hid) or dict(account.hub_stock or {})
-            bar["id"] = hid or str(bar.get("id") or "")
-            bar["ships"] = dict(all_ships)
-            write_moon_stock(account, hid or str(bar.get("id") or ""), bar)
+            moon = account.moons.get(hid) if hid else None
+            if moon is None and hid:
+                moon = Moon({"planet_id": hid})
+                account.moons[hid] = moon
+            if moon is None:
+                return False
+            moon.ships = dict(all_ships)
+            refresh_moon_views(account)
             return True
         planet = account.planet(hid)
         if planet is None:

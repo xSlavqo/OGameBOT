@@ -78,6 +78,12 @@ def find_hub(account: Account) -> HubPlace | None:
             is_moon=False,
             planet_id=str(planet.id),
         )
+    moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+    if moon is not None:
+        return _hub_place_from_moon(account, hid, moon)
+    # Pasek tylko gdy Account.moons jeszcze puste (pierwszy start przed syncem).
+    if account.moons:
+        return None
     try:
         from backend.bot.game.planet_watch import get_planets_snapshot
 
@@ -85,20 +91,20 @@ def find_hub(account: Account) -> HubPlace | None:
     except Exception:
         rows = []
     for row in rows:
-        moon = row.get("moon") if isinstance(row, dict) else None
-        if not isinstance(moon, dict):
+        watch_moon = row.get("moon") if isinstance(row, dict) else None
+        if not isinstance(watch_moon, dict):
             continue
-        if str(moon.get("planet_id") or "").strip() != hid:
+        if str(watch_moon.get("planet_id") or "").strip() != hid:
             continue
-        g, s, p = _parse_coords(str(moon.get("coords") or row.get("coords") or ""))
+        g, s, p = _parse_coords(str(watch_moon.get("coords") or row.get("coords") or ""))
         parent_id = str(row.get("planet_id") or "").strip()
         parent = account.planet(parent_id) if parent_id else None
         if parent is not None and (g, s, p) == (0, 0, 0):
             g, s, p = _coords(parent)
-        name = str(row.get("name") or (parent.name if parent else hid))
+        name = str(watch_moon.get("name") or row.get("name") or (parent.name if parent else hid))
         return HubPlace(
             id=hid,
-            name=f"{name} (k)",
+            name=f"{name} (k)" if not str(name).endswith("(k)") else str(name),
             galaxy=g,
             system=s,
             position=p,
@@ -106,6 +112,25 @@ def find_hub(account: Account) -> HubPlace | None:
             planet_id=parent_id,
         )
     return None
+
+
+def _hub_place_from_moon(account: Account, hid: str, moon: Any) -> HubPlace:
+    parent_id = str(getattr(moon, "parent_planet_id", "") or "").strip()
+    parent = account.planet(parent_id) if parent_id else None
+    g, s, p = _parse_coords(str(getattr(moon, "coords", "") or ""))
+    if parent is not None and (g, s, p) == (0, 0, 0):
+        g, s, p = _coords(parent)
+    raw_name = str(getattr(moon, "name", "") or (parent.name if parent else hid) or hid)
+    name = raw_name if raw_name.endswith("(k)") else f"{raw_name} (k)"
+    return HubPlace(
+        id=hid,
+        name=name,
+        galaxy=g,
+        system=s,
+        position=p,
+        is_moon=True,
+        planet_id=parent_id,
+    )
 
 
 def _item_name(item_id: int, to_level: int) -> str:
