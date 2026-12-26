@@ -1827,6 +1827,27 @@ function renderLfDiscoveryCard(data) {
   if (statusEl) statusEl.textContent = status;
 }
 
+function bindLfDiscoveryResetCursors() {
+  const btn = document.getElementById("lf-discovery-reset-cursors");
+  if (!btn || btn.dataset.bound === "1") return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/lf-discovery/reset-cursors", { method: "POST" });
+      const data = await res.json();
+      if (!data || data.ok === false) {
+        window.alert((data && data.message) || "Nie udało się zresetować kursorów");
+      }
+      await refreshFleets();
+    } catch (err) {
+      window.alert("Nie udało się zresetować kursorów");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 function fmtSendWhen(row) {
   if (!row || row.is_hub) return "—";
   const code = String(row.skip_code || row.skip || "");
@@ -2740,6 +2761,8 @@ async function refreshPlanets() {
     /* ignore */
   }
 }
+
+bindLfDiscoveryResetCursors();
 
 document.getElementById("btn-start").addEventListener("click", async () => {
   ensureNotifyPermission();

@@ -3378,6 +3378,18 @@ dd.alert {
   gap: 0.5rem;
 }
 
+.lf-discovery-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lf-discovery-reset-btn {
+  font-size: 0.68rem;
+  padding: 0.12rem 0.4rem;
+  line-height: 1.2;
+}
+
 .lf-discovery-head h3 {
   margin: 0;
   font-size: 0.82rem;

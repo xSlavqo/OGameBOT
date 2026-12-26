@@ -220,6 +220,38 @@ def init_cursors(state: dict[str, Any], galaxy: int, system: int, now: float) ->
     return out
 
 
+def reset_cursors_to_base() -> dict[str, Any]:
+    """Cofnij kursory na układ aktywnej bazy i zdejmij cooldown fali."""
+    from backend.bot.game.account.store import load_account
+
+    account = load_account()
+    state = load_state()
+    origin_id = resolve_discovery_origin(account, settings)
+    if not origin_id:
+        origin_id = str(state.get("last_origin_id") or "").strip()
+    galaxy, system = origin_galaxy_system(account, origin_id)
+    if galaxy <= 0 or system <= 0:
+        galaxy = int(state.get("origin_galaxy") or 0)
+        system = int(state.get("origin_system") or 0)
+    if galaxy <= 0 or system <= 0:
+        return {"ok": False, "message": "brak układu bazy", "state": state}
+
+    now = time.time()
+    fresh = init_cursors(state, galaxy, system, now)
+    fresh["cooldown_until"] = 0.0
+    fresh["last_origin_id"] = origin_id
+    if str(fresh.get("status") or "") == "czeka_na_powrot":
+        fresh["status"] = "ok"
+    saved = save_state(fresh)
+    logger.info(
+        "Odkrycia FŻ: reset kursorów → G%s P%s/L%s",
+        galaxy,
+        saved.get("right_system"),
+        saved.get("left_system"),
+    )
+    return {"ok": True, "state": saved}
+
+
 def cursors_need_reset(
     state: dict[str, Any],
     galaxy: int,

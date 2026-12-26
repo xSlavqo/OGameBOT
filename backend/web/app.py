@@ -180,6 +180,13 @@ def create_app(runner: Any) -> FastAPI:
 
         return get_live_snapshot()
 
+    @app.post("/api/lf-discovery/reset-cursors")
+    def lf_discovery_reset_cursors() -> dict[str, Any]:
+        """Cofnij kursory odkryć FŻ na układ aktywnej bazy."""
+        from backend.bot.game.fleet.lf_discovery import reset_cursors_to_base
+
+        return reset_cursors_to_base()
+
     @app.get("/api/planets")
     def planets() -> dict[str, Any]:
         """Pasek planet (kolejność jak w grze)."""

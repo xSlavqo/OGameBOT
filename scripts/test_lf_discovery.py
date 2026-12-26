@@ -27,6 +27,7 @@ from backend.bot.game.fleet.lf_discovery import (
     live_slots_block_send,
     live_surplus_slots,
     parse_discovery_count,
+    reset_cursors_to_base,
     resolve_discovery_origin,
     should_use_discover_system_btn,
     step_system,
@@ -422,6 +423,39 @@ def test_stop_on_limit_pathfinders_and_alarm() -> None:
     assert 0 < 1  # available_pathfinders < 1 zatrzymuje falę w ticku
 
 
+def test_reset_cursors_to_base() -> None:
+    """Przycisk / API: kursory wracają na układ huba, cooldown = 0."""
+    moons = {HUB: _moon(HUB, PLANET_A, 12, system=99)}
+    raw = _account_raw(2, moons=moons, hub=HUB)
+    raw["planets"][PLANET_A]["system"] = 99
+    raw["lf_discovery_state"] = {
+        "origin_galaxy": 3,
+        "origin_system": 99,
+        "next_dir": "left",
+        "right_system": 109,
+        "left_system": 92,
+        "cooldown_until": time.time() + 999,
+        "status": "czeka_na_powrot",
+        "last_origin_id": HUB,
+        "cursors_started_at": time.time() - 100,
+    }
+    _use_temp(raw)
+    store.load_account()
+    result = reset_cursors_to_base()
+    assert result.get("ok") is True
+    state = (result.get("state") or {})
+    assert int(state.get("right_system") or 0) == 99
+    assert int(state.get("left_system") or 0) == 98
+    assert state.get("next_dir") == "right"
+    assert float(state.get("cooldown_until") or 0) == 0.0
+    live = store.load_account()
+    saved = copy_lf_discovery_state(live.lf_discovery_state)
+    assert saved["right_system"] == 99
+    assert saved["left_system"] == 98
+    assert saved["next_dir"] == "right"
+    assert saved["cooldown_until"] == 0.0
+
+
 def test_state_survives_reload() -> None:
     path = _use_temp(_account_raw(2))
     store.load_account()
@@ -563,6 +597,7 @@ def main() -> None:
     test_cursors_alternate_bounds_and_ttl()
     test_cursor_stays_until_system_cleared()
     test_stop_on_limit_pathfinders_and_alarm()
+    test_reset_cursors_to_base()
     test_state_survives_reload()
     test_no_dispatch_20min_reserve_zero_surplus_15()
     test_dispatch_in_10min_keeps_reserve_3()
@@ -572,7 +607,7 @@ def main() -> None:
     test_discover_system_btn_fallback_when_too_many()
     test_discover_system_btn_fallback_when_disabled()
     test_discover_system_btn_skip_when_mission_18_in_system()
-    print("OK: odkrycia FŻ — 17/17 sloty, rezerwa dosyłu, #discoverSystemBtn, kursory, account.json")
+    print("OK: odkrycia FŻ — 18/18 sloty, rezerwa dosyłu, #discoverSystemBtn, kursory, account.json")
 
 
 if __name__ == "__main__":
