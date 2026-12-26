@@ -624,6 +624,37 @@ def test_web_panel_starts_on_free_port() -> None:
         thread.join(timeout=5)
 
 
+def test_research_queue_drops_duplicate_scan() -> None:
+    from backend.bot.game.account.research import apply_research_scan
+
+    now = time.time()
+    dup = {
+        "id": 106,
+        "name": "Technologia szpiegowska",
+        "to": 11,
+        "start": now - 30,
+        "end": now + 600,
+        "paid": True,
+    }
+    loaded = Account.from_dict({"research_queue": [dup, dict(dup)]})
+    assert len(loaded.research_queue) == 1, loaded.research_queue
+    acc = _account({LAB_PID: _planet(LAB_PID, name="Lab", lab=10)})
+    apply_research_scan(
+        acc,
+        {
+            "researches": {"106": 10},
+            "queue": [
+                {"id": 106, "to": 11, "start": now - 30, "end": now + 600},
+                {"id": 106, "to": 11, "start": now - 30, "end": now + 600},
+            ],
+        },
+        now=now,
+    )
+    assert len(acc.research_queue) == 1, acc.research_queue
+    assert int(acc.research_queue[0]["id"]) == 106
+    assert int(acc.research_queue[0]["to"]) == 11
+
+
 def main() -> None:
     snap = _save_settings()
     try:
@@ -633,6 +664,7 @@ def main() -> None:
         test_max_hours_ceiling()
         test_lab_priority_holds_research_and_dispatch()
         test_preview_blocking_labs_and_candidates()
+        test_research_queue_drops_duplicate_scan()
         test_web_panel_starts_on_free_port()
         print("OK: autobadanie 3:2:1, limity, MSBN, sufit czasu, Laby w planie, podgląd kolejki, panel WWW")
     finally:

@@ -29,6 +29,7 @@ _READ_RESEARCH_JS = """() => {
         return m ? Number(m[1]) : NaN;
     };
     const rows = [];
+    const seen = new Set();
     const box = document.querySelector('#productionboxresearchcomponent');
     if (box && !box.querySelector('td.idle')) {
         box.querySelectorAll('[onclick*="cancelresearch"]').forEach((el) => {
@@ -50,6 +51,9 @@ _READ_RESEARCH_JS = """() => {
             const start = timeEl ? Number(timeEl.getAttribute('data-start')) : NaN;
             const end = timeEl ? Number(timeEl.getAttribute('data-end')) : NaN;
             if (!Number.isFinite(id) || !Number.isFinite(to)) return;
+            const key = id + '>' + to;
+            if (seen.has(key)) return;
+            seen.add(key);
             rows.push({
                 id,
                 to,
@@ -165,7 +169,9 @@ def apply_research_scan(account, data: dict[str, Any], *, now: float | None = No
                 "paid": paid,
             }
         )
-    account.research_queue = rows
+    from backend.bot.game.account.model import unique_research_queue
+
+    account.research_queue = unique_research_queue(rows)
     account.research_scanned_at = moment
     from backend.bot.game.account.research_plan import prune_done
 

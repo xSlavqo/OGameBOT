@@ -1138,7 +1138,7 @@ class Account:
         officers = raw.get("officers") or {}
         account.officers = {name: bool(officers.get(name)) for name in _OFFICERS}
         account.researches = {str(key): _int(value) for key, value in (raw.get("researches") or {}).items()}
-        account.research_queue = _queue_rows(raw.get("research_queue"))
+        account.research_queue = unique_research_queue(_queue_rows(raw.get("research_queue")))
         from backend.bot.game.account.research_plan import normalize_plan
 
         account.research_plan = normalize_plan(raw.get("research_plan"))
@@ -1592,6 +1592,22 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
             "paid": paid,
         })
     return rows
+
+
+def unique_research_queue(raw: Any) -> list[dict[str, Any]]:
+    """Jedno badanie (id + poziom) tylko raz — skaner czasem łapie dwa cancelresearch."""
+    rows = raw if isinstance(raw, list) else []
+    seen: set[tuple[int, int]] = set()
+    out: list[dict[str, Any]] = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        key = (_int(item.get("id")), _int(item.get("to")))
+        if key[0] <= 0 or key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
 
 
 def _ship_queue_rows(raw: Any) -> list[dict[str, Any]]:
