@@ -373,14 +373,6 @@ def tick_lf_discovery(context) -> None:
         _next_at = now + random.uniform(8.0, 14.0)
         return
 
-    used_now = count_own_fleet_used()
-    wave_used = int(state.get("wave_fleet_used") or 0)
-    if wave_used > 0 and used_now >= wave_used:
-        save_state({"status": "czeka_na_powrot", "last_run_at": now})
-        _log_skip("sloty nie spadły po fali (%s >= %s)", used_now, wave_used)
-        _next_at = now + random.uniform(8.0, 14.0)
-        return
-
     to_send = get_surplus_discovery_slots(account, settings)
     if to_send <= 0:
         save_state({"status": "brak_slotow", "last_run_at": now})

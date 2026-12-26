@@ -226,6 +226,44 @@ def test_mission_18_friendly_pairs_count_as_slots() -> None:
     assert live_slots_block_send(-1, 25, 21) is True
 
 
+def test_wave_starts_with_expeditions_and_no_mission_18() -> None:
+    """0 misji 18 + 9 ekspo: fala odkryć może ruszyć, bez czekania na spadek slotów."""
+    _use_temp(_account_raw(6))
+    store.load_account()
+    fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
+    rows: list[dict] = []
+    for i in range(9):
+        rows.extend(
+            _pair_rows(
+                start_id=300 + i * 2,
+                mission_type=15,
+                dest="3:100:16",
+                is_own=True,
+                relation="own",
+            )
+        )
+    with fleet_store._lock:
+        fleet_store._snapshot["fleets"] = rows
+        fleet_store._snapshot["updated_at"] = time.time()
+        fleet_store._snapshot["source"] = "memory"
+
+    def _wave_used(account: Account) -> None:
+        state = copy_lf_discovery_state(account.lf_discovery_state)
+        state["wave_fleet_used"] = 8
+        state["status"] = "czeka_na_powrot"
+        state["cooldown_until"] = 0
+        account.lf_discovery_state = state
+
+    store.mutate_account(_wave_used, save=True)
+    live = store.load_account()
+    cfg = _cfg(expedition_enabled=True, lf_discovery_max_slots=8)
+    assert int((live.lf_discovery_state or {}).get("wave_fleet_used") or 0) == 8
+    assert fleet_store.count_own_mission(18) == 0
+    assert fleet_store.count_own_fleet_used() == 9
+    # 25 − 9 − 1 FS − 0 niewysłanych ekspo − rezerwa 3 = 12, cap 8
+    assert fleet_store.get_surplus_discovery_slots(live, cfg) == 8
+
+
 def test_surplus_scales_reserve_and_caps() -> None:
     cfg = _cfg(lf_discovery_max_slots=20)
 
@@ -412,13 +450,14 @@ def test_state_survives_reload() -> None:
 def main() -> None:
     test_wave_blocks_when_mission_18_flying()
     test_mission_18_friendly_pairs_count_as_slots()
+    test_wave_starts_with_expeditions_and_no_mission_18()
     test_surplus_scales_reserve_and_caps()
     test_resolve_origin_auto_and_manual()
     test_cursors_alternate_bounds_and_ttl()
     test_cursor_stays_until_system_cleared()
     test_stop_on_limit_pathfinders_and_alarm()
     test_state_survives_reload()
-    print("OK: odkrycia FŻ — sloty, Pionierzy, kursory, alarm, account.json")
+    print("OK: odkrycia FŻ — sloty, Pionierzy, kursory, alarm, ekspo nie blokują fali, account.json")
 
 
 if __name__ == "__main__":
