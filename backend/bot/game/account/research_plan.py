@@ -5,8 +5,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from backend.bot.game.account.locks import labs_hold_research, research_blocked_until
 from backend.bot.game.calc.costs import upgrade
-from backend.bot.game.calc.data import RESEARCH
+from backend.bot.game.calc.data import RESEARCH, RESEARCH_REQ
 
 _RES = ("metal", "crystal", "deuterium")
 _LAB = 31
@@ -205,6 +206,185 @@ def next_open_job(account: Any) -> dict[str, Any] | None:
     return None
 
 
+def cost_321(cost: dict[str, Any]) -> float:
+    """Koszt w metalu przy kursie 3:2:1 (M + 1.5 K + 3 D)."""
+    metal = float(cost.get("metal") or 0)
+    crystal = float(cost.get("crystal") or 0)
+    deuterium = float(cost.get("deuterium") or 0)
+    return metal + 1.5 * crystal + 3.0 * deuterium
+
+
+def default_auto_levels() -> dict[str, int]:
+    from backend.bot.core.state.settings import _DEFAULTS
+
+    raw = _DEFAULTS.get("auto_research_max_levels") or {}
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        out[str(key)] = max(0, _int(value))
+    return out
+
+
+def auto_max_levels() -> dict[int, int]:
+    """Limity z settings, brakujące id biorą domyślne."""
+    from backend.bot.core.state.settings import settings
+
+    merged = default_auto_levels()
+    raw = getattr(settings, "auto_research_max_levels", None)
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            item_id = _int(key)
+            if item_id not in RESEARCH:
+                continue
+            merged[str(item_id)] = max(0, _int(value))
+    return {int(key): int(val) for key, val in merged.items()}
+
+
+def auto_max_hours() -> float:
+    from backend.bot.core.state.settings import settings
+
+    try:
+        hours = float(getattr(settings, "auto_research_max_hours", 24.0) or 0)
+    except (TypeError, ValueError):
+        hours = 24.0
+    return max(0.0, hours)
+
+
+def planet_count(account: Any) -> int:
+    planets = getattr(account, "planets", None) or {}
+    return len(planets)
+
+
+def msbn_auto_cap(account: Any) -> int:
+    """MSBN powyżej liczba_planet-1 nic nie daje."""
+    return max(0, planet_count(account) - 1)
+
+
+def research_reqs_ok(account: Any, item_id: int) -> bool:
+    """Lab na planecie badań + wymagane technologie. Grawitony: 300k energii."""
+    item_id = int(item_id)
+    req = RESEARCH_REQ.get(item_id)
+    if req is None:
+        return False
+    need_lab, techs = req
+    planet = account.planet(lab_id(account))
+    if planet is None:
+        return False
+    if int(planet.level(_LAB) or 0) < int(need_lab):
+        return False
+    for tech_id, need in (techs or {}).items():
+        if account.research(int(tech_id)) < int(need):
+            return False
+    if item_id == 199:
+        energy = planet.energy_left
+        if energy is None or int(energy) < 300_000:
+            return False
+    return True
+
+
+def pick_auto_job(account: Any) -> dict[str, Any] | None:
+    """
+    Najtańsze +1 po koszcie 3:2:1, przy remisie krótszy czas.
+    Tylko gdy ręczna kolejka jest pusta i auto_research_enabled.
+    """
+    from backend.bot.core.state.settings import settings
+
+    if not bool(getattr(settings, "auto_research_enabled", False)):
+        return None
+    prune_done(account)
+    if account.research_plan:
+        return None
+    caps = auto_max_levels()
+    hours_cap = auto_max_hours()
+    msbn_cap = msbn_auto_cap(account)
+    best: tuple[float, int, int, dict[str, Any]] | None = None
+    for item_id in RESEARCH:
+        cap = int(caps.get(int(item_id), 0) or 0)
+        if cap <= 0:
+            continue
+        current = account.research(int(item_id))
+        if current >= cap:
+            continue
+        if int(item_id) == _IRN and current >= msbn_cap:
+            continue
+        if not research_reqs_ok(account, int(item_id)):
+            continue
+        job = {
+            "id": int(item_id),
+            "kind": "one",
+            "from": current,
+            "to": current + 1,
+            "name": str(RESEARCH[item_id][1]),
+            "auto": True,
+        }
+        cost = job_cost(account, job)
+        seconds = int(cost.get("seconds") or 0)
+        if hours_cap > 0 and seconds > hours_cap * 3600 + 1e-6:
+            continue
+        key = (cost_321(cost), seconds, int(item_id), job)
+        if best is None or key[:3] < best[:3]:
+            best = key
+    if best is None:
+        return None
+    return dict(best[3])
+
+
+def next_job(account: Any) -> dict[str, Any] | None:
+    """Ręczna kolejka ma pierwszeństwo; pusta → automat 3:2:1."""
+    job = next_open_job(account)
+    if job is not None:
+        return job
+    return pick_auto_job(account)
+
+
+def research_click_on(account: Any) -> bool:
+    """Czy bot ma klikać badania: ręczny plan albo automat."""
+    from backend.bot.core.state.settings import settings
+
+    prune_done(account)
+    if account.research_plan:
+        return bool(getattr(settings, "autoresearch_enabled", False))
+    return bool(getattr(settings, "auto_research_enabled", False))
+
+
+def auto_status(account: Any) -> dict[str, Any]:
+    """Status do panelu WWW: następne badanie albo powód czekania."""
+    from backend.bot.core.state.settings import settings
+
+    prune_done(account)
+    enabled = bool(getattr(settings, "auto_research_enabled", False))
+    blocked_until, blocked_why = research_blocked_until(account, time.time())
+    wait = ""
+    nxt = None
+    if account.research_plan:
+        wait = "kolejka ręczna"
+        nxt = next_open_job(account)
+    elif not enabled:
+        wait = "autobadanie wyłączone"
+    elif account.research_queue:
+        wait = "trwa badanie"
+    elif labs_hold_research(account) or blocked_until > time.time() + 1e-6:
+        wait = "czeka na Laby w planie"
+    else:
+        nxt = pick_auto_job(account)
+        if nxt is None:
+            wait = "brak kandydata"
+    if nxt is not None and not wait:
+        wait = ""
+    cost = job_cost(account, nxt) if nxt is not None else None
+    return {
+        "enabled": enabled,
+        "max_hours": auto_max_hours(),
+        "max_levels": {str(k): int(v) for k, v in auto_max_levels().items()},
+        "next": dict(nxt) if isinstance(nxt, dict) else None,
+        "next_cost_321": cost_321(cost) if cost else 0,
+        "next_seconds": int((cost or {}).get("seconds") or 0),
+        "wait": wait,
+        "planet_count": planet_count(account),
+        "msbn_cap": msbn_auto_cap(account),
+        "blocked_why": blocked_why,
+    }
+
+
 def research_remain_s(account: Any, now: float | None = None) -> float:
     """Do końca ostatniego badania w kolejce gry."""
     ts = time.time() if now is None else float(now)
@@ -219,15 +399,24 @@ def research_remain_s(account: Any, now: float | None = None) -> float:
 
 
 def lab_idle(account: Any) -> bool:
-    return not bool(account.research_queue)
+    if account.research_queue:
+        return False
+    until, _reason = research_blocked_until(account, time.time())
+    if until > time.time() + 1e-6:
+        return False
+    return True
 
 
 def need_now(account: Any, *, eta_s: float = 0) -> dict[str, Any] | None:
     """
     Następny klik, gdy lab wolny, albo 60 s przed końcem aktywnego (+ ogon +5).
+    Budowa Labu (31) na dowolnej planecie wstrzymuje start badania.
     """
-    job = next_open_job(account)
+    job = next_job(account)
     if job is None:
+        return None
+    until, _reason = research_blocked_until(account, time.time())
+    if until > time.time() + 1e-6:
         return None
     if lab_idle(account):
         return job
@@ -242,23 +431,19 @@ def lab_blocks_build(account: Any, planet_id: str) -> bool:
     Na labie autobudowa czeka, gdy lab wolny i kolejny krok planu jeszcze nie wszedł w grę.
     Gdy badanie już leci w boxie — autobudowa może brać resztę kupki.
     """
-    from backend.bot.core.state.settings import settings
-
-    if not bool(getattr(settings, "autoresearch_enabled", False)):
-        return False
-    if not (account.research_plan or []):
+    if not research_click_on(account):
         return False
     if str(planet_id) != lab_id(account):
         return False
     if not lab_idle(account):
         return False
-    return next_open_job(account) is not None
+    return next_job(account) is not None
 
 
 def lab_status(account: Any) -> dict[str, Any]:
     """Rezerwa / status labu dla orkiestratora: wolny lab, następny klik, blokady budów."""
     lid = lab_id(account)
-    job = next_open_job(account)
+    job = next_job(account)
     blocked = {
         str(planet.id): lab_blocks_build(account, planet.id)
         for planet in (getattr(account, "planets", None) or {}).values()
@@ -270,6 +455,7 @@ def lab_status(account: Any) -> dict[str, Any]:
         "energy": 0,
         "seconds": 0,
     }
+    blocked_until, blocked_why = research_blocked_until(account, time.time())
     return {
         "lab_id": lid,
         "idle": lab_idle(account),
@@ -277,6 +463,8 @@ def lab_status(account: Any) -> dict[str, Any]:
         "cost": cost,
         "remain_s": research_remain_s(account),
         "blocked": blocked,
+        "research_blocked_until": blocked_until,
+        "research_blocked_why": blocked_why,
     }
 
 
@@ -313,4 +501,5 @@ def plan_view(account: Any) -> dict[str, Any]:
         "plan_deuterium": sum_d,
         "plan_seconds": sum_s,
         "open": next_open_job(account),
+        "auto": auto_status(account),
     }

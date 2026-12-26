@@ -11,6 +11,7 @@ Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from backend.bot.log import logger
@@ -213,6 +214,155 @@ class Planet:
         """Wolne miejsca w kolejce budynków (max 5)."""
         return max(0, 5 - len(self.build_queue or []))
 
+    def row_is_paid(self, row: dict[str, Any], index: int = 0, now: float | None = None) -> bool:
+        """Aktywny slot (timer w grze) jest zawsze opłacony — nawet gdy flaga została false."""
+        if bool(row.get("paid")):
+            return True
+        moment = time.time() if now is None else float(now)
+        end = float(row.get("end") or 0)
+        start = float(row.get("start") or 0)
+        if end > moment and (index == 0 or start > 0):
+            return True
+        return False
+
+    def ensure_running_paid(self, now: float | None = None) -> bool:
+        """Slot 0 / wpis z timerem → paid=True. Zwraca True gdy coś przestawiono."""
+        moment = time.time() if now is None else float(now)
+        changed = False
+        for i, row in enumerate(self.build_queue or []):
+            if row.get("paid"):
+                continue
+            if self.row_is_paid(row, i, moment):
+                row["paid"] = True
+                changed = True
+        return changed
+
+    def queued_upgrade(self, row: dict[str, Any]) -> dict[str, int]:
+        """Koszt i czas wpisu kolejki od bieżącego poziomu."""
+        item_id = int(row.get("id") or 0)
+        to_level = int(row.get("to") or 0)
+        from_level = max(self.level(item_id), to_level - 1)
+        info = upgrade(
+            item_id,
+            from_level,
+            to_level,
+            robotics=self.level(14),
+            nanite=self.level(15),
+            speed=float(self.account.economy_speed) if self.account else 1.0,
+        )
+        return {
+            "metal": int(info["metal"]),
+            "crystal": int(info["crystal"]),
+            "deuterium": int(info["deuterium"]),
+            "seconds": max(1, int(info["seconds"])),
+        }
+
+    def try_start_next_queued(self, now: float | None = None) -> bool:
+        """
+        Poprzedni budynek skończony, następny w kolejce ma surowce → start jak w grze.
+        paid=True, zdejmij koszt, ustaw start/end.
+        """
+        moment = time.time() if now is None else float(now)
+        self.ensure_running_paid(moment)
+        for i, row in enumerate(self.build_queue or []):
+            if self.row_is_paid(row, i, moment) and float(row.get("end") or 0) > moment:
+                return False
+        nxt = None
+        for i, row in enumerate(self.build_queue or []):
+            if not self.row_is_paid(row, i, moment):
+                nxt = row
+                break
+        if nxt is None:
+            return False
+        item_id = int(nxt.get("id") or 0)
+        to_level = int(nxt.get("to") or 0)
+        if not item_id or not to_level:
+            return False
+        if float(nxt.get("end") or 0) > moment:
+            nxt["paid"] = True
+            return True
+        info = self.queued_upgrade(nxt)
+        if (
+            int(self.metal) < info["metal"]
+            or int(self.crystal) < info["crystal"]
+            or int(self.deuterium) < info["deuterium"]
+        ):
+            return False
+        self.metal = int(self.metal) - info["metal"]
+        self.crystal = int(self.crystal) - info["crystal"]
+        self.deuterium = int(self.deuterium) - info["deuterium"]
+        nxt["paid"] = True
+        nxt["start"] = moment
+        nxt["end"] = moment + float(info["seconds"])
+        logger.info(
+            "Kolejka start %s: %s %s paid=True (−M %s −K %s −D %s)",
+            self.name or self.id,
+            nxt.get("name") or item_id,
+            to_level,
+            info["metal"],
+            info["crystal"],
+            info["deuterium"],
+        )
+        return True
+
+    def mark_paid_if_bar_spent_queue(
+        self,
+        drop_metal: int,
+        drop_crystal: int,
+        drop_deuterium: int,
+        now: float | None = None,
+    ) -> bool:
+        """
+        Pasek nagle spadł o koszt następnego wpisu (kolejka ruszyła między skanami)
+        albo aktywna budowa ma błędne paid=false → paid=True.
+        """
+        moment = time.time() if now is None else float(now)
+        if self.ensure_running_paid(moment):
+            return True
+        nxt = None
+        for i, row in enumerate(self.build_queue or []):
+            if not self.row_is_paid(row, i, moment):
+                nxt = row
+                break
+        if nxt is None:
+            return False
+        info = self.queued_upgrade(nxt)
+        drop = {
+            "metal": int(drop_metal),
+            "crystal": int(drop_crystal),
+            "deuterium": int(drop_deuterium),
+        }
+        spent_any = False
+        for key in ("metal", "crystal", "deuterium"):
+            cost = int(info[key])
+            gone = int(drop[key])
+            if cost <= 0:
+                if gone > 500:
+                    return False
+                continue
+            tol = max(500, int(cost * 0.02))
+            if gone < cost - tol or gone > cost + tol:
+                return False
+            spent_any = True
+        if not spent_any:
+            return False
+        info_s = int(info["seconds"])
+        nxt["paid"] = True
+        if float(nxt.get("start") or 0) <= 0:
+            nxt["start"] = moment
+        if float(nxt.get("end") or 0) <= moment:
+            nxt["end"] = moment + float(info_s)
+        logger.info(
+            "Kolejka paid z paska %s: %s %s (spadek M %+d K %+d D %+d)",
+            self.name or self.id,
+            nxt.get("name") or nxt.get("id"),
+            nxt.get("to"),
+            drop["metal"],
+            drop["crystal"],
+            drop["deuterium"],
+        )
+        return True
+
     def levels_after_paid_queue(self) -> dict[int, int]:
         """Poziomy po dokończeniu płatnych slotów (roboty 9 w kolejce → czas deut/mag z 9)."""
         levels: dict[int, int] = {}
@@ -221,8 +371,9 @@ class Planet:
                 levels[int(key)] = int(value or 0)
             except (TypeError, ValueError):
                 continue
-        for row in self.build_queue or []:
-            if not row.get("paid"):
+        now = time.time()
+        for i, row in enumerate(self.build_queue or []):
+            if not self.row_is_paid(row, i, now):
                 continue
             item_id = int(row.get("id") or 0)
             to_level = int(row.get("to") or 0)
@@ -238,8 +389,9 @@ class Planet:
         levels = self.levels_after_paid_queue()
         speed = float(self.account.economy_speed) if self.account else 1.0
         steps: list[dict[str, Any]] = []
-        for row in self.build_queue or []:
-            if row.get("paid"):
+        now = time.time()
+        for i, row in enumerate(self.build_queue or []):
+            if self.row_is_paid(row, i, now):
                 continue
             item_id = int(row.get("id") or 0)
             to_level = int(row.get("to") or 0)
@@ -278,8 +430,8 @@ class Planet:
         """Do zejścia ostatniego budynku w kolejce — ten sam koniec co karta planety."""
         last_end = 0.0
         label = ""
-        for row in self.build_queue or []:
-            if not row.get("paid"):
+        for i, row in enumerate(self.build_queue or []):
+            if not self.row_is_paid(row, i, now):
                 continue
             end = float(row.get("end") or 0)
             if end <= now:
@@ -508,6 +660,16 @@ class Planet:
         """
         if t1 <= t0:
             return
+        self.ensure_running_paid(t0)
+        # Paid z końcem już za nami (zegar przeskoczył) — dopisz poziom.
+        still: list[dict[str, Any]] = []
+        for i, row in enumerate(self.build_queue or []):
+            end = float(row.get("end") or 0)
+            if self.row_is_paid(row, i, t0) and 0 < end <= t0:
+                self.set_building(row["id"], row["to"])
+                continue
+            still.append(row)
+        self.build_queue = still
         # Float + ułamek z poprzedniego kroku.
         stock = {
             "metal": float(self.metal) + float(self._resource_frac.get("metal") or 0),
@@ -523,8 +685,8 @@ class Planet:
         # Tylko slot 1 z gry: surowce już zdjęte, czas z DOM.
         pending = [
             row
-            for row in self.build_queue
-            if row.get("paid") and float(row.get("end") or 0) > 0 and t0 < float(row["end"]) <= t1
+            for i, row in enumerate(self.build_queue)
+            if self.row_is_paid(row, i, t0) and float(row.get("end") or 0) > 0 and t0 < float(row["end"]) <= t1
         ]
         pending.sort(key=lambda row: float(row["end"]))
         marks = [float(row["end"]) for row in pending]
@@ -562,14 +724,16 @@ class Planet:
             else:
                 self.deuterium = whole
         kept: list[dict[str, Any]] = []
-        for row in self.build_queue:
-            if not row.get("paid"):
+        for i, row in enumerate(self.build_queue):
+            if not self.row_is_paid(row, i, t1):
                 kept.append(row)
                 continue
             if float(row.get("end") or 0) > t1:
                 kept.append(row)
         self.build_queue = kept[:5]
         self.resources_at = t1
+        # Poprzedni zszedł, następny ma surowce → gra już go odpala i zdejmuje koszt.
+        self.try_start_next_queued(t1)
 
     def advance_account_clock(self, t0: float, t1: float) -> None:
         self.catch_up(t0, t1)
@@ -581,9 +745,11 @@ class Planet:
             key = (int(step.get("item_id") or 0), int(step.get("to_level") or 0))
             unpaid[key] = step
         out: list[dict[str, Any]] = []
-        for row in self.build_queue:
+        now = time.time()
+        for i, row in enumerate(self.build_queue):
             item = dict(row)
-            if item.get("paid"):
+            if self.row_is_paid(row, i, now):
+                item["paid"] = True
                 out.append(item)
                 continue
             step = unpaid.get((int(item.get("id") or 0), int(item.get("to") or 0)))
@@ -866,7 +1032,8 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     rows = []
-    for item in raw[:5]:
+    now = time.time()
+    for i, item in enumerate(raw[:5]):
         if not isinstance(item, dict):
             continue
         end = _float(item.get("end"))
@@ -876,6 +1043,11 @@ def _queue_rows(raw: Any) -> list[dict[str, Any]]:
         else:
             # Stary zapis bez flagi: end w przyszłości = opłacona z gry.
             paid = end > 0 and start > 0
+        # Slot 0 z timerem w grze jest zawsze opłacony.
+        if end > now and (i == 0 or start > 0):
+            paid = True
+        elif i == 0 and end > 0 and start > 0:
+            paid = True
         rows.append({
             "id": _int(item.get("id")),
             "name": str(item.get("name") or ""),

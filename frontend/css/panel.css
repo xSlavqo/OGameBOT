@@ -1268,6 +1268,62 @@ dd.alert {
   margin-right: 0.2rem;
 }
 
+.research-auto-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  margin: 0 0 0.65rem;
+  padding: 0.45rem 0.55rem;
+  background: #161b27;
+  border: 1px solid #2a3144;
+  border-radius: 8px;
+  font-size: 0.78rem;
+}
+
+.research-auto-hours {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+}
+
+.research-auto-hours input {
+  width: 4.4rem;
+  border: 1px solid #3a4258;
+  border-radius: 6px;
+  padding: 0.2rem 0.35rem;
+  background: #161b28;
+  color: var(--text);
+  font: inherit;
+}
+
+.research-auto-levels {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  gap: 0.25rem 0.55rem;
+}
+
+.research-auto-levels label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  color: #c5d0e6;
+}
+
+.research-auto-levels input {
+  width: 3.4rem;
+  border: 1px solid #3a4258;
+  border-radius: 6px;
+  padding: 0.15rem 0.3rem;
+  background: #161b28;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+}
+
 .research-view-toggle {
   display: inline-flex;
   gap: 0.2rem;

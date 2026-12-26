@@ -1,0 +1,210 @@
+"""
+Wzajemne blokady silnika OGame — czyste funkcje, bez schedule / dispatch / autobuild.
+
+1. Trwa badanie → Lab (31) stoi na wszystkich planetach.
+2. Lab (31) w budowie, w kolejce albo jako nieosiągnięty cel na dowolnej planecie
+   → start badania stoi na koncie.
+3. Stocznia produkuje (całe ship_queue) → Nanity (15) i Stocznia (21) stoją na tej planecie.
+4. Nanity (15) albo Stocznia (21) w budowie → produkcja w stoczni stoi na tej planecie.
+
+Fabryka Robotów (14) nie wchodzi w blokady 3 i 4.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+_LAB = 31
+_NANITE = 15
+_YARD = 21
+_SHIPYARD_LOCK_IDS = (_NANITE, _YARD)
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _row_active(row: dict[str, Any], index: int, now: float) -> bool:
+    """Aktywny slot: timer w przyszłości i wpis opłacony / pierwszy / ze startem."""
+    end = _float(row.get("end"))
+    if end <= now:
+        return False
+    if bool(row.get("paid")):
+        return True
+    start = _float(row.get("start"))
+    if index == 0 or start > 0:
+        return True
+    return False
+
+
+def research_busy_until(account: Any, now: float) -> float:
+    """Koniec aktywnego badania (research_ends_at). Brak badania → `now`."""
+    moment = float(now)
+    until = moment
+    for row in getattr(account, "research_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        end = _float(row.get("end"))
+        if end > until:
+            until = end
+    return until
+
+
+def any_lab_building_until(account: Any, now: float) -> float:
+    """Koniec budowy Labu (31) na dowolnej planecie. Brak → `now`."""
+    moment = float(now)
+    until = moment
+    planets = getattr(account, "planets", None) or {}
+    for planet in planets.values():
+        for i, row in enumerate(getattr(planet, "build_queue", None) or []):
+            if not isinstance(row, dict):
+                continue
+            if _int(row.get("id")) != _LAB:
+                continue
+            if not _row_active(row, i, moment):
+                continue
+            end = _float(row.get("end"))
+            if end > until:
+                until = end
+    return until
+
+
+def shipyard_busy_until(planet: Any, now: float) -> float:
+    """Koniec całej kolejki stoczni (nie tylko satelity 212). Pusta → `now`."""
+    moment = float(now)
+    until = moment
+    for row in getattr(planet, "ship_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        if _int(row.get("id")) <= 0:
+            continue
+        if _int(row.get("quantity") or row.get("qty"), 1) < 1:
+            continue
+        end = _float(row.get("end"))
+        # Wpis bez końca nadal blokuje stocznię w tej chwili.
+        if end <= 0:
+            until = max(until, moment + 1.0)
+            continue
+        if end > until:
+            until = end
+    return until
+
+
+def shipyard_locked_by_building_until(planet: Any, now: float) -> float:
+    """Koniec budowy Nanitów (15) albo Stoczni (21) na tej planecie."""
+    moment = float(now)
+    until = moment
+    for i, row in enumerate(getattr(planet, "build_queue", None) or []):
+        if not isinstance(row, dict):
+            continue
+        if _int(row.get("id")) not in _SHIPYARD_LOCK_IDS:
+            continue
+        if not _row_active(row, i, moment):
+            continue
+        end = _float(row.get("end"))
+        if end > until:
+            until = end
+    return until
+
+
+def building_blocked_until(
+    account: Any,
+    planet: Any,
+    building_id: int,
+    now: float,
+) -> tuple[float, str]:
+    """
+    Do kiedy budynek jest zablokowany.
+    Wolny → (now, "").
+    """
+    moment = float(now)
+    item_id = int(building_id)
+    if item_id == _LAB:
+        until = research_busy_until(account, moment)
+        if until > moment:
+            return until, "trwa badanie"
+        return moment, ""
+    if item_id in _SHIPYARD_LOCK_IDS:
+        until = shipyard_busy_until(planet, moment)
+        if until > moment:
+            return until, "stocznia produkuje"
+        return moment, ""
+    return moment, ""
+
+
+def shipyard_blocked_until(planet: Any, now: float) -> tuple[float, str]:
+    """Do kiedy stocznia nie może produkować (Nanity 15 albo Stocznia 21)."""
+    moment = float(now)
+    until = moment
+    reason = ""
+    for i, row in enumerate(getattr(planet, "build_queue", None) or []):
+        if not isinstance(row, dict):
+            continue
+        item_id = _int(row.get("id"))
+        if item_id not in _SHIPYARD_LOCK_IDS:
+            continue
+        if not _row_active(row, i, moment):
+            continue
+        end = _float(row.get("end"))
+        if end > until:
+            until = end
+            reason = "budowa nanitów" if item_id == _NANITE else "budowa stoczni"
+    if until > moment:
+        return until, reason
+    return moment, ""
+
+
+def lab_in_build_queue(account: Any) -> bool:
+    """Lab (31) jest w build_queue na którejkolwiek planecie."""
+    planets = getattr(account, "planets", None) or {}
+    for planet in planets.values():
+        for row in getattr(planet, "build_queue", None) or []:
+            if not isinstance(row, dict):
+                continue
+            if _int(row.get("id")) == _LAB:
+                return True
+    return False
+
+
+def lab_goal_unreached(account: Any) -> bool:
+    """Na którejkolwiek planecie Lab (31) jest celem i poziom jeszcze nie doszedł."""
+    planets = getattr(account, "planets", None) or {}
+    for planet in planets.values():
+        have = 0
+        if hasattr(planet, "level"):
+            have = int(planet.level(_LAB) or 0)
+        for goal in getattr(planet, "build_goals", None) or []:
+            if not isinstance(goal, dict):
+                continue
+            if _int(goal.get("id")) != _LAB:
+                continue
+            if have < _int(goal.get("to")):
+                return True
+    return False
+
+
+def labs_hold_research(account: Any) -> bool:
+    """Lab w kolejce albo nieosiągnięty cel Lab — badania czekają."""
+    return lab_in_build_queue(account) or lab_goal_unreached(account)
+
+
+def research_blocked_until(account: Any, now: float) -> tuple[float, str]:
+    """Do kiedy nie wolno startować badania (Lab 31 w budowie / w planie)."""
+    moment = float(now)
+    until = any_lab_building_until(account, moment)
+    if until > moment:
+        return until, "budowa labu"
+    if labs_hold_research(account):
+        # Cel labu nie ma godziny końca — trzymaj, dopóki plan nie zniknie.
+        return moment + 365 * 86400, "laby_w_planie"
+    return moment, ""

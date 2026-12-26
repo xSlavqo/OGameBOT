@@ -16,7 +16,14 @@ from backend.bot.game.account.research import (
     detect_research_view,
     read_research_page,
 )
-from backend.bot.game.account.research_plan import job_cost, lab_id, lab_idle, next_open_job
+from backend.bot.game.account.locks import research_blocked_until
+from backend.bot.game.account.research_plan import (
+    job_cost,
+    lab_id,
+    lab_idle,
+    next_job,
+    research_click_on,
+)
 from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
@@ -111,22 +118,36 @@ def confirm_research_box(page, item_id: int, to_level: int, *, plus5: bool = Fal
 
 
 def tick_autoresearch(context) -> dict[str, Any]:
-    """Wolny lab + plan → klik. Zajęty lab → nic."""
+    """Wolny lab + plan albo automat 3:2:1 → klik. Zajęty lab → nic."""
     global _retry_at
-    if not bool(settings.autoresearch_enabled):
-        return {"ok": True, "reason": "disabled"}
     now = time.time()
     if now < _retry_at:
         return {"ok": True, "reason": "retry_wait"}
 
     account = load_account()
-    if not (account.research_plan or []):
+    if not research_click_on(account):
+        if not bool(settings.autoresearch_enabled) and not bool(
+            getattr(settings, "auto_research_enabled", False)
+        ):
+            return {"ok": True, "reason": "disabled"}
+        if account.research_plan:
+            return {"ok": True, "reason": "disabled"}
         return {"ok": True, "reason": "empty_plan"}
 
     from backend.bot.game.account.orchestrator import plan_account
 
     planned = plan_account(account)
     research = planned.get("research") or {}
+    blocked_until, blocked_why = research_blocked_until(account, now)
+    if blocked_until > now + 1e-6:
+        logger.info(
+            "Autobadanie: start wstrzymany (%s) do %.0f",
+            blocked_why,
+            blocked_until,
+        )
+        if blocked_why == "laby_w_planie":
+            return {"ok": True, "reason": "laby_w_planie"}
+        return {"ok": True, "reason": "lab_building"}
     if not research.get("idle"):
         return {"ok": True, "reason": "busy_lab"}
     job = research.get("job")
@@ -192,9 +213,14 @@ def tick_autoresearch(context) -> dict[str, Any]:
 
     mutate_account(_scan_now)
     account = load_account()
+    blocked_until, blocked_why = research_blocked_until(account, time.time())
+    if blocked_until > time.time() + 1e-6:
+        if blocked_why == "laby_w_planie":
+            return {"ok": True, "reason": "laby_w_planie"}
+        return {"ok": True, "reason": "lab_building"}
     if not lab_idle(account):
         return {"ok": True, "reason": "busy_lab"}
-    job = next_open_job(account)
+    job = next_job(account)
     if job is None:
         return {"ok": True, "reason": "done"}
     planet = account.planet(lid)

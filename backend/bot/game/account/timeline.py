@@ -6,6 +6,11 @@ import threading
 import time
 from typing import Any
 
+from backend.bot.game.account.locks import (
+    building_blocked_until,
+    research_blocked_until,
+    shipyard_blocked_until,
+)
 from backend.bot.game.account.model import Account, Planet
 
 _RES = ("metal", "crystal", "deuterium")
@@ -206,6 +211,23 @@ def _planet_drops(planet: Planet, now: float) -> list[dict[str, Any]]:
     return rows
 
 
+def axis_lock_until(planet: Planet, now: float) -> dict[str, Any]:
+    """Blokady silnika na chwilę osi: Lab / Nanity / Stocznia / start badania."""
+    account = getattr(planet, "account", None)
+    lab_until, lab_why = building_blocked_until(account, planet, 31, now)
+    nanite_until, nanite_why = building_blocked_until(account, planet, 15, now)
+    yard_until, yard_why = building_blocked_until(account, planet, 21, now)
+    ship_until, ship_why = shipyard_blocked_until(planet, now)
+    research_until, research_why = research_blocked_until(account, now)
+    return {
+        "lab": (lab_until, lab_why),
+        "nanite": (nanite_until, nanite_why),
+        "shipyard_build": (yard_until, yard_why),
+        "ships": (ship_until, ship_why),
+        "research": (research_until, research_why),
+    }
+
+
 def project_planet(planet: Planet, now: float | None = None) -> dict[str, Any]:
     """Oś jednej planety: każdy surowiec do swojego capu (albo 24 h, gdy sufit nieznany)."""
     moment = time.time() if now is None else float(now)
@@ -319,6 +341,7 @@ def _planet_payload(
         "storage": storage,
         "points": points,
         "events": events,
+        "locks": axis_lock_until(planet, moment),
     }
 
 

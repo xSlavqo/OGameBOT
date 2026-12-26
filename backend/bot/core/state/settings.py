@@ -41,6 +41,28 @@ _DEFAULTS: dict[str, Any] = {
     "autobuild_enabled": False,
     # Autobadania: plan +1/+5, klik tylko przy wolnym labie
     "autoresearch_enabled": False,
+    # Autobadanie 3:2:1, gdy ręczna kolejka badań jest pusta
+    "auto_research_enabled": False,
+    "auto_research_max_hours": 24.0,
+    # 0 = wyłączone. Napędy domyślnie 0 (deuter). MSBN i tak tnie liczba_planet-1.
+    "auto_research_max_levels": {
+        "106": 16,
+        "108": 99,
+        "109": 18,
+        "110": 18,
+        "111": 18,
+        "113": 12,
+        "114": 99,
+        "115": 0,
+        "117": 0,
+        "118": 0,
+        "120": 12,
+        "121": 5,
+        "122": 99,
+        "123": 99,
+        "124": 99,
+        "199": 0,
+    },
     # ROI: nanity twardo, gdy czas następnej kopalni > N minut (0 = tylko spłata)
     "roi_nanite_eco_min_m": 300,
     # Id planet: plan się liczy, bot nie dodaje do kolejki.

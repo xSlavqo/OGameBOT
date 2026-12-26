@@ -197,6 +197,9 @@ def correct_planet_stocks(
             bar_m, bar_c, bar_d = held
         had_m, had_c, had_d = int(planet.metal), int(planet.crystal), int(planet.deuterium)
         d_m, d_c, d_d = bar_m - had_m, bar_c - had_c, bar_d - had_d
+        # Spadek ≈ koszt następnego wpisu albo aktywna budowa z paid=false → paid=True
+        # w tej samej mutacji, zanim dispatch zobaczy niską kupkę.
+        planet.mark_paid_if_bar_spent_queue(-d_m, -d_c, -d_d, now=moment)
         drift = abs(d_m) >= _BAR_DRIFT_MIN or abs(d_c) >= _BAR_DRIFT_MIN or abs(d_d) >= _BAR_DRIFT_MIN
         name = planet.name or planet.id
         if drift:

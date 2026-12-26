@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs66" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs67" />
 </head>
 <body>
   <div class="layout">
@@ -167,6 +167,18 @@
             </div>
           </header>
           <p class="hint" id="research-hint">Wybierz planetę labu. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).</p>
+          <div class="research-auto-box" id="research-auto-box">
+            <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
+              <input type="checkbox" data-setting="auto_research_enabled" />
+              Autobadanie (3:2:1)
+            </label>
+            <label class="research-auto-hours">
+              Max czas (h)
+              <input type="number" min="0" step="0.5" data-setting="auto_research_max_hours" />
+            </label>
+            <span id="research-auto-status" class="muted">—</span>
+            <div id="research-auto-levels" class="research-auto-levels" aria-label="Limity poziomu autobadań"></div>
+          </div>
           <div class="research-layout">
             <div id="research-planet-list" class="planets-list planets-list-wide" aria-label="Planeta do badań">
               <p class="fleets-empty">Brak planet</p>
@@ -516,6 +528,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs66"></script>
+  <script src="/js/panel.js?v=tabs67"></script>
 </body>
 </html>

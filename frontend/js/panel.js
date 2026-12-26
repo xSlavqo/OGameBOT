@@ -2038,6 +2038,8 @@ function fillSettingsForm(values) {
     if (!key || !(key in v)) continue;
     if (el.type === "checkbox") {
       el.checked = Boolean(v[key]);
+    } else if (v[key] != null && typeof v[key] === "object") {
+      continue;
     } else {
       el.value = v[key] == null ? "" : String(v[key]);
     }
@@ -2150,6 +2152,15 @@ function bindSettingsAutosave() {
     if (el.type === "checkbox") return;
     scheduleSettingSave(el);
   });
+
+  document.addEventListener("change", (ev) => {
+    const el = ev.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    if (!el.hasAttribute("data-auto-level")) return;
+    patchSettings({ auto_research_max_levels: collectAutoResearchLevels() }).then(() => {
+      refreshResearchBoard();
+    });
+  });
 }
 
 async function loadSettings() {
@@ -2157,6 +2168,7 @@ async function loadSettings() {
     const data = await (await fetch("/api/settings")).json();
     const values = data.values || {};
     fillSettingsForm(values);
+    renderAutoResearchLevels(values.auto_research_max_levels || {});
     renderExpoShips(data.ship_catalog || [], values.expedition_ships || {});
     settingsLoaded = true;
     if (activeTab === "planets" && planetsAccount) {
@@ -5528,6 +5540,67 @@ function researchAfford(stock, steps) {
   return { can1, can5 };
 }
 
+const AUTO_RESEARCH_IDS = [113, 120, 121, 114, 122, 115, 117, 118, 106, 108, 124, 123, 199, 109, 110, 111];
+let autoResearchLevels = {};
+
+function autoResearchLevelsBusy() {
+  const box = document.getElementById("research-auto-levels");
+  const el = document.activeElement;
+  return !!(box && el && box.contains(el));
+}
+
+function renderAutoResearchLevels(levels) {
+  const box = document.getElementById("research-auto-levels");
+  if (!box) return;
+  if (levels && typeof levels === "object") autoResearchLevels = { ...levels };
+  if (autoResearchLevelsBusy()) return;
+  box.innerHTML = AUTO_RESEARCH_IDS.map((id) => {
+    const cap = autoResearchLevels[String(id)];
+    const val = cap == null ? 0 : Number(cap);
+    return (
+      `<label>${escText(gameItemName(id))}` +
+      `<input type="number" min="0" max="99" step="1" data-auto-level="${id}" value="${escText(val)}" title="0 = wyłączone" />` +
+      `</label>`
+    );
+  }).join("");
+}
+
+function renderAutoResearchStatus(data) {
+  const el = document.getElementById("research-auto-status");
+  if (!el) return;
+  const auto = (data && data.auto) || {};
+  if (auto.max_levels) renderAutoResearchLevels(auto.max_levels);
+  const wait = String(auto.wait || "");
+  const nxt = auto.next;
+  if (wait === "czeka na Laby w planie" || wait === "czeka na budowę labu") {
+    el.textContent = wait;
+    return;
+  }
+  if (wait === "kolejka ręczna") {
+    el.textContent = nxt
+      ? `kolejka ręczna: ${nxt.name || gameItemName(nxt.id)} → ${nxt.to}`
+      : "kolejka ręczna";
+    return;
+  }
+  if (nxt) {
+    el.textContent = `następne: ${nxt.name || gameItemName(nxt.id)} → ${nxt.to}`;
+    return;
+  }
+  el.textContent = wait || "—";
+}
+
+function collectAutoResearchLevels() {
+  const out = { ...autoResearchLevels };
+  document.querySelectorAll("[data-auto-level]").forEach((el) => {
+    const id = String(el.getAttribute("data-auto-level") || "");
+    if (!id) return;
+    const n = Number(el.value);
+    out[id] = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+  });
+  autoResearchLevels = out;
+  return out;
+}
+
 function renderResearchPlanetList() {
   const list = document.getElementById("research-planet-list");
   if (!list) return;
@@ -5726,6 +5799,7 @@ function renderResearchBoard(data) {
   const note = document.getElementById("research-queue-note");
   if (!box) return;
   researchBoardData = data;
+  renderAutoResearchStatus(data);
   if (researchView === "plan") {
     if (note) {
       const queue = (data && data.queue) || [];

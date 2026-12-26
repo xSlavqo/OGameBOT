@@ -340,9 +340,11 @@ def apply_buildings_scan(
                 continue
             start = float(row.get("start") or 0)
             end = float(row.get("end") or 0)
-            # Pierwszy z timerem = opłacony w grze; reszta zajmuje slot, koszt przy starcie.
+            # Aktywny budynek (slot 0 / timer) jest w OGame zawsze opłacony.
             paid = bool(end > 0 and (i == 0 or start > 0))
             if i == 0 and end > 0:
+                paid = True
+            elif start > 0 and end > moment:
                 paid = True
             elif end <= 0:
                 paid = False
@@ -360,6 +362,7 @@ def apply_buildings_scan(
         view = str(data.get("view") or "")
         if view in ("supplies", "facilities") or queue_raw or data.get("active") is not None:
             planet.build_queue = paid_or_queued[:5]
+            planet.ensure_running_paid(moment)
         if view == "supplies":
             planet.supplies_scanned = True
         elif view == "facilities":

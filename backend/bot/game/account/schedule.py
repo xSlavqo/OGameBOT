@@ -25,6 +25,12 @@ import time
 from typing import Any
 
 from backend.bot.game.account.build_goals import fingerprint as goals_fingerprint
+from backend.bot.game.account.locks import (
+    building_blocked_until,
+    research_busy_until,
+    shipyard_blocked_until,
+    shipyard_busy_until,
+)
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.timeline import (
     _OPEN_HORIZON_S,
@@ -52,7 +58,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v30_planned_arrivals"
+_SCHED_LOGIC = "build_seq_v31_ogame_locks"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -132,8 +138,9 @@ def _paid_slot_free_at(planet: Planet, moment: float, *, ship: bool) -> float:
             if end > free:
                 free = end
         return free
-    for row in planet.build_queue or []:
-        if not row.get("paid"):
+    for i, row in enumerate(planet.build_queue or []):
+        paid = planet.row_is_paid(row, i, moment) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        if not paid:
             continue
         end = float(row.get("end") or 0)
         if end > free:
@@ -349,19 +356,29 @@ def _rates(planet: Planet, levels: dict[int, int], sats: int) -> tuple[dict[str,
 def _paid_queue_rows(planet: Planet, moment: float) -> list[dict[str, Any]]:
     """Aktywne opłacone budowy z gry (end jeszcze w przyszłości)."""
     out: list[dict[str, Any]] = []
-    for row in planet.build_queue or []:
-        if not row.get("paid"):
+    for i, row in enumerate(planet.build_queue or []):
+        paid = planet.row_is_paid(row, i, moment) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        if not paid:
             continue
         end = float(row.get("end") or 0)
         if end <= moment:
             continue
-        out.append(dict(row))
+        item = dict(row)
+        item["paid"] = True
+        out.append(item)
     return out
 
 
 def _unpaid_queue_rows(planet: Planet) -> list[dict[str, Any]]:
     """Planowane sloty 2–5 (bez kosztu w grze)."""
-    return [dict(row) for row in (planet.build_queue or []) if not row.get("paid")]
+    now = time.time()
+    out: list[dict[str, Any]] = []
+    for i, row in enumerate(planet.build_queue or []):
+        paid = planet.row_is_paid(row, i, now) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        if paid:
+            continue
+        out.append(dict(row))
+    return out
 
 
 def _strip_steps_matching_queue(
@@ -416,15 +433,16 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
     """Klucz stabilności: poziomy + parametry wzoru (bez kupki surowców)."""
     levels = sorted((int(k), int(v or 0)) for k, v in planet.buildings.items())
     account = planet.account
+    now = time.time()
     paid = sorted(
         (int(r.get("id") or 0), int(r.get("to") or 0), int(float(r.get("end") or 0)))
-        for r in (planet.build_queue or [])
-        if r.get("paid")
+        for i, r in enumerate(planet.build_queue or [])
+        if (planet.row_is_paid(r, i, now) if hasattr(planet, "row_is_paid") else r.get("paid"))
     )
     unpaid = sorted(
         (int(r.get("id") or 0), int(r.get("to") or 0))
-        for r in (planet.build_queue or [])
-        if not r.get("paid")
+        for i, r in enumerate(planet.build_queue or [])
+        if not (planet.row_is_paid(r, i, now) if hasattr(planet, "row_is_paid") else r.get("paid"))
     )
     return "|".join(
         [
@@ -449,6 +467,9 @@ def _scheme_fingerprint(planet: Planet, limit: int) -> str:
             str(unpaid),
             goals_fingerprint(planet),
             planned_drop_sig(str(planet.id)),
+            str(int(research_busy_until(account, now))),
+            str(int(shipyard_busy_until(planet, now))),
+            str(int(shipyard_blocked_until(planet, now)[0])),
             _SCHED_LOGIC,
         ]
     )
@@ -1179,9 +1200,22 @@ def _schedule_fresh(
         earliest = cursor
         if kind == "ship":
             earliest = max(earliest, ship_free_at)
+            yard_until, _yard_why = shipyard_blocked_until(planet, earliest)
+            earliest = max(earliest, yard_until)
+            for row in active:
+                if str(row.get("kind") or "") == "building" and int(row.get("item_id") or 0) in (15, 21):
+                    earliest = max(earliest, float(row.get("complete_at") or 0))
         else:
             # następny budynek dopiero po zakończeniu poprzedniego
             earliest = max(earliest, building_free_at)
+            lock_until, _lock_why = building_blocked_until(
+                planet.account, planet, item_id, earliest
+            )
+            earliest = max(earliest, lock_until)
+            if item_id in (15, 21):
+                earliest = max(earliest, ship_free_at)
+            if item_id == 31:
+                earliest = max(earliest, research_busy_until(planet.account, earliest))
         # Kopalnia nie czeka na start satelit — start razem (align po pętli).
         # ten sam budynek: kolejny poziom po complete (także gdy w active z gry)
         same = [
@@ -1625,6 +1659,11 @@ def unpaid_queue_can_start(planet: Planet, now: float | None = None) -> bool:
     if not steps:
         return False
     first = steps[0]
+    item_id = int(first.get("item_id") or 0)
+    if item_id:
+        until, _reason = building_blocked_until(planet.account, planet, item_id, moment)
+        if until > moment + 1e-6:
+            return False
     stock = {
         "metal": int(planet.metal),
         "crystal": int(planet.crystal),
@@ -1676,6 +1715,9 @@ def pick_visit_batch(
     }
 
     def _patch_batch(stock: dict[str, int]) -> dict[str, Any] | None:
+        yard_until, _yard_why = shipyard_blocked_until(planet, moment)
+        if yard_until > moment + 1e-6:
+            return None
         qty = _energy_patch_sat_qty(planet, stock)
         if qty < 1:
             return None
@@ -1743,6 +1785,13 @@ def pick_visit_batch(
                 break
         if any(int(free_stock.get(k) or 0) < int(row.get(k) or 0) for k in _RES):
             break
+        item_id = int(row.get("item_id") or 0)
+        until, _reason = building_blocked_until(planet.account, planet, item_id, moment)
+        if until > moment + 1e-6:
+            # Lab przy badaniu: przeskocz i bierz kolejne budynki. Nanity/Stocznia czekają.
+            if item_id == 31:
+                continue
+            break
         chain.append(row)
         for k in _RES:
             free_stock[k] = int(free_stock.get(k) or 0) - int(row.get(k) or 0)
@@ -1808,6 +1857,9 @@ def pick_visit_batch(
     patch = _energy_patch_sat_qty(planet, free_stock)
     if patch > sat_qty:
         sat_qty = patch
+    yard_until, _yard_why = shipyard_blocked_until(planet, moment)
+    if yard_until > moment + 1e-6:
+        sat_qty = 0
     # Bez stoczni satelity nie wejdą — najpierw roboty / stocznia, bez kopalń pod saty.
     yard = int(planet.level(21)) if hasattr(planet, "level") else 0
     if yard < 1:

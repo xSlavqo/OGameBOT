@@ -10,6 +10,7 @@ from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.state import settings
+from backend.bot.game.account.locks import building_blocked_until, shipyard_blocked_until
 from backend.bot.game.account.model import Planet
 from backend.bot.game.account.queue_flags import planet_queue_enabled
 from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
@@ -236,8 +237,9 @@ def _queue_has_step(planet: Planet, item_id: int, to_level: int) -> bool:
 
 def _paid_build_running(planet: Planet) -> bool:
     now = time.time()
-    for row in planet.build_queue or []:
-        if row.get("paid") and float(row.get("end") or 0) > now:
+    for i, row in enumerate(planet.build_queue or []):
+        paid = planet.row_is_paid(row, i, now) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        if paid and float(row.get("end") or 0) > now:
             return True
     return False
 
@@ -255,6 +257,16 @@ def _try_start_unpaid_queue(page, planet: Planet, tab: str) -> list[dict[str, An
     item_id = int(first.get("item_id") or 0)
     to_level = int(first.get("to_level") or 0)
     if not item_id or not to_level:
+        return []
+    now = time.time()
+    until, reason = building_blocked_until(planet.account, planet, item_id, now)
+    if until > now + 1e-6:
+        logger.info(
+            "autobuild: wisząca kolejka %s zablokowana (%s) do %.0f",
+            item_id,
+            reason,
+            until,
+        )
         return []
 
     if _queue_has_step(planet, item_id, to_level):
@@ -327,7 +339,16 @@ def run_visit(
             planet.pending_sats(),
             sats,
         )
-        if sats < 1:
+        yard_until, yard_why = shipyard_blocked_until(planet, moment)
+        if yard_until > moment + 1e-6:
+            logger.info(
+                "autobuild: satelity zablokowane (%s) do %.0f",
+                yard_why,
+                yard_until,
+            )
+            sats = 0
+            sats_ok = False
+        elif sats < 1:
             sats_ok = False
         elif not _sats_requirements_ok(page):
             # Stocznia jeszcze nie stoi — skan Stacji i klik budynków (stocznia), bez satelit.
@@ -375,6 +396,16 @@ def run_visit(
         item_id = int(row.get("item_id") or 0)
         if not item_id:
             continue
+        until, reason = building_blocked_until(planet.account, planet, item_id, moment)
+        if until > moment + 1e-6:
+            logger.info(
+                "autobuild: budynek %s zablokowany (%s) — pomijam klik",
+                item_id,
+                reason,
+            )
+            if item_id == 31:
+                continue
+            break
         need_tab = "facilities" if item_id in _FACILITY_IDS else "supplies"
         if need_tab != tab:
             tab = need_tab

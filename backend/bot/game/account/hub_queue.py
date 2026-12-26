@@ -499,9 +499,12 @@ def planned_arrivals(
 def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -> None:
     """Nadaj priorytet i odrzuć to, na co nie starczy puli (od pilne w dół)."""
     catching = catching_up_ids(account, hub)
-    research_on = bool(getattr(settings, "research_hub_enabled", False)) or (
-        bool(getattr(settings, "autoresearch_enabled", False))
-        and bool(getattr(account, "research_plan", None))
+    from backend.bot.game.account.locks import labs_hold_research
+    from backend.bot.game.account.research_plan import research_click_on
+
+    hold_labs = labs_hold_research(account)
+    research_on = (not hold_labs) and (
+        bool(getattr(settings, "research_hub_enabled", False)) or research_click_on(account)
     )
     lab = lab_planet_id(account) if research_on else ""
     for row in rows:

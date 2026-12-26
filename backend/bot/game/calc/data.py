@@ -49,6 +49,27 @@ RESEARCH: dict[int, tuple[str, str, tuple[int, int, int, int], float]] = {
     199: ("graviton", "Rozwój grawitonów", (0, 0, 0, 300_000), 3),
 }
 
+# Wymagania OGame: lab na planecie startu + poziomy innych badań.
+# id: (lab, {id_badania: poziom})
+RESEARCH_REQ: dict[int, tuple[int, dict[int, int]]] = {
+    106: (3, {}),
+    108: (1, {}),
+    109: (4, {}),
+    110: (6, {113: 3}),
+    111: (2, {}),
+    113: (1, {}),
+    114: (7, {113: 5, 110: 5}),
+    115: (1, {113: 1}),
+    117: (2, {113: 1}),
+    118: (7, {114: 3}),
+    120: (1, {113: 2}),
+    121: (4, {113: 4, 120: 5}),
+    122: (4, {113: 8, 120: 10, 121: 5}),
+    123: (10, {108: 8, 114: 8}),
+    124: (3, {106: 4, 117: 3}),
+    199: (12, {}),
+}
+
 # id: (key, nazwa, (metal, kryształ, deuter))
 UNITS: dict[int, tuple[str, str, tuple[int, int, int]]] = {
     202: ("small-cargo", "Mały transporter", (2000, 2000, 0)),

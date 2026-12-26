@@ -15,6 +15,12 @@ from backend.bot.game.account.conditions import (
     mag_why,
     seconds_to_fill_cap,
 )
+from backend.bot.game.account.locks import (
+    building_blocked_until,
+    research_busy_until,
+    shipyard_blocked_until,
+    shipyard_busy_until,
+)
 from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_drops, _potential
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.production import storage_upgrade_caps
@@ -113,7 +119,7 @@ def _roi_kw(planet: Planet) -> dict[str, Any]:
     )
 
 
-def _goal_pack(planet: Planet, levels: dict[int, int]) -> list[dict[str, Any]]:
+def _goal_pack(planet: Planet, levels: dict[int, int], now: float | None = None) -> list[dict[str, Any]]:
     """Następny +1 z listy celów (kolejność = priorytet). Magazyn dokłada _plan_pack."""
     from backend.bot.game.account.build_goals import prune_done
 
@@ -121,12 +127,18 @@ def _goal_pack(planet: Planet, levels: dict[int, int]) -> list[dict[str, Any]]:
     speed = float(planet.account.economy_speed) if planet.account else 1.0
     robotics = int(levels.get(14, 0))
     nanite = int(levels.get(15, 0))
+    moment = float(now) if now is not None else 0.0
+    account = planet.account
     for goal in planet.build_goals or []:
         item_id = int(goal.get("id") or 0)
         want = int(goal.get("to") or 0)
         have = int(levels.get(item_id, 0))
         if not item_id or have >= want:
             continue
+        # Lab (31) przy trwającym badaniu: przeskocz, planeta bierze kolejny cel / ROI.
+        if item_id == 31 and account is not None and moment > 0:
+            if research_busy_until(account, moment) > moment:
+                continue
         from_level = have
         to_level = from_level + 1
         info = upgrade(
@@ -300,8 +312,13 @@ def _is_plan_building(row: dict[str, Any]) -> bool:
 def _building_n(sim: "_Sim") -> int:
     n = sum(1 for row in sim.orders if _is_plan_building(row))
     now = sim.moment
-    for row in sim.planet.build_queue or []:
-        if not row.get("paid"):
+    for i, row in enumerate(sim.planet.build_queue or []):
+        paid = (
+            sim.planet.row_is_paid(row, i, now)
+            if hasattr(sim.planet, "row_is_paid")
+            else bool(row.get("paid"))
+        )
+        if not paid:
             continue
         if float(row.get("end") or 0) > now:
             n += 1
@@ -401,11 +418,64 @@ class _Sim:
             self.apply_due()
 
 
+def _sim_active_until(sim: _Sim, ids: tuple[int, ...], *, ship: bool) -> float:
+    """Koniec aktywnego wpisu z symulacji (kolejka żywa + kroki już naniesione na oś)."""
+    until = sim.clock.t
+    for row in sim.active:
+        item_id = int(row.get("item_id") or 0)
+        kind = str(row.get("kind") or "building")
+        is_ship = kind == "ship" or item_id == 212
+        if ship != is_ship:
+            continue
+        if ids and item_id not in ids:
+            continue
+        end = float(row.get("complete_at") or 0)
+        if end > until:
+            until = end
+    return until
+
+
+def _building_lock_until(sim: _Sim, item_id: int) -> float:
+    """Żywa blokada + to, co oś już wystartowała (badanie / produkcja stoczni)."""
+    moment = sim.clock.t
+    until, _reason = building_blocked_until(sim.planet.account, sim.planet, int(item_id), moment)
+    if int(item_id) in (15, 21):
+        until = max(until, shipyard_busy_until(sim.planet, moment), sim.ship_free)
+        until = max(until, _sim_active_until(sim, (), ship=True))
+    if int(item_id) == 31:
+        until = max(until, research_busy_until(sim.planet.account, moment))
+    return until
+
+
+def _ship_lock_until(sim: _Sim) -> float:
+    """Stocznia czeka na koniec Nanitów (15) albo Stoczni (21) — także z osi."""
+    moment = sim.clock.t
+    until, _reason = shipyard_blocked_until(sim.planet, moment)
+    until = max(until, _sim_active_until(sim, (15, 21), ship=False))
+    return until
+
+
+def _wait_building_lock(sim: _Sim, item_id: int) -> bool:
+    until = _building_lock_until(sim, item_id)
+    if until > sim.clock.t + 1e-9:
+        sim.tick_until(until)
+    return not _past_ceiling(sim)
+
+
+def _wait_ship_lock(sim: _Sim) -> bool:
+    until = _ship_lock_until(sim)
+    if until > sim.clock.t + 1e-9:
+        sim.tick_until(until)
+    return not _past_ceiling(sim)
+
+
 def _wait_slot(sim: _Sim, *, ship: bool) -> bool:
     """Dociągnij zegar do wolnego slotu budynku albo stoczni."""
     free = sim.ship_free if ship else sim.building_free
     if free > sim.clock.t + 1e-9:
         sim.tick_until(free)
+    if ship and not _wait_ship_lock(sim):
+        return False
     return not _past_ceiling(sim)
 
 
@@ -564,6 +634,11 @@ def _start_step(
 
 def _run_locked_building(sim: _Sim, step: dict[str, Any]) -> bool:
     """Slot z gry: czekaj, zapłać przy starcie, cap w trakcie tylko na osi."""
+    if not _wait_slot(sim, ship=False):
+        return False
+    item_id = int(step.get("item_id") or 0)
+    if item_id and not _wait_building_lock(sim, item_id):
+        return False
     if not _wait_slot(sim, ship=False):
         return False
     earliest = sim.clock.t
@@ -786,10 +861,14 @@ def _plan_pack(sim: _Sim, pack: list[dict[str, Any]]) -> bool:
             guard += 1
             if not _wait_slot(sim, ship=False):
                 return False
+            if not _wait_building_lock(sim, int(building.get("item_id") or 0)):
+                return False
             if pair_sats and sat_step is not None:
                 _wait_slot(sim, ship=True)
             _ensure_storage_hours(sim)
             if not _wait_slot(sim, ship=False):
+                return False
+            if not _wait_building_lock(sim, int(building.get("item_id") or 0)):
                 return False
             # Slot wolny od tej chwili; start później = czekanie na surowce.
             earliest = sim.clock.t
@@ -890,8 +969,13 @@ def _seed_sim(planet: Planet, moment: float, *, unlimited: bool = False) -> _Sim
 
     paid = [
         dict(row)
-        for row in (planet.build_queue or [])
-        if row.get("paid") and float(row.get("end") or 0) > moment
+        for i, row in enumerate(planet.build_queue or [])
+        if (
+            planet.row_is_paid(row, i, moment)
+            if hasattr(planet, "row_is_paid")
+            else bool(row.get("paid"))
+        )
+        and float(row.get("end") or 0) > moment
     ]
     for row in paid:
         end = float(row["end"])
@@ -905,7 +989,8 @@ def _seed_sim(planet: Planet, moment: float, *, unlimited: bool = False) -> _Sim
             }
         )
         sim.building_free = max(sim.building_free, end)
-    sim.tick_until(max(sim.building_free, sim.ship_free))
+    # Budynki i stocznia idą równolegle — nie czekaj na koniec ship_queue przed następnym budynkiem.
+    sim.tick_until(sim.building_free)
 
     unpaid = planet.unpaid_build_steps() if hasattr(planet, "unpaid_build_steps") else []
     for step in unpaid:
@@ -929,7 +1014,7 @@ def _building_work_s(orders: list[dict[str, Any]]) -> float:
 
 def _next_pack(planet: Planet, sim: _Sim) -> list[dict[str, Any]]:
     """Cel przed ROI — bez surowca czekamy, nie wracamy do kopalń."""
-    pack = _goal_pack(planet, sim.levels)
+    pack = _goal_pack(planet, sim.levels, sim.clock.t)
     if pack:
         return pack
     return roi_next_pack(planet, sim.levels, sim.sats, sim.pending_sats)

@@ -18,6 +18,7 @@ from typing import Any
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR, settings
 from backend.bot.game.account.hub_resolve import get_active_hub_id
+from backend.bot.game.account.locks import building_blocked_until, shipyard_blocked_until
 from backend.bot.game.account.model import Account, Planet
 from backend.bot.game.account.queue_flags import planet_queue_enabled
 from backend.bot.game.calc.account import flight_params
@@ -257,17 +258,49 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
     return row
 
 
+def _step_lock_until(planet: Planet, step: dict[str, Any], now: float) -> float:
+    """Kiedy ten krok z osi wolno ruszyć (blokada silnika albo start_at po odblokowaniu)."""
+    item_id = int(step.get("item_id") or 0)
+    kind = str(step.get("kind") or "")
+    if kind == "ship" or item_id == _SAT:
+        until, _reason = shipyard_blocked_until(planet, now)
+    else:
+        until, _reason = building_blocked_until(planet.account, planet, item_id, now)
+    start_at = float(step.get("start_at") or 0)
+    # Start z osi po odblokowaniu — okno wysyłki liczy się od tej chwili.
+    if until > now + 1.0 and start_at > until:
+        until = start_at
+    return until
+
+
 def _pending_from_orders(planet: Planet, orders: list | None) -> list[dict[str, Any]]:
     """Nieopłacone kliknięcia z wyniku schedule — dispatch sam nie liczy osi."""
     levels = _complete_paid(planet)
     sats = int(planet.ships.get("212") or 0)
     out: list[dict[str, Any]] = []
+    now = time.time()
     for raw in orders or []:
         if not isinstance(raw, dict):
             continue
         if raw.get("paid"):
             continue
         if int(raw.get("item_id") or 0) <= 0:
+            continue
+        # Lab przeskoczony na osi nie wchodzi; zablokowany krok czeka na realny start.
+        lock_until = _step_lock_until(planet, raw, now)
+        if lock_until > now + 1.0 and int(raw.get("item_id") or 0) == 31:
+            continue
+        # Aktywny wpis kolejki nie wchodzi do paczki, nawet przy starej fladze paid=false.
+        skip_active = False
+        now = time.time()
+        for i, qrow in enumerate(planet.build_queue or []):
+            same = int(qrow.get("id") or 0) == int(raw.get("item_id") or 0) and int(
+                qrow.get("to") or 0
+            ) == int(raw.get("to_level") or raw.get("to") or 0)
+            if same and hasattr(planet, "row_is_paid") and planet.row_is_paid(qrow, i, now):
+                skip_active = True
+                break
+        if skip_active:
             continue
         step = _normalize_step(dict(raw), levels, planet)
         out.append(step)
@@ -330,8 +363,9 @@ def _flight_eta_s(hub: HubPlace | None, dest: Planet) -> int:
 
 def _slot1_row(planet: Planet) -> dict[str, Any] | None:
     now = time.time()
-    for row in planet.build_queue or []:
-        if not row.get("paid"):
+    for i, row in enumerate(planet.build_queue or []):
+        paid = planet.row_is_paid(row, i, now) if hasattr(planet, "row_is_paid") else bool(row.get("paid"))
+        if not paid:
             continue
         end = float(row.get("end") or 0)
         if end > now:
@@ -578,6 +612,12 @@ def _row_from_planet(
     remain_s, remain_label = _queue_remain(planet)
     queue_running = _queue_running(planet)
     timing_remain = remain_s if queue_running else 0.0
+    lock_remain = 0.0
+    if pending:
+        lock_until = _step_lock_until(planet, pending[0], time.time())
+        if lock_until > time.time() + 1.0:
+            lock_remain = lock_until - time.time()
+            timing_remain = max(timing_remain, lock_remain)
     if first_click:
         next_step = {
             "label": _click_label(first_click),
@@ -629,6 +669,7 @@ def _row_from_planet(
         "eta_s": 0 if is_hub else eta_s,
         "gap_s": 0 if is_hub else gap_s,
         "remain_s": remain_s,
+        "lock_remain_s": lock_remain,
         "queue_running": queue_running,
         "slot1_label": remain_label or _slot1_label(planet),
         "pack_anchor": remain_label,
@@ -721,20 +762,23 @@ def apply_lab_research(account: Account, row: dict[str, Any], planet: Planet, hu
     Gdy badanie zjada zapas budowy — dokładamy brakującą resztę tej samej paczki.
     """
     del hub
+    from backend.bot.game.account.locks import research_blocked_until
     from backend.bot.game.account.research_plan import (
         _SAME_FLIGHT_S,
         job_cost,
         lab_id,
         lab_idle,
         need_now,
+        research_click_on,
         research_remain_s,
     )
 
-    if not bool(getattr(settings, "autoresearch_enabled", False)):
+    if not research_click_on(account):
+        return
+    blocked_until, _why = research_blocked_until(account, time.time())
+    if blocked_until > time.time() + 1e-6:
         return
     if str(planet.id) != lab_id(account):
-        return
-    if not (account.research_plan or []):
         return
     if row.get("is_hub"):
         return
@@ -920,6 +964,9 @@ def _restore_build_dispatch(row: dict[str, Any], account: Account | None = None)
     send = _send_of(cost, local)
     remain_s = float(row.get("remain_s") or 0)
     timing_remain = remain_s if bool(row.get("queue_running")) else 0.0
+    lock_remain = float(row.get("lock_remain_s") or 0)
+    if lock_remain > timing_remain:
+        timing_remain = lock_remain
     eta_s = float(row.get("eta_s") or 0)
     skip = ""
     if not bool(row.get("dispatch_on")):
@@ -949,12 +996,35 @@ def dispatch_from_plan(
     if out.get("is_hub"):
         return out
     pending: list[dict[str, Any]] = []
+    planet = None
+    if account is not None:
+        planet = account.planet(str(out.get("planet_id") or ""))
+    now = time.time()
     for raw in plan.get("orders") or []:
         if not isinstance(raw, dict):
             continue
         if raw.get("paid"):
             continue
+        if planet is not None:
+            skip_active = False
+            for i, qrow in enumerate(planet.build_queue or []):
+                same = int(qrow.get("id") or 0) == int(raw.get("item_id") or 0) and int(
+                    qrow.get("to") or 0
+                ) == int(raw.get("to_level") or raw.get("to") or 0)
+                if same and planet.row_is_paid(qrow, i, now):
+                    skip_active = True
+                    break
+            if skip_active:
+                continue
+        if planet is not None:
+            lock_until = _step_lock_until(planet, raw, now)
+            if lock_until > now + 1.0 and int(raw.get("item_id") or 0) == 31:
+                continue
         pending.append(dict(raw))
+    if pending and planet is not None:
+        lock_until = _step_lock_until(planet, pending[0], now)
+        if lock_until > now + 1.0:
+            out["lock_remain_s"] = lock_until - now
     if not pending:
         _restore_build_dispatch(out, account)
         return out
