@@ -29,6 +29,7 @@ from backend.bot.game.account.research_plan import (
     msbn_auto_cap,
     need_now,
     pick_auto_job,
+    plan_view,
 )
 from backend.bot.game.calc.costs import research_time_s
 from backend.bot.game.fleet_watch import store as fleet_store
@@ -108,6 +109,7 @@ def _account(
     *,
     researches: dict | None = None,
     research_plan: list | None = None,
+    research_queue: list | None = None,
 ) -> Account:
     return Account.from_dict(
         {
@@ -116,7 +118,7 @@ def _account(
             "universe": {"research_speed": 1},
             "researches": researches or {},
             "research_plan": research_plan or [],
-            "research_queue": [],
+            "research_queue": research_queue or [],
             "planets": planets,
             "pending_transports": {"transports": {}, "needs_sync": []},
         }
@@ -366,6 +368,217 @@ def test_lab_priority_holds_research_and_dispatch() -> None:
     assert send_ok > 0, row_ok
 
 
+def test_preview_blocking_labs_and_candidates() -> None:
+    """Podgląd: Laby, labs_done_at, Top 5 i łańcuch czasów — także przy blokadzie."""
+    settings.auto_research_enabled = True
+    settings.autoresearch_enabled = False
+    settings.auto_research_max_hours = 24.0
+    settings.auto_research_max_levels = _only_levels(
+        **{"106": 16, "108": 99, "109": 18, "110": 18, "111": 18, "113": 12}
+    )
+    settings.research_lab_planet_id = LAB_PID
+    settings.autobuild_enabled = True
+
+    now = time.time()
+    idle = _account(
+        {LAB_PID: _planet(LAB_PID, name="Lab", lab=10)},
+        researches={"106": 0, "108": 1, "113": 4},
+    )
+    idle_view = plan_view(idle)
+    idle_auto = idle_view.get("auto") or {}
+    assert idle_auto.get("blocking_labs") == [], idle_auto.get("blocking_labs")
+    assert idle_auto.get("labs_done_at") is None, idle_auto.get("labs_done_at")
+    cands = idle_auto.get("candidates") or []
+    assert 1 <= len(cands) <= 5, cands
+    assert len(cands) == 5, cands
+    first = pick_auto_job(idle)
+    assert first is not None
+    assert int(cands[0]["id"]) == int(first["id"]), (cands[0], first)
+    for i, row in enumerate(cands):
+        for key in (
+            "id",
+            "name",
+            "from_level",
+            "to_level",
+            "metal",
+            "crystal",
+            "deuterium",
+            "cost_321",
+            "seconds",
+            "est_start",
+            "est_end",
+        ):
+            assert key in row, (key, row)
+        assert int(row["to_level"]) == int(row["from_level"]) + 1, row
+        assert abs(float(row["est_end"]) - (float(row["est_start"]) + int(row["seconds"]))) < 1e-6, row
+        if i:
+            assert float(row["est_start"]) + 1e-6 >= float(cands[i - 1]["est_end"]), (cands[i - 1], row)
+        else:
+            assert float(row["est_start"]) + 1e-6 >= now, row
+
+    settings.auto_research_max_levels = _only_levels(**{"123": 99})
+    two = _account(
+        {
+            LAB_PID: _planet(LAB_PID, name="Lab", lab=10),
+            COL_ID: _planet(COL_ID, name="Kol", lab=8, position=9),
+        },
+        researches={"123": 1, "108": 8, "114": 8},
+    )
+    two_cands = (plan_view(two).get("auto") or {}).get("candidates") or []
+    assert all(int(row["id"]) != 123 for row in two_cands), two_cands
+
+    settings.auto_research_max_levels = _only_levels(**{"111": 18})
+    slow = _account(
+        {LAB_PID: _planet(LAB_PID, name="Lab", lab=4)},
+        researches={"111": 0},
+    )
+    probe = {"id": 111, "kind": "one", "from": 0, "to": 1, "name": "armour"}
+    hours = int(job_cost(slow, probe)["seconds"]) / 3600.0
+    settings.auto_research_max_hours = max(0.0001, hours * 0.5)
+    slow_cands = (plan_view(slow).get("auto") or {}).get("candidates") or []
+    assert slow_cands == [], slow_cands
+    settings.auto_research_max_hours = 24.0
+    settings.auto_research_max_levels = _only_levels(
+        **{"106": 16, "108": 99, "109": 18, "110": 18, "111": 18, "113": 12}
+    )
+
+    queued_end = now + 1800
+    blocked_q = _account(
+        {
+            LAB_PID: _planet(LAB_PID, name="Lab", lab=10),
+            COL_ID: _planet(
+                COL_ID,
+                name="002",
+                lab=7,
+                position=9,
+                queue=[
+                    {
+                        "id": LAB,
+                        "name": "Laboratorium badawcze",
+                        "to": 8,
+                        "start": now,
+                        "end": queued_end,
+                        "paid": True,
+                    }
+                ],
+            ),
+        },
+        researches={"106": 0, "108": 1, "113": 4},
+    )
+    q_view = plan_view(blocked_q)
+    q_auto = q_view.get("auto") or {}
+    q_labs = q_auto.get("blocking_labs") or []
+    assert len(q_labs) == 1, q_labs
+    assert q_labs[0]["planet_id"] == COL_ID, q_labs[0]
+    assert q_labs[0]["in_queue"] is True, q_labs[0]
+    assert int(q_labs[0]["current_level"]) == 7, q_labs[0]
+    assert int(q_labs[0]["target_level"]) >= 8, q_labs[0]
+    assert float(q_labs[0]["est_done_at"]) + 1e-6 >= queued_end, q_labs[0]
+    assert abs(float(q_auto.get("labs_done_at")) - float(q_labs[0]["est_done_at"])) < 1e-6
+    q_cands = q_auto.get("candidates") or []
+    assert len(q_cands) == 5, q_cands
+    assert q_auto.get("next") is None, q_auto
+    assert float(q_cands[0]["est_start"]) + 1e-6 >= float(q_auto["labs_done_at"]), (
+        q_cands[0],
+        q_auto["labs_done_at"],
+    )
+    assert need_now(blocked_q) is None
+
+    goal_end_planets = {
+        LAB_PID: _planet(LAB_PID, name="Lab", lab=10),
+        COL_ID: _planet(
+            COL_ID,
+            name="004",
+            lab=6,
+            position=9,
+            goals=[{"id": LAB, "to": 8}],
+        ),
+        "col-3": _planet(
+            "col-3",
+            name="005",
+            lab=6,
+            position=10,
+            goals=[{"id": LAB, "to": 8}],
+        ),
+    }
+    blocked_g = _account(goal_end_planets, researches={"106": 0, "108": 1, "113": 4})
+    g_view = plan_view(blocked_g)
+    g_auto = g_view.get("auto") or {}
+    g_labs = g_auto.get("blocking_labs") or []
+    assert len(g_labs) == 2, g_labs
+    assert all(row.get("in_queue") is False for row in g_labs), g_labs
+    assert all(row.get("est_done_at") for row in g_labs), g_labs
+    g_done = max(float(row["est_done_at"]) for row in g_labs)
+    assert abs(float(g_auto.get("labs_done_at")) - g_done) < 1e-6, (g_auto.get("labs_done_at"), g_done)
+    g_cands = g_auto.get("candidates") or []
+    assert len(g_cands) == 5, g_cands
+    assert float(g_cands[0]["est_start"]) + 1e-6 >= float(g_auto["labs_done_at"]), (
+        g_cands[0],
+        g_auto["labs_done_at"],
+    )
+    for i, row in enumerate(g_cands):
+        if i:
+            assert abs(float(row["est_start"]) - float(g_cands[i - 1]["est_end"])) < 1e-6, (
+                g_cands[i - 1],
+                row,
+            )
+
+    plan_acc = _account(
+        {LAB_PID: _planet(LAB_PID, name="Lab", lab=10)},
+        researches={"111": 0, "109": 0, "106": 0, "108": 1, "113": 4},
+        research_plan=[
+            {"id": 111, "kind": "one", "to": 1, "from": 0, "name": "Opancerzenie"},
+            {"id": 109, "kind": "one", "to": 1, "from": 0, "name": "Technologia bojowa"},
+        ],
+    )
+    p_view = plan_view(plan_acc)
+    p_rows = p_view.get("plan") or []
+    assert len(p_rows) == 2, p_rows
+    assert float(p_rows[0]["est_end"]) == float(p_rows[0]["est_start"]) + int(p_rows[0]["seconds"])
+    assert abs(float(p_rows[1]["est_start"]) - float(p_rows[0]["est_end"])) < 1e-6, p_rows
+    p_cands = (p_view.get("auto") or {}).get("candidates") or []
+    assert p_cands, p_cands
+    assert abs(float(p_cands[0]["est_start"]) - float(p_rows[-1]["est_end"])) < 1e-6, (
+        p_rows[-1],
+        p_cands[0],
+    )
+
+    busy_end = now + 900
+    busy = _account(
+        {
+            LAB_PID: _planet(LAB_PID, name="Lab", lab=10),
+            COL_ID: _planet(
+                COL_ID,
+                name="002",
+                lab=7,
+                position=9,
+                goals=[{"id": LAB, "to": 8}],
+            ),
+        },
+        researches={"111": 0, "106": 0, "108": 1, "113": 4},
+        research_plan=[{"id": 111, "kind": "one", "to": 1, "from": 0, "name": "Opancerzenie"}],
+        research_queue=[
+            {
+                "id": 111,
+                "name": "Opancerzenie",
+                "to": 1,
+                "start": now - 30,
+                "end": busy_end,
+                "paid": True,
+            }
+        ],
+    )
+    b_view = plan_view(busy)
+    b_auto = b_view.get("auto") or {}
+    b_plan = b_view.get("plan") or []
+    assert b_plan and b_plan[0].get("started") is True, b_plan
+    assert abs(float(b_plan[0]["est_end"]) - busy_end) < 1.0, b_plan[0]
+    b_cands = b_auto.get("candidates") or []
+    assert b_cands, b_cands
+    start_need = max(busy_end, float(b_auto.get("labs_done_at") or 0))
+    assert float(b_cands[0]["est_start"]) + 1e-6 >= start_need, (b_cands[0], start_need)
+
+
 def _free_port() -> int:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -419,8 +632,9 @@ def main() -> None:
         test_msbn_cap_is_planets_minus_one()
         test_max_hours_ceiling()
         test_lab_priority_holds_research_and_dispatch()
+        test_preview_blocking_labs_and_candidates()
         test_web_panel_starts_on_free_port()
-        print("OK: autobadanie 3:2:1, limity, MSBN, sufit czasu, Laby w planie, panel WWW")
+        print("OK: autobadanie 3:2:1, limity, MSBN, sufit czasu, Laby w planie, podgląd kolejki, panel WWW")
     finally:
         _restore_settings(snap)
 

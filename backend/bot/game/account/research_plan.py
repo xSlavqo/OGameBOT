@@ -259,7 +259,12 @@ def msbn_auto_cap(account: Any) -> int:
     return max(0, planet_count(account) - 1)
 
 
-def research_reqs_ok(account: Any, item_id: int) -> bool:
+def research_reqs_ok(
+    account: Any,
+    item_id: int,
+    *,
+    levels: dict[int, int] | None = None,
+) -> bool:
     """Lab na planecie badań + wymagane technologie. Grawitony: 300k energii."""
     item_id = int(item_id)
     req = RESEARCH_REQ.get(item_id)
@@ -272,7 +277,12 @@ def research_reqs_ok(account: Any, item_id: int) -> bool:
     if int(planet.level(_LAB) or 0) < int(need_lab):
         return False
     for tech_id, need in (techs or {}).items():
-        if account.research(int(tech_id)) < int(need):
+        have = (
+            int(levels.get(int(tech_id), 0) or 0)
+            if levels is not None
+            else account.research(int(tech_id))
+        )
+        if have < int(need):
             return False
     if item_id == 199:
         energy = planet.energy_left
@@ -494,7 +504,7 @@ def plan_view(account: Any) -> dict[str, Any]:
                 "started": job_started(account, job),
             }
         )
-    return {
+    view = {
         "plan": rows,
         "plan_metal": sum_m,
         "plan_crystal": sum_c,
@@ -503,3 +513,6 @@ def plan_view(account: Any) -> dict[str, Any]:
         "open": next_open_job(account),
         "auto": auto_status(account),
     }
+    from backend.bot.game.account.research_auto import enrich_research_preview
+
+    return enrich_research_preview(account, view)

@@ -18,17 +18,26 @@ from backend.bot.game.account.research import (
 )
 from backend.bot.game.account.locks import research_blocked_until
 from backend.bot.game.account.research_plan import (
+    auto_max_hours,
+    auto_max_levels,
+    cost_321,
     job_cost,
+    job_started,
     lab_id,
     lab_idle,
+    msbn_auto_cap,
     next_job,
     research_click_on,
+    research_reqs_ok,
 )
+from backend.bot.game.calc.data import RESEARCH
 from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.nav.left import go_to_research
 from backend.bot.log import logger
 
 _retry_at = 0.0
+_LAB = 31
+_IRN = 123
 _block_log_why = ""
 _block_log_until = 0.0
 _block_log_at = 0.0
@@ -49,6 +58,254 @@ def _log_research_blocked(why: str, until: float, now: float) -> None:
         why,
         until,
     )
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _planet_coords(planet: Any) -> str:
+    return f"{_int(getattr(planet, 'galaxy', 0))}:{_int(getattr(planet, 'system', 0))}:{_int(getattr(planet, 'position', 0))}"
+
+
+def _lab_queue_rows(planet: Any) -> list[dict[str, Any]]:
+    rows = []
+    for row in getattr(planet, "build_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        if _int(row.get("id")) != _LAB:
+            continue
+        rows.append(row)
+    return rows
+
+
+def _lab_goal_to(planet: Any) -> int:
+    have = _int(planet.level(_LAB) if hasattr(planet, "level") else 0)
+    target = 0
+    for goal in getattr(planet, "build_goals", None) or []:
+        if not isinstance(goal, dict):
+            continue
+        if _int(goal.get("id")) != _LAB:
+            continue
+        to_level = _int(goal.get("to"))
+        if have < to_level:
+            target = max(target, to_level)
+    return target
+
+
+def _schedule_lab_done_at(planned: dict[str, Any], planet_id: str) -> float:
+    row = planned.get(str(planet_id)) or planned.get(planet_id) or {}
+    last = 0.0
+    for order in row.get("orders") or []:
+        if not isinstance(order, dict):
+            continue
+        if _int(order.get("item_id")) != _LAB:
+            continue
+        last = max(last, _float(order.get("complete_at")))
+    return last
+
+
+def blocking_labs_view(account: Any, now: float | None = None) -> list[dict[str, Any]]:
+    """Planety, które trzymają badania przez Lab (31) w kolejce albo w celach."""
+    moment = time.time() if now is None else float(now)
+    hits: list[dict[str, Any]] = []
+    planets = getattr(account, "planets", None) or {}
+    for planet in planets.values():
+        queue_rows = _lab_queue_rows(planet)
+        goal_to = _lab_goal_to(planet)
+        if not queue_rows and goal_to <= 0:
+            continue
+        current = _int(planet.level(_LAB) if hasattr(planet, "level") else 0)
+        target = max(current, goal_to)
+        queue_end = 0.0
+        for row in queue_rows:
+            target = max(target, _int(row.get("to")))
+            queue_end = max(queue_end, _float(row.get("end")))
+        hits.append(
+            {
+                "planet_id": str(planet.id),
+                "name": str(planet.name or planet.id),
+                "coords": _planet_coords(planet),
+                "current_level": current,
+                "target_level": target,
+                "in_queue": bool(queue_rows),
+                "est_done_at": queue_end if queue_end > 0 else None,
+                "_queue_end": queue_end,
+            }
+        )
+    if not hits:
+        return []
+    planned: dict[str, Any] = {}
+    try:
+        from backend.bot.game.account.orchestrator import plan_account
+
+        planned = (plan_account(account, now=moment) or {}).get("planets") or {}
+    except Exception as exc:
+        logger.debug("podgląd labu — plan_account: %s", exc)
+        planned = {}
+    out = []
+    for row in hits:
+        queue_end = _float(row.pop("_queue_end"))
+        sched_end = _schedule_lab_done_at(planned, str(row["planet_id"]))
+        done = max(queue_end, sched_end)
+        row["est_done_at"] = done if done > 0 else None
+        out.append(row)
+    out.sort(key=lambda item: (str(item.get("name") or ""), str(item.get("planet_id") or "")))
+    return out
+
+
+def _projected_research_levels(account: Any) -> dict[int, int]:
+    levels = {int(item_id): int(account.research(int(item_id))) for item_id in RESEARCH}
+    for row in getattr(account, "research_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        item_id = _int(row.get("id"))
+        to_level = _int(row.get("to"))
+        if item_id in levels:
+            levels[item_id] = max(levels[item_id], to_level)
+    return levels
+
+
+def preview_auto_candidates(account: Any, limit: int = 5) -> list[dict[str, Any]]:
+    """
+    Top N kolejnych +1 z doboru 3:2:1 — zawsze jako podgląd.
+    Nie sprawdza blokady Labów i nie wymaga włączonego autobadania.
+    """
+    caps = auto_max_levels()
+    hours_cap = auto_max_hours()
+    msbn_cap = msbn_auto_cap(account)
+    levels = _projected_research_levels(account)
+    out: list[dict[str, Any]] = []
+    for _ in range(max(0, int(limit))):
+        best: tuple[float, int, int, dict[str, Any], dict[str, int]] | None = None
+        for item_id in RESEARCH:
+            cap = int(caps.get(int(item_id), 0) or 0)
+            current = int(levels.get(int(item_id), 0) or 0)
+            if cap <= 0 or current >= cap:
+                continue
+            if int(item_id) == _IRN and current >= msbn_cap:
+                continue
+            if not research_reqs_ok(account, int(item_id), levels=levels):
+                continue
+            job = {
+                "id": int(item_id),
+                "kind": "one",
+                "from": current,
+                "to": current + 1,
+                "name": str(RESEARCH[item_id][1]),
+            }
+            cost = job_cost(account, job)
+            seconds = int(cost.get("seconds") or 0)
+            if hours_cap > 0 and seconds > hours_cap * 3600 + 1e-6:
+                continue
+            key = (cost_321(cost), seconds, int(item_id), job, cost)
+            if best is None or key[:3] < best[:3]:
+                best = key
+        if best is None:
+            break
+        job = dict(best[3])
+        cost = best[4]
+        levels[int(job["id"])] = int(job["to"])
+        out.append(
+            {
+                "id": int(job["id"]),
+                "name": str(job["name"]),
+                "from_level": int(job["from"]),
+                "to_level": int(job["to"]),
+                "metal": int(cost.get("metal") or 0),
+                "crystal": int(cost.get("crystal") or 0),
+                "deuterium": int(cost.get("deuterium") or 0),
+                "cost_321": float(best[0]),
+                "seconds": int(cost.get("seconds") or 0),
+            }
+        )
+    return out
+
+
+def _research_queue_end(account: Any) -> float:
+    last = 0.0
+    for row in getattr(account, "research_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        last = max(last, _float(row.get("end")))
+    return last
+
+
+def _queue_times_for_job(account: Any, job: dict[str, Any]) -> tuple[float, float]:
+    item_id = _int(job.get("id"))
+    to_level = _int(job.get("to"))
+    start = 0.0
+    end = 0.0
+    for row in getattr(account, "research_queue", None) or []:
+        if not isinstance(row, dict):
+            continue
+        if _int(row.get("id")) != item_id:
+            continue
+        row_to = _int(row.get("to"))
+        if row_to < _int(job.get("from")) + 1:
+            continue
+        if row_to > to_level:
+            continue
+        row_start = _float(row.get("start"))
+        row_end = _float(row.get("end"))
+        if row_start > 0 and (start <= 0 or row_start < start):
+            start = row_start
+        if row_end > end:
+            end = row_end
+    return start, end
+
+
+def enrich_research_preview(
+    account: Any,
+    view: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Dopisz blocking_labs, candidates i łańcuch est_start / est_end."""
+    moment = time.time() if now is None else float(now)
+    blocking = blocking_labs_view(account, moment)
+    done_times = [
+        _float(row.get("est_done_at"))
+        for row in blocking
+        if row.get("est_done_at")
+    ]
+    labs_done_at = max(done_times) if blocking and done_times else None
+    start_base = max(moment, _research_queue_end(account), labs_done_at or 0.0)
+    cursor = start_base
+    plan_rows = list(view.get("plan") or [])
+    for row in plan_rows:
+        seconds = int(row.get("seconds") or 0)
+        if job_started(account, row):
+            q_start, q_end = _queue_times_for_job(account, row)
+            row["est_start"] = q_start if q_start > 0 else moment
+            row["est_end"] = q_end if q_end > 0 else max(moment, start_base)
+            continue
+        row["est_start"] = cursor
+        row["est_end"] = cursor + seconds
+        cursor = float(row["est_end"])
+    candidates = preview_auto_candidates(account, 5)
+    for row in candidates:
+        seconds = int(row.get("seconds") or 0)
+        row["est_start"] = cursor
+        row["est_end"] = cursor + seconds
+        cursor = float(row["est_end"])
+    auto = dict(view.get("auto") or {})
+    auto["blocking_labs"] = blocking
+    auto["labs_done_at"] = labs_done_at
+    auto["candidates"] = candidates
+    view["plan"] = plan_rows
+    view["auto"] = auto
+    return view
 
 
 def _covers_cost(planet, cost: dict[str, int]) -> bool:
