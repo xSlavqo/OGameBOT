@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs71" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs74" />
 </head>
 <body>
   <div class="layout">
@@ -98,10 +98,6 @@
         </div>
       </section>
 
-      <button type="button" id="research-scan-now-side" class="btn research-scan-btn btn-side-scan" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
-        Skan badań
-      </button>
-
       <div class="side-reset-row">
         <button type="button" id="btn-reset" class="btn btn-reset-side" title="Restart panelu">Reset</button>
         <button type="button" id="btn-update" class="btn btn-reset-side" title="Pobierz nowy kod z GitHuba i zrestartuj">Aktualizuj</button>
@@ -128,9 +124,11 @@
           <header class="settings-head pane-head">
             <h2>Overview</h2>
           </header>
-          <div id="overview-empire-bar" class="overview-empire-bar" aria-label="Pasek imperium"></div>
+          <div id="overview-empire-bar" class="overview-empire-bar" aria-label="Pasek imperium">
+            <p class="muted">Ładuję imperium…</p>
+          </div>
           <div id="overview-grid" class="overview-grid">
-            <p class="fleets-empty">Podgląd imperium — wypełnimy w Etapie 2.</p>
+            <p class="fleets-empty">Ładuję planety…</p>
           </div>
         </section>
 
@@ -163,6 +161,9 @@
         <section id="pane-charts" class="tab-pane planets-panel" role="tabpanel" aria-labelledby="tab-charts" data-tab="charts" hidden>
           <header class="settings-head pane-head">
             <h2 id="planets-title">Wykresy</h2>
+            <button type="button" id="charts-all-btn" class="charts-all-btn" data-planets-id="__all__" title="Suma wszystkich planet">
+              Razem (suma planet)
+            </button>
             <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
               Nanity gdy eko &gt;
               <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
@@ -178,17 +179,14 @@
         <section id="pane-planets" class="tab-pane planets-objects-panel" role="tabpanel" aria-labelledby="tab-planets" data-tab="planets" hidden>
           <header class="settings-head pane-head">
             <h2>Planety</h2>
-            <button type="button" id="research-scan-now" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
-              Skan badań
-            </button>
             <div class="planets-meta">
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
             </div>
           </header>
-          <p class="hint">Obiekty z paska. Kliknij planetę, by zobaczyć dane z obiektu.</p>
+          <p class="hint">Szczegóły wybranej planety albo księżyca z prawego paska.</p>
           <div class="planets-objects-layout">
-            <div id="planets-list" class="planets-list planets-list-wide" aria-label="Lista planet">
+            <div id="planets-list" class="planets-list planets-list-wide" hidden aria-hidden="true" aria-label="Lista planet">
               <p class="fleets-empty">Brak planet</p>
             </div>
             <div id="planet-object-detail" class="planet-object-detail">
@@ -200,6 +198,7 @@
         <section id="pane-research" class="tab-pane research-panel" role="tabpanel" aria-labelledby="tab-research" data-tab="research" hidden>
           <header class="settings-head pane-head">
             <h2>Badania</h2>
+            <span id="research-lab-pill" class="research-lab-pill" title="Planeta labu z prawego paska">Lab: —</span>
             <button type="button" id="research-scan-now-tab" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
               Skan badań
             </button>
@@ -213,8 +212,8 @@
               <button type="button" class="research-view-btn" data-research-view="plan">Planowanie</button>
             </div>
           </header>
-          <p class="hint" id="research-hint">Wybierz planetę labu. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).</p>
-          <div class="research-auto-box" id="research-auto-box">
+          <p class="hint" id="research-hint">Planeta labu z prawego paska. Przy włączonym dosyle ta planeta jest <b>pilne</b> w kolejce huba (przed goniącymi). Zielony = starczy na 1 poziom, złoty = na 5 (kupka tej planety).</p>
+          <div class="research-auto-box panel-card" id="research-auto-box">
             <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
               <input type="checkbox" data-setting="auto_research_enabled" />
               Autobadanie (3:2:1)
@@ -224,10 +223,11 @@
               <input type="number" min="0" step="0.5" data-setting="auto_research_max_hours" />
             </label>
             <span id="research-auto-status" class="muted">—</span>
-            <div id="research-auto-levels" class="research-auto-levels" aria-label="Limity poziomu autobadań"></div>
+            <button type="button" id="research-auto-toggle" class="research-auto-toggle" aria-expanded="false" aria-controls="research-auto-levels">Limity poziomów (3:2:1) ▾</button>
+            <div id="research-auto-levels" class="research-auto-levels" hidden aria-label="Limity poziomu autobadań"></div>
           </div>
           <div class="research-layout">
-            <div id="research-planet-list" class="planets-list planets-list-wide" aria-label="Planeta do badań">
+            <div id="research-planet-list" class="planets-list planets-list-wide" hidden aria-hidden="true" aria-label="Planeta do badań">
               <p class="fleets-empty">Brak planet</p>
             </div>
             <div id="research-board" class="research-board">
@@ -596,6 +596,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs71"></script>
+  <script src="/js/panel.js?v=tabs74"></script>
 </body>
 </html>
