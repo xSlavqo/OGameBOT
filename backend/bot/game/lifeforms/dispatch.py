@@ -151,20 +151,29 @@ def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> d
         "research": None,
         "idle": True,
         "sat_qty": 0,
+        "hold": "",
     }
     if not planned.get("ok"):
+        if str(planned.get("reason") or "") == "no_race":
+            empty["hold"] = "no_race"
         return empty
     parts: list[str] = []
     need = {key: 0 for key in _RES}
+    hold = ""
     build = planned.get("build") if planned.get("build_idle") else None
     research = planned.get("research") if planned.get("research_idle") else None
     if build and lf_click_allowed(build, planet):
         batch = pick_lf_batch(build, planet, stock=local, has_multi=True) or build
         cost = {key: int(batch.get(key) or 0) for key in _RES}
         lack = _lack(cost, local)
+        label = str(batch.get("label") or batch.get("name") or "budowa")
         if cost_fits_budget(lack, budget) or not _has(lack):
             need = _add(need, cost)
-            parts.append(str(batch.get("label") or batch.get("name") or "budowa"))
+            parts.append(label)
+            empty["build"] = batch
+        elif _has(lack):
+            hold = "limit_fz"
+            parts.append(label)
             empty["build"] = batch
     leftover_local = {
         key: max(0, int(local.get(key) or 0) - int(need.get(key) or 0)) for key in _RES
@@ -182,9 +191,14 @@ def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> d
             cost = {key: int(one.get(key) or 0) for key in _RES}
             lack = _lack(cost, leftover_local)
             batch = one
+        label = str(batch.get("label") or batch.get("name") or "badanie")
         if cost_fits_budget(lack, leftover_budget) or not _has(lack):
             need = _add(need, cost)
-            parts.append(str(batch.get("label") or batch.get("name") or "badanie"))
+            parts.append(label)
+            empty["research"] = batch
+        elif _has(lack) and not hold:
+            hold = "limit_fz"
+            parts.append(label)
             empty["research"] = batch
     sat_qty = lf_energia_fz_qty(planet)
     if sat_qty > 0:
@@ -192,9 +206,12 @@ def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> d
         need = _add(need, {key: int(sat_cost.get(key) or 0) for key in _RES})
         parts.append(f"sat. ×{sat_qty}")
         empty["sat_qty"] = sat_qty
+        if not hold:
+            hold = "energia"
     empty["need"] = need
     empty["label"] = " · ".join(parts)
     empty["idle"] = bool(planned.get("build_idle") or planned.get("research_idle"))
+    empty["hold"] = hold
     return empty
 
 
@@ -205,6 +222,7 @@ def _fill_lf_fields(row: dict[str, Any], info: dict[str, Any]) -> None:
     row["lf_crystal"] = int(need.get("crystal") or 0)
     row["lf_deuterium"] = int(need.get("deuterium") or 0)
     row["lf_sat_qty"] = int(info.get("sat_qty") or 0)
+    row["lf_hold"] = str(info.get("hold") or "")
 
 
 def apply_lf_dispatch(
@@ -220,6 +238,8 @@ def apply_lf_dispatch(
     """
     del account
     row.setdefault("lf_label", "")
+    row.setdefault("lf_hold", "")
+    row.setdefault("lf_sat_qty", 0)
     if row.get("is_hub"):
         return
     if str(row.get("skip_code") or "") in ("needs_sync", "dolot_hold"):
@@ -229,6 +249,7 @@ def apply_lf_dispatch(
     if not lf_axis_on(planet):
         return
     if not planet.lf_race:
+        row["lf_hold"] = "no_race"
         return
 
     moment = time.time() if now is None else float(now)

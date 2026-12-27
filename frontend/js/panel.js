@@ -2399,48 +2399,85 @@ function dispatchIdleWhy(row) {
   return "Po locie starczy z kopalń";
 }
 
+function dispatchHoldLabel(code, row) {
+  const c = String(code || "");
+  const sat = Number((row && row.lf_sat_qty) || 0);
+  if (c === "pula") return "Brak w hubie";
+  if (c === "malo_statkow") return "Mało DT/MT";
+  if (c === "limit_fz" || c === "lf_hold") return "Limit FŻ %";
+  if (c === "wylaczona") return "Pauza dosyłu";
+  if (c === "needs_sync") return "Czeka na sync";
+  if (c === "dolot_hold") return "Czeka na dolot";
+  if (c === "no_race") return "Brak rasy FŻ";
+  if (c === "energia") return sat > 0 ? `Brak energii (+${sat} sat.)` : "Brak energii";
+  if (c === "brak_huba" || c === "brak huba") return "Brak huba";
+  return "";
+}
+
+function dispatchIncoming(row) {
+  const account = planetsAccount || overviewAccount;
+  if (!account || !row) return null;
+  const coords = [row.galaxy, row.system, row.position].filter((v) => v != null && v !== "").join(":");
+  return pendingHubFlight(account, row.planet_id, coords);
+}
+
 function dispatchStatus(row, hub) {
   const code = String(row.skip_code || row.skip || "");
   const sendAt = Number(row.send_at) || 0;
   const eta = Number(row.eta_s) || 0;
+  const step = dispatchPackNames(row) || String(row.lf_label || row.next_label || "").trim();
+  const incoming = dispatchIncoming(row);
+  if (incoming) {
+    const left = shortRailEta(incoming.eta || incoming.at);
+    return { text: left ? `Dolot w drodze · ${left}` : "Dolot w drodze", kind: "fly" };
+  }
   if (code === "tam_w_locie" || code === "TAM w locie") {
     const arr = dispatchFlyingArrive(row);
+    const left = arr ? shortRailEta(arr) : "";
     return {
-      text: arr ? `W locie · dolot ${formatClockHm(arr)}` : "W locie",
+      text: left ? `Dolot w drodze · ${left}` : "Dolot w drodze",
       kind: "fly",
     };
   }
   if (row.can_send) {
     const hint = dispatchSourceHint(row);
-    return { text: hint ? `${hint} · teraz` : "Do wysłania teraz", kind: "now" };
+    const clk = sendAt ? formatClockHm(sendAt) : "";
+    return {
+      text: hint
+        ? `${hint} · teraz`
+        : clk
+          ? `Dosył start ${clk}${step ? ` → ${step}` : ""}`
+          : "Do wysłania teraz",
+      kind: "sched",
+    };
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
     const clk = sendAt ? formatClockHm(sendAt) : "";
-    const wait = sendAt ? fmtDispatchWait(sendAt) : "";
     return {
-      text: clk ? `Start ${clk}${wait ? ` · ${wait}` : ""}` : "Zaplanowane",
-      kind: "wait",
+      text: clk ? `Dosył start ${clk}${step ? ` → ${step}` : ""}` : "Zaplanowany dosył",
+      kind: "sched",
     };
   }
-  if (code === "pula") return { text: dispatchMissingHub(row, hub), kind: "hold" };
-  if (code === "malo_statkow") return { text: "Mało DT", kind: "hold" };
-  if (code === "wylaczona") return { text: "Pauza planety", kind: "hold" };
-  if (code === "needs_sync") return { text: "Czeka na pasek", kind: "hold" };
-  if (code === "dolot_hold") return { text: "Czeka na księgowanie dolotu", kind: "hold" };
+  const hold = dispatchHoldLabel(code, row);
+  if (hold) {
+    return { text: hold, kind: "hold" };
+  }
+  if (String((row && row.lf_hold) || "") === "limit_fz" && (code === "brak_paczki" || !code)) {
+    return { text: "Limit FŻ %", kind: "hold" };
+  }
   if (code === "brak_zadan" || code === "brak zadan") {
     return { text: "Brak aktywnych zadań", kind: "idle" };
   }
   if (code === "autobudowa" || code === "autobudowa wyłączona") {
     return { text: "Brak aktywnych zadań", kind: "idle" };
   }
-  if (code === "brak_huba" || code === "brak huba") return { text: "Brak huba", kind: "hold" };
   if (code === "brak_paczki" || code === "brak paczki") {
     const hint = dispatchSourceHint(row);
     if (hint) return { text: hint, kind: "idle" };
     return { text: dispatchIdleWhy(row), kind: "idle" };
   }
   if (eta > 0 && sendAt) {
-    return { text: `Start ${formatClockHm(sendAt)}`, kind: "wait" };
+    return { text: `Dosył start ${formatClockHm(sendAt)}`, kind: "sched" };
   }
   return { text: code || "—", kind: "hold" };
 }
@@ -2518,8 +2555,10 @@ function dispatchIdleHtml(row) {
 function dispatchSectionOf(row) {
   if (!row || row.is_hub) return "";
   const code = String(row.skip_code || row.skip || "");
+  if (dispatchIncoming(row)) return "now";
   if (code === "tam_w_locie" || code === "TAM w locie" || row.can_send) return "now";
   if (code === "za_wczesnie" || code === "za wcześnie") return "queue";
+  if (String((row && row.lf_hold) || "") === "limit_fz") return "hold";
   if (code === "brak_paczki" || code === "brak paczki" || code === "brak_zadan") return "idle";
   return "hold";
 }
@@ -2607,16 +2646,24 @@ function renderDispatchBoard(data) {
   box.innerHTML = parts.join("") || '<p class="hint">Brak paczek.</p>';
 }
 
+let lastDispatchData = null;
+
 async function refreshDispatch() {
   const scroll = captureDispatchScroll();
   try {
     const data = await (await fetch("/api/account/dispatch")).json();
+    lastDispatchData = data;
     const flying =
       Array.isArray(data && data.rows) &&
       data.rows.some((row) => String((row && row.skip_code) || "") === "tam_w_locie");
-    if (flying) {
+    if (flying || !planetsAccount) {
       try {
-        lastFleetsData = await (await fetch("/api/fleets")).json();
+        const extra = await Promise.all([
+          fetch("/api/fleets", { cache: "no-store" }).then((r) => r.json()),
+          planetsAccount ? Promise.resolve(planetsAccount) : fetch("/api/account", { cache: "no-store" }).then((r) => r.json()),
+        ]);
+        lastFleetsData = extra[0];
+        if (!planetsAccount && extra[1]) planetsAccount = extra[1];
       } catch (_) {
         /* dolot weźmiemy z ostatniej listy flot */
       }
@@ -2897,8 +2944,11 @@ function renderExpoShips(catalog, modes, force) {
   restoreExpoScroll(scroll);
 }
 
+let panelSettings = {};
+
 function fillSettingsForm(values) {
   const v = values && typeof values === "object" ? values : {};
+  panelSettings = Object.assign({}, panelSettings, v);
   for (const el of document.querySelectorAll("[data-setting]")) {
     const key = el.getAttribute("data-setting");
     if (!key || !(key in v)) continue;
@@ -2986,6 +3036,7 @@ async function patchSettings(patch) {
       if ("research_lab_planet_id" in patch) {
         researchPlanetId = String(patch.research_lab_planet_id || "");
       }
+      panelSettings = Object.assign({}, panelSettings, patch);
       for (const key of Object.keys(patch)) {
         setSettingUi(key, patch[key]);
       }
@@ -2996,6 +3047,17 @@ async function patchSettings(patch) {
         "dispatch_hub_id" in patch
       ) {
         refreshRightPlanetsRail();
+      }
+      if (
+        isOverviewTab() &&
+        ("autobuild_enabled" in patch ||
+          "dispatch_enabled" in patch ||
+          "lf_build_enabled" in patch ||
+          "autobuild_paused_planets" in patch ||
+          "dispatch_paused_planets" in patch)
+      ) {
+        overviewGridSig = "";
+        renderOverviewGrid();
       }
     } else {
       const msg = (data && data.message) || "błąd zapisu";
@@ -3089,6 +3151,10 @@ async function loadSettings() {
       renderPlanetsMenu(planetsAccount, { soft: true });
     }
     if (activeTab === "quick") renderQuickPlanetViews();
+    if (isOverviewTab()) {
+      overviewGridSig = "";
+      renderOverviewGrid();
+    }
   } catch (_) {
     settingsHint("nie wczytano", "err");
   }
@@ -3635,6 +3701,29 @@ function planetBuildOn(id) {
 
 function planetDispatchOn(id) {
   return !dispatchPausedIds.has(String(id || ""));
+}
+
+function settingFlagOn(key) {
+  const el = document.querySelector(`[data-setting="${key}"]`);
+  if (el && el.type === "checkbox") return !!el.checked;
+  return !!panelSettings[key];
+}
+
+function planetLfOn(planet) {
+  if (!settingFlagOn("lf_build_enabled")) return false;
+  return !!(planet && planet.lf_autobuild);
+}
+
+function ovToggleState(globalOn, planetOn) {
+  if (!globalOn) return " is-muted";
+  return planetOn ? " is-on" : " is-off";
+}
+
+function ovToggleTip(name, globalOn, planetOn, globalWhy) {
+  if (!globalOn) return `${name}: ${globalWhy}`;
+  const onWord = name === "Dosył" ? "włączony" : name === "FŻ" ? "włączone" : "włączona";
+  const offWord = name === "Dosył" ? "wyłączony" : name === "FŻ" ? "wyłączone" : "wyłączona";
+  return planetOn ? `${name} ${onWord} na tej planecie` : `${name} ${offWord} na tej planecie`;
 }
 
 let planetsAccount = null;
@@ -6342,6 +6431,7 @@ async function refreshPlanetsData({ withSchedule = true } = {}) {
   }
   // Najpierw schedule, potem atomowo podmiana timeline — soft nie widzi osi bez planu.
   const schedule = await fetchPlanetsSchedule();
+  planetsSchedule = schedule || planetsSchedule;
   planetsTimeline = schedule
     ? mergeScheduleIntoTimeline(timeline, schedule)
     : timeline;
@@ -6813,6 +6903,9 @@ function planetObjectDetailSignature(planet) {
     lf_tier_populations: planet.lf_tier_populations || {},
     lf_artifacts: (planetsAccount && planetsAccount.lf_artifacts) || 0,
     lf_artifacts_cap: (planetsAccount && planetsAccount.lf_artifacts_cap) || 0,
+    dispatchOn: planetDispatchOn(planet.id),
+    ship_queue: planet.ship_queue || [],
+    qstat: planetQueueStatuses(planet.id, queueStatusCtx(planetsAccount, planetsSchedule, lastDispatchData)),
   });
 }
 
@@ -7238,6 +7331,7 @@ function renderPlanetObjectDetail(planetId, opts) {
     `Budowa` +
     `</label>` +
     `</h3>` +
+    planetQueuePillsHtml(planet.id, queueStatusCtx(planetsAccount, planetsSchedule, lastDispatchData)) +
     `<div class="object-kpi-grid">` +
     `<div class="object-kpi" data-kpi="temp"><span class="k">Temperatura</span><span class="v">${escText(temp)}</span>` +
     `<span class="s">max. na planecie</span></div>` +
@@ -7391,6 +7485,10 @@ async function patchLfGoals(body) {
     }
     if (planetsObjectsSelectedId) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
     if (activeTab === "quick") renderQuickPlanetViews();
+    if (isOverviewTab()) {
+      overviewGridSig = "";
+      refreshOverviewData({ withSchedule: true });
+    }
   } catch (_) {}
 }
 
@@ -8767,6 +8865,384 @@ document.getElementById("right-planets-rail").addEventListener("click", (ev) => 
   selectPlanetFromRail(planetBtn.getAttribute("data-rail-planet"));
 });
 
+let planetsSchedule = null;
+let overviewDispatch = null;
+
+function queueDur(sec) {
+  return fmtDispatchDur(sec);
+}
+
+function queueLeft(endTs) {
+  const end = Number(endTs) || 0;
+  if (!(end > 0)) return "";
+  return shortRailEta(end);
+}
+
+function queueLackText(need, have) {
+  const bits = [];
+  const m = Math.max(0, (Number(need && need.metal) || 0) - (Number(have && have.metal) || 0));
+  const k = Math.max(0, (Number(need && need.crystal) || 0) - (Number(have && have.crystal) || 0));
+  const d = Math.max(0, (Number(need && need.deuterium) || 0) - (Number(have && have.deuterium) || 0));
+  if (m) bits.push(`${fmtDispatchRes(m)} M`);
+  if (k) bits.push(`${fmtDispatchRes(k)} K`);
+  if (d) bits.push(`${fmtDispatchRes(d)} D`);
+  return bits.length ? `brakuje ${bits.join(" / ")}` : "";
+}
+
+function queueShortName(name, to, qty) {
+  return overviewShortBuildName(name, to, qty);
+}
+
+function lfCurrentTierLabel(planet) {
+  if (!planet || !String(planet.lf_race || "").trim()) return "";
+  if (lfTierPop(planet, 2) > 0) return "T2";
+  const race = String(planet.lf_race || "");
+  const housingId = { humans: 11101, rocktal: 12101, mecha: 13101, kaelesh: 14101 }[race] || 0;
+  const foodId = housingId ? housingId + 1 : 0;
+  const buildings = planet.lf_buildings || {};
+  const housing = Number(buildings[housingId] != null ? buildings[housingId] : buildings[String(housingId)]) || 0;
+  const food = Number(buildings[foodId] != null ? buildings[foodId] : buildings[String(foodId)]) || 0;
+  const t2Need = { humans: 40, rocktal: 41, mecha: 38, kaelesh: 40 }[race] || 40;
+  const t2Food = { humans: 37, rocktal: 38, mecha: 35, kaelesh: 37 }[race] || 37;
+  if (housing >= t2Need && food >= t2Food) return "T2";
+  if (housing > 0 || lfTierPop(planet, 1) > 0) return "T1";
+  return "Start";
+}
+
+function queueLiveRow(rows) {
+  const now = Date.now() / 1000;
+  const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  for (const row of list) {
+    if (!row) continue;
+    const end = Number(row.end || row.ready_at || 0);
+    if (end > now) return row;
+  }
+  return list[0] && Number(list[0].end || 0) > now ? list[0] : null;
+}
+
+function schedulePlanetRow(schedule, pid) {
+  const planets = (schedule && schedule.planets) || {};
+  return planets[pid] || planets[String(pid)] || null;
+}
+
+function dispatchRowsForPlanet(pid, ctx) {
+  const id = String(pid || "");
+  const out = [];
+  const seen = new Set();
+  const push = (row) => {
+    if (!row || typeof row !== "object") return;
+    const key = `${row.planet_id || id}:${row.pack_kind || ""}:${row.skip_code || ""}:${row.send_at || ""}:${row.lf_label || ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(row);
+    if (row.followup) push(row.followup);
+  };
+  const sch = ctx && ctx.schedule;
+  if (sch && sch.dispatch) push(sch.dispatch[id] || sch.dispatch[pid]);
+  const srow = schedulePlanetRow(sch, id);
+  if (srow && srow.dispatch) push(srow.dispatch);
+  const board = (ctx && ctx.dispatch && ctx.dispatch.rows) || [];
+  for (const row of board) {
+    if (String((row && row.planet_id) || "") === id) push(row);
+  }
+  return out;
+}
+
+function dispatchRowForQueue(pid, queue, ctx) {
+  const rows = dispatchRowsForPlanet(pid, ctx);
+  if (queue === "lf") {
+    return (
+      rows.find((r) => String(r.pack_kind || "") === "lf" || String(r.purpose || "") === "lf") ||
+      rows.find((r) => String(r.lf_label || "").trim() || String(r.lf_hold || "").trim()) ||
+      rows[0] ||
+      null
+    );
+  }
+  return (
+    rows.find((r) => String(r.pack_kind || "") !== "lf" && String(r.purpose || "") !== "lf") ||
+    rows[0] ||
+    null
+  );
+}
+
+function queueIncoming(account, pid, coords) {
+  return pendingHubFlight(account, pid, coords);
+}
+
+function queuePackStep(row, fallback) {
+  const names = dispatchPackNames(row);
+  if (names) return names;
+  const lf = String((row && row.lf_label) || "").trim();
+  if (lf) return lf;
+  const next = String((row && row.next_label) || "").trim();
+  if (next) return queueShortName(next, null, 0);
+  return fallback || "";
+}
+
+function queueStatusObj(kind, text, tip, extra) {
+  return Object.assign(
+    {
+      kind: kind,
+      text: text,
+      tip: tip || text,
+      end: 0,
+      start: 0,
+    },
+    extra || {}
+  );
+}
+
+function queueDispatchWaitStatus(row, step, incoming) {
+  if (incoming) {
+    const eta = Number(incoming.eta || incoming.at || 0);
+    const left = queueLeft(eta);
+    const label = step ? `Dolot w drodze · ${left || "w locie"} → ${step}` : `Dolot w drodze · ${left || "w locie"}`;
+    return queueStatusObj("fly", label, `${label}. Transport z huba już leci na tę planetę.`, {
+      end: eta,
+      prefix: step ? `Dolot w drodze` : "Dolot w drodze",
+      step: step || "",
+    });
+  }
+  if (!row) return null;
+  const code = String(row.skip_code || row.skip || "");
+  const sendAt = Number(row.send_at) || 0;
+  if (code === "tam_w_locie" || code === "TAM w locie") {
+    const arr = dispatchFlyingArrive(row);
+    const left = queueLeft(arr);
+    const label = step ? `Dolot w drodze · ${left || "w locie"} → ${step}` : `Dolot w drodze · ${left || "w locie"}`;
+    return queueStatusObj("fly", label, label, { end: arr, prefix: "Dolot w drodze", step: step || "" });
+  }
+  if (row.can_send || code === "za_wczesnie" || code === "za wcześnie") {
+    const clk = sendAt ? formatClockHm(sendAt) : "";
+    const label = clk
+      ? `Dosył start ${clk}${step ? ` → ${step}` : ""}`
+      : `Zaplanowany dosył${step ? ` → ${step}` : ""}`;
+    return queueStatusObj("sched", label, `${label}. Paczka czeka w kolejce startu huba.`, { end: sendAt });
+  }
+  const hold = dispatchHoldLabel(code, row);
+  if (hold) {
+    const lack = queueLackText(
+      { metal: row.metal, crystal: row.crystal, deuterium: row.deuterium },
+      { metal: row.local_metal, crystal: row.local_crystal, deuterium: row.local_deuterium }
+    );
+    const tip = [hold, step, lack, dispatchMissingHub(row, null)].filter(Boolean).join(" · ");
+    return queueStatusObj("hold", step ? `${hold} → ${step}` : hold, tip);
+  }
+  return null;
+}
+
+function nextBuildOrder(srow, queue) {
+  const orders = (srow && srow.orders) || [];
+  for (const order of orders) {
+    if (!order || String(order.kind || "building") === "gap") continue;
+    const ship = String(order.kind || "") === "ship" || Number(order.item_id) === 212;
+    if (queue === "yard" && ship) return order;
+    if (queue === "build" && !ship) return order;
+  }
+  return null;
+}
+
+function gatherEtaText(order) {
+  if (!order) return "";
+  const start = Number(order.start_at || order.idle_to || 0);
+  const left = start > Date.now() / 1000 ? queueLeft(start) : "";
+  if (left) return `~${left}`;
+  return "";
+}
+
+function buildQueueStatus(planet, pid, ctx) {
+  const srow = schedulePlanetRow(ctx.schedule, pid);
+  const live = queueLiveRow(planet.build_queue);
+  if (live) {
+    const name = queueShortName(live.name, live.to, live.quantity);
+    const left = queueLeft(live.end);
+    const text = left ? `${name} · ${left}` : name;
+    return queueStatusObj("run", text, `Trwa budowa: ${name}. Koniec ${live.end ? formatClockHm(live.end) : "wkrótce"}.`, {
+      end: Number(live.end) || 0,
+      start: Number(live.start) || 0,
+      prefix: name,
+    });
+  }
+  if (!settingFlagOn("autobuild_enabled") || !planetBuildOn(pid)) {
+    const why = !settingFlagOn("autobuild_enabled") ? "Autobudowa OFF" : "pauza budowy na tej planecie";
+    return queueStatusObj("off", "Wyłączona", `Budowa wyłączona: ${why}.`);
+  }
+  const row = dispatchRowForQueue(pid, "build", ctx);
+  const next = nextBuildOrder(srow, "build");
+  const step = next
+    ? queueShortName(next.name, next.to_level, next.quantity)
+    : queuePackStep(row, "");
+  const incoming = queueIncoming(ctx.account, pid, planetCoords(planet));
+  const packLf = row && (String(row.pack_kind || "") === "lf" || String(row.purpose || "") === "lf");
+  const wait = queueDispatchWaitStatus(row, step, incoming && !packLf ? incoming : null);
+  if (wait && (wait.kind === "fly" || wait.kind === "sched" || (wait.kind === "hold" && !packLf))) {
+    return wait;
+  }
+  if (next) {
+    const eta = gatherEtaText(next);
+    const lack = queueLackText(next, planet.resources);
+    const text = eta ? `Zbiera: ${step} · ${eta}` : `Zbiera: ${step}`;
+    const tip = [`Następny krok eko: ${step}`, lack, next.wait_for ? `czeka na ${next.wait_for}` : "", next.why || ""]
+      .filter(Boolean)
+      .join(" · ");
+    return queueStatusObj("gather", text, tip, { end: Number(next.start_at) || 0, prefix: `Zbiera: ${step}` });
+  }
+  if (srow && srow.stop && srow.stop.message) {
+    return queueStatusObj("idle", "Bezczynna", String(srow.stop.message));
+  }
+  return queueStatusObj("idle", "Cel osiągnięty", "Kolejka budowy wolna i nie ma kolejnego zadania w planie.");
+}
+
+function yardQueueStatus(planet, pid, ctx) {
+  const srow = schedulePlanetRow(ctx.schedule, pid);
+  const live = queueLiveRow(planet.ship_queue);
+  if (live) {
+    const qty = Number(live.quantity || live.qty) || 1;
+    const name = queueShortName(live.name || "Satelita", 0, qty);
+    const left = queueLeft(live.end);
+    const text = left ? `${name} · ${left}` : name;
+    return queueStatusObj("run", text, `Stocznia pracuje: ${name}.`, {
+      end: Number(live.end) || 0,
+      start: Number(live.start) || 0,
+      prefix: name,
+    });
+  }
+  if (!settingFlagOn("autobuild_enabled") || !planetBuildOn(pid)) {
+    return queueStatusObj("off", "Wyłączona", "Stocznia stoi, bo Autobudowa albo pauza budowy jest wyłączona.");
+  }
+  const next = nextBuildOrder(srow, "yard") || ((srow && srow.shipyard) || [])[0] || null;
+  const satNeed = Number((dispatchRowForQueue(pid, "lf", ctx) || {}).lf_sat_qty) || 0;
+  const step = next ? queueShortName(next.name, next.to_level, next.quantity) : satNeed ? `Satelita ×${satNeed}` : "";
+  if (satNeed > 0 && !next) {
+    return queueStatusObj("hold", `Brak energii (+${satNeed} sat.)`, `FŻ czeka na energię — potrzeba ${satNeed} satelit.`);
+  }
+  if (next) {
+    const eta = gatherEtaText(next);
+    const lack = queueLackText(next, planet.resources);
+    const text = eta ? `Zbiera: ${step} · ${eta}` : satNeed ? `Czeka: ${step}` : `Zbiera: ${step}`;
+    const tip = [`Stocznia: ${step}`, lack, next.why || "", satNeed ? `energia FŻ: +${satNeed} sat.` : ""]
+      .filter(Boolean)
+      .join(" · ");
+    return queueStatusObj(satNeed ? "hold" : "gather", satNeed && !eta ? `Brak energii (+${satNeed} sat.)` : text, tip, {
+      end: Number(next.start_at) || 0,
+      prefix: satNeed && !eta ? "" : `Zbiera: ${step}`,
+    });
+  }
+  return queueStatusObj("idle", "Bezczynna", "Stocznia wolna i nie ma satelit w planie.");
+}
+
+function lfQueueStatus(planet, pid, ctx) {
+  const srow = schedulePlanetRow(ctx.schedule, pid);
+  const lfPlan = (srow && srow.lf) || ((ctx.schedule && ctx.schedule.lf) || {})[pid] || {};
+  const live = queueLiveRow(planet.lf_building_queue) || queueLiveRow(planet.lf_research_queue);
+  const tier = lfCurrentTierLabel(planet);
+  if (live) {
+    const plus = live.to != null && live.from != null ? ` +${Math.max(1, Number(live.to) - Number(live.from || live.to - 1))}` : live.to != null ? ` ${live.to}` : "";
+    const name = `${live.name || "FŻ"}${plus}`.replace("  ", " ");
+    const short = live.to != null ? `${live.name || "FŻ"} ${live.to}` : String(live.name || "FŻ");
+    const left = queueLeft(live.end);
+    const text = left ? `${short} · ${left}` : short;
+    return queueStatusObj("run", text, `Trwa FŻ: ${name}.`, {
+      end: Number(live.end) || 0,
+      start: Number(live.start) || 0,
+      prefix: short,
+      tier,
+    });
+  }
+  if (!planetLfOn(planet)) {
+    const why = !settingFlagOn("lf_build_enabled") ? "FŻ OFF" : "Autobudowa FŻ wyłączona na tej planecie";
+    return queueStatusObj("off", "Wyłączona", `Formy Życia wyłączone: ${why}.`, { tier });
+  }
+  if (lfHasNoRace(planet) || String(lfPlan.reason || "") === "no_race") {
+    return queueStatusObj("hold", "Brak rasy FŻ", "Na planecie nie wybrano Formy Życia.", { tier });
+  }
+  const row = dispatchRowForQueue(pid, "lf", ctx);
+  const nextBuild = lfPlan.build || null;
+  const nextRes = lfPlan.research || null;
+  const nextLf = ((srow && srow.lf_buildings) || [])[0] || null;
+  const step =
+    (nextBuild && (nextBuild.label || nextBuild.name)) ||
+    (nextRes && (nextRes.label || nextRes.name)) ||
+    (nextLf && (nextLf.label || nextLf.name)) ||
+    queuePackStep(row, "");
+  const incoming = queueIncoming(ctx.account, pid, planetCoords(planet));
+  const lfIncoming = incoming && row && (String(row.pack_kind || "") === "lf" || String(row.lf_label || "").trim());
+  const wait = queueDispatchWaitStatus(row, step, lfIncoming ? incoming : null);
+  if (wait && (String(row && row.pack_kind) === "lf" || String(row && row.lf_label) || wait.kind === "fly")) {
+    wait.tier = tier;
+    return wait;
+  }
+  const satNeed = Number((row && row.lf_sat_qty) || 0);
+  if (satNeed > 0 || String((row && row.lf_hold) || "") === "energia") {
+    const n = satNeed || 0;
+    return queueStatusObj("hold", n ? `Brak energii (+${n} sat.)` : "Brak energii", `Następny krok FŻ ${step || ""} czeka na satelity.`, { tier });
+  }
+  if (String((row && row.lf_hold) || "") === "limit_fz") {
+    return queueStatusObj("hold", step ? `Limit FŻ % → ${step}` : "Limit FŻ %", `Dosył FŻ zatrzymany limitem budżetu. Krok: ${step || "—"}.`, { tier });
+  }
+  if (step) {
+    const cost = nextBuild || nextRes || nextLf || {};
+    const lack = queueLackText(cost, planet.resources);
+    const eta = gatherEtaText(nextLf);
+    const text = eta ? `Zbiera: ${step} · ${eta}` : `Zbiera: ${step}`;
+    return queueStatusObj("gather", text, [`Następny krok FŻ: ${step}`, lack].filter(Boolean).join(" · "), {
+      end: Number((nextLf && nextLf.start_at) || 0),
+      prefix: `Zbiera: ${step}`,
+      tier,
+    });
+  }
+  return queueStatusObj("idle", "Cel osiągnięty", "Kolejka FŻ wolna i cele są domknięte.", { tier });
+}
+
+function planetCoords(planet) {
+  if (!planet) return "";
+  if (planet.coords) return String(planet.coords);
+  return [planet.galaxy, planet.system, planet.position].join(":");
+}
+
+function planetQueueStatuses(pid, ctx) {
+  const account = (ctx && ctx.account) || {};
+  const planet = accountPlanetById(account, pid) || {};
+  const pack = ctx || {};
+  return {
+    build: buildQueueStatus(planet, pid, pack),
+    yard: yardQueueStatus(planet, pid, pack),
+    lf: lfQueueStatus(planet, pid, pack),
+  };
+}
+
+function queueStatusCtx(account, schedule, dispatch) {
+  return {
+    account: account || overviewAccount || planetsAccount,
+    schedule: schedule || overviewSchedule || planetsSchedule,
+    dispatch: dispatch || overviewDispatch || lastDispatchData,
+  };
+}
+
+function queueRowHtml(label, status, extraClass) {
+  const st = status || queueStatusObj("idle", "—", "");
+  const tier = st.tier ? ` <span class="q-tier">${esc(st.tier)}</span>` : "";
+  const etaAttr = st.end ? ` data-ov-end="${esc(String(st.end))}" data-q-eta="1"` : "";
+  const bar =
+    st.kind === "run"
+      ? `<span class="ov-bar-track"><span class="ov-bar-fill is-qrun" data-ov-build-fill data-ov-start="${esc(String(st.start || 0))}" data-ov-end="${esc(String(st.end || 0))}"></span></span>`
+      : "";
+  return (
+    `<div class="ov-q is-${esc(st.kind)}${extraClass ? " " + extraClass : ""}" data-tip="${esc(st.tip || st.text)}">` +
+    `<span class="ov-q-k">${esc(label)}${tier}</span>` +
+    `<span class="ov-q-v"${etaAttr}${st.prefix ? ` data-q-prefix="${esc(st.prefix)}"` : ""}${st.step ? ` data-q-step="${esc(st.step)}"` : ""}>${esc(st.text)}</span>` +
+    bar +
+    `</div>`
+  );
+}
+
+function planetQueuePillsHtml(pid, ctx) {
+  const st = planetQueueStatuses(pid, ctx || queueStatusCtx());
+  const pill = (lab, row) =>
+    `<span class="dispatch-pill is-${esc(row.kind === "run" ? "now" : row.kind === "fly" ? "fly" : row.kind === "sched" ? "sched" : row.kind === "hold" ? "hold" : row.kind === "off" || row.kind === "idle" ? "idle" : "gather")}" data-tip="${esc(row.tip || row.text)}">${esc(lab)}: ${esc(row.text)}</span>`;
+  return `<div class="planet-q-pills">${pill("Budowa", st.build)}${pill("Stocznia", st.yard)}${pill("FŻ", st.lf)}</div>`;
+}
+
 let overviewPlanets = [];
 let overviewAccount = null;
 let overviewSchedule = null;
@@ -8937,8 +9413,11 @@ function overviewShortBuildName(name, to, qty) {
   n = n.replace("Fabryka nanitów", "Nanity");
   n = n.replace("Fabryka robotów", "Roboty");
   n = n.replace("Elektrownia słoneczna", "Elektrownia");
-  if (Number(qty) > 1) return `${n} ×${Number(qty)}`;
-  if (to != null && to !== "") return `${n} ${to}`;
+  const q = Number(qty) || 0;
+  const level = Number(to);
+  if (q > 1) return `${n} ×${q}`;
+  if (q === 1 && !(level > 0)) return `${n} ×1`;
+  if (level > 0) return `${n} ${level}`;
   return n;
 }
 
@@ -8983,7 +9462,7 @@ function overviewTileHtml(watchPlanet) {
   const moon = watchPlanet.moon;
   const mid = moon ? String(moon.planet_id || "") : "";
   const hubId = String((overviewAccount && overviewAccount.active_hub_id) || "");
-  const paused = !planetBuildOn(pid) || !planetDispatchOn(pid);
+  const paused = !planetBuildOn(pid) || !planetDispatchOn(pid) || !planetLfOn(planet);
   const img = watchPlanet.img
     ? `<img src="${esc(watchPlanet.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
     : `<span class="ov-ph" aria-hidden="true"></span>`;
@@ -9017,22 +9496,13 @@ function overviewTileHtml(watchPlanet) {
     })
     .join("");
 
-  const current = queue[0];
-  let buildHtml =
-    `<div class="ov-build is-idle"><div class="ov-build-line"><span class="idle">Bezczynna</span></div></div>`;
-  if (current) {
-    const end = Number(current.end) || 0;
-    const start = Number(current.start) || 0;
-    const eta = end > Date.now() / 1000 ? shortRailEta(end) : "";
-    buildHtml =
-      `<div class="ov-build is-busy">` +
-      `<div class="ov-build-line"><span>${esc(current.name || "Budowa")}${current.to != null ? " " + esc(String(current.to)) : ""}</span>` +
-      `<span data-ov-build-eta="${esc(pid)}"${end ? ` data-ov-end="${esc(String(end))}"` : ""}>${esc(eta)}</span></div>` +
-      `<div class="ov-bar-track"><span class="ov-bar-fill" data-ov-build-fill="${esc(pid)}" data-ov-start="${esc(String(start))}" data-ov-end="${esc(String(end))}"></span></div>` +
-      `</div>`;
-  }
-  const nextSteps = overviewNextSteps(planet, queue);
-  const nextLine = nextSteps.length ? `Następne: ${nextSteps.join(" → ")}` : "";
+  const qstat = planetQueueStatuses(pid, queueStatusCtx(overviewAccount, overviewSchedule, overviewDispatch));
+  const buildHtml =
+    `<div class="ov-queues">` +
+    queueRowHtml("Budowa", qstat.build) +
+    queueRowHtml("Stocznia", qstat.yard) +
+    queueRowHtml("FŻ", qstat.lf) +
+    `</div>`;
   const hourly = planet.hourly || planet.production || {};
   const effective = planet.effective || {};
   const prod = {
@@ -9060,13 +9530,13 @@ function overviewTileHtml(watchPlanet) {
     `<span class="ov-tile-coords">[${esc(coords || "?")}]</span></span>` +
     `<span class="ov-tile-acts">` +
     moonHtml +
-    `<button type="button" class="ov-mini-btn${planetBuildOn(pid) ? "" : " is-off"}" data-ov-pause-build="${esc(pid)}" title="Pauza budowy">Budowa</button>` +
-    `<button type="button" class="ov-mini-btn${planetDispatchOn(pid) ? "" : " is-off"}" data-ov-pause-dispatch="${esc(pid)}" title="Pauza dosyłu">Dosył</button>` +
-    `<button type="button" class="ov-mini-btn ov-chart-btn" data-ov-chart="${esc(pid)}" title="Wykres planety">📈</button>` +
+    `<button type="button" class="ov-mini-btn${ovToggleState(settingFlagOn("autobuild_enabled"), planetBuildOn(pid))}" data-ov-pause-build="${esc(pid)}" data-tip="${esc(ovToggleTip("Budowa", settingFlagOn("autobuild_enabled"), planetBuildOn(pid), "Autobudowa wyłączona globalnie"))}">Budowa</button>` +
+    `<button type="button" class="ov-mini-btn${ovToggleState(settingFlagOn("dispatch_enabled"), planetDispatchOn(pid))}" data-ov-pause-dispatch="${esc(pid)}" data-tip="${esc(ovToggleTip("Dosył", settingFlagOn("dispatch_enabled"), planetDispatchOn(pid), "Dosył wyłączony globalnie"))}">Dosył</button>` +
+    `<button type="button" class="ov-mini-btn${ovToggleState(settingFlagOn("lf_build_enabled"), !!(planet && planet.lf_autobuild))}" data-ov-pause-lf="${esc(pid)}" data-tip="${esc(ovToggleTip("FŻ", settingFlagOn("lf_build_enabled"), !!(planet && planet.lf_autobuild), "Formy Życia wyłączone globalnie"))}">FŻ</button>` +
+    `<button type="button" class="ov-mini-btn ov-chart-btn" data-ov-chart="${esc(pid)}" data-tip="Wykres planety">📈</button>` +
     `</span></div>` +
     `<div class="ov-res">${bars}</div>` +
     buildHtml +
-    (nextLine ? `<div class="ov-build-next">${esc(nextLine)}</div>` : `<div class="ov-build-next"></div>`) +
     `<div class="ov-tile-foot"><span class="ov-prod">${esc(prodLineTxt)}</span>${hubPill}</div>` +
     `</article>`
   );
@@ -9079,6 +9549,9 @@ function overviewGridSignature(planets) {
       const moon = p.moon || {};
       const planet = accountPlanetById(overviewAccount, pid) || {};
       const q = (planet.build_queue || [])[0] || {};
+      const sq = (planet.ship_queue || [])[0] || {};
+      const lq = (planet.lf_building_queue || [])[0] || {};
+      const st = planetQueueStatuses(pid, queueStatusCtx(overviewAccount, overviewSchedule, overviewDispatch));
       return [
         pid,
         p.name,
@@ -9088,9 +9561,23 @@ function overviewGridSignature(planets) {
         moon.img || "",
         planetBuildOn(pid) ? "1" : "0",
         planetDispatchOn(pid) ? "1" : "0",
+        planet.lf_autobuild ? "1" : "0",
+        settingFlagOn("autobuild_enabled") ? "1" : "0",
+        settingFlagOn("dispatch_enabled") ? "1" : "0",
+        settingFlagOn("lf_build_enabled") ? "1" : "0",
         q.name || "",
         q.to || "",
         q.end || "",
+        sq.name || "",
+        sq.end || "",
+        lq.name || "",
+        lq.end || "",
+        st.build.kind,
+        st.build.tip,
+        st.yard.kind,
+        st.yard.tip,
+        st.lf.kind,
+        st.lf.tip,
       ].join(":");
     })
     .join("|");
@@ -9171,8 +9658,16 @@ function tickOverviewEtas() {
       }
       return;
     }
-    if (el.hasAttribute("data-ov-build-eta")) {
-      el.textContent = left;
+    if (el.hasAttribute("data-ov-build-eta") || el.hasAttribute("data-q-eta")) {
+      const prefix = el.getAttribute("data-q-prefix") || "";
+      if (prefix === "Dolot w drodze") {
+        const step = el.getAttribute("data-q-step") || "";
+        el.textContent = left
+          ? `Dolot w drodze · ${left}${step ? ` → ${step}` : ""}`
+          : `Dolot w drodze${step ? ` → ${step}` : ""}`;
+      } else if (prefix) {
+        el.textContent = left ? `${prefix} · ${left}` : prefix;
+      }
       return;
     }
     if (el.hasAttribute("data-ov-hub-eta")) {
@@ -9218,6 +9713,7 @@ async function refreshOverviewData({ withSchedule = false } = {}) {
     ];
     if (withSchedule) {
       jobs.push(fetch("/api/account/schedule?limit=10", { cache: "no-store" }).then((r) => r.json()));
+      jobs.push(fetch("/api/account/dispatch", { cache: "no-store" }).then((r) => r.json()));
     }
     const out = await Promise.all(jobs);
     overviewPlanets = Array.isArray(out[0] && out[0].planets) ? out[0].planets : [];
@@ -9225,6 +9721,8 @@ async function refreshOverviewData({ withSchedule = false } = {}) {
     overviewFleets = out[2] || {};
     if (withSchedule) {
       overviewSchedule = out[3] || overviewSchedule;
+      overviewDispatch = out[4] || overviewDispatch;
+      lastDispatchData = overviewDispatch || lastDispatchData;
       overviewScheduleAt = Date.now();
     }
     if (isOverviewTab()) renderOverview();
@@ -9288,6 +9786,24 @@ document.getElementById("overview-grid").addEventListener("click", (ev) => {
     patchSettings({ autobuild_paused_planets: Array.from(autobuildPausedIds) });
     overviewGridSig = "";
     renderOverviewGrid();
+    return;
+  }
+  const pauseLf = ev.target.closest("[data-ov-pause-lf]");
+  if (pauseLf) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const id = String(pauseLf.getAttribute("data-ov-pause-lf") || "");
+    if (!id) return;
+    const planet = accountPlanetById(overviewAccount, id) || {};
+    const next = !planet.lf_autobuild;
+    patchLfGoals({ action: "save", planet_id: id, lf_autobuild: next }).then(() => {
+      if (overviewAccount) {
+        const live = accountPlanetById(overviewAccount, id);
+        if (live) live.lf_autobuild = next;
+      }
+      overviewGridSig = "";
+      renderOverviewGrid();
+    });
     return;
   }
   const pauseDispatch = ev.target.closest("[data-ov-pause-dispatch]");
