@@ -21,6 +21,13 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.core.control import control
         from backend.bot.core.state.version import read_version
 
+        from backend.web.status_view import (
+            clean_notice,
+            fleet_status_payload,
+            live_upcoming_payload,
+            notice_kind_of,
+        )
+
         snap = control.get_snapshot()
         expedition_timer: dict[str, Any] = {"phase": "idle", "next_at": None}
         eventbox: dict[str, Any] = {
@@ -31,6 +38,7 @@ def create_app(runner: Any) -> FastAPI:
             "next_at": 0,
             "alert_mode": False,
         }
+        live: dict[str, Any] = {}
         try:
             from backend.bot.game.expeditions import get_expedition_timer
 
@@ -43,16 +51,42 @@ def create_app(runner: Any) -> FastAPI:
             eventbox = get_eventbox_timer()
         except Exception:
             pass
+        try:
+            from backend.bot.game.fleet_watch import get_live_snapshot
+
+            live = get_live_snapshot() or {}
+        except Exception:
+            live = {}
+        notice_raw = snap.get("notice")
+        upcoming: list[dict[str, Any]] = []
+        fleet: dict[str, Any] = {}
+        try:
+            upcoming = live_upcoming_payload(
+                expedition_timer=expedition_timer,
+                live=live,
+            )
+        except Exception:
+            upcoming = []
+        try:
+            fleet = fleet_status_payload(
+                live=live,
+                expedition_timer=expedition_timer,
+            )
+        except Exception:
+            fleet = {}
         return {
             "alive": bool(request.app.state.runner.is_alive),
             "state": snap.get("state"),
             "message": snap.get("message"),
-            "notice": snap.get("notice"),
+            "notice": clean_notice(notice_raw),
+            "notice_kind": notice_kind_of(notice_raw, snap.get("notice_kind")),
             "soft_stop": snap.get("soft_stop"),
             "hard_stop": snap.get("hard_stop"),
             "version": read_version(),
             "expedition_timer": expedition_timer,
             "eventbox": eventbox,
+            "fleet": fleet,
+            "upcoming": upcoming,
         }
 
     @app.get("/api/logs")
@@ -212,7 +246,7 @@ def create_app(runner: Any) -> FastAPI:
         return timeline_view(apply_landed_cargo(), trips=trips)
 
     @app.get("/api/account/schedule")
-    def account_schedule(limit: int = 10) -> dict[str, Any]:
+    def account_schedule(limit: int = 10, include_lf: bool = True) -> dict[str, Any]:
         """Plan budów / oś 24 h z 2. przebiegu (planned_arrivals na osi)."""
         from backend.bot.game.account.orchestrator import plan_with_hub
         from backend.bot.game.account.store import apply_landed_cargo
@@ -220,7 +254,12 @@ def create_app(runner: Any) -> FastAPI:
 
         account = apply_landed_cargo()
         trips = (get_live_snapshot() or {}).get("trips") or []
-        return plan_with_hub(account, limit=max(1, int(limit)), trips=trips)
+        return plan_with_hub(
+            account,
+            limit=max(1, int(limit)),
+            trips=trips,
+            include_lf=bool(include_lf),
+        )
 
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:
@@ -245,6 +284,20 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.game.account.universe import request_universe_scan
 
         return request_universe_scan()
+
+    @app.post("/api/account/lf-scan-now")
+    async def account_lf_scan_now(request: Request) -> dict[str, Any]:
+        """W następnej wolnej chwili: odczyt Form Życia wybranej planety (bez budowy)."""
+        from backend.bot.game.account.lifeforms import request_lf_scan
+
+        body: dict[str, Any] = {}
+        try:
+            raw = await request.json()
+            if isinstance(raw, dict):
+                body = raw
+        except Exception:
+            body = {}
+        return request_lf_scan(str(body.get("planet_id") or ""))
 
     @app.get("/api/account/research")
     def account_research() -> dict[str, Any]:
@@ -274,6 +327,84 @@ def create_app(runner: Any) -> FastAPI:
 
         mutate_account(_apply)
         return {"ok": True, **plan_view(load_account())}
+
+    @app.post("/api/account/lf-goals")
+    async def account_lf_goals(request: Request) -> dict[str, Any]:
+        """Cele FŻ, sufity i Autobudowa FŻ na planecie."""
+        from backend.bot.game.account.store import mutate_account, persist_account
+        from backend.bot.game.lifeforms.goals import (
+            add_lf_goal,
+            move_lf_goal,
+            prune_lf_goals,
+            remove_lf_goal,
+        )
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+        action = str(body.get("action") or "")
+        planet_id = str(body.get("planet_id") or "")
+
+        def _cap(raw: Any, default: int) -> int:
+            try:
+                return max(0, min(99, int(raw)))
+            except (TypeError, ValueError):
+                return default
+
+        def _apply(account) -> dict[str, Any]:
+            from backend.bot.game.lifeforms.presets import effective_lf_caps, normalize_lf_tier
+
+            planet = account.planet(planet_id)
+            if planet is None:
+                return {"ok": False, "error": "brak planety"}
+            prune_lf_goals(planet)
+            if action == "save":
+                if "lf_autobuild" in body:
+                    planet.lf_autobuild = bool(body.get("lf_autobuild"))
+                if "lf_target_housing" in body:
+                    planet.lf_target_housing = _cap(body.get("lf_target_housing"), 50)
+                if "lf_target_lab" in body:
+                    planet.lf_target_lab = _cap(body.get("lf_target_lab"), 5)
+                if "lf_target_t2" in body:
+                    planet.lf_target_t2 = _cap(body.get("lf_target_t2"), 7)
+                if "lf_target_tier" in body:
+                    planet.lf_target_tier = normalize_lf_tier(body.get("lf_target_tier"))
+                if "lf_caps_override" in body:
+                    planet.lf_caps_override = bool(body.get("lf_caps_override"))
+                if "lf_auto_research_target" in body:
+                    planet.lf_auto_research_target = _cap(body.get("lf_auto_research_target"), 0)
+            elif action == "add":
+                add_lf_goal(
+                    planet,
+                    str(body.get("kind") or "building"),
+                    int(body.get("id") or 0),
+                    int(body.get("to") or 0),
+                )
+            elif action == "remove":
+                remove_lf_goal(planet, int(body.get("index") or 0))
+            elif action == "move":
+                move_lf_goal(planet, int(body.get("index") or 0), int(body.get("delta") or 0))
+            elif action == "clear":
+                planet.lf_goals = []
+            prune_lf_goals(planet)
+            return {
+                "ok": True,
+                "planet_id": planet.id,
+                "lf_autobuild": bool(planet.lf_autobuild),
+                "lf_target_housing": int(planet.lf_target_housing),
+                "lf_target_lab": int(planet.lf_target_lab),
+                "lf_target_t2": int(planet.lf_target_t2),
+                "lf_target_tier": str(planet.lf_target_tier or ""),
+                "lf_caps_override": bool(planet.lf_caps_override),
+                "lf_caps_effective": effective_lf_caps(planet),
+                "lf_auto_research_target": int(planet.lf_auto_research_target),
+                "lf_goals": [dict(row) for row in (planet.lf_goals or [])],
+            }
+
+        result = mutate_account(_apply, save=False)
+        if result.get("ok"):
+            persist_account()
+        return result
 
     @app.post("/api/account/build-goals")
     async def account_build_goals(request: Request) -> dict[str, Any]:

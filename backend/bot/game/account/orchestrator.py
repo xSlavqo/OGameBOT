@@ -79,6 +79,7 @@ def plan_schedule(
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
     planned: dict[str, list[dict[str, Any]]] | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     """Tylko oś i kolejność budów — bez dosyłu i bez klikania."""
     if planned is None:
@@ -104,6 +105,7 @@ def plan_schedule(
                 now=now,
                 limit=max(1, int(limit)),
                 hub_fed=planet_hub_fed(planet, account),
+                include_lf=include_lf,
             )
     finally:
         clear_plan_drops()
@@ -116,6 +118,7 @@ def plan_account(
     limit: int = _SCHEME_LIMIT,
     trips: list | None = None,
     now: float | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     """
     Jeden plan konta:
@@ -131,6 +134,7 @@ def plan_account(
             limit=limit,
             trips=trips,
             now=now,
+            include_lf=include_lf,
         )
 
 
@@ -140,6 +144,7 @@ def _plan_account_body(
     limit: int = _SCHEME_LIMIT,
     trips: list | None = None,
     now: float | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     inputs = collect_inputs(account, trips=trips, now=now)
     incoming = list(inputs.get("incoming") or [])
@@ -150,12 +155,21 @@ def _plan_account_body(
             incoming,
             now=moment,
             limit=limit,
+            include_lf=include_lf,
         )
         research = lab_status(account)
         blocked = research.get("blocked") or {}
+        from backend.bot.game.lifeforms.planner import plan_lf_planet
+
+        lf_plans: dict[str, Any] = {}
         for pid, row in planets.items():
             if isinstance(row, dict):
                 row["lab_blocked"] = bool(blocked.get(str(pid)))
+            planet = account.planet(str(pid))
+            if planet is not None:
+                lf_plans[str(pid)] = plan_lf_planet(planet, now=moment)
+                if isinstance(row, dict):
+                    row["lf"] = lf_plans[str(pid)]
         dispatch = plan_dispatch(
             account,
             planets,
@@ -176,10 +190,13 @@ def _plan_account_body(
                 now=moment,
                 limit=limit,
                 planned=planned,
+                include_lf=include_lf,
             )
             for pid, row in planets.items():
                 if isinstance(row, dict):
                     row["lab_blocked"] = bool(blocked.get(str(pid)))
+                    if str(pid) in lf_plans:
+                        row["lf"] = lf_plans[str(pid)]
         for pid, row in planets.items():
             if isinstance(row, dict):
                 row["dispatch"] = dispatch.get(str(pid)) or {}
@@ -187,6 +204,7 @@ def _plan_account_body(
             "planets": planets,
             "dispatch": dispatch,
             "research": research,
+            "lf": lf_plans,
             "hub_id": inputs.get("hub_id") or "",
             "incoming": incoming,
             "planned_arrivals": planned,
@@ -203,9 +221,10 @@ def plan_with_hub(
     *,
     limit: int = _SCHEME_LIMIT,
     trips: list | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     """Cienki wrapper — ten sam kształt co dawniej plan_with_hub."""
-    return plan_account(account, limit=limit, trips=trips)
+    return plan_account(account, limit=limit, trips=trips, include_lf=include_lf)
 
 
 def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:

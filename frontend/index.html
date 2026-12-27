@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs88" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs101" />
 </head>
 <body>
   <div class="layout">
@@ -16,8 +16,7 @@
       <p id="update-hint" class="hint update-hint" hidden></p>
 
       <div class="row">
-        <button type="button" id="btn-start" class="btn primary">Start</button>
-        <button type="button" id="btn-stop" class="btn danger">Stop</button>
+        <button type="button" id="btn-power" class="btn btn-power is-start">Start</button>
       </div>
 
       <div class="side-status">
@@ -26,17 +25,15 @@
         </div>
         <p id="message" class="side-msg">—</p>
         <p id="notice" class="side-notice" hidden></p>
-        <ul class="side-meta">
-          <li>
-            <span class="k">Ekspo</span>
-            <span id="expo-timer" class="v">—</span>
-          </li>
-          <li>
-            <span class="k">Eventbox</span>
-            <span id="eventbox-timer" class="v">—</span>
-          </li>
-        </ul>
+        <p id="fleet-line" class="side-fleet">—</p>
       </div>
+
+      <section class="side-upcoming" aria-label="Nadchodzące">
+        <h2 class="side-tasks-title">Nadchodzące</h2>
+        <ul id="upcoming-list" class="upcoming-list">
+          <li class="upcoming-empty">Brak zaplanowanych akcji</li>
+        </ul>
+      </section>
 
       <section class="side-tasks" aria-label="Zadania">
         <h2 class="side-tasks-title">Zadania</h2>
@@ -78,6 +75,10 @@
           <label class="side-task" title="Na razie tylko plan ROI — bez klików w grze">
             <span class="side-task-label">Autobudowa</span>
             <input type="checkbox" data-setting="autobuild_enabled" />
+          </label>
+          <label class="side-task" title="Budowa bazy FŻ i badania już wybranych technologii">
+            <span class="side-task-label">Formy Życia (budowa)</span>
+            <input type="checkbox" data-setting="lf_build_enabled" />
           </label>
           <label class="side-task" title="Plan badań: +1 / +5 przy wolnym labie">
             <span class="side-task-label">Badania (kolejka)</span>
@@ -396,6 +397,10 @@
                 <span>D <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" title="zapas deuteru" /></span>
               </span>
             </label>
+            <label class="dispatch-inline" title="Ile % dostępnej puli huba wolno wydać na Formy Życia">
+              FŻ %
+              <input type="number" min="0" max="100" step="1" data-setting="lf_budget_pct" />
+            </label>
           </header>
           <div class="dispatch-summary panel-card" title="Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.">
             <div class="dispatch-stat">
@@ -707,6 +712,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs88"></script>
+  <script src="/js/panel.js?v=tabs101"></script>
 </body>
 </html>

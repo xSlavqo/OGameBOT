@@ -184,6 +184,31 @@ class Planet:
         # Osobne flagi onboardingu: surowce i stacja zeskanowane choć raz.
         self.supplies_scanned = bool(raw.get("supplies_scanned"))
         self.facilities_scanned = bool(raw.get("facilities_scanned"))
+        # Formy Życia — osobny stan planety. Stary zapis bez tych pól dostaje puste wartości.
+        self.lf_race = _lf_race(raw.get("lf_race"))
+        self.lf_population = max(0, _int(raw.get("lf_population")))
+        self.lf_food = max(0, _int(raw.get("lf_food")))
+        self.lf_buildings = _lf_level_map(raw.get("lf_buildings"))
+        self.lf_building_queue = _lf_queue_field(raw, "lf_building_queue")
+        self.lf_technologies = _lf_slot_map(raw.get("lf_technologies"))
+        self.lf_research_queue = _lf_queue_field(raw, "lf_research_queue")
+        self.lf_tier_populations = _lf_tier_pops(raw.get("lf_tier_populations"))
+        self.lf_scanned_at = _float(raw.get("lf_scanned_at"))
+        # Cele bazy FŻ — edytowalne per planeta. Stary zapis dostaje domyślne sufity.
+        self.lf_autobuild = bool(raw.get("lf_autobuild"))
+        self.lf_target_housing = _lf_cap(raw.get("lf_target_housing"), 50)
+        self.lf_target_lab = _lf_cap(raw.get("lf_target_lab"), 5)
+        self.lf_target_t2 = _lf_cap(raw.get("lf_target_t2"), 7)
+        from backend.bot.game.lifeforms.presets import normalize_lf_tier
+
+        # Pusty tier = dotychczasowe ręczne sufity (zgodność wsteczna).
+        self.lf_target_tier = normalize_lf_tier(raw.get("lf_target_tier"))
+        self.lf_caps_override = bool(raw.get("lf_caps_override"))
+        self.lf_auto_research_target = _lf_cap(raw.get("lf_auto_research_target"), 0)
+        from backend.bot.game.lifeforms.goals import normalize_lf_goals, prune_lf_goals
+
+        self.lf_goals = normalize_lf_goals(raw.get("lf_goals"), race=self.lf_race)
+        prune_lf_goals(self)
         # Pojemność z paska gry. Wzór z poziomów wchodzi dopiero po imporcie albo skanie surowców.
         seen_store = raw.get("storage_seen") or raw.get("storageSeen")
         self.storage_seen: dict[str, int] | None = None
@@ -817,6 +842,29 @@ class Planet:
             "supplies_at": self.supplies_at,
             "supplies_scanned": bool(self.supplies_scanned),
             "facilities_scanned": bool(self.facilities_scanned),
+            "lf_race": self.lf_race,
+            "lf_race_name": _lf_race_name(self.lf_race),
+            "lf_population": int(self.lf_population),
+            "lf_food": int(self.lf_food),
+            "lf_buildings": dict(self.lf_buildings),
+            "lf_building_queue": _lf_queue_dump(self.lf_building_queue),
+            "lf_technologies": {
+                slot: dict(row) for slot, row in self.lf_technologies.items()
+            },
+            "lf_research_queue": _lf_queue_dump(self.lf_research_queue),
+            "lf_tier_populations": dict(self.lf_tier_populations),
+            "lf_scanned_at": float(self.lf_scanned_at or 0),
+            "lf_building_rows": _lf_building_rows(self.lf_buildings),
+            "lf_tech_rows": _lf_tech_rows(self.lf_technologies),
+            "lf_autobuild": bool(self.lf_autobuild),
+            "lf_target_housing": int(self.lf_target_housing),
+            "lf_target_lab": int(self.lf_target_lab),
+            "lf_target_t2": int(self.lf_target_t2),
+            "lf_target_tier": str(self.lf_target_tier or ""),
+            "lf_caps_override": bool(self.lf_caps_override),
+            "lf_caps_effective": _lf_caps_effective(self),
+            "lf_auto_research_target": int(self.lf_auto_research_target),
+            "lf_goals": [dict(row) for row in (self.lf_goals or [])],
             "resource_frac": {
                 "metal": float(self._resource_frac.get("metal") or 0),
                 "crystal": float(self._resource_frac.get("crystal") or 0),
@@ -1028,6 +1076,9 @@ class Account:
         self.expedition_state: dict[str, Any] = blank_expedition_state()
         # Odkrycia FŻ: kursory układów i liczniki — restart nic nie gubi.
         self.lf_discovery_state: dict[str, Any] = blank_lf_discovery_state()
+        # Artefakty FŻ są wspólne dla konta (pasek na lfresearch).
+        self.lf_artifacts = 0
+        self.lf_artifacts_cap = 0
 
     def officer(self, name: str) -> bool:
         return bool(self.officers.get(name))
@@ -1126,6 +1177,8 @@ class Account:
             "dispatch_last": copy_dispatch_last(self.dispatch_last),
             "expedition_state": copy_expedition_state(self.expedition_state),
             "lf_discovery_state": copy_lf_discovery_state(self.lf_discovery_state),
+            "lf_artifacts": int(self.lf_artifacts or 0),
+            "lf_artifacts_cap": int(self.lf_artifacts_cap or 0),
         }
 
     @classmethod
@@ -1173,6 +1226,8 @@ class Account:
         account.dispatch_last = copy_dispatch_last(raw.get("dispatch_last"))
         account.expedition_state = copy_expedition_state(raw.get("expedition_state"))
         account.lf_discovery_state = copy_lf_discovery_state(raw.get("lf_discovery_state"))
+        account.lf_artifacts = max(0, _int(raw.get("lf_artifacts")))
+        account.lf_artifacts_cap = max(0, _int(raw.get("lf_artifacts_cap")))
         return account
 
     def advance(self, now: float) -> None:
@@ -1187,9 +1242,11 @@ class Account:
             if now > last:
                 planet.catch_up(last, now)
         from backend.bot.game.account.build_goals import prune_done
+        from backend.bot.game.lifeforms.goals import prune_lf_goals
 
         for planet in self.planets.values():
             prune_done(planet)
+            prune_lf_goals(planet)
         self._complete_research(now)
         self.resources_at = now
 
@@ -1608,6 +1665,189 @@ def unique_research_queue(raw: Any) -> list[dict[str, Any]]:
         seen.add(key)
         out.append(item)
     return out
+
+
+_LF_RACES = ("humans", "rocktal", "mecha", "kaelesh")
+
+
+def _lf_cap(raw: Any, default: int) -> int:
+    if raw is None or raw == "":
+        return max(0, int(default))
+    return max(0, _int(raw, default))
+
+
+def _lf_race(raw: Any) -> str | None:
+    text = str(raw or "").strip().lower()
+    if text in _LF_RACES:
+        return text
+    return None
+
+
+def _lf_race_name(race: str | None) -> str:
+    from backend.bot.data.lifeforms import race_name_pl
+
+    return race_name_pl(race)
+
+
+def _lf_caps_effective(planet: Any) -> dict[str, Any]:
+    from backend.bot.game.lifeforms.presets import effective_lf_caps
+
+    return dict(effective_lf_caps(planet))
+
+
+def _lf_level_map(raw: Any) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        try:
+            tech_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        if tech_id <= 0:
+            continue
+        out[str(tech_id)] = max(0, _int(value))
+    return out
+
+
+def _lf_tier_pops(raw: Any) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        tier = _int(key)
+        if tier < 1 or tier > 3:
+            continue
+        out[str(tier)] = max(0, _int(value))
+    return out
+
+
+def _lf_slot_map(raw: Any) -> dict[str, dict[str, Any]]:
+    """Slot 1–18 → selected / empty / locked. Stary zapis {tech_id, level} = selected."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in raw.items():
+        slot = _int(key)
+        if slot < 1 or slot > 18:
+            continue
+        if not isinstance(value, dict):
+            continue
+        state = str(value.get("state") or "").strip().lower()
+        tech_id = _int(value.get("tech_id") or value.get("id"))
+        if state in ("locked", "empty"):
+            out[str(slot)] = {"slot": slot, "state": state}
+            continue
+        if tech_id <= 0:
+            continue
+        race = str(value.get("race") or "").strip()
+        if not race:
+            from backend.bot.data.lifeforms import race_from_tech_id
+
+            race = race_from_tech_id(tech_id) or ""
+        out[str(slot)] = {
+            "slot": slot,
+            "state": "selected",
+            "tech_id": tech_id,
+            "race": race,
+            "level": max(0, _int(value.get("level"))),
+            "status": str(value.get("status") or ""),
+        }
+    return out
+
+
+def _lf_queue_field(raw: dict[str, Any], key: str) -> list[dict[str, Any]] | None:
+    """Brak pola → pusta lista. Jawne None (brak rasy) zostaje None."""
+    if key in raw and raw.get(key) is None:
+        return None
+    return _lf_queue_rows(raw.get(key))
+
+
+def _lf_queue_dump(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    if rows is None:
+        return None
+    return [dict(row) for row in rows]
+
+
+def _lf_queue_rows(raw: Any) -> list[dict[str, Any]]:
+    """Aktywna budowa / badanie FŻ. Ten sam kształt co kolejka budynków."""
+    if not isinstance(raw, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    now = time.time()
+    for i, item in enumerate(raw[:5]):
+        if not isinstance(item, dict):
+            continue
+        item_id = _int(item.get("id") or item.get("tech_id"))
+        to_level = _int(item.get("to"))
+        if item_id <= 0 or to_level <= 0:
+            continue
+        end = _float(item.get("end"))
+        start = _float(item.get("start"))
+        ready_at = _float(item.get("ready_at"))
+        if ready_at <= 0 and end > 0:
+            ready_at = end + 3.0
+        if "paid" in item:
+            paid = bool(item.get("paid"))
+        else:
+            paid = end > 0 and start > 0
+        if end > now and (i == 0 or start > 0):
+            paid = True
+        rows.append(
+            {
+                "id": item_id,
+                "name": str(item.get("name") or ""),
+                "to": to_level,
+                "start": start,
+                "end": end,
+                "ready_at": ready_at,
+                "paid": paid,
+            }
+        )
+    return rows
+
+
+def _lf_building_rows(levels: dict[str, int]) -> list[dict[str, Any]]:
+    from backend.bot.data.lifeforms import building_name
+
+    rows: list[dict[str, Any]] = []
+    for key, level in sorted(levels.items(), key=lambda item: int(item[0])):
+        tech_id = _int(key)
+        if tech_id <= 0:
+            continue
+        rows.append(
+            {
+                "id": tech_id,
+                "name": building_name(tech_id) or str(tech_id),
+                "level": max(0, _int(level)),
+            }
+        )
+    return rows
+
+
+def _lf_tech_rows(slots: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    from backend.bot.data.lifeforms import technology_name
+
+    rows: list[dict[str, Any]] = []
+    for key, row in sorted(slots.items(), key=lambda item: int(item[0])):
+        slot = _int(key)
+        tech_id = _int((row or {}).get("tech_id"))
+        state = str((row or {}).get("state") or "selected")
+        if slot < 1 or tech_id <= 0 or state != "selected":
+            continue
+        rows.append(
+            {
+                "slot": slot,
+                "tier": ((slot - 1) // 6) + 1,
+                "tech_id": tech_id,
+                "race": str((row or {}).get("race") or ""),
+                "name": technology_name(tech_id) or str(tech_id),
+                "level": max(0, _int((row or {}).get("level"))),
+                "status": str((row or {}).get("status") or ""),
+                "state": "selected",
+            }
+        )
+    return rows
 
 
 def _ship_queue_rows(raw: Any) -> list[dict[str, Any]]:

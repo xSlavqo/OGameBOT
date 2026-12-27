@@ -39,6 +39,10 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_enabled": True,
     # Autobudowa (ROI + kliknięcie zielonych strzałek / satelit)
     "autobuild_enabled": False,
+    # Formy Życia: budowa / badania już wybranych technologii
+    "lf_build_enabled": False,
+    # Limit budżetu FŻ z dostępnej puli huba (%)
+    "lf_budget_pct": 20,
     # Autobadania: plan +1/+5, klik tylko przy wolnym labie
     "autoresearch_enabled": False,
     # Autobadanie 3:2:1, gdy ręczna kolejka badań jest pusta
@@ -123,6 +127,8 @@ _DEFAULTS: dict[str, Any] = {
     "research_lab_planet_id": "",
     # jednorazowy skan overlay Ustawienia serwera — po skanie bot wyłącza
     "universe_scan_now": False,
+    # jednorazowy skan Form Życia wybranej planety — po skanie bot wyłącza
+    "lf_scan_now": False,
     # Eventbox: cykliczne getAjaxEventbox (minuty)
     "eventbox_interval_min_m": 10.0,
     "eventbox_interval_max_m": 15.0,

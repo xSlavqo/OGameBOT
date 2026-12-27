@@ -1,0 +1,558 @@
+"""Klik FŻ w grze: tylko human_click, kolejki lfbuildings / lfresearch są osobne."""
+
+from __future__ import annotations
+
+import random
+import time
+from typing import Any
+
+from backend.bot.browser.chrome import find_game_page, is_game_url
+from backend.bot.browser.human.delays import human_delay
+from backend.bot.browser.input.click import human_click
+from backend.bot.core.state.settings import settings
+from backend.bot.data.lifeforms import building_slot
+from backend.bot.game.account.lifeforms import (
+    _apply_buildings_from_page,
+    _apply_research_from_page,
+    _expo_busy,
+    _planets_need_onboard,
+)
+from backend.bot.game.account.store import load_account
+from backend.bot.game.lifeforms.dispatch import lf_build_on
+from backend.bot.game.lifeforms.planner import (
+    LF_QUEUE_BUFFER_S,
+    lf_click_allowed,
+    pick_lf_batch,
+    plan_lf_planet,
+    remaining_to_goal,
+)
+from backend.bot.game.nav.left import go_to_lifeform_buildings, go_to_lifeform_research
+from backend.bot.log import logger
+
+_retry_at = 0.0
+_BACKOFF_MIN_S = 60.0
+_BACKOFF_MAX_S = 90.0
+_MULTI_WAIT_MIN_S = 5.0
+_MULTI_WAIT_MAX_S = 10.0
+_queue_backoff: dict[tuple[str, str], float] = {}
+_BUILD_BOX = "#productionboxlfbuildingcomponent"
+_RESEARCH_BOX = "#productionboxlfresearchcomponent"
+_QUEUE_BUILD = "lf_building"
+_QUEUE_RESEARCH = "lf_research"
+
+_QUEUE_IDLE_JS = """(sel) => {
+    const box = document.querySelector(sel);
+    if (!box) return false;
+    return !!box.querySelector('td.idle');
+}"""
+
+_QUEUE_END_JS = """(sel) => {
+    const box = document.querySelector(sel);
+    if (!box || box.querySelector('td.idle')) return 0;
+    const timeEl = box.querySelector(
+        'time.lfbuildingCountdown[data-end], time.lfresearchCountdown[data-end], time.countdown[data-end], time[data-end]'
+    );
+    if (!timeEl) return 0;
+    const end = Number(timeEl.getAttribute('data-end') || 0);
+    return Number.isFinite(end) ? end : 0;
+}"""
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def clear_lf_backoff() -> None:
+    """Czyści backoff — testy i restart procesu."""
+    _queue_backoff.clear()
+
+
+def lf_queue_in_backoff(planet_id: str, queue: str, *, now: float | None = None) -> bool:
+    moment = time.time() if now is None else float(now)
+    until = float(_queue_backoff.get((str(planet_id), str(queue)), 0) or 0)
+    return moment < until
+
+
+def mark_lf_queue_backoff(
+    planet_id: str,
+    queue: str,
+    *,
+    now: float | None = None,
+    reason: str = "",
+    wait_s: float | None = None,
+) -> float:
+    """Nieudany klik: przerwa na tej kolejce FŻ, bez ping-ponga zakładek."""
+    moment = time.time() if now is None else float(now)
+    if wait_s is None:
+        wait = random.uniform(_BACKOFF_MIN_S, _BACKOFF_MAX_S)
+    else:
+        wait = max(0.0, float(wait_s))
+    until = moment + wait
+    _queue_backoff[(str(planet_id), str(queue))] = until
+    logger.info(
+        "FŻ backoff %s %s na %.0fs (%s)",
+        planet_id,
+        queue,
+        wait,
+        reason or "klik nie ruszył kolejki",
+    )
+    return until
+
+
+def lf_queue_box_idle(page, *, research: bool = False) -> bool:
+    """Kolejka FŻ pusta tylko gdy w productionbox jest td.idle."""
+    sel = _RESEARCH_BOX if research else _BUILD_BOX
+    try:
+        return bool(page.evaluate(_QUEUE_IDLE_JS, sel))
+    except Exception:
+        return False
+
+
+def lf_queue_box_end(page, *, research: bool = False) -> float:
+    """Unix data-end z licznika kolejki FŻ. 0 gdy brak albo td.idle."""
+    sel = _RESEARCH_BOX if research else _BUILD_BOX
+    try:
+        return float(page.evaluate(_QUEUE_END_JS, sel) or 0)
+    except Exception:
+        return 0.0
+
+
+def save_lf_queue_ready(planet_id: str, *, research: bool, end_ts: float) -> None:
+    """Zapisz data-end oraz data-end+3 na kolejce FŻ planety."""
+    from backend.bot.game.account.store import mutate_account
+
+    end = float(end_ts or 0)
+    if end <= 0:
+        return
+    ready = end + LF_QUEUE_BUFFER_S
+    key = "lf_research_queue" if research else "lf_building_queue"
+
+    def _apply(account) -> bool:
+        planet = account.planet(planet_id)
+        if planet is None:
+            return False
+        rows = list(getattr(planet, key, None) or [])
+        if not rows:
+            rows = [
+                {
+                    "id": 1,
+                    "name": "",
+                    "to": 1,
+                    "start": 0.0,
+                    "end": end,
+                    "ready_at": ready,
+                    "paid": True,
+                }
+            ]
+        else:
+            last = dict(rows[-1])
+            last_end = float(last.get("end") or 0)
+            if last_end <= 0 or end > last_end:
+                last["end"] = end
+            last["ready_at"] = float(last.get("end") or end) + LF_QUEUE_BUFFER_S
+            rows[-1] = last
+            for row in rows:
+                row_end = float(row.get("end") or 0)
+                if row_end > 0:
+                    row["ready_at"] = row_end + LF_QUEUE_BUFFER_S
+        setattr(planet, key, rows)
+        return True
+
+    mutate_account(_apply)
+
+
+def lf_tech_status(page, tech_id: int, *, research: bool = False) -> str:
+    root = "#lfresearch" if research else "#lfbuildings"
+    sel = f'{root} li[data-technology="{int(tech_id)}"]'
+    loc = page.locator(sel).first
+    try:
+        if loc.count() < 1:
+            return ""
+        return str(loc.get_attribute("data-status") or "")
+    except Exception:
+        return ""
+
+
+def lf_tech_is_on(page, tech_id: int, *, research: bool = False) -> bool:
+    return lf_tech_status(page, tech_id, research=research).lower() == "on"
+
+
+def lf_has_multi(page, tech_id: int, *, research: bool = False) -> bool:
+    root = "#lfresearch" if research else "#lfbuildings"
+    sel = f'{root} button.buildmulti[data-technology="{int(tech_id)}"]'
+    loc = page.locator(sel).first
+    try:
+        return loc.count() > 0 and loc.is_visible()
+    except Exception:
+        return False
+
+
+def click_lf_upgrade(page, tech_id: int, *, plus: int, research: bool = False) -> bool:
+    """Klik +10 / +5 / +1. Tylko gdy li ma data-status=on."""
+    if not lf_tech_is_on(page, tech_id, research=research):
+        return False
+    root = "#lfresearch" if research else "#lfbuildings"
+    kind = "buildmulti" if int(plus) > 1 else "upgrade"
+    sel = f'{root} button.{kind}[data-technology="{int(tech_id)}"]'
+    loc = page.locator(sel).first
+    try:
+        if loc.count() < 1 or not loc.is_visible():
+            return False
+        human_click(loc, dismiss=False, scroll=True)
+        human_delay(0.85, 0.3)
+        return True
+    except Exception as exc:
+        logger.debug("FŻ klik %s — %s", tech_id, exc)
+        return False
+
+
+def _covers_planet(planet, step: dict[str, Any]) -> bool:
+    if int(planet.metal) < int(step.get("metal") or 0):
+        return False
+    if int(planet.crystal) < int(step.get("crystal") or 0):
+        return False
+    if int(planet.deuterium) < int(step.get("deuterium") or 0):
+        return False
+    energy = int(step.get("energy") or 0)
+    if energy > 0 and planet.energy_left is not None:
+        if int(planet.energy_left) < energy:
+            return False
+    return True
+
+
+def _refresh_bar(page) -> None:
+    try:
+        from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar
+
+        bar = read_resource_bar(page)
+        if bar and bar.get("metal") is not None:
+            apply_resource_bar_correction(bar, page=page)
+    except Exception as exc:
+        logger.debug("FŻ pasek — %s", exc)
+
+
+def refresh_lf_truth(page, planet_id: str, *, research: bool = False) -> Any:
+    """Prawda z załadowanej strony FŻ: kolejka, poziomy, surowce, energia."""
+    _refresh_bar(page)
+    if research:
+        _apply_research_from_page(page, planet_id)
+    else:
+        _apply_buildings_from_page(page, planet_id)
+    account = load_account()
+    return account.planet(planet_id)
+
+
+def _log_skip(
+    planet,
+    *,
+    tech_id: int,
+    status: str,
+    queue_idle: bool,
+    reason: str,
+    research: bool,
+) -> None:
+    logger.info(
+        "FŻ pominięte planeta=%s tech=%s status=%s kolejka=%s M=%s K=%s D=%s E=%s powód=%s strona=%s",
+        getattr(planet, "id", ""),
+        tech_id,
+        status or "brak",
+        "wolna" if queue_idle else "zajęta",
+        getattr(planet, "metal", 0),
+        getattr(planet, "crystal", 0),
+        getattr(planet, "deuterium", 0),
+        getattr(planet, "energy_left", None),
+        reason,
+        "lfresearch" if research else "lfbuildings",
+    )
+
+
+def _queue_name(*, research: bool) -> str:
+    return _QUEUE_RESEARCH if research else _QUEUE_BUILD
+
+
+def _pick_planet(account, *, now: float | None = None) -> Any:
+    moment = time.time() if now is None else float(now)
+    for planet in account.planets.values():
+        if not lf_build_on(planet):
+            continue
+        if not planet.lf_race:
+            continue
+        planned = plan_lf_planet(planet, now=moment)
+        build = planned.get("build")
+        research = planned.get("research")
+        pid = str(planet.id)
+        if (
+            build
+            and lf_click_allowed(build, planet)
+            and _covers_planet(planet, build)
+            and not lf_queue_in_backoff(pid, _QUEUE_BUILD, now=moment)
+        ):
+            return planet
+        if (
+            research
+            and lf_click_allowed(research, planet)
+            and _covers_planet(planet, research)
+            and not lf_queue_in_backoff(pid, _QUEUE_RESEARCH, now=moment)
+        ):
+            return planet
+    return None
+
+
+def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
+    """
+    Jedna próba na już otwartej stronie.
+    started / skip / busy — skip i busy dostają backoff u wołającego.
+    """
+    pid = str(planet.id)
+    tech_id = _int(step.get("tech_id"))
+    queue_idle = lf_queue_box_idle(page, research=research)
+    status = lf_tech_status(page, tech_id, research=research)
+    if not queue_idle:
+        _log_skip(
+            planet,
+            tech_id=tech_id,
+            status=status,
+            queue_idle=False,
+            reason="kolejka_zajeta",
+            research=research,
+        )
+        return "busy"
+    has_multi = lf_has_multi(page, tech_id, research=research)
+    remain = remaining_to_goal(planet, step)
+    slot = building_slot(tech_id)
+    need_plus10 = (not research) and slot in (1, 2) and remain >= 10
+    batch = pick_lf_batch(step, planet, has_multi=True) or step
+    plus = _int(batch.get("batch"), 1)
+    if need_plus10:
+        plus = 10
+        batch = pick_lf_batch(step, planet, has_multi=True) or batch
+        if not has_multi:
+            _log_skip(
+                planet,
+                tech_id=tech_id,
+                status=status,
+                queue_idle=True,
+                reason="brak_przycisku_plus10",
+                research=research,
+            )
+            return "no_multi"
+        if not _covers_planet(planet, batch):
+            energy = int(batch.get("energy") or 0)
+            left = planet.energy_left
+            reason = (
+                "brak_energii_plus10"
+                if energy > 0 and left is not None and int(left) < energy
+                else "brak_surowcow_plus10"
+            )
+            _log_skip(
+                planet,
+                tech_id=tech_id,
+                status=status,
+                queue_idle=True,
+                reason=reason,
+                research=research,
+            )
+            return "skip"
+    elif not _covers_planet(planet, batch):
+        energy = int(batch.get("energy") or 0)
+        left = planet.energy_left
+        reason = "brak_energii" if energy > 0 and left is not None and int(left) < energy else "brak_surowcow"
+        _log_skip(
+            planet,
+            tech_id=tech_id,
+            status=status,
+            queue_idle=True,
+            reason=reason,
+            research=research,
+        )
+        return "skip"
+    if status.lower() != "on":
+        _log_skip(
+            planet,
+            tech_id=tech_id,
+            status=status,
+            queue_idle=True,
+            reason="status_nie_on",
+            research=research,
+        )
+        return "skip"
+    if not click_lf_upgrade(page, tech_id, plus=plus, research=research):
+        _log_skip(
+            planet,
+            tech_id=tech_id,
+            status=status,
+            queue_idle=True,
+            reason="brak_przycisku_lub_klik",
+            research=research,
+        )
+        return "no_multi" if need_plus10 else "skip"
+    human_delay(0.6, 0.2)
+    fresh = refresh_lf_truth(page, pid, research=research) or planet
+    still_idle = lf_queue_box_idle(page, research=research)
+    end_ts = lf_queue_box_end(page, research=research)
+    if end_ts > 0:
+        save_lf_queue_ready(pid, research=research, end_ts=end_ts)
+        fresh = load_account().planet(pid) or fresh
+    if still_idle:
+        _log_skip(
+            fresh,
+            tech_id=tech_id,
+            status=lf_tech_status(page, tech_id, research=research),
+            queue_idle=True,
+            reason="klik_nie_zmienil_kolejki",
+            research=research,
+        )
+        return "skip"
+    label = str(batch.get("label") or tech_id)
+    logger.info("FŻ %s: klik %s data-end=%s ready=%s", fresh.name or pid, label, int(end_ts), int(end_ts + LF_QUEUE_BUFFER_S) if end_ts else 0)
+    return "started"
+
+
+def run_lf_visit(page, planet) -> dict[str, Any]:
+    """Jedna planeta: tylko potrzebna zakładka, odczyt DOM, klik albo backoff."""
+    from backend.bot.game.expeditions.ui import switch_home_planet
+
+    pid = str(planet.id)
+    now = time.time()
+    switch_home_planet(page, pid)
+    human_delay(0.55, 0.2)
+    fresh = load_account().planet(pid) or planet
+    planned = plan_lf_planet(fresh, now=now)
+    clicked: list[str] = []
+
+    build = planned.get("build")
+    if (
+        build
+        and lf_click_allowed(build, fresh)
+        and planned.get("build_idle")
+        and not lf_queue_in_backoff(pid, _QUEUE_BUILD, now=now)
+    ):
+        if not go_to_lifeform_buildings(page):
+            mark_lf_queue_backoff(pid, _QUEUE_BUILD, now=now, reason="lfbuildings_nav")
+            return {"ok": False, "reason": "lfbuildings_nav", "clicked": clicked, "planet_id": pid}
+        human_delay(0.7, 0.25)
+        fresh = refresh_lf_truth(page, pid, research=False) or fresh
+        planned = plan_lf_planet(fresh, now=time.time())
+        build = planned.get("build")
+        if build and lf_click_allowed(build, fresh) and planned.get("build_idle"):
+            outcome = _try_lf_click(page, fresh, build, research=False)
+            fresh = refresh_lf_truth(page, pid, research=False) or fresh
+            if outcome == "started":
+                clicked.append(str(build.get("label") or build.get("tech_id")))
+            elif outcome == "no_multi":
+                mark_lf_queue_backoff(
+                    pid,
+                    _QUEUE_BUILD,
+                    reason=outcome,
+                    wait_s=random.uniform(_MULTI_WAIT_MIN_S, _MULTI_WAIT_MAX_S),
+                )
+            else:
+                mark_lf_queue_backoff(pid, _QUEUE_BUILD, reason=outcome)
+        elif not planned.get("build_idle"):
+            end_ts = lf_queue_box_end(page, research=False)
+            if end_ts > 0:
+                save_lf_queue_ready(pid, research=False, end_ts=end_ts)
+        else:
+            _log_skip(
+                fresh,
+                tech_id=_int((build or {}).get("tech_id")),
+                status="",
+                queue_idle=True,
+                reason="brak_kroku_po_odczycie",
+                research=False,
+            )
+            mark_lf_queue_backoff(pid, _QUEUE_BUILD, reason="brak_kroku_po_odczycie")
+
+    research = planned.get("research")
+    # Po odczycie budynków plan badań bierzemy ze świeżego konta.
+    planned = plan_lf_planet(fresh, now=time.time())
+    research = planned.get("research")
+    if (
+        research
+        and lf_click_allowed(research, fresh)
+        and planned.get("research_idle")
+        and not lf_queue_in_backoff(pid, _QUEUE_RESEARCH, now=time.time())
+    ):
+        if not go_to_lifeform_research(page):
+            mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason="lfresearch_nav")
+            return {"ok": bool(clicked), "reason": "lfresearch_nav", "clicked": clicked, "planet_id": pid}
+        human_delay(0.7, 0.25)
+        fresh = refresh_lf_truth(page, pid, research=True) or fresh
+        planned = plan_lf_planet(fresh, now=time.time())
+        research = planned.get("research")
+        if research and lf_click_allowed(research, fresh) and planned.get("research_idle"):
+            outcome = _try_lf_click(page, fresh, research, research=True)
+            fresh = refresh_lf_truth(page, pid, research=True) or fresh
+            if outcome == "started":
+                clicked.append(str(research.get("label") or research.get("tech_id")))
+            else:
+                mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason=outcome)
+        elif not planned.get("research_idle"):
+            end_ts = lf_queue_box_end(page, research=True)
+            if end_ts > 0:
+                save_lf_queue_ready(pid, research=True, end_ts=end_ts)
+        else:
+            _log_skip(
+                fresh,
+                tech_id=_int((research or {}).get("tech_id")),
+                status="",
+                queue_idle=True,
+                reason="brak_kroku_po_odczycie",
+                research=True,
+            )
+            mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason="brak_kroku_po_odczycie")
+
+    return {
+        "ok": True,
+        "reason": "done" if clicked else "idle",
+        "clicked": clicked,
+        "planet_id": pid,
+    }
+
+
+def lf_build_tick_allowed(*, now: float | None = None) -> bool:
+    """Silnik: False gdy nie ma planety z wolną kolejką FŻ poza backoffem."""
+    if not bool(getattr(settings, "lf_build_enabled", False)):
+        return False
+    moment = time.time() if now is None else float(now)
+    if moment < _retry_at:
+        return False
+    try:
+        account = load_account()
+    except Exception:
+        return False
+    return _pick_planet(account, now=moment) is not None
+
+
+def tick_lf_build(context) -> dict[str, Any]:
+    """Tick: jedna planeta z włączoną Autobudową FŻ i stać na następny krok."""
+    global _retry_at
+    now = time.time()
+    if not bool(getattr(settings, "lf_build_enabled", False)):
+        return {"ok": True, "reason": "disabled"}
+    if now < _retry_at:
+        return {"ok": True, "reason": "retry_wait"}
+    if _expo_busy() or _planets_need_onboard():
+        return {"ok": True, "reason": "busy"}
+
+    page = find_game_page(context)
+    if page is None:
+        return {"ok": False, "reason": "no_game_page"}
+    try:
+        url = str(page.url or "")
+    except Exception:
+        url = ""
+    if not is_game_url(url):
+        return {"ok": False, "reason": "not_on_game"}
+
+    account = load_account()
+    planet = _pick_planet(account, now=now)
+    if planet is None:
+        return {"ok": True, "reason": "idle"}
+    result = run_lf_visit(page, planet)
+    if not result.get("ok"):
+        _retry_at = now + 20
+    return result

@@ -81,6 +81,25 @@ def _pull_scan_into(planet: Planet) -> None:
     planet.supplies_scanned = bool(fresh.supplies_scanned)
     planet.facilities_scanned = bool(fresh.facilities_scanned)
     planet.supplies_at = float(fresh.supplies_at or 0)
+    planet.lf_race = fresh.lf_race
+    planet.lf_population = int(fresh.lf_population or 0)
+    planet.lf_food = int(fresh.lf_food or 0)
+    planet.lf_buildings = dict(fresh.lf_buildings or {})
+    planet.lf_building_queue = (
+        None
+        if fresh.lf_building_queue is None
+        else [dict(row) for row in fresh.lf_building_queue]
+    )
+    planet.lf_technologies = {
+        slot: dict(row) for slot, row in (fresh.lf_technologies or {}).items()
+    }
+    planet.lf_research_queue = (
+        None
+        if fresh.lf_research_queue is None
+        else [dict(row) for row in fresh.lf_research_queue]
+    )
+    planet.lf_tier_populations = dict(fresh.lf_tier_populations or {})
+    planet.lf_scanned_at = float(fresh.lf_scanned_at or 0)
     if fresh.temperature_max is not None:
         planet.temperature_max = int(fresh.temperature_max)
     planet.recalc()
@@ -497,6 +516,14 @@ def onboard_planet(page, planet: Planet) -> dict[str, Any]:
     if detect_buildings_view(page) != "facilities":
         return {"ok": False, "reason": "facilities_view", "planet_id": planet.id}
     _scan_page(page, planet, view="facilities")
+
+    # Pełny skan planety: dopisz Formy Życia (tylko odczyt, bez budowy).
+    try:
+        from backend.bot.game.account.lifeforms import scan_planet_lifeforms
+
+        scan_planet_lifeforms(page, str(planet.id))
+    except Exception as exc:
+        logger.debug("Onboarding FŻ %s — %s", planet.name or planet.id, exc)
 
     if temp is not None:
         planet.temperature_max = temp

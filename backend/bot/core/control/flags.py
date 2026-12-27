@@ -49,6 +49,7 @@ class BotControl:
         self._state = STATE_IDLE
         self._message = ""
         self._notice = ""
+        self._notice_kind = ""
         self._updated_at = 0.0
         self._write_status()
 
@@ -91,6 +92,7 @@ class BotControl:
             self._state = STATE_STARTING
             self._message = "startuję…"
             self._notice = ""
+            self._notice_kind = ""
             self._write_status()
 
     # --- odczyt z pętli ---
@@ -147,10 +149,15 @@ class BotControl:
                 self._message = message
             self._write_status()
 
-    def set_notice(self, message: str) -> None:
-        """Trwałe ostrzeżenie dla GUI (np. za mały page size AF)."""
+    def set_notice(self, message: str, kind: str = "warn") -> None:
+        """Ostatni komunikat dla GUI. kind: ok | warn | error."""
         with self._lock:
             self._notice = str(message or "").strip()
+            if self._notice:
+                want = str(kind or "warn").strip().lower()
+                self._notice_kind = want if want in ("ok", "warn", "error") else "warn"
+            else:
+                self._notice_kind = ""
             self._write_status()
 
     def clear_notice(self) -> None:
@@ -162,6 +169,7 @@ class BotControl:
                 "state": self._state,
                 "message": self._message,
                 "notice": self._notice,
+                "notice_kind": self._notice_kind,
                 "soft_stop": self._soft_stop.is_set(),
                 "hard_stop": self._hard_stop.is_set(),
                 "pause_logout": self._pause_logout.is_set(),
@@ -177,6 +185,7 @@ class BotControl:
             "state": str(raw.get("state") or STATE_IDLE),
             "message": str(raw.get("message") or ""),
             "notice": str(raw.get("notice") or ""),
+            "notice_kind": str(raw.get("notice_kind") or ""),
             "soft_stop": bool(raw.get("soft_stop")),
             "hard_stop": bool(raw.get("hard_stop")),
             "pause_logout": bool(raw.get("pause_logout")),
@@ -191,6 +200,7 @@ class BotControl:
                 "state": self._state,
                 "message": self._message,
                 "notice": self._notice,
+                "notice_kind": self._notice_kind,
                 "soft_stop": self._soft_stop.is_set(),
                 "hard_stop": self._hard_stop.is_set(),
                 "pause_logout": self._pause_logout.is_set(),

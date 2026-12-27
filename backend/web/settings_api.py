@@ -20,6 +20,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "universe_host",
     "expedition_enabled",
     "autobuild_enabled",
+    "lf_build_enabled",
+    "lf_budget_pct",
     "autoresearch_enabled",
     "auto_research_enabled",
     "auto_research_max_hours",
@@ -109,6 +111,8 @@ def get_settings_payload() -> dict[str, Any]:
         "universe_host": str(settings.universe_host or ""),
         "expedition_enabled": bool(settings.expedition_enabled),
         "autobuild_enabled": bool(settings.autobuild_enabled),
+        "lf_build_enabled": bool(getattr(settings, "lf_build_enabled", False)),
+        "lf_budget_pct": int(getattr(settings, "lf_budget_pct", 20) or 20),
         "autoresearch_enabled": bool(getattr(settings, "autoresearch_enabled", False)),
         "auto_research_enabled": bool(getattr(settings, "auto_research_enabled", False)),
         "auto_research_max_hours": float(getattr(settings, "auto_research_max_hours", 24.0) or 0),
@@ -211,6 +215,12 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "autobuild_enabled":
         settings.autobuild_enabled = as_bool(raw, False)
+        return
+    if key == "lf_build_enabled":
+        settings.lf_build_enabled = as_bool(raw, False)
+        return
+    if key == "lf_budget_pct":
+        settings.lf_budget_pct = max(0, min(100, int(raw or 20)))
         return
     if key == "autoresearch_enabled":
         settings.autoresearch_enabled = as_bool(raw, False)

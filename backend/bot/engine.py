@@ -158,6 +158,12 @@ def _loop_until_stop(context) -> None:
         except Exception as exc:
             logger.debug("skan badań — %s", exc)
         try:
+            from backend.bot.game.account.lifeforms import tick_lf_scan
+
+            tick_lf_scan(context)
+        except Exception as exc:
+            logger.debug("skan FŻ — %s", exc)
+        try:
             from backend.bot.game.account.research_auto import tick_autoresearch
 
             tick_autoresearch(context)
@@ -169,6 +175,14 @@ def _loop_until_stop(context) -> None:
             tick_autobuild(context)
         except Exception as exc:
             logger.debug("autobuild — %s", exc)
+        try:
+            from backend.bot.game.lifeforms.click import lf_build_tick_allowed, tick_lf_build
+
+            # Backoff kolejki FŻ: nie skacz od razu z powrotem na lfbuildings / lfresearch.
+            if lf_build_tick_allowed():
+                tick_lf_build(context)
+        except Exception as exc:
+            logger.debug("budowa FŻ — %s", exc)
         try:
             from backend.bot.game.account.universe import tick_universe_scan
 

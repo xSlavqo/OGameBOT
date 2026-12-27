@@ -11,6 +11,8 @@
   "universe_host": "",
   "expedition_enabled": true,
   "autobuild_enabled": false,
+  "lf_build_enabled": false,
+  "lf_budget_pct": 20,
   "autoresearch_enabled": false,
   "auto_research_enabled": false,
   "auto_research_max_hours": 24.0,

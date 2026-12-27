@@ -554,6 +554,9 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
         if is_research:
             row["purpose"] = "research"
             row["priority"] = priority_for(pid, catching, research=True)
+        elif kind == "lf" or str(row.get("purpose") or "") == "lf":
+            row["purpose"] = "lf"
+            row["priority"] = "niski"
         else:
             if str(row.get("purpose") or "") == "research" and kind == "build":
                 row["purpose"] = ""

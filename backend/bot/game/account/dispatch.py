@@ -1065,6 +1065,9 @@ def plan_dispatch(
         packed = dispatch_from_plan(ticket, plan if isinstance(plan, dict) else {}, account, now=now)
         if planet is not None:
             apply_lab_research(account, packed, planet, hub, now=now)
+            from backend.bot.game.lifeforms.dispatch import apply_lf_dispatch
+
+            apply_lf_dispatch(account, packed, planet, hub, now=now)
         dispatch[str(pid)] = packed
     flying_all = set(flying or [])
     flying_all |= flying_dests_from_pending(account)

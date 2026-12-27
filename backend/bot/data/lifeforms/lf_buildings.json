@@ -1,0 +1,3391 @@
+{
+  "metadata": {
+    "generated": "2026-12-26",
+    "server_context": {
+      "server": "s285-pl",
+      "game_version": "13.2.2-r1",
+      "economy_speed": 10,
+      "research_speed": 20
+    },
+    "level_convention": "L is the target level being purchased, integer >= 1. At L=0 existing effects are 0.",
+    "primary_data": "ProxyForGame, downloaded 2026-12-26. Live in-game values override this snapshot.",
+    "sources": {
+      "proxyforgame_en": "https://proxyforgame.com/en/lfcosts",
+      "proxyforgame_pl": "https://proxyforgame.com/pl/lfcosts",
+      "proxyforgame_math": "https://proxyforgame.com/ogame/calc/js/ogame-lifeform.js",
+      "lfmaster_global": "https://ogame.comastuff.com/LFMaster_Global.xlsx",
+      "ids_and_prerequisites": "https://github.com/alaingilbert/ogame/tree/e12407f2d7c98d91a829c547bffcc8258e151119/pkg/ogame",
+      "polish_multitool": "https://github.com/Kw4s1990/OGame-MultiTool/blob/96f64b07b87adb5a4279d0d0b81def8b755156ce/src/core/config.js",
+      "ogame_infinity": "https://github.com/ogame-ninja/ogame-infinity/blob/d92df170d8c9f2dc3680f25c199a03454e311b52/ogkush.js",
+      "unlock_guide": "https://forum.origin.ogame.gameforge.com/forum/thread/153-lifeforms-faq/",
+      "live_user": "User screenshots from Dawn PL s285-pl, 2026-12-26, planet 004"
+    }
+  },
+  "count": 48,
+  "buildings": [
+    {
+      "techId": 11101,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Residential Sector",
+      "name_pl": "Sektor Mieszkaniowy",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Sektor Mieszkaniowy",
+        "ogame_multitool": "Sektor Mieszkaniowy"
+      },
+      "description_en": "The residential sector provides accommodation for T1 Humans. Each level increases the living space and growth rate on the planet.",
+      "description_pl": "Sektor mieszkaniowy oferuje zakwaterowanie ludziom T1. Każdy poziom zwiększa mieszkania i stopę wzrostu na planecie.",
+      "base_cost": {
+        "metal": 7,
+        "crystal": 2,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.21,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 1,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity",
+          "base": 210,
+          "factor": 1.21,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 16,
+          "factor": 1.2,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        },
+        {
+          "type": "population_growth_additional",
+          "base": 9,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11102,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Biosphere Farm",
+      "name_pl": "Farma Biosfery",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Farma Biosfery",
+        "ogame_multitool": "Farma Biosfery"
+      },
+      "description_en": "With each level, the expansion of the Biosphere Farm increases the storage capacity and amount of food produced per second.",
+      "description_pl": "Rozbudowa farm biosfery zwiększa z każdym poziomem pojemność magazynu i ilość wyprodukowanego pożywienia na sekundę.",
+      "base_cost": {
+        "metal": 5,
+        "crystal": 2,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.23,
+        "crystal": 1.23,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 2,
+      "energy": {
+        "base": 8,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_storage",
+          "base": 10,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "food_production",
+          "base": 10,
+          "factor": 1.14,
+          "cap": null,
+          "unit": "absolute",
+          "formula": "base*factor**L*(L+1)",
+          "verification": "Unlocking guide displays this value rounded to the nearest integer; internal rounding not confirmed."
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11103,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Research Centre",
+      "name_pl": "Centrum Badań",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Centrum Badań",
+        "ogame_multitool": "Centrum Badań"
+      },
+      "description_en": "The Research Centre unlocks the tech tree for Humans, and the costs and duration of research of new technologies decrease with each level.",
+      "description_pl": "Centrum badań odblokowuje drzewko technologii ludzi i obniża z każdym poziomem koszty oraz czas trwania badań nowej technologii.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 25000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 21,
+        "11102": 22
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 3,
+      "energy": {
+        "base": 10,
+        "increase_factor": 1.08,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_research_cost_reduction",
+          "base": 0.25,
+          "factor": 1,
+          "cap": 25.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_research_time_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 99.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11104,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Academy of Sciences",
+      "name_pl": "Akademia Nauk",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Akademia Nauk",
+        "ogame_multitool": "Akademia Nauk"
+      },
+      "description_en": "At the Academy, T1 Humans are trained up into T2 Humans. Each level increases the number of trained individuals.",
+      "description_pl": "W akademii ludzie T1 kształcą się na ludzi T2. Każdy poziom podwyższa liczbę edukowanych ludzi.",
+      "base_cost": {
+        "metal": 5000,
+        "crystal": 3200,
+        "deuterium": 1500
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.6,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 4,
+      "energy": {
+        "base": 15,
+        "increase_factor": 1.25,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 20000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t1_to_t2_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 20000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 11105,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Neuro-Calibration Centre",
+      "name_pl": "Centrum Neurokalibracji",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Centrum Neurokalibracji",
+        "ogame_multitool": "Centrum Neurokalibracji"
+      },
+      "description_en": "T2 Humans are trained up into T3 Humans in the Neuro-Calibration Centre. Each level increases the number of trained individuals.",
+      "description_pl": "W centrum neurokalibracji ludzie T2 zyskują status ludzi T3. Każdy poziom podwyższa liczbę edukowanych ludzi.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 40000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 64000,
+        "duration_factor": 1.7,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11104": 1,
+        "11108": 1,
+        "11109": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 5,
+      "energy": {
+        "base": 30,
+        "increase_factor": 1.25,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 100000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t2_to_t3_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 100000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 11106,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "High Energy Smelting",
+      "name_pl": "Wysokoenergetyczne Wytapianie",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokoenergetyczne Wytapianie",
+        "ogame_multitool": "Wysokoenergetyczne Wytapianie"
+      },
+      "description_en": "High Energy Smelting increases the planet’s metal production with each level.",
+      "description_pl": "Wysokoenergetyczne wytapianie zwiększa z każdym poziomem produkcję metalu na planecie.",
+      "base_cost": {
+        "metal": 9000,
+        "crystal": 6000,
+        "deuterium": 3000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 21,
+        "11102": 22,
+        "11103": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 6,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "metal_production",
+          "base": 1.5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11107,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Food Silo",
+      "name_pl": "Magazyn Pożywienia",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Magazyn Pożywienia",
+        "ogame_multitool": "Magazyn Pożywienia"
+      },
+      "description_en": "The Food Silo makes it possible to distribute food more efficiently. Each level increases the maximum amount of food, reduces the food consumption of T1 Humans on this planet and increases the speed at which the number of T1, T2 and T3 Humans increases.",
+      "description_pl": "Magazyn pożywienia umożliwia wydajniejsze rozdzielanie pożywienia. Każdy poziom zwiększa maks. ilość pożywiania, zmniejsza zużycie pożywiania przez ludzi T1 na tej planecie oraz zwiększa szybkość wzrostu liczby ludzi T1, T2 i T3.",
+      "base_cost": {
+        "metal": 25000,
+        "crystal": 13000,
+        "deuterium": 7000
+      },
+      "cost_increase_factor": {
+        "metal": 1.09,
+        "crystal": 1.09,
+        "deuterium": 1.09
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 12000,
+        "duration_factor": 1.17,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 21,
+        "11102": 22,
+        "11103": 5,
+        "11106": 3
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 7,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_storage_bonus",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        },
+        {
+          "type": "food_consumption_reduction",
+          "base": 1,
+          "factor": 1,
+          "cap": 80.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "population_growth",
+          "base": 0.8,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11108,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Fusion-Powered Production",
+      "name_pl": "Wydobywanie Fuzyjne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wydobywanie Fuzyjne",
+        "ogame_multitool": "Wydobywanie Fuzyjne"
+      },
+      "description_en": "Fusion-Powered Production increases crystal and deuterium production on the planet with each level.",
+      "description_pl": "Wydobywanie fuzyjne zwiększa z każdym poziomem produkcję kryształu i deuteru na planecie.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 25000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 28000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11104": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 8,
+      "energy": {
+        "base": 80,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "crystal_production",
+          "base": 1.5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "deuterium_production",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11109,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Skyscraper",
+      "name_pl": "Drapacz Chmur",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Drapacz Chmur",
+        "ogame_multitool": "Drapacz Chmur"
+      },
+      "description_en": "The Skyscraper provides accommodation for numerous individuals. Each level increases the maximum number of Humans on the planet and the speed at which the number of T1, T2 and T3 Humans increases.",
+      "description_pl": "Drapacz chmur oferuje schronienie wielu ludziom. Każdy poziom zwiększa maks. liczbę ludzi na planecie oraz szybkość wzrostu liczby ludzi T1, T2 i T3.",
+      "base_cost": {
+        "metal": 75000,
+        "crystal": 20000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.09,
+        "crystal": 1.09,
+        "deuterium": 1.09
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11104": 1,
+        "11108": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 9,
+      "energy": {
+        "base": 50,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity_bonus",
+          "base": 1.5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 1.5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11110,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Biotech Lab",
+      "name_pl": "Laboratorium Biotechnologiczne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Laboratorium Biotechnologiczne",
+        "ogame_multitool": "Laboratorium Biotechnologiczne"
+      },
+      "description_en": "The Biotech Lab increases the planet’s food production with each level.",
+      "description_pl": "Laboratorium biotechnologiczne zwiększa z każdym poziomem produkcję pożywienia na planecie.",
+      "base_cost": {
+        "metal": 150000,
+        "crystal": 30000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.12,
+        "crystal": 1.12,
+        "deuterium": 1.12
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 52000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11104": 1,
+        "11108": 2
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 10,
+      "energy": {
+        "base": 60,
+        "increase_factor": 1.03,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_production_bonus",
+          "base": 5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11111,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Metropolis",
+      "name_pl": "Metropolis",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Metropolis",
+        "ogame_multitool": "Metropolis"
+      },
+      "description_en": "The Metropolis improves all technologies on this planet.",
+      "description_pl": "Metropolis ulepsza wszystkie technologie na tej planecie.",
+      "base_cost": {
+        "metal": 80000,
+        "crystal": 35000,
+        "deuterium": 60000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 90000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11104": 1,
+        "11108": 1,
+        "11109": 6,
+        "11105": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 11,
+      "energy": {
+        "base": 90,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_technology_amplifier",
+          "base": 0.5,
+          "factor": 1,
+          "cap": 100,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 11112,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Planetary Shield",
+      "name_pl": "Osłona Planetarna",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Osłona Planetarna",
+        "ogame_multitool": "Osłona Planetarna"
+      },
+      "description_en": "The Planetary Shield protects some of the people on the planet in the event of an attack. The number of people protected increases with each level.",
+      "description_pl": "W przypadku ataku osłona planetarna chroni część ludzi na planecie. Liczba chronionych ludzi wzrasta z każdym poziomem.",
+      "base_cost": {
+        "metal": 250000,
+        "crystal": 125000,
+        "deuterium": 125000
+      },
+      "cost_increase_factor": {
+        "metal": 1.15,
+        "crystal": 1.15,
+        "deuterium": 1.15
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 95000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "11101": 41,
+        "11102": 22,
+        "11103": 5,
+        "11104": 1,
+        "11108": 5,
+        "11109": 6,
+        "11106": 3,
+        "11111": 5,
+        "11107": 4,
+        "11105": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "ogame_multitool",
+            "field": "cost_factor",
+            "value": 1.2,
+            "current": 1.15
+          }
+        ]
+      },
+      "position": 12,
+      "energy": {
+        "base": 100,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_protection",
+          "base": 3,
+          "factor": 1,
+          "cap": 90.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12101,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Meditation Enclave",
+      "name_pl": "Enklawa Medytacji",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Enklawa Medytacji",
+        "ogame_multitool": "Enklawa Medytacji"
+      },
+      "description_en": "The Meditation Enclave provides accommodation for T1 Rock’tal. Each level increases the living space and growth rate on the planet.",
+      "description_pl": "Enklawa medytacji oferuje zakwaterowanie rock'talom T1. Każdy poziom zwiększa mieszkania i stopę wzrostu na planecie.",
+      "base_cost": {
+        "metal": 9,
+        "crystal": 3,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.21,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 1,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity",
+          "base": 150,
+          "factor": 1.216,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 12,
+          "factor": 1.2,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        },
+        {
+          "type": "population_growth_additional",
+          "base": 5,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12102,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Crystal Farm",
+      "name_pl": "Farma Kryształów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Farma Kryształów",
+        "ogame_multitool": "Farma Kryształów"
+      },
+      "description_en": "With each level, the expansion of the Crystal Farm increases the storage capacity and amount of food produced per second.",
+      "description_pl": "Rozbudowa farmy kryształów zwiększa z każdym poziomem pojemność magazynu i ilość produkowanego pożywienia na sekundę.",
+      "base_cost": {
+        "metal": 7,
+        "crystal": 2,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.21,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 2,
+      "energy": {
+        "base": 10,
+        "increase_factor": 1.03,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_storage",
+          "base": 8,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "food_production",
+          "base": 6,
+          "factor": 1.14,
+          "cap": null,
+          "unit": "absolute",
+          "formula": "base*factor**L*(L+1)",
+          "verification": "Unlocking guide displays this value rounded to the nearest integer; internal rounding not confirmed."
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12103,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Rune Technologium",
+      "name_pl": "Technologikum Run",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Technologikum Run",
+        "ogame_multitool": "Technologikum Run"
+      },
+      "description_en": "The Rune Technologium unlocks the tech tree for the Rock’tal, and the costs and duration of research of new technologies decreases with each level.",
+      "description_pl": "Technologikum run odblokowuje drzewko technologii rock'talów i obniża z każdym poziomem koszty oraz czas trwania badań nowej technologii.",
+      "base_cost": {
+        "metal": 40000,
+        "crystal": 10000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 21,
+        "12102": 22
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 3,
+      "energy": {
+        "base": 15,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_research_cost_reduction",
+          "base": 0.25,
+          "factor": 1,
+          "cap": 25.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_research_time_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 99.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12104,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Rune Forge",
+      "name_pl": "Kuźnia Run",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Kuźnia Run",
+        "ogame_multitool": "Kuźnia Run"
+      },
+      "description_en": "In the Rune Forge, T1 Rock’tal are reshaped into T2 Rock’tal. Each level increases the number of trained Rock’tal.",
+      "description_pl": "W kuźni run rock'talowie T1 zostają przekształceni na rock'talów T2. Każdy poziom podwyższa liczbę edukowanych rock'talów.",
+      "base_cost": {
+        "metal": 5000,
+        "crystal": 3800,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.6,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 4,
+      "energy": {
+        "base": 20,
+        "increase_factor": 1.35,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 16000000,
+          "factor": 1.14,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t1_to_t2_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 16000000,
+        "factor": 1.14,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 12105,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Oriktorium",
+      "name_pl": "Oriktorium",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Oriktorium",
+        "ogame_multitool": "Oriktorium"
+      },
+      "description_en": "At the Oriktorium, T2 Rock’tal are trained to become T3 Rock’tal. Each level increases the number of trained Rock’tal.",
+      "description_pl": "W oriktorium rock'talowie T2 zyskują status rock'talów T3. Każdy poziom podwyższa liczbę edukowanych rock'talów.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 40000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.65,
+        "crystal": 1.65,
+        "deuterium": 1.65
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 64000,
+        "duration_factor": 1.7,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12104": 1,
+        "12108": 1,
+        "12109": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 5,
+      "energy": {
+        "base": 60,
+        "increase_factor": 1.3,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 90000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t2_to_t3_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 90000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 12106,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Magma Forge",
+      "name_pl": "Magma",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Magma",
+        "ogame_multitool": "Magma"
+      },
+      "description_en": "The Magma Forge increases the planet’s metal production with each level.",
+      "description_pl": "Magma zwiększa z każdym poziomem produkcję metalu na planecie.",
+      "base_cost": {
+        "metal": 10000,
+        "crystal": 8000,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 21,
+        "12102": 22,
+        "12103": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 6,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "metal_production",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12107,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Disruption Chamber",
+      "name_pl": "Komory Zakłóceń",
+      "name_pl_verification": {
+        "status": "secondary_sources_differ_or_missing",
+        "proxyforgame": "Komora Zakłóceń",
+        "ogame_multitool": "Komory Zakłóceń"
+      },
+      "description_en": "The Disruption Chamber makes it possible to produce and distribute energy more efficiently. Each level increases energy production and reduces energy consumption on the planet.",
+      "description_pl": "Komora zakłóceń umożliwia wydajną produkcję energii i jej rozprowadzanie.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 21,
+        "12102": 22,
+        "12103": 5,
+        "12106": 3
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 7,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "energy_production",
+          "base": 1.5,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "energy_consumption_reduction",
+          "base": 0.5,
+          "factor": 1,
+          "cap": 40.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12108,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Megalith",
+      "name_pl": "Monument Skalny",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Monument Skalny",
+        "ogame_multitool": "Monument Skalny"
+      },
+      "description_en": "The Megalith reduces the costs and construction time for the construction of species-specific Rock’tal buildings with each level.",
+      "description_pl": "Monument skalny obniża z każdym poziomem koszty i czas budowy specyficznych dla gatunku rock'talów budynków.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 35000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12104": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 8,
+      "energy": {
+        "base": 80,
+        "increase_factor": 1.3,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_building_cost_reduction",
+          "base": 1,
+          "factor": 1,
+          "cap": 50.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_building_time_reduction",
+          "base": 1,
+          "factor": 1,
+          "cap": 50.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12109,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Crystal Refinery",
+      "name_pl": "Rafineria Kryształów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Rafineria Kryształów",
+        "ogame_multitool": "Rafineria Kryształów"
+      },
+      "description_en": "The Crystal Refinery increases the planet’s crystal production with each level.",
+      "description_pl": "Rafineria kryształów zwiększa z każdym poziomem produkcję kryształów na planecie.",
+      "base_cost": {
+        "metal": 85000,
+        "crystal": 44000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12104": 1,
+        "12108": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 9,
+      "energy": {
+        "base": 90,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "crystal_production",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12110,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Deuterium synthesizer",
+      "name_pl": "Syntezator Deuteru",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Syntezator deuteru",
+        "ogame_multitool": "Syntezator Deuteru"
+      },
+      "description_en": "The Deuterium Synthesiser increases the production of deuterium on the planet with each level.",
+      "description_pl": "Syntezator deuteru zwiększa z każdym poziomem produkcję deuteru na planecie.",
+      "base_cost": {
+        "metal": 120000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 52000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12104": 1,
+        "12108": 2
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 10,
+      "energy": {
+        "base": 90,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "deuterium_production",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12111,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Mineral Research Centre",
+      "name_pl": "Centrum Badań Minerałów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Centrum Badań Minerałów",
+        "ogame_multitool": "Centrum Badań Minerałów"
+      },
+      "description_en": "The Mineral Research Centre reduces the construction costs for all resource production buildings with each level.",
+      "description_pl": "Centrum badań minerałów obniża wraz z każdym poziomem koszty budowy dla wszystkich budynków produkcji surowców.",
+      "base_cost": {
+        "metal": 250000,
+        "crystal": 150000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.8,
+        "crystal": 1.8,
+        "deuterium": 1.8
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 90000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12104": 1,
+        "12108": 1,
+        "12109": 6,
+        "12105": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 11,
+      "energy": {
+        "base": 120,
+        "increase_factor": 1.3,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "resource_building_cost_reduction",
+          "base": 0.5,
+          "factor": 1,
+          "cap": 50.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 12112,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Advanced Recycling Plant",
+      "name_pl": "Fabryka Wydajnego Recyklingu",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Fabryka Wydajnego Recyklingu",
+        "ogame_multitool": "Fabryka Wydajnego Recyklingu"
+      },
+      "description_en": "The Advanced Recycling Plant makes it possible to gain resources from the debris field created following an attack. Each level increases the amount of resources gained.",
+      "description_pl": "Fabryka wydajnego recyklingu umożliwia wydobycie zasobów z powstałego wskutek ataku pola zniszczeń.",
+      "base_cost": {
+        "metal": 250000,
+        "crystal": 125000,
+        "deuterium": 125000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 95000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "12101": 41,
+        "12102": 22,
+        "12104": 1,
+        "12108": 5,
+        "12109": 6,
+        "12105": 5,
+        "12103": 5,
+        "12106": 3,
+        "12107": 4,
+        "12111": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 12,
+      "energy": {
+        "base": 100,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "attack_debris_resources",
+          "base": 0.6,
+          "factor": 1,
+          "cap": 30.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13101,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Assembly Line",
+      "name_pl": "Linia Produkcyjna",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Linia Produkcyjna",
+        "ogame_multitool": "Linia Produkcyjna"
+      },
+      "description_en": "The Assembly Line provides accommodation for T1 Mechas. Each level increases the living space and growth rate on the planet.",
+      "description_pl": "Linia produkcyjna oferuje zakwaterowanie mechom T1. Każdy poziom zwiększa mieszkania i stopę wzrostu na planecie.",
+      "base_cost": {
+        "metal": 6,
+        "crystal": 2,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.21,
+        "crystal": 1.21,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.22,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 1,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity",
+          "base": 500,
+          "factor": 1.205,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 24,
+          "factor": 1.2,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        },
+        {
+          "type": "population_growth_additional",
+          "base": 22,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13102,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Fusion Cell Factory",
+      "name_pl": "Fabryka Komórek Fuzyjnych",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Fabryka Komórek Fuzyjnych",
+        "ogame_multitool": "Fabryka Komórek Fuzyjnych"
+      },
+      "description_en": "With each level, the expansion of the Fusion Cell Factory increases the storage capacity and amount of food produced per second.",
+      "description_pl": "Fabryka komórek fuzyjnych zwiększa z każdym poziomem pojemność magazynu i ilość produkowanego pożywienia na sekundę.",
+      "base_cost": {
+        "metal": 5,
+        "crystal": 2,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.18,
+        "crystal": 1.18,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 48,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 2,
+      "energy": {
+        "base": 8,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_storage",
+          "base": 18,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "food_production",
+          "base": 23,
+          "factor": 1.12,
+          "cap": null,
+          "unit": "absolute",
+          "formula": "base*factor**L*(L+1)",
+          "verification": "Unlocking guide displays this value rounded to the nearest integer; internal rounding not confirmed."
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13103,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Robotics Research Centre",
+      "name_pl": "Centrum Badań Robotyki",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Centrum Badań Robotyki",
+        "ogame_multitool": "Centrum Badań Robotyki"
+      },
+      "description_en": "The Robotics Research Centre unlocks the tech tree for Mechas, and the costs and duration for researching new technologies decreases with each level.",
+      "description_pl": "Centrum badań robotyki odblokowuje drzewko technologii mechów i obniża z każdym poziomem koszty oraz czas trwania badań nowej technologii.",
+      "base_cost": {
+        "metal": 30000,
+        "crystal": 20000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 17,
+        "13102": 20
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 3,
+      "energy": {
+        "base": 13,
+        "increase_factor": 1.08,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_research_cost_reduction",
+          "base": 0.25,
+          "factor": 1,
+          "cap": 25.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_research_time_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 99.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13104,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Update Network",
+      "name_pl": "Aktualizacja Sieci",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Aktualizacja Sieci",
+        "ogame_multitool": "Aktualizacja Sieci"
+      },
+      "description_en": "T1 Mechas are trained up to become T2 Mechas via the Update Network. Each level increases the number of trained Mechas.",
+      "description_pl": "Dzięki aktualizacji sieci mechy T1 zyskują status mechów T2. Każdy poziom podwyższa liczbę edukowanych mechów.",
+      "base_cost": {
+        "metal": 5000,
+        "crystal": 3800,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.8,
+        "crystal": 1.8,
+        "deuterium": 1.8
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.6,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 4,
+      "energy": {
+        "base": 10,
+        "increase_factor": 1.2,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 40000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t1_to_t2_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 40000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 13105,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Quantum Computer Centre",
+      "name_pl": "Centrum Kwantowe",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Centrum Kwantowe",
+        "ogame_multitool": "Centrum Kwantowe"
+      },
+      "description_en": "At the Quantum Computer Centre, T2 Mechas are trained up to become T3 Mechas. Each level increases the number of trained Mechas.",
+      "description_pl": "W centrum kwantowym mechy T2 zyskują status mechów T3. Każdy poziom podwyższa liczbę edukowanych mechów.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 40000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.8,
+        "crystal": 1.8,
+        "deuterium": 1.8
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 64000,
+        "duration_factor": 1.7,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13104": 1,
+        "13108": 1,
+        "13109": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 5,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.2,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 130000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t2_to_t3_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 130000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 13106,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Automatised Assembly Centre",
+      "name_pl": "Zautomatyzowane Centrum Montażowe",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Zautomatyzowane Centrum Montażowe",
+        "ogame_multitool": "Zautomatyzowane Centrum Montażowe"
+      },
+      "description_en": "The Automatised Assembly Centre reduces the construction time of ships.",
+      "description_pl": "Zautomatyzowane centrum montażowe skraca czas budowy statków.",
+      "base_cost": {
+        "metal": 7500,
+        "crystal": 7000,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 17,
+        "13102": 20,
+        "13103": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 6,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "ship_construction_time_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 99.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13107,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "High-Performance Transformer",
+      "name_pl": "Wysokowydajnościowy Transformator",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokowydajnościowy Transformator",
+        "ogame_multitool": "Wysokowydajnościowy Transformator"
+      },
+      "description_en": "Each level of the High-Performance Transformer increases energy production on the planet as well as the technology bonus.",
+      "description_pl": "Każdy poziom wysokowydajnościowego transformatora zwiększa produkcję energii na planecie i bonus do technologii.",
+      "base_cost": {
+        "metal": 35000,
+        "crystal": 15000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 17,
+        "13102": 20,
+        "13103": 5,
+        "13106": 3
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 7,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "energy_production",
+          "base": 1,
+          "factor": 1,
+          "cap": 100,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_technology_amplifier",
+          "base": 0.3,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13108,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Microchip Assembly Line",
+      "name_pl": "Linia Produkcyjna Mikrochipów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Linia Produkcyjna Mikrochipów",
+        "ogame_multitool": "Linia Produkcyjna Mikrochipów"
+      },
+      "description_en": "Improved microchips allow the Mechas to be more efficient. Each level increases food production on the planet and increases the speed at which the number of T1, T2 and T3 Mechas increases.",
+      "description_pl": "Ulepszone mikrochipy sprawiają, że mechy pracują na planecie wydajniej.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 20000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.07,
+        "crystal": 1.07,
+        "deuterium": 1.07
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 12000,
+        "duration_factor": 1.17,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13104": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 8,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.01,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_production_bonus",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13109,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Production Assembly Hall",
+      "name_pl": "Hala Montażowa",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Hala Montażowa",
+        "ogame_multitool": "Hala Montażowa"
+      },
+      "description_en": "New Mechas can now be assembled even faster in the production assembly hall. Each level increases the maximum number of Mechas on the planet and the speed at which the number of T1, T2 and T3 Mechas increases.",
+      "description_pl": "W hali montażowej można jeszcze szybciej produkować nowe mechy.",
+      "base_cost": {
+        "metal": 100000,
+        "crystal": 10000,
+        "deuterium": 3000
+      },
+      "cost_increase_factor": {
+        "metal": 1.14,
+        "crystal": 1.14,
+        "deuterium": 1.14
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13104": 1,
+        "13108": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 9,
+      "energy": {
+        "base": 80,
+        "increase_factor": 1.04,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity_bonus",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 6,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13110,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "High-Performance Synthesiser",
+      "name_pl": "Wysokowydajny Syntezator",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokowydajny Syntezator",
+        "ogame_multitool": "Wysokowydajny Syntezator"
+      },
+      "description_en": "The High-Performance Synthesiser increases the production of deuterium on the planet with each level.",
+      "description_pl": "Wysokowydajny syntezator zwiększa z każdym poziomem produkcję deuteru na planecie.",
+      "base_cost": {
+        "metal": 100000,
+        "crystal": 40000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 52000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13104": 1,
+        "13108": 2
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 10,
+      "energy": {
+        "base": 60,
+        "increase_factor": 1.1,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "deuterium_production",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13111,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Chip Mass Production",
+      "name_pl": "Masowa Produkcja Chipów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Masowa Produkcja Chipów",
+        "ogame_multitool": "Masowa Produkcja Chipów"
+      },
+      "description_en": "Chip Mass Production increases the technology bonus on this planet with every level.",
+      "description_pl": "Masowa produkcja chipów zwiększa z każdym poziomem bonus do technologii na tej planecie.",
+      "base_cost": {
+        "metal": 55000,
+        "crystal": 50000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 50000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13104": 1,
+        "13108": 1,
+        "13109": 6,
+        "13105": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 11,
+      "energy": {
+        "base": 70,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_technology_amplifier",
+          "base": 0.4,
+          "factor": 1,
+          "cap": 100,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 13112,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Nano Repair Bots",
+      "name_pl": "Nano-Boty Naprawcze",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Nano-Boty Naprawcze",
+        "ogame_multitool": "Nano-Boty Naprawcze"
+      },
+      "description_en": "Each level of Nano Repair Bots increases the number of ships which are left in the wreckage after a battle.",
+      "description_pl": "Każdy poziom nano-botów naprawczych zwiększa liczbę statków, które po bitwie wylądują w polu wrakowym.",
+      "base_cost": {
+        "metal": 250000,
+        "crystal": 125000,
+        "deuterium": 125000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 95000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "13101": 41,
+        "13102": 20,
+        "13108": 5,
+        "13103": 5,
+        "13107": 4,
+        "13109": 6,
+        "13105": 5,
+        "13111": 11
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 12,
+      "energy": {
+        "base": 100,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "ship_debris_bonus",
+          "base": 1.3,
+          "factor": 1,
+          "cap": 50.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14101,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Sanctuary",
+      "name_pl": "Refugium",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Refugium",
+        "ogame_multitool": "Refugium"
+      },
+      "description_en": "The Sanctuary provides accommodation for T1 Kaelesh. Each level increases the living space and growth rate on the planet.",
+      "description_pl": "Refugium oferuje zakwaterowanie kaeleshom T1. Każdy poziom zwiększa mieszkania i stopę wzrostu na planecie.",
+      "base_cost": {
+        "metal": 4,
+        "crystal": 3,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.21,
+        "crystal": 1.21,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.22,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 1,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity",
+          "base": 250,
+          "factor": 1.21,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 16,
+          "factor": 1.2,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        },
+        {
+          "type": "population_growth_additional",
+          "base": 11,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14102,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Antimatter Condenser",
+      "name_pl": "Kondensator Antymaterii",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Kondensator Antymaterii",
+        "ogame_multitool": "Kondensator Antymaterii"
+      },
+      "description_en": "With each level, the expansion of the Antimatter Condenser increases the storage capacity and amount of food produced per second.",
+      "description_pl": "Rozbudowa kondensatora antymaterii zwiększa z każdym poziomem pojemność magazynu i ilość produkowanego pożywienia na sekundę.",
+      "base_cost": {
+        "metal": 6,
+        "crystal": 3,
+        "deuterium": 0
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": null
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40,
+        "duration_factor": 1.22,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 2,
+      "energy": {
+        "base": 9,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_storage",
+          "base": 12,
+          "factor": 1.15,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "food_production",
+          "base": 12,
+          "factor": 1.14,
+          "cap": null,
+          "unit": "absolute",
+          "formula": "base*factor**L*(L+1)",
+          "verification": "Unlocking guide displays this value rounded to the nearest integer; internal rounding not confirmed."
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14103,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Vortex Chamber",
+      "name_pl": "Komnata Snów",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Komnata Snów",
+        "ogame_multitool": "Komnata Snów"
+      },
+      "description_en": "The Vortex Chamber unlocks the tech tree for the Kaelesh, and the costs and duration of research of new technologies decreases with each level.",
+      "description_pl": "Komnata snów odblokowuje drzewko technologii kaeleshów i obniża z każdym poziomem koszt oraz czas trwania badań nowej technologii.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.25,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 20,
+        "14102": 21
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "ogame_multitool",
+            "field": "crystal",
+            "value": 20000,
+            "current": 15000
+          },
+          {
+            "source": "ogame_multitool",
+            "field": "deuterium",
+            "value": 30000,
+            "current": 15000
+          }
+        ]
+      },
+      "position": 3,
+      "energy": {
+        "base": 10,
+        "increase_factor": 1.08,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "lf_research_cost_reduction",
+          "base": 0.25,
+          "factor": 1,
+          "cap": 25.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        },
+        {
+          "type": "lf_research_time_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 99.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14104,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Halls of Realisation",
+      "name_pl": "Pawilony Poznania",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Pawilony Poznania",
+        "ogame_multitool": "Pawilony Poznania"
+      },
+      "description_en": "Within the Halls of Realisation, T1 Kaelesh are trained up into T2 Kaelesh. Each level increases the number of trained Kaelesh.",
+      "description_pl": "W pawilonach poznania kaeleshowie T1 zyskują status kaeleshów T2. Każdy poziom podwyższa liczbę edukowanych kaeleshów.",
+      "base_cost": {
+        "metal": 7500,
+        "crystal": 5000,
+        "deuterium": 800
+      },
+      "cost_increase_factor": {
+        "metal": 1.8,
+        "crystal": 1.8,
+        "deuterium": 1.8
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.7,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 4,
+      "energy": {
+        "base": 15,
+        "increase_factor": 1.3,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 30000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t1_to_t2_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 30000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 14105,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Forum of Transcendence",
+      "name_pl": "Forum Transcendencji",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Forum Transcendencji",
+        "ogame_multitool": "Forum Transcendencji"
+      },
+      "description_en": "In the Forum of Transcendence, T2 Kaelesh are trained up into T3 Kaelesh. Each level increases the number of trained Kaelesh.",
+      "description_pl": "W forum transcendencji kaeleshowie T2 zyskują status kaeleshów T3. Każdy poziom podwyższa liczbę edukowanych kaeleshów.",
+      "base_cost": {
+        "metal": 60000,
+        "crystal": 30000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.8,
+        "crystal": 1.8,
+        "deuterium": 1.8
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 64000,
+        "duration_factor": 1.8,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14104": 1,
+        "14108": 1,
+        "14109": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 5,
+      "energy": {
+        "base": 30,
+        "increase_factor": 1.3,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_required_for_upgrade",
+          "base": 100000000,
+          "factor": 1.1,
+          "cap": null,
+          "unit": "population",
+          "formula": "floor(base*factor**(L-1))"
+        },
+        {
+          "type": "t2_to_t3_conversion",
+          "base": 1,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": {
+        "base": 100000000,
+        "factor": 1.1,
+        "formula": "floor(base*factor**(L-1))"
+      },
+      "scope": "planet"
+    },
+    {
+      "techId": 14106,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Antimatter Convector",
+      "name_pl": "Konwektor Antymaterii",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Konwektor Antymaterii",
+        "ogame_multitool": "Konwektor Antymaterii"
+      },
+      "description_en": "The Antimatter Convector reduces the food consumption on this planet.",
+      "description_pl": "Konwektor antymaterii redukuje zużycie pożywienia na tej planecie.",
+      "base_cost": {
+        "metal": 8500,
+        "crystal": 5000,
+        "deuterium": 3000
+      },
+      "cost_increase_factor": {
+        "metal": 1.25,
+        "crystal": 1.25,
+        "deuterium": 1.25
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.35,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 20,
+        "14102": 21,
+        "14103": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 6,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "food_consumption_reduction",
+          "base": 1,
+          "factor": 1,
+          "cap": 50.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14107,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Cloning Laboratory",
+      "name_pl": "Klonoratorium",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Klonoratorium",
+        "ogame_multitool": "Klonoratorium"
+      },
+      "description_en": "The Cloning Laboratory increases the speed at which the number of T1, T2 and T3 Kaelesh increases.",
+      "description_pl": "Klonoratorium zwiększa szybkość wzrostu liczby kaeleshów T1, T2 i T3. Oprócz tego każdy stopień wzmacnia technologię form życia kaeleshów na tej planecie.",
+      "base_cost": {
+        "metal": 15000,
+        "crystal": 15000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 12000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 20,
+        "14102": 21,
+        "14103": 5,
+        "14106": 3
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 7,
+      "energy": {
+        "base": 0,
+        "increase_factor": null,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_growth",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L",
+          "verification": "raw master parameters; exact combined growth/storage application not verified"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14108,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Chrysalis Accelerator",
+      "name_pl": "Akcelerator Metamorfozy",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Akcelerator Metamorfozy",
+        "ogame_multitool": "Akcelerator Metamorfozy"
+      },
+      "description_en": "Each level, the Chrysalis Accelerator increases the maximum number of Kaelesh on the planet and the speed at which the number of T1, T2 and T3 Kaelesh increases.",
+      "description_pl": "Akcelerator metamorfozy zwiększa z każdym poziomem maks. liczbę kaeleshów na planecie oraz szybkość wzrostu liczby kaeleshów T1, T2 i T3.",
+      "base_cost": {
+        "metal": 75000,
+        "crystal": 25000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.05,
+        "crystal": 1.05,
+        "deuterium": 1.05
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 16000,
+        "duration_factor": 1.18,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14104": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 8,
+      "energy": {
+        "base": 30,
+        "increase_factor": 1.03,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "population_capacity_bonus",
+          "base": 2,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        },
+        {
+          "type": "population_growth",
+          "base": 6,
+          "factor": 1,
+          "cap": null,
+          "unit": "percent",
+          "formula": "base*factor**(L-1)*L"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14109,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Bio Modifier",
+      "name_pl": "Bio-Modyfikator",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Bio-Modyfikator",
+        "ogame_multitool": "Bio-Modyfikator"
+      },
+      "description_en": "The Bio Modifier increases the number of planet fields on the planet with each level.",
+      "description_pl": "Bio-modyfikator zwiększa z każdym poziomem liczbę pól na danej planecie.",
+      "base_cost": {
+        "metal": 87500,
+        "crystal": 25000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 40000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14104": 1,
+        "14108": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 9,
+      "energy": {
+        "base": 40,
+        "increase_factor": 1.02,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "planet_fields",
+          "base": 200,
+          "factor": 1,
+          "cap": null,
+          "unit": "fields",
+          "formula": "base*factor**(L-1)*L/100"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14110,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Psionic Modulator",
+      "name_pl": "Psioniczny Modulator",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Psioniczny Modulator",
+        "ogame_multitool": "Psioniczny Modulator"
+      },
+      "description_en": "Each level of the Psionic Modulator reduces the requirements for all technology slots on the planet.",
+      "description_pl": "Każdy poziom psionicznego modulatora zmniejsza wymogi dla wszystkich slotów technologii na planecie.",
+      "base_cost": {
+        "metal": 150000,
+        "crystal": 30000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 52000,
+        "duration_factor": 1.8,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14104": 1,
+        "14108": 2
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "ogame_multitool",
+            "field": "cost_factor",
+            "value": 1.5,
+            "current": 1.4
+          }
+        ]
+      },
+      "position": 10,
+      "energy": {
+        "base": 140,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "technology_slot_requirement_reduction",
+          "base": 2,
+          "factor": 1,
+          "cap": 30.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14111,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Ship Manufacturing Hall",
+      "name_pl": "Hala Fabrykacji Statków",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Hala Fabrykacji Statków",
+        "ogame_multitool": "Hala Fabrykacji Statków"
+      },
+      "description_en": "The Ship Manufacturing Hall reduces the construction time of ships with each level.",
+      "description_pl": "Hala fabrykacji statków skraca z każdym poziomem czas budowy statków.",
+      "base_cost": {
+        "metal": 75000,
+        "crystal": 50000,
+        "deuterium": 55000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 90000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14104": 1,
+        "14108": 1,
+        "14109": 6,
+        "14105": 1
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 11,
+      "energy": {
+        "base": 90,
+        "increase_factor": 1.04,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "ship_construction_time_reduction",
+          "base": 1.5,
+          "factor": 1,
+          "cap": 70.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    },
+    {
+      "techId": 14112,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Supra Refractor",
+      "name_pl": "Supra-Refraktor",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Supra-Refraktor",
+        "ogame_multitool": "Supra-Refraktor"
+      },
+      "description_en": "With each level, the Supra Refractor increases the chance of a moon being created around a planet, as well as the size of that moon (max. 9400).",
+      "description_pl": "Supra-refraktor zwiększa z każdym poziomem szansę na powstanie i rozmiar księżyca (maksymalnie 9400), który może powstać bezpośrednio w pobliżu planety.",
+      "base_cost": {
+        "metal": 500000,
+        "crystal": 250000,
+        "deuterium": 250000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 95000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {
+        "14101": 42,
+        "14102": 21,
+        "14103": 5,
+        "14106": 3,
+        "14107": 4,
+        "14104": 1,
+        "14108": 5,
+        "14109": 6,
+        "14105": 5,
+        "14111": 5
+      },
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "position": 12,
+      "energy": {
+        "base": 100,
+        "increase_factor": 1.05,
+        "operating_formula": "0 if L=0; base if L=1; floor(base*L*increase_factor**L) if L>=2",
+        "construction_requirement_formula": "floor((1-building_reduction)*base*L*increase_factor**L)"
+      },
+      "effects": [
+        {
+          "type": "moon_chance",
+          "base": 0.5,
+          "factor": 1,
+          "cap": 30.0,
+          "unit": "percent",
+          "formula": "min(cap, base*factor**(L-1)*L)"
+        }
+      ],
+      "effects_source": "lfmaster_global_2023",
+      "population_requirement": null,
+      "scope": "planet"
+    }
+  ]
+}

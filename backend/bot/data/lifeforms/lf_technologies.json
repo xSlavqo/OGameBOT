@@ -1,0 +1,5390 @@
+{
+  "metadata": {
+    "generated": "2026-12-26",
+    "server_context": {
+      "server": "s285-pl",
+      "game_version": "13.2.2-r1",
+      "economy_speed": 10,
+      "research_speed": 20
+    },
+    "level_convention": "L is the target level being purchased, integer >= 1. At L=0 existing effects are 0.",
+    "primary_data": "ProxyForGame, downloaded 2026-12-26. Live in-game values override this snapshot.",
+    "sources": {
+      "proxyforgame_en": "https://proxyforgame.com/en/lfcosts",
+      "proxyforgame_pl": "https://proxyforgame.com/pl/lfcosts",
+      "proxyforgame_math": "https://proxyforgame.com/ogame/calc/js/ogame-lifeform.js",
+      "lfmaster_global": "https://ogame.comastuff.com/LFMaster_Global.xlsx",
+      "ids_and_prerequisites": "https://github.com/alaingilbert/ogame/tree/e12407f2d7c98d91a829c547bffcc8258e151119/pkg/ogame",
+      "polish_multitool": "https://github.com/Kw4s1990/OGame-MultiTool/blob/96f64b07b87adb5a4279d0d0b81def8b755156ce/src/core/config.js",
+      "ogame_infinity": "https://github.com/ogame-ninja/ogame-infinity/blob/d92df170d8c9f2dc3680f25c199a03454e311b52/ogkush.js",
+      "unlock_guide": "https://forum.origin.ogame.gameforge.com/forum/thread/153-lifeforms-faq/",
+      "live_user": "User screenshots from Dawn PL s285-pl, 2026-12-26, planet 004"
+    }
+  },
+  "count": 72,
+  "slot_population_requirements": [
+    {
+      "slot": 1,
+      "tier": 1,
+      "population": 200000
+    },
+    {
+      "slot": 2,
+      "tier": 1,
+      "population": 300000
+    },
+    {
+      "slot": 3,
+      "tier": 1,
+      "population": 400000
+    },
+    {
+      "slot": 4,
+      "tier": 1,
+      "population": 500000
+    },
+    {
+      "slot": 5,
+      "tier": 1,
+      "population": 750000
+    },
+    {
+      "slot": 6,
+      "tier": 1,
+      "population": 1000000
+    },
+    {
+      "slot": 7,
+      "tier": 2,
+      "population": 1200000
+    },
+    {
+      "slot": 8,
+      "tier": 2,
+      "population": 3000000
+    },
+    {
+      "slot": 9,
+      "tier": 2,
+      "population": 5000000
+    },
+    {
+      "slot": 10,
+      "tier": 2,
+      "population": 7000000
+    },
+    {
+      "slot": 11,
+      "tier": 2,
+      "population": 9000000
+    },
+    {
+      "slot": 12,
+      "tier": 2,
+      "population": 11000000
+    },
+    {
+      "slot": 13,
+      "tier": 3,
+      "population": 13000000
+    },
+    {
+      "slot": 14,
+      "tier": 3,
+      "population": 26000000
+    },
+    {
+      "slot": 15,
+      "tier": 3,
+      "population": 56000000
+    },
+    {
+      "slot": 16,
+      "tier": 3,
+      "population": 112000000
+    },
+    {
+      "slot": 17,
+      "tier": 3,
+      "population": 224000000
+    },
+    {
+      "slot": 18,
+      "tier": 3,
+      "population": 448000000
+    }
+  ],
+  "technologies": [
+    {
+      "techId": 11201,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Intergalactic Envoys",
+      "name_pl": "Międzygalaktyczni Posłańcy",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Międzygalaktyczni Posłańcy",
+        "ogame_multitool": "Międzygalaktyczni Posłańcy"
+      },
+      "description_en": "Intergalactic Envoys are capable of detecting extra-terrestrial civilisations. They also reduced the duration of exploration flights to detect other lifeforms in the Galaxy view with each level. However, exploration is not without danger, and ships are occasionally lost in the endeavour.",
+      "description_pl": "Międzygalaktyczni posłańcy są w stanie wytropić pozaziemskie cywilizacje. Oprócz tego wraz z każdym poziomem zwiększają prędkość floty podczas lotów rozpoznawczych wykonywanych w celu wytropienia innych form życia w widoku galaktyki.",
+      "base_cost": {
+        "metal": 5000,
+        "crystal": 2500,
+        "deuterium": 500
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 1000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 1,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "discovery-speed",
+          "description_en": "Discovery mission duration",
+          "per_level": 1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11202,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "High-Performance Extractors",
+      "name_pl": "Wysokowydajne Ekstraktory",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokowydajne Ekstraktory",
+        "ogame_multitool": "Wysokowydajne Ekstraktory"
+      },
+      "description_en": "High-Performance Extractors increase the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Wysokowydajne ekstraktory zwiększają z każdym kolejnym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 7000,
+        "crystal": 10000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 2,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 300000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.06,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.06,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.06,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11203,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Fusion Drives",
+      "name_pl": "Napędy Fuzyjne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Napędy Fuzyjne",
+        "ogame_multitool": "Napędy Fuzyjne"
+      },
+      "description_en": "This advancement in drive technology makes civilian ships faster. Each level increases the speed.",
+      "description_pl": "Ten postęp w technologii mechanizmów napędowych sprawia, że cywilne statki są szybsze. Każdy poziom zwiększa szybkość.",
+      "base_cost": {
+        "metal": 15000,
+        "crystal": 10000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 3,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 400000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "civ-speed",
+          "description_en": "Civil ships — Speed",
+          "per_level": 0.5,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.5,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.5,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11204,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Stealth Field Generator",
+      "name_pl": "Generatora Kamuflażu",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Generatora Kamuflażu",
+        "ogame_multitool": "Generatora Kamuflażu"
+      },
+      "description_en": "Stealth Field Generators reduce the costs and duration of researching spy tech.",
+      "description_pl": null,
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 7500
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 3500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 4,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 500000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-espionage-cost",
+          "description_en": "Espionage technology — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-espionage-time",
+          "description_en": "Espionage technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-espionage-cost": 0.1,
+        "rdc-espionage-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11205,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Orbital Den",
+      "name_pl": "Orbitalna Kryjówka",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Orbitalna Kryjówka",
+        "ogame_multitool": "Orbitalna Kryjówka"
+      },
+      "description_en": "A portion of the resource supplies will be stored here safe from plundering. The den increases the storage capacity.",
+      "description_pl": "Można tutaj ukryć część zapasów surowców, chroniąc ją w ten sposób przed grabieżcami. Kryjówka zwiększa pojemność składowania.",
+      "base_cost": {
+        "metal": 25000,
+        "crystal": 20000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 4140,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "lfmaster_global_2023",
+            "field": "duration_base",
+            "value": 4500,
+            "current": 4140
+          },
+          {
+            "source": "ogame_multitool",
+            "field": "cost_factor",
+            "value": 1.4,
+            "current": 1.3
+          },
+          {
+            "source": "ogame_multitool",
+            "field": "time",
+            "value": [
+              4500,
+              1.3
+            ],
+            "current": [
+              4140,
+              1.2
+            ]
+          },
+          {
+            "source": "ogame_infinity",
+            "field": "duration_base",
+            "value": 4500,
+            "current": 4140
+          }
+        ]
+      },
+      "slot": 5,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 750000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "den",
+          "description_en": "Den capacity",
+          "per_level": 4,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 4,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 4,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11206,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Research AI",
+      "name_pl": "Badania SI",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Badania SI",
+        "ogame_multitool": "Badania SI"
+      },
+      "description_en": "The Research AI allows research projects to be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Badania SI pozwalają dużo szybciej zakończyć projekty badawcze. Każdy kolejny poziom przyśpiesza prędkość badań.",
+      "base_cost": {
+        "metal": 35000,
+        "crystal": 25000,
+        "deuterium": 15000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 6,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 1000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "research-time",
+          "description_en": "Research time",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11207,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "High-Performance Terraformer",
+      "name_pl": "Wysokowydajny Terraformer",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokowydajny Terraformer",
+        "ogame_multitool": "Wysokowydajny Terraformer"
+      },
+      "description_en": "The High-Performance Terraformer reduces the costs, energy required and duration of building the terraformer with each level.",
+      "description_pl": "Wysokowydajny terraformer zmniejsza wraz z każdym poziomem koszty, potrzebną energię oraz czas budowy terraformera.",
+      "base_cost": {
+        "metal": 70000,
+        "crystal": 40000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 7,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 1200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-terraformer-cost",
+          "description_en": "Terraformer — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-terraformer-time",
+          "description_en": "Terraformer — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-terraformer-cost": 0.1,
+        "rdc-terraformer-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11208,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Enhanced Production Technologies",
+      "name_pl": "Ulepszone Technologie Wydobywcze",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Ulepszone Technologie Wydobywcze",
+        "ogame_multitool": "Ulepszone Technologie Wydobywcze"
+      },
+      "description_en": "Enhanced Production Technologies increase the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Ulepszone technologie przenoszenia zwiększają z każdym kolejnym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 80000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 8,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 3000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.06,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.06,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.06,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11209,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Light Fighter Mk II",
+      "name_pl": "Lekki Myśliwiec Mk II",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Lekki Myśliwiec Mk II",
+        "ogame_multitool": "Lekki Myśliwiec Mk II"
+      },
+      "description_en": "Researching the Light Fighter Mk II increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Light Fighters with each level.",
+      "description_pl": "Odkrycie Lekkiego Myśliwca Mk II zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość lekkich myśliwców.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 9,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 5000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-lf",
+          "description_en": "Light fighter — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11210,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Cruiser Mk II",
+      "name_pl": "Krążownik Mk II",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Krążownik Mk II",
+        "ogame_multitool": "Krążownik Mk II"
+      },
+      "description_en": "Researching the Cruiser Mk II increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Cruisers with each level.",
+      "description_pl": "Odkrycie Krążownika Mk II zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość krążowników.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 10,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 7000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-cruiser",
+          "description_en": "Cruiser — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11211,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Improved Lab Technology",
+      "name_pl": "Ulepszona Technologia Laboratoryjna",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Ulepszona Technologia Laboratoryjna",
+        "ogame_multitool": "Ulepszona Technologia Laboratoryjna"
+      },
+      "description_en": "With Improved Lab Technology, research projects can be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Ulepszona technologia laboratoryjna pozwala dużo szybciej realizować projekty badawcze. Każdy kolejny poziom przyśpiesza prędkość badań.",
+      "base_cost": {
+        "metal": 120000,
+        "crystal": 30000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 11,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 9000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "research-time",
+          "description_en": "Research time",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11212,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Plasma Terraformer",
+      "name_pl": "Terraformer Plazmowy",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Terraformer Plazmowy",
+        "ogame_multitool": "Terraformer Plazmowy"
+      },
+      "description_en": "Researching the Plasma Terraformer reduces the costs, energy required and duration of building the terraformer with each level.",
+      "description_pl": "Odkrycie terraformera plazmowego zmniejsza wraz z każdym poziomem koszty, potrzebną energię oraz czas budowy terraformera.",
+      "base_cost": {
+        "metal": 100000,
+        "crystal": 40000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 10000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 12,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 11000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-terraformer-cost",
+          "description_en": "Terraformer — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-terraformer-time",
+          "description_en": "Terraformer — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-terraformer-cost": 0.1,
+        "rdc-terraformer-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11213,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Low-Temperature Drives",
+      "name_pl": "Mechanizmy Niskotemperaturowe",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Mechanizmy Niskotemperaturowe",
+        "ogame_multitool": "Mechanizmy Niskotemperaturowe"
+      },
+      "description_en": "Low-Temperature Drives reduce the costs and duration of researching spy tech.",
+      "description_pl": "Mechanizmy niskotemperaturowe obniżają wraz z każdym poziomem koszty i czas badań technologii szpiegowskiej.",
+      "base_cost": {
+        "metal": 200000,
+        "crystal": 100000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 13,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 13000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-espionage-cost",
+          "description_en": "Espionage technology — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-espionage-time",
+          "description_en": "Espionage technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-espionage-cost": 0.1,
+        "rdc-espionage-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11214,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Bomber Mk II",
+      "name_pl": "Bombowiec Mk II",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Bombowiec Mk II",
+        "ogame_multitool": "Bombowiec Mk II"
+      },
+      "description_en": "Researching the Bomber Mk II increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Bombers with each level.",
+      "description_pl": "Odkrycie Bombowca Mk II zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość bombowców.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 14,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 26000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-bomber",
+          "description_en": "Bomber — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11215,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Destroyer Mk II",
+      "name_pl": "Niszczyciel Mk II",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Niszczyciel Mk II",
+        "ogame_multitool": "Niszczyciel Mk II"
+      },
+      "description_en": "Researching the Destroyer Mk II increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Destroyers with each level.",
+      "description_pl": "Odkrycie Niszczyciela Mk II zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość niszczycieli.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 15,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 56000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-destroyer",
+          "description_en": "Destroyer — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11216,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Battlecruiser Mk II",
+      "name_pl": "Pancernik Mk II",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Pancernik Mk II",
+        "ogame_multitool": "Pancernik Mk II"
+      },
+      "description_en": "Researching the Battlecruiser Mk II increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Battlecruisers with each level.",
+      "description_pl": "Odkrycie Pancernika Mk II zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość pancerników.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 10000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 16,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 112000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-bc",
+          "description_en": "Battlecruiser — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 11217,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Robot Assistants",
+      "name_pl": "Roboty-Asystenci",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Roboty-Asystenci",
+        "ogame_multitool": "Roboty-Asystenci"
+      },
+      "description_en": "With Robot Assistants, research projects can be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Wykorzystanie robotów-asystentów pozwala dużo szybciej realizować projekty badawcze. Każdy kolejny poziom przyśpiesza prędkość badań.",
+      "base_cost": {
+        "metal": 300000,
+        "crystal": 180000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 11000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 17,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 224000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "research-time",
+          "description_en": "Research time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 11218,
+      "race": "humans",
+      "race_id": 1,
+      "race_name_en": "Humans",
+      "race_name_pl": "Ludzie",
+      "name_en": "Supercomputer",
+      "name_pl": "Superkomputer",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Superkomputer",
+        "ogame_multitool": "Superkomputer"
+      },
+      "description_en": "With the Supercomputer, astrophysics research projects can be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Superkomputer pozwala dużo szybciej realizować projekty badawcze z zakresu astrofizyki. Każdy kolejny poziom przyśpiesza prędkość badań.",
+      "base_cost": {
+        "metal": 500000,
+        "crystal": 300000,
+        "deuterium": 200000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 13000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "ogame_multitool",
+            "field": "cost_factor",
+            "value": 1.3,
+            "current": 1.2
+          }
+        ]
+      },
+      "slot": 18,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 448000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "astro-time",
+          "description_en": "Astrophysics time",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 12201,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Volcanic Batteries",
+      "name_pl": "Baterie Wulkaniczne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Baterie Wulkaniczne",
+        "ogame_multitool": "Baterie Wulkaniczne"
+      },
+      "description_en": "Volcanic Batteries increase the production of energy on all planets with each level.",
+      "description_pl": "Odkrycie baterii wulkanicznych podwyższa wraz z każdym poziomem produkcję energii na wszystkich planetach.",
+      "base_cost": {
+        "metal": 10000,
+        "crystal": 6000,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 1000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 1,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "energy",
+          "description_en": "Energy — Production",
+          "per_level": 0.25,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.25,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.25,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12202,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Acoustic Scanning",
+      "name_pl": "Akustyczne Sondowanie",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Akustyczne Sondowanie",
+        "ogame_multitool": "Akustyczne Sondowanie"
+      },
+      "description_en": "Researching Acoustic Scanning increases the crystal production on all planets with each level.",
+      "description_pl": "Odkrycie akustycznego sondowania zwiększa z każdym poziomem produkcję kryształów na wszystkich planetach.",
+      "base_cost": {
+        "metal": 7500,
+        "crystal": 12500,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 2,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 300000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "cry",
+          "description_en": "Crystal — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12203,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "High Energy Pump Systems",
+      "name_pl": "Wysokoenergetyczne Systemy Pomp",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokoenergetyczne Systemy Pomp",
+        "ogame_multitool": "Wysokoenergetyczne Systemy Pomp"
+      },
+      "description_en": "High Energy Pump Systems increase the production of deuterium on all planets with each level.",
+      "description_pl": "Wysokoenergetyczne systemy pomp podwyższają z każdym poziomem produkcję deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 15000,
+        "crystal": 10000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 3,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 400000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "deu",
+          "description_en": "Deuterium — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12204,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Cargo Hold Expansion",
+      "name_pl": "Rozszerzanie Ładowni (Statki Cywilne)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Rozszerzanie Ładowni (Statki Cywilne)",
+        "ogame_multitool": "Rozszerzanie Ładowni (Statki Cywilne)"
+      },
+      "description_en": "The Cargo Hold Expansion increases the cargo capacity of civilian ships on all planets with each level.",
+      "description_pl": "Rozszerzanie ładowni zwiększa z każdym poziomem ładowność statków cywilnych na wszystkich planetach.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 7500
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 3500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 4,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 500000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "civ-cargo",
+          "description_en": "Civil ships — Cargo capacity",
+          "per_level": 0.4,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.4,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.4,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12205,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Magma-Powered Production",
+      "name_pl": "Wydobywanie Magmowe",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wydobywanie Magmowe",
+        "ogame_multitool": "Wydobywanie Magmowe"
+      },
+      "description_en": "Magma-Powered Production increases the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Wydobywanie magmowe zwiększa z każdym kolejnym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 25000,
+        "crystal": 20000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 4500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 5,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 750000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12206,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Geothermal Power Plants",
+      "name_pl": "Elektrownie Geotermalne",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Elektrownie Geotermalne",
+        "ogame_multitool": "Elektrownie Geotermalne"
+      },
+      "description_en": "Geothermal Power Plants increase the production of energy on all planets with each level.",
+      "description_pl": "Elektrownie geotermalne podwyższają wraz z każdym poziomem produkcję energii na wszystkich planetach.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 6,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 1000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "energy",
+          "description_en": "Energy — Production",
+          "per_level": 0.25,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.25,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.25,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12207,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Depth Sounding",
+      "name_pl": "Sondowanie Głębinowe",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Sondowanie Głębinowe",
+        "ogame_multitool": "Sondowanie Głębinowe"
+      },
+      "description_en": "Researching Depth Sounding increases the metal production on all planets with each level.",
+      "description_pl": "Odkrycie sondowania głębinowego zwiększa z każdym poziomem produkcję metalu na wszystkich planetach.",
+      "base_cost": {
+        "metal": 70000,
+        "crystal": 40000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": [
+          {
+            "source": "ogame_multitool",
+            "field": "time",
+            "value": [
+              5000,
+              1.3
+            ],
+            "current": [
+              5500,
+              1.3
+            ]
+          }
+        ]
+      },
+      "slot": 7,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 1200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "met",
+          "description_en": "Metal — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12208,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Ion Crystal Enhancement",
+      "name_pl": "Wzmocnienie Kryształów Jonowych (Ciężki Myśliwiec)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wzmocnienie Kryształów Jonowych (Ciężki Myśliwiec)",
+        "ogame_multitool": "Wzmocnienie Kryształów Jonowych (Ciężki Myśliwiec)"
+      },
+      "description_en": "Researching the Ion Crystal Enhancement increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Heavy Fighters with each level.",
+      "description_pl": "Odkrycie wzmocnienia kryształów jonowych zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość ciężkich myśliwców.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 8,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 3000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-hf",
+          "description_en": "Heavy fighter — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12209,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Improved Stellarator",
+      "name_pl": "Ulepszony Stellarator",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Ulepszony Stellarator",
+        "ogame_multitool": "Ulepszony Stellarator"
+      },
+      "description_en": "Researching the Improved Stellarator reduces the costs and research time of plasma technology with each level.",
+      "description_pl": "Odkrycie ulepszonego stellaratora obniża wraz z każdym poziomem koszty i czas badań technologii plazmowej.",
+      "base_cost": {
+        "metal": 75000,
+        "crystal": 55000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 9,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 5000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-plasma-cost",
+          "description_en": "Plasma technology — Cost",
+          "per_level": 0.15,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-plasma-time",
+          "description_en": "Plasma technology — Time",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-plasma-cost": 0.15,
+        "rdc-plasma-time": 0.3
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.15,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 12210,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Hardened Diamond Drill Heads",
+      "name_pl": "Hartowane Diamentowe Świdry Wiertnicze",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Hartowane Diamentowe Świdry Wiertnicze",
+        "ogame_multitool": "Hartowane Diamentowe Świdry Wiertnicze"
+      },
+      "description_en": "Hardened Diamond Drill Heads increase the metal production on all planets with each level.",
+      "description_pl": "Hartowane diamentowe świdry wiertnicze zwiększają z każdym poziomem produkcję metalu na wszystkich planetach.",
+      "base_cost": {
+        "metal": 85000,
+        "crystal": 40000,
+        "deuterium": 35000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 10,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 7000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "met",
+          "description_en": "Metal — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12211,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Seismic Mining Technology",
+      "name_pl": "Sejsmiczna Technologia Wydobycia",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Sejsmiczna Technologia Wydobycia",
+        "ogame_multitool": "Sejsmiczna Technologia Wydobycia"
+      },
+      "description_en": "Researching Seismic Mining Technology increases the crystal production on all planets with each level.",
+      "description_pl": "Odkrycie sejsmicznej technologii wydobycia zwiększa z każdym poziomem produkcję kryształów na wszystkich planetach.",
+      "base_cost": {
+        "metal": 120000,
+        "crystal": 30000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 11,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 9000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "cry",
+          "description_en": "Crystal — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12212,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Magma-Powered Pump Systems",
+      "name_pl": "Magmowy System Pomp",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Magmowy System Pomp",
+        "ogame_multitool": "Magmowy System Pomp"
+      },
+      "description_en": "Magma-Powered Pump Systems increase the production of deuterium on all planets with each level.",
+      "description_pl": "Magmowe systemy pomp podwyższają wraz z każdym poziomem produkcję deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 100000,
+        "crystal": 40000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 12,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 11000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "deu",
+          "description_en": "Deuterium — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12213,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Ion Crystal Modules",
+      "name_pl": "Moduły Kryształów Jonowych",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Moduły Kryształów Jonowych",
+        "ogame_multitool": "Moduły Kryształów Jonowych"
+      },
+      "description_en": "With each level, Ion Crystal Modules reduce the Crawler’s energy consumption and increase its efficiency.",
+      "description_pl": "Moduły kryształów jonowych obniżają wraz z każdym poziomem zużycie energii i zwiększają wydajność Pełzacza.",
+      "base_cost": {
+        "metal": 200000,
+        "crystal": 100000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 13,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 13000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "crawler-energy",
+          "description_en": "Crawler — Energy consumption",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "crawler-eff",
+          "description_en": "Crawler — Efficiency",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "crawler-energy": 0.1,
+        "crawler-eff": 0.1
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12214,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Optimised Silo Construction Method",
+      "name_pl": "Zoptymalizowana Konstrukcja Silosów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Zoptymalizowana Konstrukcja Silosów",
+        "ogame_multitool": "Zoptymalizowana Konstrukcja Silosów"
+      },
+      "description_en": "Researching the Optimised Silo Construction Method reduces the costs and research time of missile silos with each level.",
+      "description_pl": "Odkrycie zoptymalizowanej konstrukcji silosów wraz z każdym poziomem obniża koszty i czas budowy silosów rakietowych.",
+      "base_cost": {
+        "metal": 220000,
+        "crystal": 110000,
+        "deuterium": 110000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 14,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 26000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-silo-cost",
+          "description_en": "Missile silo — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-silo-time",
+          "description_en": "Missile silo — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-silo-cost": 0.1,
+        "rdc-silo-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 12215,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Diamond Energy Transmitter",
+      "name_pl": "Diamentowy Przekaźnik Energii",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Diamentowy Przekaźnik Energii",
+        "ogame_multitool": "Diamentowy Przekaźnik Energii"
+      },
+      "description_en": "Diamond Energy Transmitters reduce the costs and research time of energy technology with each level.",
+      "description_pl": "Diamentowy przekaźnik energii obniża wraz z każdym poziomem koszty i czas badań technologii energetycznej.",
+      "base_cost": {
+        "metal": 240000,
+        "crystal": 120000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 15,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 56000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-energy-cost",
+          "description_en": "Energy technology — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-energy-time",
+          "description_en": "Energy technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-energy-cost": 0.1,
+        "rdc-energy-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 12216,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Obsidian Shield Reinforcement",
+      "name_pl": "Obsydianowe Wzmocnienie Osłon",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Obsydianowe Wzmocnienie Osłon",
+        "ogame_multitool": "Obsydianowe Wzmocnienie Osłon"
+      },
+      "description_en": "Researching the Obsidian Shield Reinforcement increases the structural integrity, shield strength as well as attack strength of defensive structures.",
+      "description_pl": "Odkrycie obsydianowego wzmocnienia osłon zwiększa z każdym poziomem punkty strukturalne, siłę osłon oraz siłę ataku systemów obronnych.",
+      "base_cost": {
+        "metal": 250000,
+        "crystal": 250000,
+        "deuterium": 250000
+      },
+      "cost_increase_factor": {
+        "metal": 1.4,
+        "crystal": 1.4,
+        "deuterium": 1.4
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 10000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 16,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 112000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "def-stats",
+          "description_en": "Defenses — All stats",
+          "per_level": 0.5,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.5,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.5,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 12217,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Rune Shields",
+      "name_pl": "Osłony Runiczne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Osłony Runiczne",
+        "ogame_multitool": "Osłony Runiczne"
+      },
+      "description_en": "Researching Rune Shields reduces the costs and duration of researching Armour Technology with each level.",
+      "description_pl": "Odkrycie osłon runicznych obniża wraz z każdym poziomem koszty i czas trwania badań opancerzenia.",
+      "base_cost": {
+        "metal": 500000,
+        "crystal": 300000,
+        "deuterium": 200000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 13000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 17,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 224000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-armour-cost",
+          "description_en": "Armour technology — Cost",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-armour-time",
+          "description_en": "Armour technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-armour-cost": 0.2,
+        "rdc-armour-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 12218,
+      "race": "rocktal",
+      "race_id": 2,
+      "race_name_en": "Rock'tal",
+      "race_name_pl": "Rock’talowie",
+      "name_en": "Rock’tal Collector Enhancement",
+      "name_pl": "Kolektorowe Wzmocnienie Rock`talów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Kolektorowe Wzmocnienie Rock`talów",
+        "ogame_multitool": "Kolektorowe Wzmocnienie Rock`talów"
+      },
+      "description_en": "The class bonuses as Collector increase with each level. All bonuses increase except: • Overloading Crawlers • Discount on acceleration (buildings)",
+      "description_pl": null,
+      "base_cost": {
+        "metal": 300000,
+        "crystal": 180000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 11000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 18,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 448000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "class-collector",
+          "description_en": "Class bonus — Collector",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13201,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Catalyser Technology",
+      "name_pl": "Technologia Katalizatora",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Technologia Katalizatora",
+        "ogame_multitool": "Technologia Katalizatora"
+      },
+      "description_en": "Researching Catalyser Technology increases the production of deuterium on all planets with each level.",
+      "description_pl": "Odkrycie technologii katalizatora podwyższa wraz z każdym poziomem produkcję deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 10000,
+        "crystal": 6000,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 1000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 1,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "deu",
+          "description_en": "Deuterium — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13202,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Plasma Drive",
+      "name_pl": "Napęd Plazmowy",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Napęd Plazmowy",
+        "ogame_multitool": "Napęd Plazmowy"
+      },
+      "description_en": "Researching the Plasma Drive increases the speed of all ships (excluding Deathstars) with each level.",
+      "description_pl": "Odkrycie napędu plazmowego zwiększa wraz z każdym poziomem prędkość wszystkich statków (oprócz gwiazdy śmierci).",
+      "base_cost": {
+        "metal": 7500,
+        "crystal": 12500,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 2,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 300000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "all-speed",
+          "description_en": "All ships (except Deathstar) — Speed",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13203,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Efficiency Module",
+      "name_pl": "Moduł Wydajności",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Moduł Wydajności",
+        "ogame_multitool": "Moduł Wydajności"
+      },
+      "description_en": "The Efficiency Module decreases the fuel consumption of all ships with each level.",
+      "description_pl": "Moduł wydajności wraz z każdym poziomem obniża zużycie paliwa wszystkich statków.",
+      "base_cost": {
+        "metal": 15000,
+        "crystal": 10000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 3,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 400000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "fuel",
+          "description_en": "Fuel consumption",
+          "per_level": 0.03,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 30,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.03,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.03,
+          "factor": 1,
+          "max_fraction": 0.3
+        }
+      ]
+    },
+    {
+      "techId": 13204,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Depot AI",
+      "name_pl": "SI Depozytu",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "SI Depozytu",
+        "ogame_multitool": "SI Depozytu"
+      },
+      "description_en": "The Depot AI reduces the costs and construction time for the Alliance Depot with each level.",
+      "description_pl": "SI depozytu obniża wraz z każdym poziomem koszty i czas budowy depozytu sojuszniczego.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 7500
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 3500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 4,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 500000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-depot-cost",
+          "description_en": "Alliance depot — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-depot-time",
+          "description_en": "Alliance depot — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-depot-cost": 0.1,
+        "rdc-depot-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 13205,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Light Fighter)",
+      "name_pl": "Remont Kapitalny (Lekki Myśliwiec)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Lekki Myśliwiec)",
+        "ogame_multitool": "Remont Kapitalny (Lekki Myśliwiec)"
+      },
+      "description_en": "The general overhaul of the Light Fighter increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Light Fighters with each level.",
+      "description_pl": "Remont kapitalny lekkiego myśliwca zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość lekkich myśliwców.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 4500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 5,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 750000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-lf",
+          "description_en": "Light fighter — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13206,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Automated Transport Lines",
+      "name_pl": "Zautomatyzowane Linie Wydobywcze",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Zautomatyzowane Linie Wydobywcze",
+        "ogame_multitool": "Zautomatyzowane Linie Wydobywcze"
+      },
+      "description_en": "Researching Automated Transport Lines increases the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Odkrycie zautomatyzowanych linii wydobywczych zwiększa z każdym kolejnym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 6,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 1000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.06,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.06,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.06,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13207,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Improved Drone AI",
+      "name_pl": "Ulepszona SI Drony",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Ulepszona SI Drony",
+        "ogame_multitool": "Ulepszona SI Drony"
+      },
+      "description_en": "Improved Drone AI reduces the costs and research time of spy technology with each level.",
+      "description_pl": "Ulepszona SI drony obniża wraz z każdym poziomem koszty i czas badań technologii szpiegowskiej.",
+      "base_cost": {
+        "metal": 70000,
+        "crystal": 40000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 7,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 1200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-espionage-cost",
+          "description_en": "Espionage technology — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-espionage-time",
+          "description_en": "Espionage technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-espionage-cost": 0.1,
+        "rdc-espionage-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 13208,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Experimental Recycling Technology",
+      "name_pl": "Eksperymentalna Technologia Recyklingu",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Eksperymentalna Technologia Recyklingu",
+        "ogame_multitool": "Eksperymentalna Technologia Recyklingu"
+      },
+      "description_en": "Researching the Experimental Recycling Technology increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Recyclers with each level.",
+      "description_pl": "Odkrycie eksperymentalnej technologii recyklingu zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość recyklerów.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 8,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 3000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-recycler",
+          "description_en": "Recycler — All stats",
+          "per_level": 1,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13209,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Cruiser)",
+      "name_pl": "Remont Kapitalny (Krążownik)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Krążownik)",
+        "ogame_multitool": "Remont Kapitalny (Krążownik)"
+      },
+      "description_en": "The general overhaul of the Cruiser increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Cruisers with each level.",
+      "description_pl": "Remont kapitalny krążownika zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość krążowników.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 9,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 5000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-cruiser",
+          "description_en": "Cruiser — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13210,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Slingshot Autopilot",
+      "name_pl": "Autopilot \"Slingshot\"",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Autopilot \"Slingshot\"",
+        "ogame_multitool": "Autopilot \"Slingshot\""
+      },
+      "description_en": "Researching the Slingshot Autopilot makes it possible to reclaim fuel when recalling the fleet. Each level increases the amount of fuel reclaimed.",
+      "description_pl": "Odkrycie autopilota \"slingshot\" pozwala na oszczędność paliwa w przypadku odwołania floty.",
+      "base_cost": {
+        "metal": 85000,
+        "crystal": 40000,
+        "deuterium": 35000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 10,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 7000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "fuel-recall",
+          "description_en": "Reclaimed fuel",
+          "per_level": 0.15,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": 90,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.15,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.15,
+          "factor": 1,
+          "max_fraction": 0.9
+        }
+      ]
+    },
+    {
+      "techId": 13211,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "High-Temperature Superconductors",
+      "name_pl": "Wysokotemperaturowe Nadprzewodniki",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wysokotemperaturowe Nadprzewodniki",
+        "ogame_multitool": "Wysokotemperaturowe Nadprzewodniki"
+      },
+      "description_en": "Researching High-Temperature Superconductors reduces the costs and research time of energy technology with each level.",
+      "description_pl": "Odkrycie wysokotemperaturowego nadprzewodnika obniża wraz z każdym poziomem koszty i czas badań technologii energetycznej.",
+      "base_cost": {
+        "metal": 120000,
+        "crystal": 30000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 11,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 9000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-energy-cost",
+          "description_en": "Energy technology — Cost",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-energy-time",
+          "description_en": "Energy technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-energy-cost": 0.1,
+        "rdc-energy-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 13212,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Battleship)",
+      "name_pl": "Remont Kapitalny (Okręt Wojenny)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Okręt Wojenny)",
+        "ogame_multitool": "Remont Kapitalny (Okręt Wojenny)"
+      },
+      "description_en": "The general overhaul of the Battleship increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Battleships with each level.",
+      "description_pl": "Remont kapitalny okrętu wojennego zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość okrętów wojennych.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 12,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 11000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-battleship",
+          "description_en": "Battleship — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13213,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Artificial Swarm Intelligence",
+      "name_pl": "Sztuczna Inteligencja Zbiorowa",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Sztuczna Inteligencja Zbiorowa",
+        "ogame_multitool": "Sztuczna Inteligencja Zbiorowa"
+      },
+      "description_en": "Researching Artificial Swarm Intelligence increases the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Odkrycie sztucznej inteligencji zbiorowej zwiększa z każdym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 200000,
+        "crystal": 100000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 13,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 13000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.06,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.06,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.06,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13214,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Battlecruiser)",
+      "name_pl": "Remont Kapitalny (Pancernik)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Pancernik)",
+        "ogame_multitool": "Remont Kapitalny (Pancernik)"
+      },
+      "description_en": "The general overhaul of the Battlecruiser increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Battlecruisers with each level.",
+      "description_pl": "Remont kapitalny pancernika zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość pancerników.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 14,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 26000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-bc",
+          "description_en": "Battlecruiser — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13215,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Bomber)",
+      "name_pl": "Remont Kapitalny (Bombowiec)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Bombowiec)",
+        "ogame_multitool": "Remont Kapitalny (Bombowiec)"
+      },
+      "description_en": "The general overhaul of the Bomber increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Bombers with each level.",
+      "description_pl": "Remont kapitalny bombowca zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość bombowców.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 15,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 56000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-bomber",
+          "description_en": "Bomber — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13216,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "General Overhaul (Destroyer)",
+      "name_pl": "Remont Kapitalny (Niszczyciel)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Remont Kapitalny (Niszczyciel)",
+        "ogame_multitool": "Remont Kapitalny (Niszczyciel)"
+      },
+      "description_en": "The general overhaul of the Destroyer increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Destroyers with each level.",
+      "description_pl": "Remont kapitalny niszczyciela zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość niszczycieli.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 10000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 16,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 112000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-destroyer",
+          "description_en": "Destroyer — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 13217,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Experimental Weapons Technology",
+      "name_pl": "Eksperymentalna Technologia Bojowa",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Eksperymentalna Technologia Bojowa",
+        "ogame_multitool": "Eksperymentalna Technologia Bojowa"
+      },
+      "description_en": "Researching Experimental Weapons Technology reduces the costs and research time of weapons technology with each level.",
+      "description_pl": "Odkrycie eksperymentalnej technologii bojowej obniża wraz z każdym poziomem koszty i czas badań technologii bojowej.",
+      "base_cost": {
+        "metal": 500000,
+        "crystal": 300000,
+        "deuterium": 200000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 13000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 17,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 224000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-weapons-cost",
+          "description_en": "Weapons technology — Cost",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-weapons-time",
+          "description_en": "Weapons technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-weapons-cost": 0.2,
+        "rdc-weapons-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 13218,
+      "race": "mecha",
+      "race_id": 3,
+      "race_name_en": "Mecha",
+      "race_name_pl": "Mechy",
+      "name_en": "Mechan General Enhancement",
+      "name_pl": "Wzmocnienie Generała Mechów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wzmocnienie Generała Mechów",
+        "ogame_multitool": "Wzmocnienie Generała Mechów"
+      },
+      "description_en": "The class bonuses as General increase with each level. All bonuses increase except: • Small chance to immediately destroy a Deathstar once in a battle using a light fighter • Wreckage at attack (transport to starting planet) • Detailed fleet speed settings • Discount on acceleration (shipyard)",
+      "description_pl": "Z każdym poziomem wzrastają bonusy klasy \"Generał\".",
+      "base_cost": {
+        "metal": 300000,
+        "crystal": 180000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 11000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 18,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 448000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "class-general",
+          "description_en": "Class bonus — General",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14201,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Heat Recovery",
+      "name_pl": "System Odzyskiwania Ciepła",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "System Odzyskiwania Ciepła",
+        "ogame_multitool": "System Odzyskiwania Ciepła"
+      },
+      "description_en": "Researching Heat Recovery decreases the fuel consumption of all ships with each level.",
+      "description_pl": "Badanie systemu odzyskiwania ciepła wraz z każdym poziomem obniża zużycie paliwa wszystkich statków.",
+      "base_cost": {
+        "metal": 10000,
+        "crystal": 6000,
+        "deuterium": 1000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 1000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 1,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "fuel",
+          "description_en": "Fuel consumption",
+          "per_level": 0.03,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 30,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.03,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.03,
+          "factor": 1,
+          "max_fraction": 0.3
+        }
+      ]
+    },
+    {
+      "techId": 14202,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Sulphide Process",
+      "name_pl": "Technika Procesowa Siarczków",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Technika Procesowa Siarczków",
+        "ogame_multitool": "Technika Procesowa Siarczków"
+      },
+      "description_en": "Researching the Sulphide Process increases the production of deuterium on all planets with each level.",
+      "description_pl": "Odkrycie techniki procesowej siarczków podwyższa z każdym poziomem produkcję deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 7500,
+        "crystal": 12500,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 2,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 300000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "deu",
+          "description_en": "Deuterium — Production",
+          "per_level": 0.08,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.08,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.08,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14203,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Psionic Network",
+      "name_pl": "Psioniczna Sieć",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Psioniczna Sieć",
+        "ogame_multitool": "Psioniczna Sieć"
+      },
+      "description_en": "Strengthening the Psionic Network reduces the chance of losing ships on expeditions with every level.",
+      "description_pl": "Wzmocnienie psionicznej sieci zmniejsza z każdym poziomem ryzyko utraty statków w trakcie ekspedycji.",
+      "base_cost": {
+        "metal": 15000,
+        "crystal": 10000,
+        "deuterium": 5000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 2500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 3,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 400000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-loss",
+          "description_en": "Expedition loss chance",
+          "per_level": 0.05,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.05,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.05,
+          "factor": 1,
+          "max_fraction": 0.5
+        }
+      ]
+    },
+    {
+      "techId": 14204,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Telekinetic Tractor Beam",
+      "name_pl": "Telekinetyczna Wiązka Holownicza",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Telekinetyczna Wiązka Holownicza",
+        "ogame_multitool": "Telekinetyczna Wiązka Holownicza"
+      },
+      "description_en": "Increases the number of ships which are found on expeditions.",
+      "description_pl": "Zwiększa liczbę statków, które można znaleźć w ramach ekspedycji.",
+      "base_cost": {
+        "metal": 20000,
+        "crystal": 15000,
+        "deuterium": 7500
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 3500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 4,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 500000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-fleet",
+          "description_en": "Expedition ships",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14205,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Enhanced Sensor Technology",
+      "name_pl": "Ulepszona Technologia Sensorów",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Ulepszona Technologia Sensorów",
+        "ogame_multitool": "Ulepszona Technologia Sensorów"
+      },
+      "description_en": "Researching Enhanced Sensor Technology increases the amount of resources that can be earned on expeditions with each level.",
+      "description_pl": "Odkrycie ulepszonej technologii sensorów zwiększa z każdym poziomem ilość surowców, które można pozyskać w ramach ekspedycji.",
+      "base_cost": {
+        "metal": 25000,
+        "crystal": 20000,
+        "deuterium": 10000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 4500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 5,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 750000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-res",
+          "description_en": "Expedition resources",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14206,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Neuromodal Compressor",
+      "name_pl": "Neuromodalny Kompresor",
+      "name_pl_verification": {
+        "status": "live_user_screenshot",
+        "proxyforgame": "Neuromodalny Kompresor",
+        "ogame_multitool": "Neuromodalny Kompresor"
+      },
+      "description_en": "Researching the Neuromodal Compressor increases the cargo capacity of civilian ships on all planets with each level.",
+      "description_pl": "Odkrycie neuromodalnego kompresora zwiększa z każdym poziomem ładowność statków cywilnych na wszystkich planetach.",
+      "base_cost": {
+        "metal": 50000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.3,
+        "crystal": 1.3,
+        "deuterium": 1.3
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 6,
+      "tier": 1,
+      "scope": "account",
+      "artefact_cost_to_choose": 200,
+      "population_requirement": {
+        "tier": 1,
+        "amount": 1000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "civ-cargo",
+          "description_en": "Civil ships — Cargo capacity",
+          "per_level": 0.4,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.4,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.4,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14207,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Neuro-Interface",
+      "name_pl": "Neuro-Interfejs",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Neuro-Interfejs",
+        "ogame_multitool": "Neuro-Interfejs"
+      },
+      "description_en": "With the Neuro-Interface, research projects can be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Wykorzystanie neuro-interfejsu pozwala dużo szybciej realizować projekty badawcze. Każdy kolejny poziom przyśpiesza prędkość badań.",
+      "base_cost": {
+        "metal": 70000,
+        "crystal": 40000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 5500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 7,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 1200000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "research-time",
+          "description_en": "Research time",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 14208,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Interplanetary Analysis Network",
+      "name_pl": "Superglobalna Sieć Analizy",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Superglobalna Sieć Analizy",
+        "ogame_multitool": "Superglobalna Sieć Analizy"
+      },
+      "description_en": "Enhancing the Interplanetary Analysis Network increases the range of all phalanx scans.",
+      "description_pl": "Wzmocnienie superglobalnej sieci analizy zwiększa zasięg skanera falangi.",
+      "base_cost": {
+        "metal": 80000,
+        "crystal": 50000,
+        "deuterium": 20000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 8,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 3000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "phalanx",
+          "description_en": "Sensor phalanx — Range",
+          "per_level": 0.6,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.6,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.6,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14209,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Overclocking (Heavy Fighter)",
+      "name_pl": "Przetaktowanie (Ciężki Myśliwiec)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Przetaktowanie (Ciężki Myśliwiec)",
+        "ogame_multitool": "Przetaktowanie (Ciężki Myśliwiec)"
+      },
+      "description_en": "Overclocking the Heavy Fighter systems increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Heavy Fighters with each level.",
+      "description_pl": "Przetaktowanie systemów ciężkich myśliwców zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość ciężkich myśliwców.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 6500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 9,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 5000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-hf",
+          "description_en": "Heavy fighter — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14210,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Telekinetic Drive",
+      "name_pl": "System Telekinetycznego Suwu",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "System Telekinetycznego Suwu",
+        "ogame_multitool": "System Telekinetycznego Suwu"
+      },
+      "description_en": "Developing the Telekinetic Drive increases fleet speed on expeditions with every level.",
+      "description_pl": "Ulepszanie systemu telekinetycznego suwu zwiększa z każdym poziomem prędkość floty na ekspedycjach.",
+      "base_cost": {
+        "metal": 85000,
+        "crystal": 40000,
+        "deuterium": 35000
+      },
+      "cost_increase_factor": {
+        "metal": 1.2,
+        "crystal": 1.2,
+        "deuterium": 1.2
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7000,
+        "duration_factor": 1.2,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 10,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 7000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-speed",
+          "description_en": "Expedition speed",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14211,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Sixth Sense",
+      "name_pl": "Szósty Zmysł",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Szósty Zmysł",
+        "ogame_multitool": "Szósty Zmysł"
+      },
+      "description_en": "Sharpening the Sixth Sense increases the amount of resources that can be earned on expeditions with each level.",
+      "description_pl": "Wyostrzanie szóstego zmysłu zwiększa z każdym poziomem ilość surowców, które można pozyskać w ramach ekspedycji.",
+      "base_cost": {
+        "metal": 120000,
+        "crystal": 30000,
+        "deuterium": 25000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 7500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 11,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 9000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-res",
+          "description_en": "Expedition resources",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14212,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Psychoharmoniser",
+      "name_pl": "Psycho-Harmonizer",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Psycho-Harmonizer",
+        "ogame_multitool": "Psycho-Harmonizer"
+      },
+      "description_en": "Researching the Psychoharmoniser increases the production of metal, crystals and deuterium on all planets with each level.",
+      "description_pl": "Odkrycie psycho-harmonizera zwiększa z każdym poziomem produkcję metalu, kryształu i deuteru na wszystkich planetach.",
+      "base_cost": {
+        "metal": 100000,
+        "crystal": 40000,
+        "deuterium": 30000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 12,
+      "tier": 2,
+      "scope": "account",
+      "artefact_cost_to_choose": 400,
+      "population_requirement": {
+        "tier": 2,
+        "amount": 11000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "allprod",
+          "description_en": "All resources — Production",
+          "per_level": 0.06,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.06,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.06,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14213,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Efficient Swarm Intelligence",
+      "name_pl": "Wydajna Inteligencja Zbiorowa",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wydajna Inteligencja Zbiorowa",
+        "ogame_multitool": "Wydajna Inteligencja Zbiorowa"
+      },
+      "description_en": "Efficient Swarm Intelligence allows regular and lifeform research projects to be completed much faster. Each level increases the speed of research.",
+      "description_pl": "Dzięki wydajnej inteligencji zbiorowej można szybciej kończyć normalne projekty badawcze oraz projekty badawcze formy życia.",
+      "base_cost": {
+        "metal": 200000,
+        "crystal": 100000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 8500,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 13,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 13000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "research-time",
+          "description_en": "Research time",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 14214,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Overclocking (Large Cargo)",
+      "name_pl": "Przetaktowanie (Duży Transporter)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Przetaktowanie (Duży Transporter)",
+        "ogame_multitool": "Przetaktowanie (Duży Transporter)"
+      },
+      "description_en": "Overclocking Large Cargo ships increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Largo Cargo ships with each level.",
+      "description_pl": "Przetaktowanie systemów dużego transportera zwiększa z każdym poziomem ich punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz prędkość.",
+      "base_cost": {
+        "metal": 160000,
+        "crystal": 120000,
+        "deuterium": 50000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 14,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 26000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-lc",
+          "description_en": "Large cargo — All stats",
+          "per_level": 1,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14215,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Gravitation Sensors",
+      "name_pl": "Sensory Grawitacyjne",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Sensory Grawitacyjne",
+        "ogame_multitool": "Sensory Grawitacyjne"
+      },
+      "description_en": "Gravitation Sensors increase the amount of Dark Matter that can be earned on expeditions with each level.",
+      "description_pl": "Sensory grawitacyjne zwiększają z każdym poziomem ilość Antymaterii, którą można pozyskać w ramach ekspedycji.",
+      "base_cost": {
+        "metal": 240000,
+        "crystal": 120000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 9500,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 15,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 56000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "expo-dm",
+          "description_en": "Expedition Dark Matter",
+          "per_level": 0.1,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.1,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.1,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14216,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Overclocking (Battleship)",
+      "name_pl": "Przetaktowanie (Okręt Wojenny)",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Przetaktowanie (Okręt Wojenny)",
+        "ogame_multitool": "Przetaktowanie (Okręt Wojenny)"
+      },
+      "description_en": "Overclocking the Battleship increases the structural integrity, shield strength, firepower, cargo capacity and basic speed of Battleships with each level.",
+      "description_pl": "Przetaktowanie systemów okrętów wojennych zwiększa z każdym poziomem punkty strukturalne, siłę osłon, siłę ognia, ładowność oraz podstawową prędkość okrętów wojennych.",
+      "base_cost": {
+        "metal": 320000,
+        "crystal": 240000,
+        "deuterium": 100000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 10000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 16,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 112000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "ship-battleship",
+          "description_en": "Battleship — All stats",
+          "per_level": 0.3,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.3,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.3,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    },
+    {
+      "techId": 14217,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Psionic Shield Matrix",
+      "name_pl": "Psioniczna Matryca Ochronna",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Psioniczna Matryca Ochronna",
+        "ogame_multitool": "Psioniczna Matryca Ochronna"
+      },
+      "description_en": "Enhancing the Psionic Shield Matrix reduces the costs and research time of shield technology with each level.",
+      "description_pl": "Ulepszenie psionicznej matrycy ochronnej obniża z każdym poziomem koszty i czas badań technologii ochronnej.",
+      "base_cost": {
+        "metal": 500000,
+        "crystal": 300000,
+        "deuterium": 200000
+      },
+      "cost_increase_factor": {
+        "metal": 1.5,
+        "crystal": 1.5,
+        "deuterium": 1.5
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 13000,
+        "duration_factor": 1.3,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 17,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 224000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "rdc-shielding-cost",
+          "description_en": "Shielding technology — Cost",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 50,
+          "formula": "per_level*L"
+        },
+        {
+          "type": "rdc-shielding-time",
+          "description_en": "Shielding technology — Time",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "decrease",
+          "cap": 99,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": {
+        "rdc-shielding-cost": 0.2,
+        "rdc-shielding-time": 0.2
+      },
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.5
+        },
+        {
+          "index": 2,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": 0.99
+        }
+      ]
+    },
+    {
+      "techId": 14218,
+      "race": "kaelesh",
+      "race_id": 4,
+      "race_name_en": "Kaelesh",
+      "race_name_pl": "Kaeleshowie",
+      "name_en": "Kaelesh Discoverer Enhancement",
+      "name_pl": "Wzmocnienie Odkrywcy Kaeleshów",
+      "name_pl_verification": {
+        "status": "two_secondary_sources_agree",
+        "proxyforgame": "Wzmocnienie Odkrywcy Kaeleshów",
+        "ogame_multitool": "Wzmocnienie Odkrywcy Kaeleshów"
+      },
+      "description_en": "The class bonuses as Discoverer increase with each level. All bonuses increase except: • Debris fields created on expeditions are visible in the Galaxy view • Loot from inactive players • Discount on acceleration (research)",
+      "description_pl": "Z każdym poziomem wzrastają bonusy klasy \"Odkrywca\".",
+      "base_cost": {
+        "metal": 300000,
+        "crystal": 180000,
+        "deuterium": 120000
+      },
+      "cost_increase_factor": {
+        "metal": 1.7,
+        "crystal": 1.7,
+        "deuterium": 1.7
+      },
+      "cost_formula": "floor((1-reduction)*base_cost[resource]*cost_increase_factor[resource]**(L-1)*L)",
+      "time": {
+        "duration_base": 11000,
+        "duration_factor": 1.4,
+        "unit": "seconds"
+      },
+      "prerequisites": {},
+      "crosscheck": {
+        "lfmaster": true,
+        "ogame_multitool": true,
+        "ogame_infinity": true,
+        "differences": []
+      },
+      "slot": 18,
+      "tier": 3,
+      "scope": "account",
+      "artefact_cost_to_choose": 600,
+      "population_requirement": {
+        "tier": 3,
+        "amount": 448000000,
+        "source": "unlock_guide",
+        "note": "Applies to the corresponding population tier on the planet where the technology is installed."
+      },
+      "effects": [
+        {
+          "type": "class-discoverer",
+          "description_en": "Class bonus — Discoverer",
+          "per_level": 0.2,
+          "unit": "percent",
+          "direction": "increase",
+          "cap": null,
+          "formula": "per_level*L"
+        }
+      ],
+      "bonus_per_level": 0.2,
+      "lfmaster_2023_bonus_parameters": [
+        {
+          "index": 1,
+          "base": 0.2,
+          "factor": 1,
+          "max_fraction": null
+        }
+      ]
+    }
+  ]
+}

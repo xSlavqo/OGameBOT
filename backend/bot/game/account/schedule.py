@@ -60,7 +60,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v34_stable_pass_cache"
+_SCHED_LOGIC = "build_seq_v35_lf_shared_axis"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -487,6 +487,13 @@ def _scheme_fingerprint(planet: Planet, limit: int, now: float | None = None) ->
             str(int(shipyard_busy_until(planet, moment))),
             str(int(shipyard_blocked_until(planet, moment)[0])),
             str(int(_hub_fed_flag(planet))),
+            str(getattr(planet, "lf_race", "") or ""),
+            str(getattr(planet, "lf_target_tier", "") or ""),
+            str(int(bool(getattr(planet, "lf_caps_override", False)))),
+            str(sorted((str(k), int(v or 0)) for k, v in (planet.lf_buildings or {}).items())),
+            str(int(planet.lf_target_housing)),
+            str(int(planet.lf_target_lab)),
+            str(int(planet.lf_target_t2)),
             _SCHED_LOGIC,
         ]
     )
@@ -704,6 +711,7 @@ def _simulate_orders(
     planet: Planet,
     moment: float,
     orders: list[dict[str, Any]],
+    lf_buildings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Narysuj oś dla gotowej listy zleceń (czasy absolutne już ustalone)."""
     levels = _levels_from_planet(planet)
@@ -742,7 +750,12 @@ def _simulate_orders(
     points.append(_point(moment, cursor, stock, storage, potential, _effective(stock, storage, potential)))
 
     # posortuj starty; drop w start_at (paczka w tej samej chwili = jeden skok na osi)
-    pending = sorted(orders, key=lambda o: float(o["start_at"]))
+    paint = list(orders)
+    for row in lf_buildings or []:
+        item = dict(row)
+        item["_lf_paint"] = True
+        paint.append(item)
+    pending = sorted(paint, key=lambda o: float(o["start_at"]))
     idx = 0
     while idx < len(pending):
         order0 = pending[idx]
@@ -805,16 +818,23 @@ def _simulate_orders(
             complete_at = float(order["complete_at"])
             if complete_at < start_at:
                 complete_at = start_at + max(1, int(order.get("seconds") or 1))
-            enriched = _enrich_order({
-                **order,
-                "start_at": start_at,
-                "complete_at": complete_at,
-            })
+            if order.get("_lf_paint") or str(order.get("kind") or "") == "lf_building":
+                enriched = dict(order)
+                enriched["name"] = str(order.get("name") or "")
+                enriched["label"] = str(order.get("label") or enriched["name"] or "FŻ")
+                event_kind = "lf_build_start"
+            else:
+                enriched = _enrich_order({
+                    **order,
+                    "start_at": start_at,
+                    "complete_at": complete_at,
+                })
+                event_kind = "build_start"
             events.append({
                 "t": start_at,
                 "h": round((start_at - moment) / 3600.0, 6),
-                "kind": "build_start",
-                "item_id": int(enriched["item_id"]),
+                "kind": event_kind,
+                "item_id": int(enriched.get("item_id") or enriched.get("tech_id") or 0),
                 "to_level": int(enriched.get("to_level") or 0),
                 "quantity": int(enriched.get("quantity") or 1),
                 "name": enriched["name"],
@@ -829,14 +849,15 @@ def _simulate_orders(
                 "cost_crystal": int(order["crystal"]),
                 "cost_deuterium": int(order["deuterium"]),
             })
-            active.append({
-                "item_id": int(order["item_id"]),
-                "kind": order.get("kind") or "building",
-                "to_level": int(order.get("to_level") or 0),
-                "quantity": int(order.get("quantity") or 1),
-                "start_at": start_at,
-                "complete_at": complete_at,
-            })
+            if not (order.get("_lf_paint") or str(order.get("kind") or "") == "lf_building"):
+                active.append({
+                    "item_id": int(order.get("item_id") or 0),
+                    "kind": order.get("kind") or "building",
+                    "to_level": int(order.get("to_level") or 0),
+                    "quantity": int(order.get("quantity") or 1),
+                    "start_at": start_at,
+                    "complete_at": complete_at,
+                })
 
         # po dropie: jeden punkt (+1 ms) = pionowy skok; bez duplikatu w tej samej chwili
         points.append(
@@ -851,8 +872,9 @@ def _simulate_orders(
         )
         cursor = start_at
 
-    if orders:
-        end_t = max(float(o["complete_at"]) for o in orders)
+    end_src = list(orders) + list(lf_buildings or [])
+    if end_src:
+        end_t = max(float(o["complete_at"]) for o in end_src)
         if end_t > cursor + 1e-9:
             cursor, potential, storage, sats, active = _advance(
                 moment, cursor, end_t, stock, storage, potential, drops,
@@ -1575,6 +1597,7 @@ def schedule_scheme(
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
     hub_fed: bool | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     """Układ zaleceń ROI na osi: kolejka ≤5, lock ogona po przerwie ≥ _GAP_SEC."""
     moment = time.time() if now is None else float(now)
@@ -1605,11 +1628,23 @@ def schedule_scheme(
         fresh = simulate(planet, moment, limit=limit, hub_fed=_hub_fed_flag(planet, hub_fed))
         orders = _apply_drift(cache_key, finger, moment, fresh)
         _persist_plan_cache()
-    painted = _simulate_orders(planet, moment, orders)
+    from backend.bot.game.account.axis import simulate_planet_axis
+
+    axis = simulate_planet_axis(
+        planet,
+        moment,
+        eco_orders=orders,
+        include_lf=include_lf,
+        hub_fed=_hub_fed_flag(planet, hub_fed),
+    )
+    orders = list(axis.get("orders") or orders)
+    lf_raw = list(axis.get("lf_buildings") or [])
+    painted = _simulate_orders(planet, moment, orders, lf_buildings=lf_raw)
     # Paid z gry poza dryfem — sztywne czasy z DOM.
     # Nowe kroki: start 5 s po realnym czasie surowców.
     planned = _delay_new_starts(list(painted["orders"]), moment)
     planned = _snap_ready_first_start(planet, planned, moment)
+    lf_rows = _delay_new_starts(lf_raw, moment)
     all_orders = _paid_as_orders(planet, moment) + planned
     build_n = 0
     for row in all_orders:
@@ -1630,6 +1665,10 @@ def schedule_scheme(
         "from": moment,
         "scheme": scheme,
         "orders": all_orders,
+        "buildings": list(axis.get("buildings") or []),
+        "shipyard": list(axis.get("shipyard") or []),
+        "lf_buildings": lf_rows if include_lf else [],
+        "include_lf": bool(include_lf),
         "stop": stop,
         "points": painted["points"],
         "events": painted["events"],
@@ -1682,6 +1721,7 @@ def request_and_schedule(
     now: float | None = None,
     limit: int = _SCHEME_LIMIT,
     hub_fed: bool | None = None,
+    include_lf: bool = True,
 ) -> dict[str, Any]:
     """Planeta: zegar + ROI + planer; bez budów godzina startu stoi."""
     moment = time.time() if now is None else float(now)
@@ -1708,6 +1748,7 @@ def request_and_schedule(
         now=moment,
         limit=limit,
         hub_fed=_hub_fed_flag(planet, hub_fed),
+        include_lf=include_lf,
     )
 
 

@@ -161,13 +161,38 @@ def go_to_supplies(page) -> bool:
     )
 
 
-def go_to_lifeform_buildings(page) -> bool:
-    return _go_left(
+def _lf_buildings_or_settings_here(page) -> bool:
+    """True gdy jesteśmy na budynkach FŻ albo gra przekierowała na wybór rasy."""
+    if _already_here(
         page,
         component="lfbuildings",
-        link_selector="#menuTable a.menubutton[href*='component=lfbuildings']",
+        href_part="component=lfbuildings",
         markers=("#lfbuildingscomponent",),
-    )
+    ):
+        return True
+    url_comp = _url_component(_page_url(page))
+    if url_comp == "lfsettings":
+        return True
+    return _any_visible(page, ("#lfsettingscomponent", "#lfsettings"))
+
+
+def go_to_lifeform_buildings(page) -> bool:
+    """Wejście w Forma życia. Bez wybranej rasy gra ląduje na lfsettings — to też sukces nawigacji."""
+    if _already_here(
+        page,
+        component="lfbuildings",
+        href_part="component=lfbuildings",
+        markers=("#lfbuildingscomponent",),
+    ):
+        return True
+    if not _click_menu(page, "#menuTable a.menubutton[href*='component=lfbuildings']"):
+        return False
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        if _lf_buildings_or_settings_here(page):
+            return True
+        time.sleep(0.25)
+    return False
 
 
 def go_to_facilities(page) -> bool:
@@ -313,7 +338,7 @@ def go_to_lifeform_research(page) -> bool:
         page,
         component="lfresearch",
         link_selector="#menuTable .menu_icon a[href*='component=lfresearch']",
-        markers=("#lfresearchcomponent",),
+        markers=("#lfresearchcomponent", "#lfresearch .tier1Container", ".tier1Container"),
     )
 
 

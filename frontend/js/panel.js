@@ -58,6 +58,150 @@ function formatEventboxTimer(eb) {
   return parts.join(" · ") || "—";
 }
 
+function formatEventboxCompact(eb) {
+  if (!eb || typeof eb !== "object") return "";
+  const parts = [];
+  if (eb.alert_mode) parts.push("atak");
+  const cd = formatCountdown(eb.next_at);
+  if (cd) parts.push(`za ${cd}`);
+  const h = Number(eb.hostile || 0);
+  const n = Number(eb.neutral || 0);
+  const f = Number(eb.friendly || 0);
+  const bits = [];
+  if (h > 0) bits.push(`${h} wrog.`);
+  if (n > 0) bits.push(`${n} neut.`);
+  if (f > 0) bits.push(`${f} soj.`);
+  if (bits.length) parts.push(bits.join(" / "));
+  else if (!eb.alert_mode && !cd) parts.push("cisza");
+  return parts.join(" · ");
+}
+
+function cleanNoticeText(text) {
+  return String(text || "")
+    .replace(/^\[USER\]\s*/i, "")
+    .trim();
+}
+
+function noticeKindOf(data, note) {
+  const kind = String((data && data.notice_kind) || "").toLowerCase();
+  if (kind === "ok" || kind === "warn" || kind === "error") return kind;
+  const raw = String((data && data.notice) || "");
+  if (/^\[USER\]/i.test(raw)) return "ok";
+  if (String((data && data.state) || "") === "error") return "error";
+  return note ? "warn" : "";
+}
+
+function formatFleetLine(data) {
+  const fleet = (data && data.fleet) || {};
+  const bits = [];
+  const slotsMax = Number(fleet.slots_max || 0);
+  const slotsUsed = Number(fleet.slots_used || 0);
+  if (slotsMax > 0) bits.push(`Sloty ${slotsUsed}/${slotsMax}`);
+  const expoMax = Number(fleet.expo_max || 0);
+  const expoUsed = Number(fleet.expo_used || 0);
+  const phase = String(fleet.expo_phase || (data.expedition_timer && data.expedition_timer.phase) || "");
+  if (expoMax > 0) bits.push(`Ekspo ${expoUsed}/${expoMax}`);
+  else if (phase === "flying" || expoUsed > 0) bits.push("Ekspo w locie");
+  if (fleet.lf_enabled) {
+    const done = Number(fleet.lf_done || 0);
+    const limit = Number(fleet.lf_limit || 0);
+    bits.push(limit > 0 ? `FŻ ${done}/${limit}` : "FŻ");
+  }
+  const eb = formatEventboxCompact(data && data.eventbox);
+  if (eb) bits.push(eb);
+  return bits.join(" · ") || "—";
+}
+
+function formatUpcomingEta(at) {
+  const left = Math.max(0, Math.round(Number(at) - Date.now() / 1000));
+  if (left <= 0) return "teraz";
+  if (left < 60) return `za ${left}s`;
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  if (h > 0) return `za ${h}h ${String(m).padStart(2, "0")}m`;
+  return `za ${m}m`;
+}
+
+let upcomingCache = [];
+let upcomingSig = "";
+
+function upcomingSignature(rows) {
+  return (rows || [])
+    .map((row) => `${row.kind}|${row.label}|${row.detail}|${row.at}`)
+    .join(";");
+}
+
+function tickUpcomingEtas() {
+  const list = document.getElementById("upcoming-list");
+  if (!list || !upcomingCache.length) return;
+  upcomingCache.forEach((row, i) => {
+    const el = list.querySelector(`[data-up="${i}"] .ue`);
+    if (el) el.textContent = formatUpcomingEta(row.at);
+  });
+}
+
+function renderUpcoming(rows) {
+  const list = document.getElementById("upcoming-list");
+  if (!list) return;
+  const items = Array.isArray(rows) ? rows : [];
+  upcomingCache = items;
+  if (!items.length) {
+    if (upcomingSig !== "empty") {
+      list.innerHTML = `<li class="upcoming-empty">Brak zaplanowanych akcji</li>`;
+      upcomingSig = "empty";
+    }
+    return;
+  }
+  const sig = upcomingSignature(items);
+  if (sig !== upcomingSig) {
+    list.innerHTML = items
+      .map(
+        (row, i) =>
+          `<li data-up="${i}">` +
+          `<span class="uk">${esc(row.label || "")}</span>` +
+          `<span class="ud">${esc(row.detail || "—")}</span>` +
+          `<span class="ue">${esc(formatUpcomingEta(row.at))}</span>` +
+          `</li>`,
+      )
+      .join("");
+    upcomingSig = sig;
+    return;
+  }
+  tickUpcomingEtas();
+}
+
+let powerClickLock = false;
+
+function renderPowerButton(data) {
+  const btn = document.getElementById("btn-power");
+  if (!btn) return;
+  const state = String((data && data.state) || "idle").toLowerCase();
+  const alive = Boolean(data && data.alive);
+  const starting = state === "starting" || (powerClickLock && !alive);
+  const stopping = state === "stopping" || (powerClickLock && alive);
+  btn.classList.remove("is-start", "is-stop", "is-busy");
+  if (starting) {
+    btn.disabled = true;
+    btn.textContent = "Uruchamianie…";
+    btn.classList.add("is-busy");
+    return;
+  }
+  if (stopping) {
+    btn.disabled = true;
+    btn.textContent = "Zatrzymywanie…";
+    btn.classList.add("is-busy");
+    return;
+  }
+  btn.disabled = false;
+  if (alive || state === "running") {
+    btn.textContent = "Stop";
+    btn.classList.add("is-stop");
+    return;
+  }
+  btn.textContent = "Start";
+  btn.classList.add("is-start");
+}
+
 function formatBotState(raw) {
   const key = String(raw || "idle").toLowerCase();
   const map = {
@@ -84,10 +228,13 @@ async function refreshStatus() {
       stateEl.setAttribute("data-state", st.key);
     }
     const msg = String(data.message || "").trim();
-    document.getElementById("message").textContent = msg || "—";
+    const msgEl = document.getElementById("message");
+    if (msgEl && msgEl.textContent !== (msg || "—")) {
+      msgEl.textContent = msg || "—";
+    }
 
     const notice = document.getElementById("notice");
-    const note = String(data.notice || "").trim();
+    const note = cleanNoticeText(data.notice);
     // Bez duplikatu komunikatu / pustego wiersza.
     const showNotice =
       Boolean(note) &&
@@ -95,21 +242,24 @@ async function refreshStatus() {
       !note.toLowerCase().includes(msg.toLowerCase().slice(0, 24));
     if (notice) {
       notice.hidden = !showNotice;
-      notice.textContent = showNotice ? note : "";
-      notice.classList.toggle("alert", showNotice);
+      const nextNote = showNotice ? note : "";
+      if (notice.textContent !== nextNote) notice.textContent = nextNote;
+      const kind = showNotice ? noticeKindOf(data, note) : "";
+      notice.classList.toggle("ok", kind === "ok");
+      notice.classList.toggle("warn", kind === "warn");
+      notice.classList.toggle("error", kind === "error");
+      notice.classList.toggle("alert", kind === "error");
     }
 
-    const expoEl = document.getElementById("expo-timer");
-    if (expoEl) expoEl.textContent = formatExpoTimer(data.expedition_timer);
-    const ebEl = document.getElementById("eventbox-timer");
-    if (ebEl) {
-      ebEl.textContent = formatEventboxTimer(data.eventbox);
-      ebEl.classList.toggle("alert", Boolean(data.eventbox && data.eventbox.alert_mode));
+    const fleetEl = document.getElementById("fleet-line");
+    if (fleetEl) {
+      const line = formatFleetLine(data);
+      if (fleetEl.textContent !== line) fleetEl.textContent = line;
+      fleetEl.classList.toggle("alert", Boolean(data.eventbox && data.eventbox.alert_mode));
     }
 
-    const alive = Boolean(data.alive);
-    document.getElementById("btn-start").disabled = alive;
-    document.getElementById("btn-stop").disabled = !alive;
+    renderUpcoming(data.upcoming);
+    renderPowerButton(data);
 
     const verEl = document.getElementById("app-version");
     if (verEl && data.version) {
@@ -1963,6 +2113,7 @@ function fmtDispatchWait(ts) {
 function dispatchPrioRank(row) {
   const kind = dispatchPackKind(row);
   if (kind === "research" || kind === "both") return 0;
+  if (kind === "lf") return 3;
   const p = String(row.priority || "");
   if (p === "pilne") return 0;
   if (p === "wysokie") return 1;
@@ -1971,7 +2122,7 @@ function dispatchPrioRank(row) {
 
 function dispatchPackKind(row) {
   const kind = String((row && row.pack_kind) || "");
-  if (kind === "research" || kind === "both" || kind === "build") return kind;
+  if (kind === "research" || kind === "both" || kind === "build" || kind === "lf") return kind;
   if (String((row && row.purpose) || "") === "research" && String((row && row.research_label) || "").trim()) {
     return Array.isArray(row.orders) && row.orders.length ? "both" : "research";
   }
@@ -1984,6 +2135,9 @@ function dispatchPrioPill(row) {
   const bits = [];
   if (kind === "research" || kind === "both") {
     bits.push(`<span class="dispatch-pill is-badania">BADANIA</span>`);
+  }
+  if (kind === "lf" || String(row.lf_label || "").trim()) {
+    bits.push(`<span class="dispatch-pill is-fz">FŻ</span>`);
   }
   if (p === "pilne") bits.push(`<span class="dispatch-pill is-pilne">PILNE</span>`);
   else if (p === "wysokie") bits.push(`<span class="dispatch-pill is-goni">GONI</span>`);
@@ -2073,6 +2227,13 @@ function dispatchBuildLine(row) {
   return `<div class="dispatch-pack">${esc(head + (list || "—"))}${satTxt} · ${esc(cost)}</div>`;
 }
 
+function dispatchLfLine(row) {
+  const label = String(row.lf_label || "").trim();
+  if (!label && dispatchPackKind(row) !== "lf") return "";
+  const cost = fmtDispatchMkd(row.lf_metal, row.lf_crystal, row.lf_deuterium);
+  return `<div class="dispatch-lf">${esc(`FŻ: ${label || "kolejka"} · ${cost}`)}</div>`;
+}
+
 function dispatchPackLine(row) {
   const kind = dispatchPackKind(row);
   const parts = [];
@@ -2080,10 +2241,12 @@ function dispatchPackLine(row) {
     const line = dispatchResearchLine(row);
     if (line) parts.push(line);
   }
-  if (kind !== "research") {
+  if (kind !== "research" && kind !== "lf") {
     const line = dispatchBuildLine(row);
     if (line) parts.push(line);
   }
+  const lf = dispatchLfLine(row);
+  if (lf) parts.push(lf);
   return parts.join("");
 }
 
@@ -2869,6 +3032,7 @@ function resizePlanetsCharts() {
   if (planetsChart) planetsChart.resize();
   if (planetsLaneBuildings) planetsLaneBuildings.resize();
   if (planetsLaneShips) planetsLaneShips.resize();
+  if (planetsLaneLf) planetsLaneLf.resize();
 }
 
 window.addEventListener("resize", () => {
@@ -2907,15 +3071,24 @@ async function refreshPlanets() {
 
 bindLfDiscoveryResetCursors();
 
-document.getElementById("btn-start").addEventListener("click", async () => {
-  ensureNotifyPermission();
-  await post("/api/control/start");
-  refreshStatus();
-});
-
-document.getElementById("btn-stop").addEventListener("click", async () => {
-  await post("/api/control/hard-stop");
-  refreshStatus();
+document.getElementById("btn-power").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-power");
+  if (!btn || btn.disabled || powerClickLock) return;
+  const alive = Boolean(lastStatus && lastStatus.alive);
+  powerClickLock = true;
+  renderPowerButton(lastStatus || { alive, state: alive ? "running" : "idle" });
+  try {
+    if (alive) {
+      await post("/api/control/hard-stop");
+    } else {
+      ensureNotifyPermission();
+      await post("/api/control/start");
+    }
+  } finally {
+    await refreshStatus();
+    powerClickLock = false;
+    renderPowerButton(lastStatus);
+  }
 });
 
 function waitPanelBack() {
@@ -3120,12 +3293,20 @@ const PLANETS_SOFT_MS = 1000;
 const PLANETS_HEAVY_MS = 5000;
 /** Trwa ciężkie odświeżenie (account+timeline+schedule) — soft nie maluje w pół drogi. */
 let planetsHeavyBusy = false;
+/** Rośnie przy przełączeniu FŻ — stary heavy tick nie nadpisuje nowego planu. */
+let planetsChartsEpoch = 0;
 /** Soft custom bywa ślepy na STOP↔plan — pełny redraw przy zmianie. */
 let planetsLastOrderCount = -1;
 let planetsLastHadStop = false;
 let planetsChart = null;
 let planetsLaneBuildings = null;
 let planetsLaneShips = null;
+let planetsLaneLf = null;
+/** Checkbox FŻ na Wykresach: schedule z include_lf. */
+let chartsIncludeLf = true;
+try {
+  chartsIncludeLf = localStorage.getItem("ogameChartsIncludeLf") !== "0";
+} catch (_) {}
 let planetsChartZoom = null;
 let planetsChartZoomFor = "";
 let planetsTipLock = null;
@@ -3826,7 +4007,7 @@ function disposePlanetsChart() {
   try {
     if (typeof echarts !== "undefined") echarts.disconnect(TIMELINE_GROUP);
   } catch (_) {}
-  for (const chart of [planetsChart, planetsLaneBuildings, planetsLaneShips]) {
+  for (const chart of [planetsChart, planetsLaneBuildings, planetsLaneShips, planetsLaneLf]) {
     if (chart) {
       try {
         chart.dispose();
@@ -3836,6 +4017,7 @@ function disposePlanetsChart() {
   planetsChart = null;
   planetsLaneBuildings = null;
   planetsLaneShips = null;
+  planetsLaneLf = null;
   planetsResourcePoints = null;
   planetsSoftXRange = null;
   planetsZoomUserSet = false;
@@ -3848,7 +4030,7 @@ function timelineAxisRange(series, points) {
   const fromSec =
     Number(series && series.from) || Number(points[0] && points[0].t) || Date.now() / 1000;
   const xMin = fromSec * 1000;
-  const orders = (series && series.orders) || [];
+  const orders = mergedPlanOrders(series);
   const orderEnds = orders
     .map((o) => Number(o.complete_at) * 1000)
     .filter((t) => Number.isFinite(t) && t > 0);
@@ -4022,6 +4204,7 @@ function applyTimelineZoomWindow(startValue, endValue, { skipChart = null, immed
     [planetsChart, mainDz],
     [planetsLaneBuildings, laneDz],
     [planetsLaneShips, laneDz],
+    [planetsLaneLf, laneDz],
   ];
   const opt = immediate
     ? { lazyUpdate: false, silent: true }
@@ -4114,6 +4297,21 @@ function fmtDuration(sec) {
   return `${r}s`;
 }
 
+function lfOrdersForChart(series) {
+  const rows = Array.isArray(series && series.lf_buildings) ? series.lf_buildings : [];
+  return rows.map((row) => ({
+    ...row,
+    kind: "lf_building",
+    queue: "lf_buildings",
+  }));
+}
+
+function mergedPlanOrders(series) {
+  const eco = buildOrdersForChart(series || {});
+  const lf = lfOrdersForChart(series);
+  return eco.concat(lf).sort((a, b) => Number(a.start_at) - Number(b.start_at));
+}
+
 function buildOrdersForChart(series) {
   const fromOrders = Array.isArray(series.orders) ? series.orders : [];
   if (fromOrders.length) return fromOrders;
@@ -4136,6 +4334,12 @@ function buildOrdersForChart(series) {
 }
 
 function shortBuildTag(order) {
+  if (orderKind(order) === "lf") {
+    const batch = Number(order.batch || order.quantity) || 1;
+    const lvl = Number(order.to_level) || 0;
+    if (batch > 1) return `+${batch}`;
+    return lvl ? `FŻ${lvl}` : "FŻ";
+  }
   const id = Number(order.item_id);
   const lvl = Number(order.to_level) || 0;
   const qty = Number(order.quantity) || 1;
@@ -4159,6 +4363,7 @@ function shortBuildTag(order) {
 function orderKind(order) {
   if (!order) return "building";
   if (order.kind === "gap") return "gap";
+  if (order.kind === "lf_building" || order.queue === "lf_buildings") return "lf";
   if (order.kind === "ship" || Number(order.item_id) === 212) return "ship";
   return "building";
 }
@@ -4188,10 +4393,18 @@ const BUILD_KIND_STYLE = {
     areaBorder: "rgba(168, 176, 196, 0.7)",
     yFrac: 0.88,
   },
+  lf: {
+    marker: "#c4a0f0",
+    markerHi: "#dcc4f8",
+    line: "rgba(196, 160, 240, 0.55)",
+    area: "rgba(196, 160, 240, 0.22)",
+    areaBorder: "rgba(196, 160, 240, 0.65)",
+    yFrac: 0.68,
+  },
 };
 
 function isBuildMarkerSeries(name) {
-  return name === "Budynki" || name === "Stocznia";
+  return name === "Budynki" || name === "Stocznia" || name === "Formy Życia";
 }
 
 function buildTooltipHtml(orderOrGroup) {
@@ -4212,11 +4425,17 @@ function buildTooltipHtml(orderOrGroup) {
       );
     }
     const title = order.label || order.name || "Budowa";
-    const kindLabel = kind === "ship" ? "stocznia" : "budynek";
+    const kindLabel = kind === "ship" ? "stocznia" : kind === "lf" ? "formy życia" : "budynek";
+    const batch = Number(order.batch || 0);
+    const fromLvl = Number(order.from_level);
     const lvl =
       kind === "ship"
         ? `sztuk: <b>${fmtNum(order.quantity || 1)}</b>`
-        : `poziom: <b>${fmtNum(order.to_level || 0)}</b>`;
+        : kind === "lf"
+          ? `poziomy: <b>${Number.isFinite(fromLvl) ? fmtNum(fromLvl) : "?"}→${fmtNum(
+              order.to_level || 0
+            )}</b>${batch > 1 ? ` · paczka <b>+${fmtNum(batch)}</b>` : ""}`
+          : `poziom: <b>${fmtNum(order.to_level || 0)}</b>`;
     return (
       (i ? `<hr style="border:0;border-top:1px solid #2a3548;margin:6px 0">` : "") +
       `<div><b>${escText(title)}</b> <span class="muted">(${escText(kindLabel)})</span></div>` +
@@ -4270,13 +4489,16 @@ function setBuildHighlight(orderOrGroup) {
   const gaps = list.filter((o) => orderKind(o) === "gap");
   const buildings = list.filter((o) => orderKind(o) === "building");
   const ships = list.filter((o) => orderKind(o) === "ship");
+  const lfs = list.filter((o) => orderKind(o) === "lf");
   const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
   const endMs = Math.max(...list.map((o) => Number(o.complete_at) * 1000));
   const style = gaps.length
     ? BUILD_KIND_STYLE.gap
-    : ships.length && !buildings.length
-      ? BUILD_KIND_STYLE.ship
-      : BUILD_KIND_STYLE.building;
+    : lfs.length && !buildings.length && !ships.length
+      ? BUILD_KIND_STYLE.lf
+      : ships.length && !buildings.length
+        ? BUILD_KIND_STYLE.ship
+        : BUILD_KIND_STYLE.building;
   const lines = highlightMarkLines(startMs, endMs, style);
   const gapArea = markAreaForOrders(gaps, BUILD_KIND_STYLE.gap);
   const buildArea = gaps.length
@@ -4316,6 +4538,19 @@ function setBuildHighlight(orderOrGroup) {
             markArea: gaps.length
               ? gapArea
               : markAreaForOrders(ships, BUILD_KIND_STYLE.ship),
+          },
+        ],
+      },
+      { lazyUpdate: true }
+    );
+  }
+  if (planetsLaneLf) {
+    planetsLaneLf.setOption(
+      {
+        series: [
+          {
+            markLine: lines,
+            markArea: markAreaForOrders(lfs, BUILD_KIND_STYLE.lf),
           },
         ],
       },
@@ -4443,6 +4678,12 @@ function clearBuildHighlight() {
       { lazyUpdate: true }
     );
   }
+  if (planetsLaneLf) {
+    planetsLaneLf.setOption(
+      { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+      { lazyUpdate: true }
+    );
+  }
 }
 
 function planClock(sec) {
@@ -4537,7 +4778,7 @@ function buildPlanSignature(orders, stop) {
   const body = (orders || [])
     .map(
       (o) =>
-        `${o.item_id}:${Math.round(Number(o.start_at))}:${Math.round(Number(o.complete_at))}:${o.wait_for || ""}`
+        `${o.queue || ""}:${o.item_id || o.tech_id || ""}:${Math.round(Number(o.start_at))}:${Math.round(Number(o.complete_at))}:${o.wait_for || ""}:${o.batch || ""}`
     )
     .join("|");
   return body + "#" + stopSig;
@@ -4774,9 +5015,21 @@ function renderBuildPlanList(orders, stop) {
       const title = order.label || order.name || shortBuildTag(order);
       const endAt = Number(order.complete_at);
       const dur = fmtDuration(order.seconds || endAt - start);
+      const batch = Number(order.batch || 0);
+      const fromLvl = Number(order.from_level);
+      const lfBits =
+        kind === "lf"
+          ? `${
+              batch > 1 && !String(title).includes(`+${batch}`) ? ` +${batch}` : ""
+            }${Number.isFinite(fromLvl) ? ` · ${fromLvl}→${order.to_level || "?"}` : ""}`
+          : "";
+      const nameHtml =
+        kind === "lf"
+          ? `<span class="bp-badge-lf">FŻ</span>${escText(title)}${escText(lfBits)}`
+          : escText(title);
       parts.push(
         `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
-          `<span class="bp-name">${escText(title)}</span>` +
+          `<span class="bp-name">${nameHtml}</span>` +
           `<span class="bp-start">${escText(planClock(start))}</span>` +
           `<span class="bp-end">${escText(planClock(endAt))}</span>` +
           `<span class="bp-dur">${escText(dur)}</span>` +
@@ -4785,7 +5038,7 @@ function renderBuildPlanList(orders, stop) {
       );
       lastWaveStart = start;
       shownHead = true;
-      if (kind === "building") waitFrom = Number(order.complete_at);
+      waitFrom = Number(order.complete_at);
     }
   }
   if (stop && stop.message) {
@@ -4814,7 +5067,7 @@ function renderBuildPlanList(orders, stop) {
     `<span class="bp-cost">M / K / D</span>` +
     `</div>` +
     `${parts.join("")}</div>` +
-    `<p class="hint">Niebieski = budynek, bursztyn = stocznia. Szary = przerwa. Czerwony = stop.</p>`;
+    `<p class="hint">Niebieski = budynek, bursztyn = stocznia, fiolet = FŻ. Szary = przerwa. Czerwony = stop.</p>`;
   const list = box.querySelector(".build-plan-list");
   if (list && keepScroll > 0) list.scrollTop = keepScroll;
   box.querySelectorAll(".build-plan-row").forEach((btn) => {
@@ -4930,13 +5183,16 @@ function bindLaneHover(chart) {
 function renderPlanetTimelineChart(series, opts = {}) {
   const laneBuildEl = document.getElementById("planet-lane-buildings");
   const laneShipEl = document.getElementById("planet-lane-ships");
+  const laneLfEl = document.getElementById("planet-lane-lf");
   const soft =
     !!opts.soft &&
     planetsChart &&
     planetsLaneBuildings &&
     planetsLaneShips &&
+    planetsLaneLf &&
     laneBuildEl &&
-    laneShipEl;
+    laneShipEl &&
+    laneLfEl;
   const el = document.getElementById("planet-timeline-chart");
   if (!el || typeof echarts === "undefined") return;
   if (!soft) disposePlanetsChart();
@@ -4954,9 +5210,11 @@ function renderPlanetTimelineChart(series, opts = {}) {
   const crystal = points.map((p) => [p.t * 1000, p.crystal]);
   const deuterium = points.map((p) => [p.t * 1000, p.deuterium]);
 
-  const orders = buildOrdersForChart(series);
-  const buildingOrders = orders.filter((o) => orderKind(o) === "building");
-  const shipOrders = orders.filter((o) => orderKind(o) === "ship");
+  const ecoOrders = buildOrdersForChart(series);
+  const lfOrders = lfOrdersForChart(series);
+  const orders = mergedPlanOrders(series);
+  const buildingOrders = ecoOrders.filter((o) => orderKind(o) === "building");
+  const shipOrders = ecoOrders.filter((o) => orderKind(o) === "ship");
   let { xMin, xMax } = timelineAxisRange(series, points);
   let softExpandX = false;
   // Soft: trzymaj zakres X (etykiety nie migają). Rozszerz / skróć gdy plan się zmieni.
@@ -5072,6 +5330,12 @@ function renderPlanetTimelineChart(series, opts = {}) {
         }
         if (planetsLaneShips) {
           planetsLaneShips.setOption(
+            { series: [{ markArea: emptyArea, markLine: emptyLine }] },
+            { lazyUpdate: true }
+          );
+        }
+        if (planetsLaneLf) {
+          planetsLaneLf.setOption(
             { series: [{ markArea: emptyArea, markLine: emptyLine }] },
             { lazyUpdate: true }
           );
@@ -5207,6 +5471,14 @@ function renderPlanetTimelineChart(series, opts = {}) {
     xMax,
     zoomWin,
   });
+  const laneLfOpt = renderLaneOption({
+    title: "Formy Życia",
+    color: BUILD_KIND_STYLE.lf.marker,
+    orders: lfOrders,
+    xMin,
+    xMax,
+    zoomWin,
+  });
 
   if (soft) {
     // Tylko dane serii — bez xAxis / replaceMerge / przebudowy opcji (to migało etykiety i linie).
@@ -5251,6 +5523,12 @@ function renderPlanetTimelineChart(series, opts = {}) {
             : { series: [{ data: laneShipOpt.series[0].data }] },
           { lazyUpdate: true, silent: true }
         );
+        planetsLaneLf.setOption(
+          needX
+            ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneLfOpt.series[0].data }] }
+            : { series: [{ data: laneLfOpt.series[0].data }] },
+          { lazyUpdate: true, silent: true }
+        );
         if (needX && planetsChartZoom) {
           applyTimelineZoomWindow(planetsChartZoom.startValue, planetsChartZoom.endValue);
         }
@@ -5263,7 +5541,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
     return;
   }
 
-  if (!laneBuildEl || !laneShipEl) {
+  if (!laneBuildEl || !laneShipEl || !laneLfEl) {
     planetsChart = echarts.init(el, null, { renderer: "canvas" });
     planetsChart.setOption(resourceOption);
     planetsCapSig = capSig;
@@ -5274,15 +5552,18 @@ function renderPlanetTimelineChart(series, opts = {}) {
   planetsChart = echarts.init(el, null, { renderer: "canvas" });
   planetsLaneBuildings = echarts.init(laneBuildEl, null, { renderer: "canvas" });
   planetsLaneShips = echarts.init(laneShipEl, null, { renderer: "canvas" });
+  planetsLaneLf = echarts.init(laneLfEl, null, { renderer: "canvas" });
   // connect = wspólny axisPointer; okno czasu synchronizujemy ręcznie (datazoom).
   planetsChart.group = TIMELINE_GROUP;
   planetsLaneBuildings.group = TIMELINE_GROUP;
   planetsLaneShips.group = TIMELINE_GROUP;
+  planetsLaneLf.group = TIMELINE_GROUP;
   echarts.connect(TIMELINE_GROUP);
 
   planetsChart.setOption(resourceOption);
   planetsLaneBuildings.setOption(laneBuildOpt);
   planetsLaneShips.setOption(laneShipOpt);
+  planetsLaneLf.setOption(laneLfOpt);
   planetsCapSig = capSig;
   applyTimelineZoomWindow(zoomWin.startValue, zoomWin.endValue);
 
@@ -5299,13 +5580,24 @@ function renderPlanetTimelineChart(series, opts = {}) {
   planetsChart.on("globalout", () => clearBuildHighlight());
   bindLaneHover(planetsLaneBuildings);
   bindLaneHover(planetsLaneShips);
+  bindLaneHover(planetsLaneLf);
 
   renderBuildPlanList(orders, series && series.stop);
   requestAnimationFrame(() => {
     if (planetsChart) planetsChart.resize();
     if (planetsLaneBuildings) planetsLaneBuildings.resize();
     if (planetsLaneShips) planetsLaneShips.resize();
+    if (planetsLaneLf) planetsLaneLf.resize();
   });
+}
+
+function chartsLfSwitchHtml() {
+  return (
+    `<label class="planet-build-switch planet-lf-switch" title="Włącz / wyłącz plan Form Życia na osi">` +
+    `<input type="checkbox" data-charts-lf${chartsIncludeLf ? " checked" : ""} />` +
+    `FŻ` +
+    `</label>`
+  );
 }
 
 function planetDetailHtml(planet, isGlobal) {
@@ -5317,7 +5609,9 @@ function planetDetailHtml(planet, isGlobal) {
       "Zoom: kółko / pasek dołu / ikona u góry. Suma planet — pełna dokłada 0/h; piki = floty.";
     return (
       `<article class="planet-detail">` +
-      `<h3>Razem <span class="muted">wszystkie planety</span></h3>` +
+      `<h3 class="planet-detail-head"><span>Razem <span class="muted">wszystkie planety</span></span>` +
+      chartsLfSwitchHtml() +
+      `</h3>` +
       `<dl class="planet-facts">` +
       `<div data-fact="rate-actual"><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
       `<div data-fact="rate-potential"><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
@@ -5336,7 +5630,7 @@ function planetDetailHtml(planet, isGlobal) {
   const hourly = planet.hourly || planet.production || {};
   const effective = planet.effective || {};
   let note =
-    "Zoom wspólny (domyślnie 12 h, max 2 dni). Tory: budynki / stocznia. Lista planu pod spodem.";
+    "Zoom wspólny (domyślnie 12 h, max 2 dni). Tory: budynki / stocznia / formy życia. Lista planu pod spodem.";
   if (planet.temperature_max == null) {
     note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
   }
@@ -5345,10 +5639,13 @@ function planetDetailHtml(planet, isGlobal) {
     `<article class="planet-detail">` +
     `<h3 class="planet-detail-head">` +
     `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<span class="planet-detail-switches">` +
     `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
     `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
     `Budowa` +
     `</label>` +
+    chartsLfSwitchHtml() +
+    `</span>` +
     `</h3>` +
     `<dl class="planet-facts">` +
     `<div data-fact="temp"><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
@@ -5373,6 +5670,7 @@ function timelineStackHtml(note) {
     `<div id="planet-timeline-chart" class="planet-timeline-chart"></div>` +
     `<div id="planet-lane-buildings" class="planet-timeline-lane is-buildings" title="Kolejka budynków"></div>` +
     `<div id="planet-lane-ships" class="planet-timeline-lane is-ships" title="Kolejka stoczni"></div>` +
+    `<div id="planet-lane-lf" class="planet-timeline-lane is-lf" title="Kolejka Form Życia"></div>` +
     `</div>` +
     `<div id="planet-build-plan" class="planet-build-plan"></div>` +
     `<p class="hint planet-timeline-note">${escText(note)}</p>` +
@@ -5423,7 +5721,11 @@ function softPatchPlanetsMenu(planets, selected, isGlobal) {
   const liveWrap = article && article.querySelector(".planet-timeline-wrap");
   if (!layout || !detail || !aside || !article || !liveWrap || !planetsChart) return false;
   if (!document.getElementById("planet-timeline-chart")) return false;
-  if (!document.getElementById("planet-lane-buildings") || !document.getElementById("planet-lane-ships")) {
+  if (
+    !document.getElementById("planet-lane-buildings") ||
+    !document.getElementById("planet-lane-ships") ||
+    !document.getElementById("planet-lane-lf")
+  ) {
     return false;
   }
 
@@ -5517,17 +5819,48 @@ function mergeScheduleIntoTimeline(timeline, schedule) {
   for (const [id, row] of Object.entries(schedule.planets)) {
     if (!row || row.ok === false) continue;
     const orders = Array.isArray(row.orders) ? row.orders : [];
+    const lfRows = Array.isArray(row.lf_buildings) ? row.lf_buildings : [];
     const stop = row.stop && row.stop.message ? row.stop : null;
     const hasPoints = Array.isArray(row.points) && row.points.length;
     // Zawsze nadpisuj orders/stop — nawet puste (czyści stary STOP z cache / soft).
-    if (!hasPoints && !orders.length && !stop) continue;
+    if (!hasPoints && !orders.length && !lfRows.length && !stop) continue;
     const base = timeline.planets[id] || {};
     timeline.planets[id] = Object.assign({}, base, row, {
       name: row.name || base.name,
       coords: row.coords || base.coords,
       orders,
+      lf_buildings: lfRows,
+      buildings: Array.isArray(row.buildings) ? row.buildings : [],
+      shipyard: Array.isArray(row.shipyard) ? row.shipyard : [],
       stop,
       points: hasPoints ? row.points : base.points,
+    });
+  }
+  if (timeline.global) {
+    const allOrders = [];
+    const allLf = [];
+    for (const prow of Object.values(timeline.planets || {})) {
+      const prefix = prow && prow.name ? `${prow.name} · ` : "";
+      for (const order of prow.orders || []) {
+        allOrders.push({
+          ...order,
+          label: prefix + (order.label || order.name || ""),
+        });
+      }
+      for (const order of prow.lf_buildings || []) {
+        allLf.push({
+          ...order,
+          kind: "lf_building",
+          queue: "lf_buildings",
+          label: prefix + (order.label || order.name || ""),
+        });
+      }
+    }
+    allOrders.sort((a, b) => Number(a.start_at) - Number(b.start_at));
+    allLf.sort((a, b) => Number(a.start_at) - Number(b.start_at));
+    timeline.global = Object.assign({}, timeline.global, {
+      orders: allOrders,
+      lf_buildings: allLf,
     });
   }
   return timeline;
@@ -5542,7 +5875,10 @@ async function fetchPlanetsJson(path) {
 
 async function fetchPlanetsSchedule() {
   try {
-    return await fetchPlanetsJson("/api/account/schedule?limit=10&_=" + Date.now());
+    const lf = chartsIncludeLf ? "true" : "false";
+    return await fetchPlanetsJson(
+      "/api/account/schedule?limit=10&include_lf=" + lf + "&_=" + Date.now()
+    );
   } catch (_) {
     return null;
   }
@@ -5556,6 +5892,7 @@ async function refreshPlanetsData({ withSchedule = true } = {}) {
   planetsAccount = account;
   syncResearchScanButtons(account);
   syncUniverseScanButtons(account);
+  syncLfScanButtons(account);
   if (!withSchedule) {
     // Zachowaj stary plan ROI na osi — goła timeline bez schedule miga STOP/pustką.
     planetsTimeline = mergeScheduleIntoTimeline(timeline, {
@@ -5588,6 +5925,11 @@ function shiftTimelineSeries(series, dt) {
     if (o.complete_at != null) o.complete_at = Number(o.complete_at) + dt;
     if (o.idle_from != null) o.idle_from = Number(o.idle_from) + dt;
     if (o.idle_to != null) o.idle_to = Number(o.idle_to) + dt;
+  }
+  for (const o of series.lf_buildings || []) {
+    if (!o) continue;
+    if (o.start_at != null) o.start_at = Number(o.start_at) + dt;
+    if (o.complete_at != null) o.complete_at = Number(o.complete_at) + dt;
   }
 }
 
@@ -5671,24 +6013,38 @@ function softDriftPlanetsTick() {
 async function heavyRefreshPlanetsTick() {
   if (!isPlanetDataTab() || planetsHeavyBusy) return;
   planetsHeavyBusy = true;
+  const epoch = planetsChartsEpoch;
   try {
     await refreshPlanetsData({ withSchedule: true });
+    if (epoch !== planetsChartsEpoch) return;
     if (isChartsTab()) {
       planetsPlanSig = "";
       const sid = String(planetsSelectedId) === "__all__" ? "__all__" : planetsSelectedId;
       const series = timelineSeriesPayload(sid);
-      const nOrders = ((series && series.orders) || []).length;
+      const nOrders =
+        ((series && series.orders) || []).length + ((series && series.lf_buildings) || []).length;
       const hasStop = !!(series && series.stop && series.stop.message);
       // STOP↔plan: pełny redraw (soft custom czasem zostawia puste tory + stary STOP).
       const flip =
         nOrders !== planetsLastOrderCount || hasStop !== planetsLastHadStop;
       if (flip) {
+        rememberPlanetsChartZoom();
+        const keepUserZoom = planetsZoomUserSet;
+        const keepZoom = planetsChartZoom
+          ? { startValue: planetsChartZoom.startValue, endValue: planetsChartZoom.endValue }
+          : null;
         planetsLastOrderCount = nOrders;
         planetsLastHadStop = hasStop;
         planetsRenderedFor = "";
         planetsSoftXRange = null;
         disposePlanetsChart();
         renderPlanetsMenu(planetsAccount);
+        if (keepUserZoom && keepZoom) {
+          requestAnimationFrame(() => {
+            planetsZoomUserSet = true;
+            applyTimelineZoomWindow(keepZoom.startValue, keepZoom.endValue, { immediate: true });
+          });
+        }
       } else {
         renderPlanetsMenu(planetsAccount, { soft: true });
         if (series) renderPlanetTimelineChart(series, { soft: true });
@@ -5814,7 +6170,8 @@ let buildGoalDraft = { planetId: "", itemId: 31, to: "", focus: "" };
 function planetGoalFormBusy() {
   const box = document.getElementById("planet-object-detail");
   const el = document.activeElement;
-  return !!(box && el && box.contains(el) && el.closest("[data-build-goal-form]"));
+  if (!box || !el || !box.contains(el)) return false;
+  return !!(el.closest("[data-build-goal-form]") || el.closest("[data-lf-goal-form]") || el.closest("[data-lf-caps]"));
 }
 
 function readBuildGoalDraft(box) {
@@ -5994,7 +6351,365 @@ function planetObjectDetailSignature(planet) {
     ships: planet.ships || {},
     research_queue: (planetsAccount && planetsAccount.research_queue) || [],
     buildOn: planetBuildOn(planet.id),
+    lf_race: planet.lf_race || "",
+    lf_population: planet.lf_population || 0,
+    lf_food: planet.lf_food || 0,
+    lf_buildings: planet.lf_buildings || {},
+    lf_building_queue: planet.lf_building_queue || [],
+    lf_technologies: planet.lf_technologies || {},
+    lf_research_queue: planet.lf_research_queue || [],
+    lf_scanned_at: planet.lf_scanned_at || 0,
+    lf_building_rows: planet.lf_building_rows || [],
+    lf_tech_rows: planet.lf_tech_rows || [],
+    lf_autobuild: !!planet.lf_autobuild,
+    lf_target_housing: planet.lf_target_housing,
+    lf_target_lab: planet.lf_target_lab,
+    lf_target_t2: planet.lf_target_t2,
+    lf_target_tier: planet.lf_target_tier || "",
+    lf_caps_override: !!planet.lf_caps_override,
+    lf_caps_effective: planet.lf_caps_effective || {},
+    lf_auto_research_target: planet.lf_auto_research_target,
+    lf_goals: planet.lf_goals || [],
+    lf_tier_populations: planet.lf_tier_populations || {},
+    lf_artifacts: (planetsAccount && planetsAccount.lf_artifacts) || 0,
+    lf_artifacts_cap: (planetsAccount && planetsAccount.lf_artifacts_cap) || 0,
   });
+}
+
+function lfHasNoRace(planet) {
+  const scanned = Number((planet && planet.lf_scanned_at) || 0) > 0;
+  const race = String((planet && planet.lf_race) || "").trim();
+  if (!scanned || race) return false;
+  const buildings = (planet && planet.lf_buildings) || {};
+  const techs = (planet && planet.lf_technologies) || {};
+  const buildingRows = (planet && planet.lf_building_rows) || [];
+  const techRows = (planet && planet.lf_tech_rows) || [];
+  const noBuildings = !Object.keys(buildings).length && !buildingRows.length;
+  const noTechs = !Object.keys(techs).length && !techRows.length;
+  return noBuildings && noTechs;
+}
+
+function lfRaceLabel(planet) {
+  const named = String((planet && planet.lf_race_name) || "").trim();
+  if (named) return named;
+  const race = String((planet && planet.lf_race) || "").trim();
+  const map = {
+    humans: "Ludzie",
+    rocktal: "Rock'talowie",
+    mecha: "Mechy",
+    kaelesh: "Kaeleshowie",
+  };
+  if (map[race]) return map[race];
+  if (lfHasNoRace(planet)) return "Nie wybrano formy życia";
+  return "brak skanu";
+}
+
+function lfQueueHtml(rows, emptyText) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return `<p class="muted object-empty">${escText(emptyText)}</p>`;
+  return (
+    `<ol class="planet-queue">` +
+    list
+      .map((row, i) => {
+        const name = row.name || "#" + (row.id || "?");
+        const to = row.to != null ? " → " + row.to : "";
+        return (
+          `<li class="planet-queue-slot is-paid"><span class="slot-n">${i + 1}</span>` +
+          `<span class="slot-body"><b>${escText(name)}</b>${escText(to)}</span></li>`
+        );
+      })
+      .join("") +
+    `</ol>`
+  );
+}
+
+function lfLevelRows(rows, emptyText) {
+  const list = Array.isArray(rows) ? rows.filter((row) => Number(row.level) > 0) : [];
+  if (!list.length) return `<p class="muted object-empty">${escText(emptyText)}</p>`;
+  const grid = list.length >= 6 ? " is-grid" : "";
+  return (
+    `<ul class="object-level-list${grid}">` +
+    list
+      .map((row) => {
+        const slot = row.slot != null ? `${row.slot}. ` : "";
+        return (
+          `<li class="object-level-row">` +
+          `<span class="object-level-name">${escText(slot + (row.name || "#" + (row.id || row.tech_id || "?")))}</span>` +
+          `<span class="object-level-val" title="poz.">${escText(String(row.level))}</span>` +
+          `</li>`
+        );
+      })
+      .join("") +
+    `</ul>`
+  );
+}
+
+function lfTechRaceLabel(race) {
+  const map = {
+    humans: "Ludzie",
+    rocktal: "Rock'talowie",
+    mecha: "Mechy",
+    kaelesh: "Kaeleshowie",
+  };
+  return map[String(race || "").trim()] || "";
+}
+
+function lfTechRowsHtml(planet, emptyText) {
+  const rows = Array.isArray(planet && planet.lf_tech_rows) ? planet.lf_tech_rows : [];
+  const selected = rows.filter((row) => {
+    const techId = Number((row && (row.tech_id || row.id)) || 0);
+    const state = String((row && row.state) || "selected");
+    return techId > 0 && state === "selected";
+  });
+  if (!selected.length) return `<p class="muted object-empty">${escText(emptyText)}</p>`;
+  const planetRace = String((planet && planet.lf_race) || "").trim();
+  const grid = selected.length >= 6 ? " is-grid" : "";
+  return (
+    `<ul class="object-level-list${grid}">` +
+    selected
+      .map((row) => {
+        const slot = Number(row.slot || 0);
+        const tier = slot > 0 ? Math.ceil(slot / 6) : 0;
+        const prefix = slot > 0 ? `T${tier} · ${slot}. ` : "";
+        const race = String(row.race || "").trim();
+        const foreign = race && planetRace && race !== planetRace;
+        const raceBit = foreign
+          ? `<span class="object-lf-tech-race">${escText(lfTechRaceLabel(race) || race)}</span>`
+          : "";
+        const level = row.level != null ? row.level : 0;
+        return (
+          `<li class="object-level-row">` +
+          `<span class="object-level-name">${escText(prefix + (row.name || "#" + (row.tech_id || "?")))}${raceBit}</span>` +
+          `<span class="object-level-val" title="poz.">${escText(String(level))}</span>` +
+          `</li>`
+        );
+      })
+      .join("") +
+    `</ul>`
+  );
+}
+
+function lfAccountArtifacts() {
+  const acc = planetsAccount || {};
+  const have = Number(acc.lf_artifacts || 0);
+  const cap = Number(acc.lf_artifacts_cap || 0) || 3600;
+  return `${fmtNum(have)} / ${fmtNum(cap)}`;
+}
+
+function lfTierPop(planet, tier) {
+  const map = (planet && planet.lf_tier_populations) || {};
+  const raw = map[tier] != null ? map[tier] : map[String(tier)];
+  return Number(raw || 0);
+}
+
+const LF_TIER_PRESETS = {
+  start: {
+    humans: [21, 22, 1, 0],
+    rocktal: [21, 22, 1, 0],
+    mecha: [21, 22, 1, 0],
+    kaelesh: [21, 22, 1, 0],
+  },
+  tier1: {
+    humans: [27, 28, 1, 0],
+    rocktal: [28, 29, 1, 0],
+    mecha: [24, 25, 1, 0],
+    kaelesh: [27, 28, 1, 0],
+  },
+  tier2: {
+    humans: [50, 51, 5, 8],
+    rocktal: [51, 52, 5, 7],
+    mecha: [48, 49, 5, 6],
+    kaelesh: [49, 50, 5, 8],
+  },
+};
+
+function lfCapsEffective(planet) {
+  const override = !!(planet && planet.lf_caps_override);
+  const tier = String((planet && planet.lf_target_tier) || "");
+  const race = String((planet && planet.lf_race) || "");
+  if (tier === "off" && !override) {
+    return { housing: 0, food: 0, lab: 0, t2: 0, enabled: false };
+  }
+  if (override || !tier) {
+    const housing = planet.lf_target_housing != null ? Number(planet.lf_target_housing) : 50;
+    const lab = planet.lf_target_lab != null ? Number(planet.lf_target_lab) : 5;
+    const t2 = planet.lf_target_t2 != null ? Number(planet.lf_target_t2) : 7;
+    return { housing, food: housing + 1, lab, t2, enabled: true };
+  }
+  const row = (LF_TIER_PRESETS[tier] && LF_TIER_PRESETS[tier][race]) || [21, 22, 1, 0];
+  return { housing: row[0], food: row[1], lab: row[2], t2: row[3], enabled: true };
+}
+
+function lfCapsLine(planet) {
+  const caps = lfCapsEffective(planet);
+  if (caps.enabled === false) return "FŻ wyłączone";
+  return (
+    `Mieszkania ${caps.housing} · Jedzenie ${caps.food} · Lab ${caps.lab} · T2 ${caps.t2}`
+  );
+}
+
+function lfCapsHtml(planet) {
+  const housing = planet.lf_target_housing != null ? planet.lf_target_housing : 50;
+  const lab = planet.lf_target_lab != null ? planet.lf_target_lab : 5;
+  const t2 = planet.lf_target_t2 != null ? planet.lf_target_t2 : 7;
+  const autoR = planet.lf_auto_research_target != null ? planet.lf_auto_research_target : 0;
+  const on = !!planet.lf_autobuild;
+  const tier = String(planet.lf_target_tier || "");
+  const override = !!planet.lf_caps_override;
+  const tierOpts = [
+    ["", "Ręcznie (stary zapis)"],
+    ["off", "Wył."],
+    ["start", "Start (Posłańcy)"],
+    ["tier1", "Tier 1"],
+    ["tier2", "Tier 2"],
+  ]
+    .filter((row) => row[0] !== "" || !tier)
+    .map(
+      (row) =>
+        `<option value="${escText(row[0])}"${tier === row[0] ? " selected" : ""}>${escText(
+          row[1]
+        )}</option>`
+    )
+    .join("");
+  return (
+    `<div class="object-lf-caps" data-lf-caps data-planet-id="${escText(planet.id)}">` +
+    `<label class="object-lf-auto"><input type="checkbox" data-lf-autobuild="${escText(
+      planet.id
+    )}"${on ? " checked" : ""} /> Autobudowa FŻ</label>` +
+    `<div class="object-lf-tier">` +
+    `<label>Tier FŻ <select data-lf-tier>${tierOpts}</select></label>` +
+    `</div>` +
+    `<p class="object-lf-caps-line">${escText(lfCapsLine(planet))}</p>` +
+    `<details class="object-lf-override"${override ? " open" : ""}>` +
+    `<summary>Nadpisz ręcznie</summary>` +
+    `<div class="object-lf-override-body">` +
+    `<label><input type="checkbox" data-lf-override${override ? " checked" : ""} /> Nadpisz preset</label>` +
+    `<label>Mieszkania <input type="number" min="0" max="99" step="1" data-lf-cap="housing" value="${escText(
+      String(housing)
+    )}" /></label>` +
+    `<label>Labo FŻ <input type="number" min="0" max="99" step="1" data-lf-cap="lab" value="${escText(
+      String(lab)
+    )}" /></label>` +
+    `<label>Konwerter T2 <input type="number" min="0" max="99" step="1" data-lf-cap="t2" value="${escText(
+      String(t2)
+    )}" /></label>` +
+    `</div></details>` +
+    `<label>Auto badania FŻ <input type="number" min="0" max="99" step="1" data-lf-cap="research" value="${escText(
+      String(autoR)
+    )}" /></label>` +
+    `</div>`
+  );
+}
+
+function lfGoalsHtml(planet) {
+  const goals = Array.isArray(planet.lf_goals) ? planet.lf_goals : [];
+  const list = goals.length
+    ? `<div class="build-goal-list">` +
+      goals
+        .map((row, i) => {
+          const name = row.name || (row.kind === "tech" ? `#${row.tech_id}` : `Slot ${row.slot}`);
+          return (
+            `<div class="build-goal-row">` +
+            `<span>${i + 1}</span>` +
+            `<span><b>${escText(name)}</b> → ${escText(String(row.to))}</span>` +
+            `<span class="build-goal-acts">` +
+            `<button type="button" data-lf-goal-move="${i}" data-delta="-1" ${
+              i === 0 ? "disabled" : ""
+            }>↑</button>` +
+            `<button type="button" data-lf-goal-move="${i}" data-delta="1" ${
+              i === goals.length - 1 ? "disabled" : ""
+            }>↓</button>` +
+            `<button type="button" class="research-plan-remove" data-lf-goal-remove="${i}">×</button>` +
+            `</span></div>`
+          );
+        })
+        .join("") +
+      `</div>`
+    : '<p class="muted object-empty">Brak ręcznych celów — automat bazy.</p>';
+  const bOpts = [];
+  for (let slot = 1; slot <= 12; slot += 1) {
+    bOpts.push(`<option value="building:${slot}">Budynek ${String(slot).padStart(2, "0")}</option>`);
+  }
+  const techs = Array.isArray(planet.lf_tech_rows) ? planet.lf_tech_rows : [];
+  const tOpts = techs
+    .filter((row) => Number(row.tech_id || 0) > 0)
+    .map(
+      (row) =>
+        `<option value="tech:${Number(row.tech_id)}">${escText(
+          row.name || "#" + row.tech_id
+        )} (teraz ${Number(row.level || 0)})</option>`
+    )
+    .join("");
+  return (
+    `<h4>Cele FŻ</h4>` +
+    `<p class="hint object-section-hint">Ręczne cele są przed automatem bazy. Bot nie wybiera nowych technologii.</p>` +
+    list +
+    `<form class="build-goal-form" data-lf-goal-form data-planet-id="${escText(planet.id)}">` +
+    `<select data-lf-goal-id>${bOpts.join("")}${tOpts}</select>` +
+    `<input type="number" min="1" max="99" step="1" data-lf-goal-to value="1" />` +
+    `<button type="submit">Dodaj</button>` +
+    `</form>`
+  );
+}
+
+function lifeformsSectionHtml(planet) {
+  const scanned = Number(planet.lf_scanned_at || 0) > 0;
+  const noRace = lfHasNoRace(planet);
+  const scanHint = scanned ? "odczyt z gry" : "brak skanu — użyj Skan FŻ";
+  const head =
+    `<div class="object-lf-section">` +
+    `<div class="object-lf-head">` +
+    `<h4>Formy Życia</h4>` +
+    `<button type="button" class="btn calc-btn planets-sync-btn lf-scan-btn" data-lf-scan="${escText(
+      planet.id
+    )}" title="W wolnej chwili: odczyt budynków i badań FŻ tej planety">Skan FŻ</button>` +
+    `</div>`;
+  const arts =
+    `<div class="object-kpi" data-kpi="lf-art"><span class="k">Artefakty</span><span class="v">${escText(
+      lfAccountArtifacts()
+    )}</span><span class="s">konto</span></div>`;
+  if (noRace) {
+    return (
+      head +
+      `<p class="hint object-section-hint">${escText(scanHint)}</p>` +
+      `<div class="object-kpi-grid object-lf-kpis">${arts}</div>` +
+      `<p class="object-lf-none"><span class="pill object-lf-none-pill">Nie wybrano formy życia</span></p>` +
+      `</div>`
+    );
+  }
+  return (
+    head +
+    `<p class="hint object-section-hint">${escText(scanHint)}</p>` +
+    `<div class="object-kpi-grid object-lf-kpis">` +
+    `<div class="object-kpi" data-kpi="lf-race"><span class="k">Rasa</span><span class="v">${escText(
+      lfRaceLabel(planet)
+    )}</span><span class="s">forma życia planety</span></div>` +
+    arts +
+    `<div class="object-kpi" data-kpi="lf-pop"><span class="k">Populacja</span><span class="v">${fmtNum(
+      planet.lf_population
+    )}</span><span class="s">T1 ${fmtNum(lfTierPop(planet, 1))} · T2 ${fmtNum(
+      lfTierPop(planet, 2)
+    )} · T3 ${fmtNum(lfTierPop(planet, 3))}</span></div>` +
+    `<div class="object-kpi" data-kpi="lf-food"><span class="k">Żywność</span><span class="v">${fmtNum(
+      planet.lf_food
+    )}</span><span class="s">zapas na planecie</span></div>` +
+    `</div>` +
+    lfCapsHtml(planet) +
+    lfGoalsHtml(planet) +
+    `<div class="object-detail-cols object-lf-cols">` +
+    `<div class="object-detail-col">` +
+    `<h4>Budynki FŻ</h4>` +
+    lfQueueHtml(planet.lf_building_queue, "brak budowy FŻ") +
+    lfLevelRows(planet.lf_building_rows, "brak budynków FŻ") +
+    `</div>` +
+    `<div class="object-detail-col">` +
+    `<h4>Technologie FŻ</h4>` +
+    lfQueueHtml(planet.lf_research_queue, "brak badań FŻ") +
+    lfTechRowsHtml(planet, "brak wybranych technologii") +
+    `</div>` +
+    `</div>` +
+    `</div>`
+  );
 }
 
 function renderMoonObjectDetail(moonId) {
@@ -6156,10 +6871,12 @@ function renderPlanetObjectDetail(planetId, opts) {
     objectLevelRows(planet.ships, false) +
     `</div>` +
     `</div>` +
+    lifeformsSectionHtml(planet) +
     `</article>`;
   applyBuildGoalDraft(box, planet);
   planetObjectDetailShownId = id;
   planetObjectDetailSig = nextSig;
+  syncLfScanButtons(planetsAccount);
   if (scrollPos) restorePlanetDetailScroll(scrollPos);
 }
 
@@ -6175,6 +6892,45 @@ document.addEventListener("change", (ev) => {
     });
     return;
   }
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-charts-lf")) {
+    chartsIncludeLf = !!el.checked;
+    try {
+      localStorage.setItem("ogameChartsIncludeLf", chartsIncludeLf ? "1" : "0");
+    } catch (_) {}
+    planetsPlanSig = "";
+    rememberPlanetsChartZoom();
+    const keepUserZoom = planetsZoomUserSet;
+    const keepZoom = planetsChartZoom
+      ? { startValue: planetsChartZoom.startValue, endValue: planetsChartZoom.endValue }
+      : null;
+    const list = document.querySelector(".build-plan-list");
+    const keepScroll = list ? list.scrollTop : 0;
+    planetsChartsEpoch += 1;
+    planetsHeavyBusy = true;
+    refreshPlanetsData({ withSchedule: true })
+      .then(() => {
+        if (planetsAccount && isChartsTab()) {
+          const sid = String(planetsSelectedId) === "__all__" ? "__all__" : planetsSelectedId;
+          const series = timelineSeriesPayload(sid);
+          planetsLastOrderCount =
+            ((series && series.orders) || []).length +
+            ((series && series.lf_buildings) || []).length;
+          planetsLastHadStop = !!(series && series.stop && series.stop.message);
+          renderPlanetsMenu(planetsAccount, { soft: true });
+          if (keepUserZoom && keepZoom) {
+            planetsZoomUserSet = true;
+            applyTimelineZoomWindow(keepZoom.startValue, keepZoom.endValue, { immediate: true });
+          }
+          const nextList = document.querySelector(".build-plan-list");
+          if (nextList) nextList.scrollTop = keepScroll;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        planetsHeavyBusy = false;
+      });
+    return;
+  }
   if (!(el instanceof HTMLInputElement) || !el.hasAttribute("data-planet-build")) return;
   const id = String(el.getAttribute("data-planet-build") || "");
   if (!id) return;
@@ -6187,6 +6943,35 @@ document.addEventListener("change", (ev) => {
     card.classList.toggle("is-paused", !planetBuildOn(pid));
   });
 });
+async function patchLfGoals(body) {
+  try {
+    const res = await (
+      await fetch("/api/account/lf-goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    ).json();
+    if (!res || !res.ok) return;
+    const pid = String(res.planet_id || body.planet_id || "");
+    if (planetsAccount && planetsAccount.planets && pid) {
+      const planet = Object.values(planetsAccount.planets).find((p) => String(p.id) === pid);
+      if (planet) {
+        planet.lf_autobuild = !!res.lf_autobuild;
+        planet.lf_target_housing = res.lf_target_housing;
+        planet.lf_target_lab = res.lf_target_lab;
+        planet.lf_target_t2 = res.lf_target_t2;
+        planet.lf_target_tier = res.lf_target_tier || "";
+        planet.lf_caps_override = !!res.lf_caps_override;
+        planet.lf_caps_effective = res.lf_caps_effective || {};
+        planet.lf_auto_research_target = res.lf_auto_research_target;
+        planet.lf_goals = res.lf_goals || [];
+      }
+    }
+    if (planetsObjectsSelectedId) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+  } catch (_) {}
+}
+
 async function patchBuildGoals(body) {
   try {
     const res = await (
@@ -6212,6 +6997,21 @@ async function patchBuildGoals(body) {
 }
 
 document.getElementById("planet-object-detail").addEventListener("submit", (ev) => {
+  const lfForm = ev.target.closest("[data-lf-goal-form]");
+  if (lfForm) {
+    ev.preventDefault();
+    const pid = String(lfForm.getAttribute("data-planet-id") || "");
+    const idEl = lfForm.querySelector("[data-lf-goal-id]");
+    const toEl = lfForm.querySelector("[data-lf-goal-to]");
+    const raw = String((idEl && idEl.value) || "");
+    const toLevel = Number(toEl && toEl.value);
+    const parts = raw.split(":");
+    const kind = parts[0] === "tech" ? "tech" : "building";
+    const itemId = Number(parts[1] || 0);
+    if (!pid || !itemId || !(toLevel > 0)) return;
+    patchLfGoals({ action: "add", planet_id: pid, kind, id: itemId, to: toLevel });
+    return;
+  }
   const form = ev.target.closest("[data-build-goal-form]");
   if (!form) return;
   ev.preventDefault();
@@ -6225,6 +7025,34 @@ document.getElementById("planet-object-detail").addEventListener("submit", (ev) 
 });
 
 document.getElementById("planet-object-detail").addEventListener("click", (ev) => {
+  const scanBtn = ev.target.closest("[data-lf-scan]");
+  if (scanBtn) {
+    requestLfScan(String(scanBtn.getAttribute("data-lf-scan") || planetsObjectsSelectedId || ""));
+    return;
+  }
+  const lfRm = ev.target.closest("[data-lf-goal-remove]");
+  if (lfRm) {
+    const pid = String(planetsObjectsSelectedId || "");
+    if (!pid) return;
+    patchLfGoals({
+      action: "remove",
+      planet_id: pid,
+      index: Number(lfRm.getAttribute("data-lf-goal-remove") || 0),
+    });
+    return;
+  }
+  const lfMv = ev.target.closest("[data-lf-goal-move]");
+  if (lfMv && !lfMv.disabled) {
+    const pid = String(planetsObjectsSelectedId || "");
+    if (!pid) return;
+    patchLfGoals({
+      action: "move",
+      planet_id: pid,
+      index: Number(lfMv.getAttribute("data-lf-goal-move") || 0),
+      delta: Number(lfMv.getAttribute("data-delta") || 0),
+    });
+    return;
+  }
   const planet = Object.values((planetsAccount && planetsAccount.planets) || {}).find(
     (p) => String(p.id) === String(planetsObjectsSelectedId)
   );
@@ -6248,6 +7076,41 @@ document.getElementById("planet-object-detail").addEventListener("click", (ev) =
       delta: Number(mv.getAttribute("data-delta") || 0),
     });
   }
+});
+
+document.getElementById("planet-object-detail").addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (!(el instanceof HTMLElement)) return;
+  const caps = el.closest("[data-lf-caps]");
+  if (!caps) return;
+  const pid = String(caps.getAttribute("data-planet-id") || planetsObjectsSelectedId || "");
+  if (!pid) return;
+  const housing = caps.querySelector('[data-lf-cap="housing"]');
+  const lab = caps.querySelector('[data-lf-cap="lab"]');
+  const t2 = caps.querySelector('[data-lf-cap="t2"]');
+  const research = caps.querySelector('[data-lf-cap="research"]');
+  const auto = caps.querySelector("[data-lf-autobuild]");
+  const tierEl = caps.querySelector("[data-lf-tier]");
+  const overrideEl = caps.querySelector("[data-lf-override]");
+  let override = !!(overrideEl && overrideEl.checked);
+  if (
+    el.matches('[data-lf-cap="housing"]') ||
+    el.matches('[data-lf-cap="lab"]') ||
+    el.matches('[data-lf-cap="t2"]')
+  ) {
+    override = true;
+  }
+  patchLfGoals({
+    action: "save",
+    planet_id: pid,
+    lf_autobuild: !!(auto && auto.checked),
+    lf_target_housing: Number(housing && housing.value),
+    lf_target_lab: Number(lab && lab.value),
+    lf_target_t2: Number(t2 && t2.value),
+    lf_target_tier: String((tierEl && tierEl.value) || ""),
+    lf_caps_override: override,
+    lf_auto_research_target: Number(research && research.value),
+  });
 });
 
 document.getElementById("planet-object-detail").addEventListener("input", (ev) => {
@@ -7044,6 +7907,41 @@ async function requestResearchScan() {
 document.querySelectorAll(".research-scan-btn").forEach((btn) => {
   btn.addEventListener("click", requestResearchScan);
 });
+
+let lfScanWaitAt = 0;
+
+function syncLfScanButtons(account) {
+  const planets = Object.values((account && account.planets) || {});
+  const scanned = planets.reduce(
+    (best, row) => Math.max(best, Number((row && row.lf_scanned_at) || 0)),
+    0
+  );
+  if (lfScanWaitAt && scanned >= lfScanWaitAt - 1) lfScanWaitAt = 0;
+  const pending = lfScanWaitAt > 0;
+  document.querySelectorAll(".lf-scan-btn").forEach((btn) => {
+    btn.disabled = pending;
+    btn.textContent = pending ? "Skan w kolejce…" : "Skan FŻ";
+  });
+}
+
+async function requestLfScan(planetId) {
+  lfScanWaitAt = Date.now() / 1000;
+  syncLfScanButtons(planetsAccount);
+  try {
+    const res = await (
+      await fetch("/api/account/lf-scan-now", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ planet_id: String(planetId || "") }),
+      })
+    ).json();
+    if (!res || !res.ok) lfScanWaitAt = 0;
+  } catch (_) {
+    lfScanWaitAt = 0;
+  }
+  syncLfScanButtons(planetsAccount);
+}
 
 function syncUniverseScanButtons(account) {
   const scanned = Number((account && account.universe_scanned_at) || 0);
@@ -8007,6 +8905,7 @@ refreshFleets();
 refreshPlanets();
 refreshRightPlanetsRail();
 setInterval(refreshStatus, 1000);
+setInterval(tickUpcomingEtas, 1000);
 setInterval(refreshFleets, 1000);
 setInterval(refreshPlanets, 1000);
 setInterval(refreshRightPlanetsRail, 1000);

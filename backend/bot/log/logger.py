@@ -279,7 +279,10 @@ class BotLogger:
         try:
             from backend.bot.core.control import control
 
-            control.set_notice(text[:160])
+            panel = str(text)
+            if panel.startswith("[USER]"):
+                panel = panel[6:].strip()
+            control.set_notice(panel[:160], kind="ok")
         except Exception:
             pass
 
@@ -293,6 +296,17 @@ class BotLogger:
             extra=extra,
             exc_info=_exc_info_if_active(),
         )
+        if user:
+            try:
+                text = str(message) % args if args else str(message)
+            except Exception:
+                text = str(message)
+            try:
+                from backend.bot.core.control import control
+
+                control.set_notice(text[:160], kind="warn")
+            except Exception:
+                pass
 
     def error(self, message: str, *args: object, ping: bool = False) -> None:
         self._logger.error(
@@ -304,6 +318,16 @@ class BotLogger:
             },
             exc_info=_exc_info_if_active(),
         )
+        try:
+            text = str(message) % args if args else str(message)
+        except Exception:
+            text = str(message)
+        try:
+            from backend.bot.core.control import control
+
+            control.set_notice(text[:160], kind="error")
+        except Exception:
+            pass
 
     def exception(self, message: str, *args: object, ping: bool = False) -> None:
         self._logger.error(
@@ -315,6 +339,16 @@ class BotLogger:
             },
             exc_info=True,
         )
+        try:
+            text = str(message) % args if args else str(message)
+        except Exception:
+            text = str(message)
+        try:
+            from backend.bot.core.control import control
+
+            control.set_notice(text[:160], kind="error")
+        except Exception:
+            pass
 
 
 logger = BotLogger()

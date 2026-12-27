@@ -29,6 +29,10 @@ def apply_origin(export: dict[str, Any], previous: Account | None = None) -> Acc
             if planet.temperature_max is not None
         }
 
+    if previous is not None:
+        account.lf_artifacts = int(previous.lf_artifacts or 0)
+        account.lf_artifacts_cap = int(previous.lf_artifacts_cap or 0)
+
     speed = 1.0
     for raw in (export.get("planets") or {}).values():
         if not isinstance(raw, dict):
@@ -41,6 +45,34 @@ def apply_origin(export: dict[str, Any], previous: Account | None = None) -> Acc
             old = previous.planet(pid)
             if old is not None:
                 body["build_goals"] = [dict(row) for row in (old.build_goals or [])]
+                # Origin nie niesie skanu FŻ — zostaw ostatni odczyt z gry.
+                body["lf_race"] = old.lf_race
+                body["lf_population"] = old.lf_population
+                body["lf_food"] = old.lf_food
+                body["lf_buildings"] = dict(old.lf_buildings)
+                body["lf_building_queue"] = (
+                    None
+                    if old.lf_building_queue is None
+                    else [dict(row) for row in old.lf_building_queue]
+                )
+                body["lf_technologies"] = {
+                    slot: dict(row) for slot, row in old.lf_technologies.items()
+                }
+                body["lf_research_queue"] = (
+                    None
+                    if old.lf_research_queue is None
+                    else [dict(row) for row in old.lf_research_queue]
+                )
+                body["lf_tier_populations"] = dict(old.lf_tier_populations)
+                body["lf_scanned_at"] = old.lf_scanned_at
+                body["lf_autobuild"] = bool(old.lf_autobuild)
+                body["lf_target_housing"] = int(old.lf_target_housing)
+                body["lf_target_lab"] = int(old.lf_target_lab)
+                body["lf_target_t2"] = int(old.lf_target_t2)
+                body["lf_target_tier"] = str(old.lf_target_tier or "")
+                body["lf_caps_override"] = bool(old.lf_caps_override)
+                body["lf_auto_research_target"] = int(old.lf_auto_research_target)
+                body["lf_goals"] = [dict(row) for row in (old.lf_goals or [])]
         planet = Planet(body, account)
         account.planets[pid] = planet
         if speed == 1.0 and planet.base_production["metal"] > 0 and planet.position:
