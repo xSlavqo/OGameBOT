@@ -2012,7 +2012,9 @@ function fmtSendWhen(row) {
     code === "brak_huba" ||
     code === "wylaczona" ||
     code === "malo_statkow" ||
-    code === "pula"
+    code === "pula" ||
+    code === "needs_sync" ||
+    code === "dolot_hold"
   )
     return "—";
   const at = Number(row.send_at) || 0;
@@ -2312,6 +2314,7 @@ function dispatchStatus(row, hub) {
   if (code === "malo_statkow") return { text: "Mało DT", kind: "hold" };
   if (code === "wylaczona") return { text: "Pauza planety", kind: "hold" };
   if (code === "needs_sync") return { text: "Czeka na pasek", kind: "hold" };
+  if (code === "dolot_hold") return { text: "Czeka na księgowanie dolotu", kind: "hold" };
   if (code === "autobudowa" || code === "autobudowa wyłączona") {
     return { text: "Autobudowa wyłączona", kind: "hold" };
   }

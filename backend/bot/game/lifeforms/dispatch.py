@@ -139,7 +139,7 @@ def apply_lf_dispatch(
     row.setdefault("lf_label", "")
     if row.get("is_hub"):
         return
-    if str(row.get("skip_code") or "") == "needs_sync":
+    if str(row.get("skip_code") or "") in ("needs_sync", "dolot_hold"):
         return
     if not _dispatch_on(planet.id):
         return
@@ -201,7 +201,7 @@ def apply_lf_dispatch_row(
     skip = str(row.get("skip_code") or "")
     send_at = float(row.get("send_at") or 0)
     eta_s = float(row.get("eta_s") or 0)
-    build_wants = skip not in ("hub", "brak_huba", "wylaczona", "needs_sync") and (
+    build_wants = skip not in ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold") and (
         _has(build_send) or skip in ("", "za_wczesnie", "brak_paczki", "autobudowa")
     )
     same_window = False

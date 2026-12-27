@@ -468,6 +468,7 @@ def planned_arrivals(
         "pula",
         "malo_statkow",
         "needs_sync",
+        "dolot_hold",
         "tam_w_locie",
         "wylaczona",
         "paused",

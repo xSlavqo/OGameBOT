@@ -1839,6 +1839,62 @@ def _queue_start_batch(planet: Planet, free: int) -> dict[str, Any]:
     }
 
 
+def _pending_sats_live(planet: Planet, now: float) -> int:
+    """Satelity z żywym timerem stoczni. Wpis bez `end` nie liczy się jako produkcja."""
+    total = 0
+    for row in planet.ship_queue or []:
+        if int(row.get("id") or 0) != 212:
+            continue
+        if float(row.get("end") or 0) > now:
+            total += max(0, int(row.get("quantity") or 0))
+    return total
+
+
+def _lf_fz_sat_qty(
+    planet: Planet,
+    orders: list[dict[str, Any]],
+    stock: dict[str, int],
+    now: float,
+) -> int:
+    """
+    Gotowe satelity z osi pod Formy Życia (`energia_fz`).
+    Energia planety może być jeszcze na plusie — FŻ i tak potrzebuje zapasu.
+    """
+    yard = int(planet.level(21) if hasattr(planet, "level") else 0)
+    if yard < 1:
+        return 0
+    yard_until, _yard_why = shipyard_blocked_until(planet, now)
+    if yard_until > now + 1e-6:
+        return 0
+    qty = 0
+    for row in orders:
+        if int(row.get("item_id") or 0) != 212:
+            continue
+        if str(row.get("kind") or "ship") not in ("ship", ""):
+            continue
+        if row.get("paid"):
+            continue
+        if "energia_fz" not in str(row.get("why") or ""):
+            continue
+        start_at = float(row.get("start_at") or 0)
+        if start_at > now + _START_DELAY_S + 2.0:
+            continue
+        qty += max(0, int(row.get("quantity") or 0))
+    qty = max(0, qty - _pending_sats_live(planet, now))
+    if qty < 1:
+        return 0
+    one = unit_cost(212, 1)
+    have = {key: int(stock.get(key) or 0) for key in _RES}
+    can = 0
+    while can < qty:
+        if any(have[key] < int(one.get(key) or 0) for key in _RES):
+            break
+        for key in _RES:
+            have[key] -= int(one.get(key) or 0)
+        can += 1
+    return can
+
+
 def pick_visit_batch(
     planet: Planet,
     orders: list[dict[str, Any]],
@@ -1849,6 +1905,8 @@ def pick_visit_batch(
     Jedna wizyta: prefix budynków bez czekania na surowce + suma satelit
     tylko gdy każda kopalnia w prefiksie ma pokrycie z bieżącej kupki.
     Osobno: minus energii → saty z kupki (choć 1), nawet bez budynku.
+    Osobno: gotowe satelity `energia_fz` pod FŻ, nawet przy energii ≥ 0
+    i bez zwykłej kopalni do kliknięcia.
     Wisząca kolejka bez timera: wejdź i odpal, nawet gdy wolnych slotów < 3.
     """
     moment = time.time() if now is None else float(now)
@@ -1884,10 +1942,26 @@ def pick_visit_batch(
             "tab": "supplies",
         }
 
+    def _lf_fz_batch(stock: dict[str, int]) -> dict[str, Any] | None:
+        qty = _lf_fz_sat_qty(planet, orders, stock, moment)
+        if qty < 1:
+            return None
+        return {
+            "buildings": [],
+            "sat_qty": int(qty),
+            "free_slots": free,
+            "ok": True,
+            "reason": "energia_fz",
+            "tab": "supplies",
+        }
+
     if free < _MIN_FREE_SLOTS:
         patched = _patch_batch(free_stock0)
         if patched is not None:
             return patched
+        lf_sats = _lf_fz_batch(free_stock0)
+        if lf_sats is not None:
+            return lf_sats
         if unpaid_queue_can_start(planet, moment):
             return _queue_start_batch(planet, free)
         empty["reason"] = "slots"
@@ -1955,6 +2029,9 @@ def pick_visit_batch(
         patched = _patch_batch(free_stock0)
         if patched is not None:
             return patched
+        lf_sats = _lf_fz_batch(free_stock0)
+        if lf_sats is not None:
+            return lf_sats
         if unpaid_queue_can_start(planet, moment):
             return _queue_start_batch(planet, free)
         empty["reason"] = "no_building"
@@ -2004,6 +2081,9 @@ def pick_visit_batch(
         patched = _patch_batch(free_stock0)
         if patched is not None:
             return patched
+        lf_sats = _lf_fz_batch(free_stock0)
+        if lf_sats is not None:
+            return lf_sats
         empty["reason"] = "no_sat_cover"
         return empty
 

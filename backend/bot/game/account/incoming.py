@@ -146,3 +146,62 @@ def flying_dests_from_pending(account: Any) -> set[str]:
         if coords:
             out.add(coords)
     return out
+
+
+def _pending_rows_all(account: Any) -> list[dict[str, Any]]:
+    """Wszystkie TAM z konta, także po ETA — dopóki dolot nie zszedł z pending."""
+    trans = ((getattr(account, "pending_transports", None) or {}).get("transports") or {})
+    out: list[dict[str, Any]] = []
+    if not isinstance(trans, dict):
+        return out
+    for key, raw in trans.items():
+        if not isinstance(raw, dict):
+            continue
+        coords = coords_key(str(raw.get("coords") or ""))
+        metal = int(raw.get("metal") or 0)
+        crystal = int(raw.get("crystal") or 0)
+        deuterium = int(raw.get("deuterium") or 0)
+        if metal + crystal + deuterium <= 0:
+            continue
+        out.append(
+            {
+                "key": str(raw.get("key") or key),
+                "planet_id": str(raw.get("planet_id") or ""),
+                "coords": coords,
+                "at": float(raw.get("eta") or raw.get("at") or 0),
+                "metal": metal,
+                "crystal": crystal,
+                "deuterium": deuterium,
+                "moon": False,
+            }
+        )
+    return out
+
+
+def incoming_stock_for_planet(account: Any, planet: Any) -> dict[str, int]:
+    """Surowce już lecące na planetę: pending_transports + eventlista, bez duplikatów."""
+    out = {key: 0 for key in _RES}
+    if planet is None:
+        return out
+    pid = str(getattr(planet, "id", "") or "")
+    coords = f"{int(getattr(planet, 'galaxy', 0) or 0)}:{int(getattr(planet, 'system', 0) or 0)}:{int(getattr(planet, 'position', 0) or 0)}"
+    seen: set[str] = set()
+    rows = _pending_rows_all(account) + eventlist_drop_rows(account, after=0)
+    for row in rows:
+        if bool(row.get("moon")):
+            continue
+        same_pid = pid and str(row.get("planet_id") or "") == pid
+        same_coords = coords_key(str(row.get("coords") or "")) == coords
+        if not (same_pid or same_coords):
+            continue
+        key = str(row.get("key") or "").strip() or drop_sig(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        sig = drop_sig(row)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        for name in _RES:
+            out[name] += int(row.get(name) or 0)
+    return out

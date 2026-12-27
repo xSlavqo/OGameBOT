@@ -746,7 +746,11 @@ def tick_autobuild(context) -> dict[str, Any]:
         painted = (painted_all.get("planets") or {}).get(str(planet.id)) or {}
         batch = pick_visit_batch(planet, list(painted.get("orders") or []))
         reason = str(batch.get("reason") or "")
-        if planet.free_build_slots() < _MIN_FREE and reason not in ("energy_patch", "queue_start"):
+        if planet.free_build_slots() < _MIN_FREE and reason not in (
+            "energy_patch",
+            "queue_start",
+            "energia_fz",
+        ):
             from backend.bot.game.account.dispatch_audit import audit_every, stock_of
 
             audit_every(

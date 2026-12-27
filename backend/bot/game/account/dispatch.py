@@ -31,6 +31,9 @@ _SOLAR = 4
 _SAT = 212
 # Przylot minutę przed zejściem ostatniego budynku z kolejki.
 _ARRIVE_LEAD_S = 60
+# Duża paczka na starym pasku planety — najpierw odśwież kupkę.
+STALE_SCAN_S = 30 * 60
+LARGE_SEND_MIN = 5_000_000
 
 
 @dataclass
@@ -341,19 +344,72 @@ def _planet_needs_sync(account: Account | None, planet_id: str) -> bool:
     return str(planet_id) in {str(x) for x in sync}
 
 
+def planet_land_hold(planet: Planet | None) -> bool:
+    """Dolot już dopisany, pasek jeszcze go nie zaksięgował."""
+    if planet is None:
+        return False
+    return bool(planet.pending_lands)
+
+
+def planet_bar_age_s(planet: Planet | None, now: float | None = None) -> float:
+    """Ile sekund od ostatniego realnego odczytu paska tej planety."""
+    if planet is None:
+        return 1e18
+    moment = time.time() if now is None else float(now)
+    at = float(planet.bar_at or 0)
+    if at <= 0:
+        return 1e18
+    return max(0.0, moment - at)
+
+
+def cargo_total(cargo: dict[str, int] | None) -> int:
+    row = cargo or {}
+    return int(row.get("metal") or 0) + int(row.get("crystal") or 0) + int(row.get("deuterium") or 0)
+
+
+def large_send_needs_refresh(
+    planet: Planet | None,
+    cargo: dict[str, int] | None,
+    now: float | None = None,
+) -> bool:
+    """Duża paczka i stary pasek celu — przed wysyłką trzeba wejść na planetę."""
+    if cargo_total(cargo) <= LARGE_SEND_MIN:
+        return False
+    return planet_bar_age_s(planet, now) > STALE_SCAN_S
+
+
+def large_send_allowed(
+    planet: Planet | None,
+    cargo: dict[str, int] | None,
+    now: float | None = None,
+    *,
+    refreshed: bool = False,
+) -> bool:
+    """False = nie wysyłaj dużej paczki na starym skanie bez odświeżenia."""
+    if not large_send_needs_refresh(planet, cargo, now):
+        return True
+    if not refreshed:
+        return False
+    return planet_bar_age_s(planet, now) <= STALE_SCAN_S
+
+
 def _local_at_eta(
     stock: dict[str, int],
     rates: dict[str, int],
     caps: dict[str, int],
     eta_s: float,
+    incoming: dict[str, int] | None = None,
 ) -> dict[str, int]:
     out: dict[str, int] = {}
     hours = max(0.0, float(eta_s)) / 3600.0
+    fly = incoming or {}
     for key in _RES:
         grown = int(stock.get(key) or 0) + int(rates.get(key) or 0) * hours
         cap = int(caps.get(key) or 0)
         if cap > 0:
             grown = min(grown, cap)
+        # Lot w drodze nie znika przez sufit magazynu — i tak wyląduje.
+        grown += int(fly.get(key) or 0)
         out[key] = max(0, int(grown))
     return out
 
@@ -632,7 +688,13 @@ def _row_from_planet(
     }
     eta_s = _flight_eta_s(hub, planet)
     gap_s = _next_pack_gap_s(eta_s)
-    local = _local_at_eta(stock, pot, caps, eta_s)
+    live_for_fly = account if account is not None else getattr(planet, "account", None)
+    incoming = {key: 0 for key in _RES}
+    if live_for_fly is not None:
+        from backend.bot.game.account.incoming import incoming_stock_for_planet
+
+        incoming = incoming_stock_for_planet(live_for_fly, planet)
+    local = _local_at_eta(stock, pot, caps, eta_s, incoming)
     pending = _pending_from_orders(planet, orders, moment)
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
@@ -677,6 +739,8 @@ def _row_from_planet(
         skip_code = "wylaczona"
     elif _planet_needs_sync(live, planet.id):
         skip_code = "needs_sync"
+    elif planet_land_hold(planet):
+        skip_code = "dolot_hold"
     elif not _autobuild_on(planet.id):
         skip_code = "autobudowa"
     elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
@@ -767,6 +831,7 @@ def _send_at(
         "brak_paczki",
         "wylaczona",
         "needs_sync",
+        "dolot_hold",
         "malo_statkow",
         "pula",
     ):
@@ -837,7 +902,7 @@ def _apply_research_timing(
 ) -> None:
     send_n = int(send["metal"]) + int(send["crystal"]) + int(send["deuterium"])
     skip = str(row.get("skip_code") or "")
-    if skip in ("hub", "brak_huba", "wylaczona", "needs_sync"):
+    if skip in ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold"):
         pass
     elif send_n <= 0:
         skip = "brak_paczki"
@@ -853,7 +918,7 @@ def _apply_research_timing(
     row["skip_code"] = skip
     row["skip"] = skip
     row["can_send"] = skip == "" and send_n > 0
-    row["send_at"] = 0.0 if skip in ("hub", "brak_huba", "wylaczona", "needs_sync", "brak_paczki") else float(send_at)
+    row["send_at"] = 0.0 if skip in ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold", "brak_paczki") else float(send_at)
     if r_label:
         row["next_label"] = r_label
 
@@ -892,7 +957,7 @@ def apply_lab_research(
         return
     if row.get("is_hub"):
         return
-    if str(row.get("skip_code") or "") == "needs_sync":
+    if str(row.get("skip_code") or "") in ("needs_sync", "dolot_hold"):
         return
     if not _dispatch_on(planet.id):
         return
@@ -1121,6 +1186,13 @@ def _restore_build_dispatch(
     if str(row.get("skip_code") or "") == "needs_sync" or _planet_needs_sync(account, pid):
         row["skip_code"] = "needs_sync"
         row["skip"] = "needs_sync"
+        row["can_send"] = False
+        row["send_at"] = 0.0
+        return
+    planet_hold = account.planet(pid) if account is not None else None
+    if str(row.get("skip_code") or "") == "dolot_hold" or planet_land_hold(planet_hold):
+        row["skip_code"] = "dolot_hold"
+        row["skip"] = "dolot_hold"
         row["can_send"] = False
         row["send_at"] = 0.0
         return

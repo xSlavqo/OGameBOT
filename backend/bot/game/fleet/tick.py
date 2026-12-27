@@ -200,6 +200,12 @@ def _run_dispatch(context) -> None:
 
         if planet_needs_sync(str(row.get("planet_id") or "")):
             continue
+        from backend.bot.game.account.dispatch import planet_land_hold
+        from backend.bot.game.account.store import load_account as _load_acc
+
+        dest_planet = _load_acc().planet(str(row.get("planet_id") or ""))
+        if planet_land_hold(dest_planet):
+            continue
         todo.append(row)
     from backend.bot.game.account.dispatch_audit import audit, dispatch_row_audit
     from backend.bot.game.account.hub_queue import hub_pool, hub_stock
@@ -287,6 +293,56 @@ def _run_dispatch(context) -> None:
             )
 
 
+def _refresh_dest_if_stale(page, hub, row: dict[str, Any], cargo: dict[str, int]) -> bool:
+    """
+    Duża paczka + stary pasek celu → wejdź na planetę, odczytaj kupkę, wróć na hub.
+    False = nie wysyłaj w tej rundzie (następny tick przeliczy po świeżym stanie).
+    """
+    from backend.bot.game.account.dispatch import large_send_allowed, large_send_needs_refresh
+    from backend.bot.game.account.store import load_account
+    from backend.bot.game.expeditions.ui import (
+        apply_resource_bar_correction,
+        read_resource_bar,
+        switch_home_planet,
+    )
+
+    pid = str(row.get("planet_id") or "")
+    planet = load_account().planet(pid)
+    if planet is None:
+        return False
+    if not large_send_needs_refresh(planet, cargo):
+        return True
+    age_min = (time.time() - float(planet.bar_at or 0)) / 60.0 if float(planet.bar_at or 0) > 0 else 999.0
+    logger.info(
+        "Dosył %s: stary pasek (%.0f min) i paczka %s — odświeżam zasoby przed wysyłką",
+        row.get("name") or pid,
+        age_min,
+        cargo_preview_label(cargo),
+    )
+    switch_home_planet(page, pid)
+    apply_resource_bar_correction(read_resource_bar(page), page=page)
+    origin_id = str(getattr(hub, "id", "") or "")
+    if origin_id:
+        switch_home_planet(page, origin_id)
+        open_fleet_page(page)
+    planet = load_account().planet(pid)
+    if not large_send_allowed(planet, cargo, refreshed=True):
+        from backend.bot.game.account.dispatch_audit import audit
+
+        audit("delay", why="stary_skan", dest=row.get("name"), need=cargo)
+        logger.info("Dosył %s: brak świeżego paska — wstrzymuję dużą paczkę", row.get("name") or pid)
+        return False
+    # Świeży stan może zmienić brak — nie wysyłaj starej kwoty w tej samej rundzie.
+    from backend.bot.game.account.dispatch_audit import audit
+
+    audit("delay", why="odswiezony_pasek", dest=row.get("name"), need=cargo)
+    return False
+
+
+def cargo_preview_label(cargo: dict[str, int]) -> str:
+    return f"M{int(cargo.get('metal') or 0)} K{int(cargo.get('crystal') or 0)} D{int(cargo.get('deuterium') or 0)}"
+
+
 def _refresh_hub_after_send(page, origin_id: str) -> None:
     """Po udanym TAM: pasek magazynu huba + wymuszona eventlista (doloty)."""
     from backend.bot.game.account.hub_scan import save_from_bar, save_from_fleet_scan
@@ -358,6 +414,13 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
         from backend.bot.game.fleet.alarm_fs import dispatch_dest_blocked
 
         if dispatch_dest_blocked(str(row.get("planet_id") or "")):
+            continue
+        cargo_preview = {
+            "metal": int(row.get("metal") or 0),
+            "crystal": int(row.get("crystal") or 0),
+            "deuterium": int(row.get("deuterium") or 0),
+        }
+        if not _refresh_dest_if_stale(page, hub, row, cargo_preview):
             continue
         live_flying = _scan_outbound_dests(scan)
         snap_flying = outbound_transport_dests(get_live_snapshot().get("trips") or [])

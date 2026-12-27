@@ -206,9 +206,10 @@ _next_bar_at = 0.0
 
 # Poniżej tego (szt. surowca) różnica obiekt↔pasek traktowana jako szum.
 _BAR_DRIFT_MIN = 50
-# Pasek po dolocie bywa spóźniony o kilka sekund. Potem pasek = prawda
-# (ręczne kliknięcie stoczni / budowy też już na pasku).
-_LAND_HOLD_S = 45.0
+# Pasek po dolocie bywa spóźniony. Hold aż zaksięguje ładunek,
+# albo minie 180 s i świeży odczyt tej planety potwierdzi stan.
+_LAND_HOLD_S = 180.0
+_LAND_HOLD_MAX_S = 900.0
 _LAND_RES = ("metal", "crystal", "deuterium")
 
 
@@ -405,6 +406,72 @@ def _planet_hourly(planet: Planet) -> dict[str, int]:
     return {key: int(src.get(key) or 0) for key in _LAND_RES}
 
 
+def _seen_bar(row: dict) -> dict[str, int] | None:
+    if not any(key in row for key in ("seen_metal", "seen_crystal", "seen_deuterium")):
+        return None
+    return {
+        "metal": int(row.get("seen_metal") or 0),
+        "crystal": int(row.get("seen_crystal") or 0),
+        "deuterium": int(row.get("seen_deuterium") or 0),
+    }
+
+
+def _cargo_booked(
+    bar: dict[str, int],
+    stock: dict[str, int],
+    base: dict[str, int],
+    cargo: dict[str, int],
+    seen: dict[str, int] | None,
+    elapsed_s: float,
+    hourly: dict[str, int],
+) -> bool:
+    """Pasek zaksięgował dolot: kupka z ładunkiem albo skok o wielkość paczki."""
+    with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
+    if _near_land(bar, with_cargo, cargo, elapsed_s, hourly):
+        return True
+    if _near_land(bar, stock, cargo, elapsed_s, hourly):
+        return True
+    if seen is None:
+        return False
+    jumped = False
+    for key in _LAND_RES:
+        add = int(cargo.get(key) or 0)
+        if add <= 0:
+            continue
+        slack = _land_slack(add, elapsed_s, int(hourly.get(key) or 0))
+        if int(bar.get(key) or 0) + slack < int(seen.get(key) or 0) + add:
+            return False
+        jumped = True
+    return jumped
+
+
+def _land_spent_after(
+    bar: dict[str, int],
+    stock: dict[str, int],
+    base: dict[str, int],
+    cargo: dict[str, int],
+    seen: dict[str, int] | None,
+    elapsed_s: float,
+    hourly: dict[str, int],
+) -> bool:
+    """Wydatek po dolocie: ładunek już był na pasku, potem kupka spadła."""
+    if seen is None:
+        return False
+    if not _near_land(seen, stock, cargo, elapsed_s, hourly) and not _cargo_booked(
+        seen, stock, base, cargo, None, elapsed_s, hourly
+    ):
+        return False
+    if _near_land(bar, base, cargo, elapsed_s, hourly):
+        return False
+    dropped = False
+    for key in _LAND_RES:
+        slack = _land_slack(int(cargo.get(key) or 0), elapsed_s, int(hourly.get(key) or 0))
+        if int(bar.get(key) or 0) + slack < int(stock.get(key) or 0):
+            dropped = True
+            break
+    return dropped
+
+
 def _hold_pending_lands(
     planet: Planet,
     bar_m: int,
@@ -412,7 +479,7 @@ def _hold_pending_lands(
     bar_d: int,
     moment: float,
 ) -> tuple[int, int, int] | None:
-    """Gdy pasek jeszcze nie ma dolotu, nie cofaj kupki."""
+    """Gdy pasek jeszcze nie ma dolotu, nie cofaj kupki i nie puszczaj dopłaty."""
     pending = [dict(row) for row in (planet.pending_lands or []) if isinstance(row, dict)]
     if not pending:
         return None
@@ -427,18 +494,21 @@ def _hold_pending_lands(
         elapsed = max(0.0, moment - at) if at > 0 else 0.0
         cargo = _pending_cargo(row)
         base = _pending_base(row)
-        with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
-        if elapsed > _LAND_HOLD_S:
+        seen = _seen_bar(row)
+        if _cargo_booked(bar, stock, base, cargo, seen, elapsed, hourly):
             continue
-        if _near_land(bar, with_cargo, cargo, elapsed, hourly) or _near_land(bar, stock, cargo, elapsed, hourly):
+        # Po 180 s świeży pasek tej planety może potwierdzić wydatek po dolocie.
+        if elapsed >= _LAND_HOLD_S and _land_spent_after(bar, stock, base, cargo, seen, elapsed, hourly):
             continue
-        if _near_land(bar, base, cargo, elapsed, hourly):
-            hold = True
-            left.append(row)
-            for key in _LAND_RES:
-                kept[key] = max(int(kept[key]), int(bar[key]) + int(cargo[key]))
+        if elapsed >= _LAND_HOLD_MAX_S:
             continue
-        # Inna kupka na pasku = wydatek (stocznia, budowa). Nie dopisuj dolotu drugi raz.
+        hold = True
+        row["seen_metal"] = int(bar["metal"])
+        row["seen_crystal"] = int(bar["crystal"])
+        row["seen_deuterium"] = int(bar["deuterium"])
+        left.append(row)
+        for key in _LAND_RES:
+            kept[key] = max(int(kept[key]), int(stock[key]))
     planet.pending_lands = left[-12:]
     if not hold:
         return None
@@ -468,9 +538,9 @@ def _reapply_pending_lands(planet: Planet, moment: float) -> bool:
         elapsed = max(0.0, moment - at) if at > 0 else 0.0
         cargo = _pending_cargo(row)
         base = _pending_base(row)
-        with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
-        if elapsed > _LAND_HOLD_S:
+        if elapsed >= _LAND_HOLD_MAX_S:
             continue
+        with_cargo = {key: int(base[key]) + int(cargo[key]) for key in _LAND_RES}
         if _near_land(stock, with_cargo, cargo, elapsed, hourly):
             left.append(row)
             continue
@@ -492,8 +562,60 @@ def _reapply_pending_lands(planet: Planet, moment: float) -> bool:
                 planet.deuterium,
             )
             continue
+        left.append(row)
     planet.pending_lands = left[-12:]
     return changed
+
+
+def planets_waiting_land_scan(now: float | None = None) -> list[str]:
+    """Planety z holdiem dolotu dłuższym niż 180 s — trzeba wejść i odczytać pasek."""
+    moment = time.time() if now is None else float(now)
+    account = load_account()
+    out: list[str] = []
+    for planet in account.planets.values():
+        for row in planet.pending_lands or []:
+            if not isinstance(row, dict):
+                continue
+            at = float(row.get("at") or 0)
+            if at > 0 and moment - at >= _LAND_HOLD_S:
+                out.append(str(planet.id))
+                break
+    return out
+
+
+def tick_land_hold_scan(context) -> dict[str, Any]:
+    """Po 180 s holda: wejdź na planetę i odczytaj pasek. Jedna planeta na tick."""
+    from backend.bot.browser.chrome import find_game_page, is_game_url
+    from backend.bot.game.expeditions.ui import (
+        apply_resource_bar_correction,
+        read_resource_bar,
+        switch_home_planet,
+    )
+
+    pids = planets_waiting_land_scan()
+    if not pids:
+        return {"ok": True, "reason": "idle"}
+    try:
+        from backend.bot.game.expeditions import expeditions_busy
+
+        if expeditions_busy():
+            return {"ok": True, "reason": "expo_busy"}
+    except Exception:
+        pass
+    page = find_game_page(context)
+    if page is None:
+        return {"ok": False, "reason": "no_game_page"}
+    try:
+        url = str(page.url or "")
+    except Exception:
+        return {"ok": False, "reason": "no_url"}
+    if not is_game_url(url):
+        return {"ok": False, "reason": "not_on_game"}
+    pid = pids[0]
+    logger.info("Dolot hold: świeży pasek planety %s po 180 s", pid)
+    switch_home_planet(page, pid)
+    apply_resource_bar_correction(read_resource_bar(page), page=page)
+    return {"ok": True, "reason": "visited", "planet_id": pid}
 
 
 def _planet_by_coords(account: Account, coords: str) -> Planet | None:

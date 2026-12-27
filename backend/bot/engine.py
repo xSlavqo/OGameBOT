@@ -117,6 +117,12 @@ def _loop_until_stop(context) -> None:
             tick_stale_landing_sync(context)
         except Exception as exc:
             logger.debug("sync dolotu offline — %s", exc)
+        try:
+            from backend.bot.game.account.store import tick_land_hold_scan
+
+            tick_land_hold_scan(context)
+        except Exception as exc:
+            logger.debug("hold dolotu — %s", exc)
         context = _safe_tick(context, "eventbox", tick_eventbox)
         try:
             from backend.bot.game.account.store import apply_landed_cargo
