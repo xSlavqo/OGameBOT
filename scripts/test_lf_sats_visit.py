@@ -172,8 +172,36 @@ def test_004_energia_fz_sats_visit_then_lf() -> None:
     assert int(step.get("tech_id") or 0) == FOOD, step
 
 
+def test_stale_ship_queue_still_builds_energia_fz() -> None:
+    """Wpis stoczni bez timera nie może odłożyć satelit FŻ na później."""
+    now = time.time()
+    acc = _account(now)
+    planet = acc.planet(PID)
+    assert planet is not None
+    planet.energy_left = 51
+    planet.lf_buildings = {"14101": 10, "14102": 7, "14103": 0, "14104": 0}
+    planet.lf_target_tier = "tier2"
+    planet.ship_queue = [
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 10, "start": 0.0, "end": 0.0, "paid": True}
+    ]
+    planet.metal = 5_000_000
+    planet.crystal = 5_000_000
+    planet.deuterium = 5_000_000
+    painted = request_and_schedule(planet, now=now, hub_fed=False)
+    fz = [
+        row
+        for row in (painted.get("orders") or [])
+        if int(row.get("item_id") or 0) == SAT and "energia_fz" in str(row.get("why") or "")
+    ]
+    batch = pick_visit_batch(planet, list(painted.get("orders") or []), now=now)
+    assert batch.get("ok") is True, (batch, fz, painted.get("lf_buildings"))
+    assert str(batch.get("reason") or "") == "energia_fz", batch
+    assert int(batch.get("sat_qty") or 0) >= 1, batch
+
+
 def main() -> None:
     test_004_energia_fz_sats_visit_then_lf()
+    test_stale_ship_queue_still_builds_energia_fz()
     print("OK: 004 energia_fz — wizyta satelit przy energii na plusie, potem FŻ")
 
 

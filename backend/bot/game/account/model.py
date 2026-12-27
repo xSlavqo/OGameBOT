@@ -685,6 +685,10 @@ class Planet:
         """
         if t1 <= t0:
             return
+        # Kolejka FŻ po data-end+3 s: dopisz poziom, zanim oś / dosył wezmą stary stan.
+        from backend.bot.game.lifeforms.planner import expire_lf_queues
+
+        expire_lf_queues(self, now=t1)
         self.ensure_running_paid(t0)
         # Paid z końcem już za nami (zegar przeskoczył) — dopisz poziom.
         still: list[dict[str, Any]] = []
@@ -1786,7 +1790,9 @@ def _lf_queue_rows(raw: Any) -> list[dict[str, Any]]:
         start = _float(item.get("start"))
         ready_at = _float(item.get("ready_at"))
         if ready_at <= 0 and end > 0:
-            ready_at = end + 3.0
+            from backend.bot.game.lifeforms.planner import LF_QUEUE_BUFFER_S
+
+            ready_at = end + LF_QUEUE_BUFFER_S
         if "paid" in item:
             paid = bool(item.get("paid"))
         else:

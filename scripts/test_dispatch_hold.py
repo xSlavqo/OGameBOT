@@ -330,6 +330,38 @@ def test_bar_jump_books_land_and_releases_hold() -> None:
         pass
 
 
+def test_land_hold_scan_once_per_hold() -> None:
+    """Po 180 s jeden odczyt paska; ten sam hold nie wraca na listę w każdym ticku."""
+    now = time.time()
+    lands = [
+        {
+            "key": "e:hold-once",
+            "at": now - 200,
+            "metal": 26_952_301,
+            "crystal": 8_463_057,
+            "deuterium": 0,
+            "base_metal": 1_770_707,
+            "base_crystal": 1_191_224,
+            "base_deuterium": 1_242_282,
+        }
+    ]
+    account = _account(
+        metal=1_770_707 + 26_952_301,
+        crystal=1_191_224 + 8_463_057,
+        deuterium=1_242_282,
+        pending_lands=lands,
+    )
+    _use_temp(account)
+    try:
+        waiting = store.planets_waiting_land_scan(now=now)
+        assert COL_ID in waiting, waiting
+        store.mark_land_hold_scanned(COL_ID, now=now)
+        waiting_again = store.planets_waiting_land_scan(now=now)
+        assert COL_ID not in waiting_again, waiting_again
+    finally:
+        store.reset_account_memory()
+
+
 def test_large_send_blocked_on_stale_scan() -> None:
     now = time.time()
     stale = _account(
@@ -356,6 +388,7 @@ def main() -> None:
     test_late_bar_after_land_keeps_hold()
     test_bar_revert_to_base_does_not_double()
     test_bar_jump_books_land_and_releases_hold()
+    test_land_hold_scan_once_per_hold()
     test_large_send_blocked_on_stale_scan()
     print("OK: incoming w ETA, hold paska po dolocie, blokada dużej paczki na starym skanie")
 

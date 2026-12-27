@@ -75,6 +75,22 @@ def attacked_object_ids() -> set[str]:
     return set(_attacked_ids)
 
 
+def alarm_fs_busy() -> bool:
+    """Plan, atak albo trwająca ucieczka — inne ticki klikające schodzą z karty."""
+    if not bool(settings.alarm_fs_enabled):
+        return False
+    if _busy:
+        return True
+    if _attacked_ids:
+        return True
+    try:
+        if _load_plans():
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def is_object_under_attack(object_id: str) -> bool:
     oid = str(object_id or "").strip()
     return bool(oid) and oid in _attacked_ids
@@ -903,6 +919,7 @@ def tick_alarm_fs_on_page(page) -> None:
 
 # eksport dla testów ładunku (ta sama funkcja co fallback UI)
 __all__ = [
+    "alarm_fs_busy",
     "allowed_moon_speeds",
     "attacked_object_ids",
     "collect_alarm_attacks",

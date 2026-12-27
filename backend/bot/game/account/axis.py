@@ -16,6 +16,7 @@ from backend.bot.game.account.timeline import _OPEN_HORIZON_S, _RES, _planet_dro
 from backend.bot.game.calc.costs import unit_cost, unit_time_s
 from backend.bot.game.calc.production import energy_production_factor, satellite_energy
 from backend.bot.game.calc.sim import Clock
+from backend.bot.data.lifeforms import building_slot, population_capacity
 from backend.bot.game.lifeforms.planner import (
     energy_need,
     lf_queue_idle,
@@ -254,11 +255,17 @@ def simulate_planet_axis(
         end = float(row.get("end") or 0)
         if end > building_free:
             building_free = end
+    live_shipyard = False
+    for row in planet.ship_queue or []:
+        if float(row.get("end") or 0) > moment:
+            live_shipyard = True
+            break
     for row in planet.ship_queue or []:
         end = float(row.get("end") or 0)
         if end > ship_free:
             ship_free = end
-        if _int(row.get("id")) == _SAT:
+        # end=0 bez żywego timera = stary wpis po skanie; nie dopisuj energii.
+        if live_shipyard and _int(row.get("id")) == _SAT:
             pending_sat_energy += max(0, _int(row.get("quantity"), 1)) * per_sat
     if planet.lf_building_queue:
         for row in planet.lf_building_queue:
@@ -294,6 +301,11 @@ def simulate_planet_axis(
                 tech_id = _int(row.get("tech_id"))
                 to_level = _int(row.get("to_level"))
                 view.lf_buildings[str(tech_id)] = to_level
+                # Slot 01 po ukończeniu podnosi populację — T2 nie czeka na skan.
+                if building_slot(tech_id) == 1 and to_level > 0:
+                    cap = population_capacity(tech_id, to_level)
+                    if cap > int(view.lf_population or 0):
+                        view.lf_population = cap
                 need = _int(row.get("energy"))
                 if energy_left is not None and need > 0:
                     energy_left = int(energy_left) - need
@@ -421,6 +433,11 @@ def simulate_planet_axis(
             }
         )
         lf_free = float(row["complete_at"])
+        # Planer czyta poziom z view — bez tego następna pętla znów weźmie ten sam from→to.
+        tech_id = _int(batch.get("tech_id"))
+        to_level = _int(batch.get("to_level"))
+        if tech_id > 0 and to_level > 0:
+            view.lf_buildings[str(tech_id)] = to_level
 
     want_lf = bool(include_lf) and bool(planet.lf_race)
 
@@ -589,14 +606,31 @@ def simulate_planet_axis(
                     started = True
 
         if (both or pick_lf) and next_lf is not None and clock.t + 1e-9 >= lf_free:
-            if lf_sat_qty and yard >= 1:
-                sat_cost = _cost_of(sat_step(lf_sat_qty, "energia_fz"))
-                if _afford(clock, _add_cost(sat_cost, lf_cost)):
-                    if clock.t + 1e-9 >= ship_free:
-                        start_sats(lf_sat_qty, "energia_fz")
-            if _afford(clock, lf_cost):
-                start_lf(next_lf)
-                started = True
+            # Po czekaniu na lf_free poprzednia paczka już wbiła poziom — weź świeży krok.
+            fresh_lf = _next_lf_batch(view, clock) if want_lf else None
+            if fresh_lf is None:
+                next_lf = None
+            elif (
+                _int(fresh_lf.get("tech_id")) != _int(next_lf.get("tech_id"))
+                or _int(fresh_lf.get("from_level")) != _int(next_lf.get("from_level"))
+                or _int(fresh_lf.get("to_level")) != _int(next_lf.get("to_level"))
+            ):
+                next_lf = fresh_lf
+                lf_cost = _cost_of(next_lf)
+                lf_energy = _lf_batch_energy(next_lf)
+                lf_sat_qty = 0
+                have_e = free_energy()
+                if have_e is not None and lf_energy > have_e and yard >= 1:
+                    lf_sat_qty = _sats_for_hole(lf_energy - have_e, per_sat)
+            if next_lf is not None:
+                if lf_sat_qty and yard >= 1:
+                    sat_cost = _cost_of(sat_step(lf_sat_qty, "energia_fz"))
+                    if _afford(clock, _add_cost(sat_cost, lf_cost)):
+                        if clock.t + 1e-9 >= ship_free:
+                            start_sats(lf_sat_qty, "energia_fz")
+                if _afford(clock, lf_cost):
+                    start_lf(next_lf)
+                    started = True
 
         if not started:
             # Nic nie ruszyło — przesuń do najbliższego complete / końca kolejki.

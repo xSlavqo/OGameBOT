@@ -33,6 +33,18 @@ def lf_build_on(planet: Planet) -> bool:
     return bool(getattr(planet, "lf_autobuild", False))
 
 
+def lf_axis_on(planet: Planet) -> bool:
+    """Oś wlicza FŻ tylko gdy bot naprawdę kliknie: global + planeta + cele."""
+    if not lf_build_on(planet):
+        return False
+    from backend.bot.game.lifeforms.presets import lf_auto_enabled
+
+    if lf_auto_enabled(planet):
+        return True
+    goals = getattr(planet, "lf_goals", None) or []
+    return bool(goals)
+
+
 def _dispatch_on(planet_id: str) -> bool:
     paused = settings.dispatch_paused_planets or []
     return str(planet_id) not in {str(x) for x in paused}

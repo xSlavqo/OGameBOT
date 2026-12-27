@@ -100,12 +100,14 @@ def plan_schedule(
                     "message": "brak temperature_max",
                 }
                 continue
+            from backend.bot.game.lifeforms.dispatch import lf_axis_on
+
             planets[str(planet.id)] = request_and_schedule(
                 planet,
                 now=now,
                 limit=max(1, int(limit)),
                 hub_fed=planet_hub_fed(planet, account),
-                include_lf=include_lf,
+                include_lf=bool(include_lf) and lf_axis_on(planet),
             )
     finally:
         clear_plan_drops()

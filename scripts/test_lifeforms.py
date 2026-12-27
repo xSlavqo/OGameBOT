@@ -184,7 +184,9 @@ def test_apply_scan_reads_foreign_race_tech_by_id() -> None:
         now=51.0,
     )
     assert planet.lf_race == "kaelesh"
-    assert planet.lf_buildings["14101"] == 34
+    # Kolejka end=9 przy now=50 już wygasła — poziom idzie na `to` z kolejki.
+    assert planet.lf_buildings["14101"] == 35
+    assert planet.lf_building_queue is None
     assert planet.lf_technologies["2"]["tech_id"] == 13202
     assert planet.lf_technologies["1"]["tech_id"] == 14201
     assert planet.lf_population == 5710980

@@ -150,6 +150,13 @@ def _loop_until_stop(context) -> None:
             tick_live_page(context)
         except Exception as exc:
             logger.debug("live page — %s", exc)
+        # Alarm/FS przed każdym klikającym tickiem — ucieczka nie czeka na budowę / FŻ / ekspo.
+        try:
+            from backend.bot.game.fleet.alarm_fs import tick_alarm_fs
+
+            context = _safe_tick(context, "alarm_fs", tick_alarm_fs)
+        except Exception as exc:
+            logger.debug("alarm fs — %s", exc)
         # Brak temp / skanu → overview, surowce, stacja. Pełne planety: orkiestrator planu.
         try:
             from backend.bot.game.account.autobuild import tick_planet_sim
@@ -182,25 +189,11 @@ def _loop_until_stop(context) -> None:
         except Exception as exc:
             logger.debug("autobuild — %s", exc)
         try:
-            from backend.bot.game.lifeforms.click import lf_build_tick_allowed, tick_lf_build
-
-            # Backoff kolejki FŻ: nie skacz od razu z powrotem na lfbuildings / lfresearch.
-            if lf_build_tick_allowed():
-                tick_lf_build(context)
-        except Exception as exc:
-            logger.debug("budowa FŻ — %s", exc)
-        try:
             from backend.bot.game.account.universe import tick_universe_scan
 
             tick_universe_scan(context)
         except Exception as exc:
             logger.debug("skan serwera — %s", exc)
-        try:
-            from backend.bot.game.fleet.alarm_fs import tick_alarm_fs
-
-            context = _safe_tick(context, "alarm_fs", tick_alarm_fs)
-        except Exception as exc:
-            logger.debug("alarm fs — %s", exc)
         try:
             from backend.bot.game.fleet.hub_sweep import tick_hub_sweep
 
@@ -217,6 +210,14 @@ def _loop_until_stop(context) -> None:
             context = _safe_tick(context, "lf_discovery", tick_lf_discovery)
         except Exception as exc:
             logger.debug("odkrycia FŻ — %s", exc)
+        try:
+            from backend.bot.game.lifeforms.click import lf_build_tick_allowed, tick_lf_build
+
+            # Backoff kolejki FŻ: nie skacz od razu z powrotem na lfbuildings / lfresearch.
+            if lf_build_tick_allowed():
+                tick_lf_build(context)
+        except Exception as exc:
+            logger.debug("budowa FŻ — %s", exc)
 
         try:
             context = _tick_session_health(context)

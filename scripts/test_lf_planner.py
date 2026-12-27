@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 import time
 from pathlib import Path
@@ -23,12 +24,18 @@ from backend.bot.game.lifeforms.click import (
     lf_queue_in_backoff,
     lf_tech_is_on,
     mark_lf_queue_backoff,
+    run_lf_visit,
 )
 from backend.bot.game.lifeforms.dispatch import apply_lf_dispatch
-from backend.bot.game.lifeforms.goals import selected_tech_ids
+from backend.bot.game.lifeforms.goals import lf_building_level, lf_tech_level, selected_tech_ids
 from backend.bot.game.account.lifeforms import _READ_LF_BUILDINGS_JS, _queue_from_scan
 from backend.bot.game.account.axis import simulate_planet_axis
+from backend.bot.game.account.hub_queue import _trim_pack_to_ships
+from backend.bot.game.account.orchestrator import plan_account
+from backend.bot.game.account.schedule import _lf_energy_short, _scheme_fingerprint, schedule_scheme
+from backend.bot.data.lifeforms import population_capacity
 from backend.bot.game.lifeforms.planner import (
+    expire_lf_queues,
     lf_budget_of,
     lf_click_allowed,
     lf_queue_idle,
@@ -131,7 +138,8 @@ def test_plus10_vs_plus1() -> None:
     # ≥10 brakujących poziomów: zostaje +10, nawet przy małej kupce.
     assert batch["batch"] == 10, batch
 
-    near = _planet(race, {h: 50, f: 49})
+    # Labo już na suficie — inaczej po 21/22 planer brałby slot 03 zamiast Jedzenia.
+    near = _planet(race, {h: 50, f: 49, 11103: 5})
     step = next_lf_build(near)
     assert step is not None and step["tech_id"] == f
     batch = pick_lf_batch(step, near, has_multi=True)
@@ -220,6 +228,41 @@ def test_lab_after_housing_food() -> None:
     step = next_lf_build(planet)
     assert step is not None and step["tech_id"] == 13103
     assert step["why"] == "lab"
+
+
+def test_lab_right_after_unlock() -> None:
+    # Ludzie: Labo wymaga 21/22 — przy 21/21 jeszcze Jedzenie, przy 21/22 już Labo.
+    before = _planet("humans", {11101: 21, 11102: 21, 11103: 0}, lf_target_tier="tier2")
+    step = next_lf_build(before)
+    assert step is not None and step["tech_id"] == 11102, step
+    assert step["why"] == "food"
+
+    unlocked = _planet("humans", {11101: 21, 11102: 22, 11103: 0}, lf_target_tier="tier2")
+    step = next_lf_build(unlocked)
+    assert step is not None and step["tech_id"] == 11103, step
+    assert step["why"] == "lab"
+
+    # Kaelesh tier2: Refugium 40 / Kondensator 37 / Komnata 0 → najpierw Labo, nie 01/02.
+    kael = _planet("kaelesh", {14101: 40, 14102: 37, 14103: 0}, lf_target_tier="tier2")
+    step = next_lf_build(kael)
+    assert step is not None and step["tech_id"] == 14103, step
+    assert step["why"] == "lab"
+    assert "Komnata" in str(step.get("name") or "")
+
+    # Po dobiciu Labo do sufitu wraca Kondensator (Jedzenie w tyle za Mieszkaniami).
+    after_lab = _planet("kaelesh", {14101: 40, 14102: 37, 14103: 5}, lf_target_tier="tier2")
+    step = next_lf_build(after_lab)
+    assert step is not None and step["tech_id"] == 14102, step
+    assert step["why"] == "food"
+
+    # start/tier1: Labo tylko do 1, potem znowu 01/02.
+    start_lab = _planet("kaelesh", {14101: 21, 14102: 22, 14103: 0}, lf_target_tier="start")
+    step = next_lf_build(start_lab)
+    assert step is not None and step["tech_id"] == 14103, step
+    start_done = _planet("kaelesh", {14101: 20, 14102: 21, 14103: 1}, lf_target_tier="start")
+    step = next_lf_build(start_done)
+    assert step is not None and step["tech_id"] == 14101, step
+    assert step["why"] == "housing"
 
 
 def test_budget_20_pct() -> None:
@@ -686,6 +729,48 @@ def test_sats_for_lf_energy() -> None:
     assert sat_start <= lf_start + 1e-6, (sat_start, lf_start)
 
 
+def test_axis_lf_no_duplicate_from_to() -> None:
+    now = 1_700_000_400.0
+    # Jak 005: jedzenie 7, mieszkania 10 — paczki +10 nie mogą iść dwa razy z rzędu.
+    planet = _planet(
+        "kaelesh",
+        {14101: 10, 14102: 7},
+        lf_target_tier="tier2",
+        metal=5_000_000,
+        crystal=5_000_000,
+        deuterium=5_000_000,
+        energy=50_000,
+    )
+    planet.buildings["21"] = 2
+    planet.storage = {"metal": 10_000_000, "crystal": 10_000_000, "deuterium": 10_000_000}
+    planet.hourly = {"metal": 50_000, "crystal": 50_000, "deuterium": 10_000}
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    try:
+        settings.lf_build_enabled = True
+        row = schedule_scheme(planet, {"name": "roi"}, now=now, include_lf=True)
+    finally:
+        settings.lf_build_enabled = old_lf
+    planets = {str(planet.id): row}
+    lf_rows = list(planets[str(planet.id)].get("lf_buildings") or [])
+    assert lf_rows, planets[str(planet.id)]
+    seen: set[tuple[int, int, int]] = set()
+    for item in lf_rows:
+        key = (
+            int(item.get("tech_id") or 0),
+            int(item.get("from_level") or 0),
+            int(item.get("to_level") or 0),
+        )
+        assert key not in seen, (key, lf_rows)
+        seen.add(key)
+    food = [item for item in lf_rows if int(item.get("tech_id") or 0) == 14102]
+    assert food, lf_rows
+    assert int(food[0].get("from_level") or 0) == 7
+    assert int(food[0].get("to_level") or 0) == 17
+    later_food = [item for item in food[1:] if int(item.get("from_level") or 0) >= 17]
+    assert later_food, food
+    assert int(later_food[0].get("from_level") or 0) == 17
+
+
 def test_include_lf_false_skips_queue() -> None:
     now = 1_700_000_300.0
     planet = _planet("humans", {11101: 0, 11102: 0}, lf_target_tier="start")
@@ -713,6 +798,489 @@ def test_plan_skips_busy_queue() -> None:
     assert planned["build_idle"] is False
     planned = plan_lf_planet(planet, now=now + 3)
     assert planned["build_idle"] is True
+    # Po buforze wygasły wpis znika z planety.
+    assert planet.lf_building_queue is None
+
+
+def test_expired_lf_queue_clears_to_none() -> None:
+    now = 1_700_000_500.0
+    planet = _planet("kaelesh", {14101: 10, 14102: 7}, lf_target_tier="tier2")
+    planet.lf_building_queue = [
+        {
+            "id": 14102,
+            "name": "Kondensator Antymaterii",
+            "to": 8,
+            "start": now - 100,
+            "end": now - 90,
+            "ready_at": now - 87,
+            "paid": True,
+        }
+    ]
+    planet.lf_research_queue = [
+        {"id": 14201, "to": 2, "start": now - 50, "end": now - 40, "ready_at": now - 37, "paid": True}
+    ]
+    planet.lf_technologies = {
+        "1": {"slot": 1, "state": "selected", "tech_id": 14201, "level": 1, "race": "kaelesh"},
+    }
+    planned = plan_lf_planet(planet, now=now)
+    assert planet.lf_building_queue is None, planet.lf_building_queue
+    assert planet.lf_research_queue is None, planet.lf_research_queue
+    assert planned["build_idle"] is True
+    assert planned["research_idle"] is True
+    assert lf_building_level(planet, 14102) == 8
+    assert lf_tech_level(planet, 14201) == 2
+
+    from backend.bot.game.account.lifeforms import apply_lf_buildings_scan, apply_lf_research_scan
+
+    apply_lf_buildings_scan(
+        planet,
+        {
+            "race": "kaelesh",
+            "buildings": {"14101": 10, "14102": 7},
+            "queue": [],
+        },
+        now=now,
+    )
+    apply_lf_research_scan(planet, {"queue": []}, now=now)
+    assert planet.lf_building_queue is None
+    assert planet.lf_research_queue is None
+
+    html = """
+    <div id="lfbuildings"><div id="technologies">
+      <li class="technology" data-technology="14102" data-status="on">
+        <span class="level" data-value="7"></span>
+      </li>
+    </div></div>
+    <div id="productionboxlfbuildingcomponent">
+      <table class="construction active"><tr><td class="idle">Brak bieżących budów.</td></tr></table>
+    </div>
+    """
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content(html)
+        data = page.evaluate(_READ_LF_BUILDINGS_JS)
+        browser.close()
+    assert data is not None
+    assert data.get("queue") == []
+    apply_lf_buildings_scan(planet, data, now=now)
+    assert planet.lf_building_queue is None
+
+
+def test_engine_alarm_before_lf_and_exit() -> None:
+    from backend.bot.engine import _loop_until_stop
+    from backend.bot.game.account.autobuild import tick_autobuild
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+    from backend.bot.game.lifeforms.click import tick_lf_build
+
+    src = inspect.getsource(_loop_until_stop)
+    alarm_at = src.find("tick_alarm_fs")
+    assert alarm_at >= 0
+    assert alarm_at < src.find("tick_lf_scan")
+    assert alarm_at < src.find("tick_autobuild")
+    assert alarm_at < src.find("tick_expeditions")
+    assert alarm_at < src.find("tick_dispatch")
+    assert src.find("tick_lf_build") > src.find("tick_dispatch")
+    assert src.find("tick_lf_build") > src.find("tick_lf_discovery")
+
+    old_auto = bool(getattr(settings, "autobuild_enabled", False))
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    old_alarm = bool(getattr(settings, "alarm_fs_enabled", True))
+    old_ids = set(alarm_mod._attacked_ids)
+    try:
+        settings.autobuild_enabled = True
+        settings.lf_build_enabled = True
+        settings.alarm_fs_enabled = True
+        alarm_mod._attacked_ids.add("11")
+        auto = tick_autobuild(None)
+        lf = tick_lf_build(None)
+        assert auto.get("reason") == "alarm_fs", auto
+        assert lf.get("reason") == "alarm_fs", lf
+    finally:
+        settings.autobuild_enabled = old_auto
+        settings.lf_build_enabled = old_lf
+        settings.alarm_fs_enabled = old_alarm
+        alarm_mod._attacked_ids.clear()
+        alarm_mod._attacked_ids.update(old_ids)
+
+
+def test_trim_keeps_lf_combined() -> None:
+    lad = 25_000 * 1.5
+    row = {
+        "planet_id": "11",
+        "name": "Test",
+        "is_hub": False,
+        "can_send": True,
+        "skip_code": "",
+        "priority": "sredni",
+        "send_at": time.time(),
+        "local_metal": 0,
+        "local_crystal": 0,
+        "local_deuterium": 0,
+        "orders": [
+            {
+                "item_id": 1,
+                "to_level": 11,
+                "metal": 20_000,
+                "crystal": 0,
+                "deuterium": 0,
+                "seconds": 600,
+                "role": "eco",
+            },
+            {
+                "item_id": 1,
+                "to_level": 12,
+                "metal": 20_000,
+                "crystal": 0,
+                "deuterium": 0,
+                "seconds": 600,
+                "role": "eco",
+            },
+            {
+                "item_id": 1,
+                "to_level": 13,
+                "metal": 20_000,
+                "crystal": 0,
+                "deuterium": 0,
+                "seconds": 600,
+                "role": "eco",
+            },
+        ],
+        "metal": 68_000,
+        "crystal": 3_000,
+        "deuterium": 0,
+        "purpose": "",
+        "lf_combined": True,
+        "lf_metal": 8_000,
+        "lf_crystal": 3_000,
+        "lf_deuterium": 0,
+    }
+    ships_pool = {"known": True, "dt": 1, "mt": 0, "lad_dt": int(lad), "lad_mt": 7500}
+    ok = _trim_pack_to_ships(row, ships_pool)
+    assert ok is True
+    assert int(row["n"]) == 1, row
+    # 1 kopalnia 20k + dopłata FŻ 8k/3k — część FŻ nie znika przy przycięciu.
+    assert int(row["metal"]) == 28_000, row
+    assert int(row["crystal"]) == 3_000, row
+    assert row.get("lf_combined") is True
+
+
+def test_expired_lf_queue_writes_level_on_account() -> None:
+    now = 1_700_000_800.0
+    planet = _planet(
+        "kaelesh",
+        {14101: 10, 14102: 7},
+        lf_target_tier="tier2",
+        lf_technologies={
+            "1": {"slot": 1, "state": "selected", "tech_id": 14201, "level": 1, "race": "kaelesh"},
+        },
+    )
+    planet.resources_at = now - 20
+    planet.lf_building_queue = [
+        {
+            "id": 14102,
+            "name": "Kondensator Antymaterii",
+            "to": 8,
+            "start": now - 100,
+            "end": now - 90,
+            "ready_at": now - 87,
+            "paid": True,
+        }
+    ]
+    planet.lf_research_queue = [
+        {"id": 14201, "to": 2, "start": now - 50, "end": now - 40, "ready_at": now - 37, "paid": True}
+    ]
+    expire_lf_queues(planet, now=now)
+    assert planet.lf_building_queue is None
+    assert planet.lf_research_queue is None
+    assert lf_building_level(planet, 14102) == 8
+    assert lf_tech_level(planet, 14201) == 2
+
+    planet.lf_buildings["14102"] = 7
+    planet.lf_technologies["1"]["level"] = 1
+    planet.lf_building_queue = [
+        {
+            "id": 14102,
+            "to": 8,
+            "start": now - 100,
+            "end": now - 90,
+            "ready_at": now - 87,
+            "paid": True,
+        }
+    ]
+    planet.lf_research_queue = [
+        {"id": 14201, "to": 2, "start": now - 50, "end": now - 40, "ready_at": now - 37, "paid": True}
+    ]
+    planet.catch_up(now - 20, now)
+    assert lf_building_level(planet, 14102) == 8
+    assert lf_tech_level(planet, 14201) == 2
+    assert planet.lf_building_queue is None
+    assert planet.account.planet(planet.id) is planet
+
+
+def test_axis_skips_lf_when_disabled() -> None:
+    now = 1_700_000_900.0
+    planet = _planet(
+        "humans",
+        {11101: 0, 11102: 0},
+        lf_target_tier="start",
+        metal=1100,
+        crystal=450,
+        deuterium=0,
+        energy=50_000,
+    )
+    planet.buildings["1"] = 10
+    planet.buildings["21"] = 2
+    planet.buildings["14"] = 5
+    planet.storage = {"metal": 1_000_000, "crystal": 1_000_000, "deuterium": 1_000_000}
+    planet.hourly = {"metal": 3600, "crystal": 3600, "deuterium": 0}
+    planet.resources_at = now
+    eco = [_eco_mine(now, metal=20_000, crystal=10_000)]
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    try:
+        settings.lf_build_enabled = True
+        planet.lf_autobuild = True
+        with_lf = simulate_planet_axis(planet, now, eco_orders=eco, include_lf=True)
+        t_with = float(with_lf["buildings"][0]["start_at"])
+
+        planet.lf_autobuild = False
+        row_off = schedule_scheme(planet, {"name": "roi"}, now=now, include_lf=True)
+        assert row_off.get("lf_buildings") == [], row_off
+        assert row_off.get("include_lf") is False
+        painted = plan_account(planet.account, trips=[], now=now)
+        prow = (painted.get("planets") or {}).get(str(planet.id)) or {}
+        assert prow.get("lf_buildings") == [], prow
+        t_off = float((prow.get("buildings") or eco)[0]["start_at"])
+        # Bez FŻ kopalnia nie czeka na krok, którego bot nie kliknie.
+        assert t_off + 1.0 < t_with or t_off <= now + 1.0, (t_off, t_with)
+
+        planet.lf_autobuild = True
+        settings.lf_build_enabled = False
+        row_global = schedule_scheme(planet, {"name": "roi"}, now=now, include_lf=True)
+        assert row_global.get("lf_buildings") == [], row_global
+        painted = plan_account(planet.account, trips=[], now=now)
+        prow = (painted.get("planets") or {}).get(str(planet.id)) or {}
+        assert prow.get("lf_buildings") == [], prow
+
+        settings.lf_build_enabled = True
+        planet.lf_target_tier = "off"
+        row_tier = schedule_scheme(planet, {"name": "roi"}, now=now, include_lf=True)
+        assert row_tier.get("lf_buildings") == [], row_tier
+    finally:
+        settings.lf_build_enabled = old_lf
+        planet.lf_autobuild = True
+
+
+def test_run_lf_visit_lfsettings_clears_race() -> None:
+    from unittest.mock import patch
+
+    clear_lf_backoff()
+    planet = _planet("humans", {11101: 0, 11102: 0}, lf_target_tier="start")
+    planet.lf_autobuild = True
+    account = planet.account
+
+    class _Page:
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings"
+
+        def evaluate(self, _js, *_a, **_k):
+            return True
+
+    def _load():
+        return account
+
+    def _mutate(fn, save=True):
+        del save
+        return fn(account)
+
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    try:
+        settings.lf_build_enabled = True
+        with (
+            patch("backend.bot.game.lifeforms.click.load_account", side_effect=_load),
+            patch("backend.bot.game.lifeforms.click.human_delay", return_value=None),
+            patch("backend.bot.game.lifeforms.click.go_to_lifeform_buildings", return_value=True),
+            patch("backend.bot.game.expeditions.ui.switch_home_planet", return_value=None),
+            patch("backend.bot.game.account.lifeforms.mutate_account", side_effect=_mutate),
+        ):
+            first = run_lf_visit(_Page(), planet)
+            second = run_lf_visit(_Page(), planet)
+        assert first.get("reason") == "no_race", first
+        assert planet.lf_race is None
+        assert planet.lf_buildings == {}
+        assert not lf_queue_in_backoff(str(planet.id), "lf_building")
+        # Druga wizyta nie zapętla backoffu — planeta bez rasy jest idle.
+        assert second.get("reason") in ("no_race", "idle"), second
+        assert not lf_queue_in_backoff(str(planet.id), "lf_building")
+    finally:
+        settings.lf_build_enabled = old_lf
+        clear_lf_backoff()
+
+
+def test_housing_pop_unlocks_t2_on_axis() -> None:
+    now = 1_700_001_000.0
+    pop40 = population_capacity(11101, 40)
+    planet = _planet(
+        "humans",
+        {11101: 40, 11102: 42, 11103: 5, 11104: 0},
+        lf_target_tier="tier2",
+        lf_caps_override=True,
+        lf_target_housing=41,
+        lf_target_lab=5,
+        lf_target_t2=8,
+        lf_population=pop40,
+        metal=50_000_000,
+        crystal=50_000_000,
+        deuterium=50_000_000,
+        energy=50_000,
+    )
+    planet.account.economy_speed = 10
+    planet.buildings["14"] = 5
+    planet.buildings["15"] = 1
+    planet.buildings["21"] = 4
+    planet.storage = {"metal": 100_000_000, "crystal": 100_000_000, "deuterium": 100_000_000}
+    planet.hourly = {"metal": 10_000, "crystal": 10_000, "deuterium": 1_000}
+    axis = simulate_planet_axis(planet, now, eco_orders=[], include_lf=True)
+    lf_rows = list(axis.get("lf_buildings") or [])
+    housing = [row for row in lf_rows if int(row.get("tech_id") or 0) == 11101]
+    t2 = [row for row in lf_rows if int(row.get("tech_id") or 0) == 11104]
+    assert housing, lf_rows
+    # Po mieszkaniach populacja z wzoru przekracza 20M — T2 wchodzi na oś bez skanu.
+    assert t2, lf_rows
+    assert float(t2[0]["start_at"]) >= float(housing[0]["complete_at"]) - 1e-6
+
+
+def test_fingerprint_changes_with_pop_and_goals() -> None:
+    planet = _planet("humans", {11101: 10, 11102: 11}, lf_target_tier="start")
+    before = _scheme_fingerprint(planet, 10, now=1_700_001_100.0)
+    planet.lf_population = 123_456
+    after_pop = _scheme_fingerprint(planet, 10, now=1_700_001_100.0)
+    assert after_pop != before
+    planet.lf_goals = [{"kind": "building", "slot": 1, "to": 20}]
+    after_goals = _scheme_fingerprint(planet, 10, now=1_700_001_100.0)
+    assert after_goals != after_pop
+
+
+def test_lab_without_energy_stays_for_sats() -> None:
+    planet = _planet(
+        "humans",
+        {11101: 21, 11102: 22, 11103: 0},
+        lf_target_tier="start",
+        energy=0,
+    )
+    step = next_lf_build(planet)
+    assert step is not None, step
+    assert int(step.get("tech_id") or 0) == 11103, step
+    assert int(step.get("energy_needed") or step.get("energy") or 0) > 0, step
+    planned = plan_lf_planet(planet)
+    assert planned.get("build") is not None, planned
+    assert int(planned["build"].get("tech_id") or 0) == 11103, planned
+    assert _lf_energy_short(planet) is True
+
+
+def test_dispatch_incoming_hold_and_deuterium_reserve() -> None:
+    from backend.bot.game.account.model import Moon
+
+    planet = _planet("humans", {11101: 0, 11102: 0}, metal=0, crystal=0, deuterium=0)
+    planet.lf_autobuild = True
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    old_pct = int(getattr(settings, "lf_budget_pct", 20) or 20)
+    old_res_d = int(getattr(settings, "dispatch_reserve_deuterium", 0) or 0)
+    try:
+        settings.lf_build_enabled = True
+        settings.lf_budget_pct = 20
+        planet.account.moons["hub"] = Moon(
+            {"planet_id": "hub", "metal": 1_000_000, "crystal": 1_000_000, "deuterium": 100_000}
+        )
+        planet.account.active_hub_id = "hub"
+
+        class _Hub:
+            id = "hub"
+            is_moon = True
+
+        # incoming już w local_* — FŻ nie dokłada drugi raz tej samej kupki.
+        row_in = {
+            "planet_id": planet.id,
+            "is_hub": False,
+            "pack_kind": "build",
+            "skip_code": "",
+            "skip": "",
+            "can_send": True,
+            "send_at": time.time(),
+            "eta_s": 600,
+            "metal": 1000,
+            "crystal": 400,
+            "deuterium": 0,
+            "local_metal": 10_000_000,
+            "local_crystal": 10_000_000,
+            "local_deuterium": 10_000_000,
+            "cap_metal": 20_000_000,
+            "cap_crystal": 20_000_000,
+            "cap_deuterium": 20_000_000,
+            "orders": [{"item_id": 1, "to_level": 10}],
+        }
+        apply_lf_dispatch(planet.account, row_in, planet, _Hub(), now=time.time())
+        assert int(row_in["metal"]) == 1000, row_in
+        assert row_in.get("lf_combined") is not True
+
+        row_hold = dict(row_in)
+        row_hold["local_metal"] = 0
+        row_hold["local_crystal"] = 0
+        row_hold["skip_code"] = "dolot_hold"
+        row_hold["skip"] = "dolot_hold"
+        row_hold["metal"] = 1000
+        apply_lf_dispatch(planet.account, row_hold, planet, _Hub(), now=time.time())
+        assert str(row_hold.get("skip_code") or "") == "dolot_hold"
+        assert int(row_hold["metal"]) == 1000
+        assert row_hold.get("pack_kind") == "build"
+
+        # Labo 1 kosztuje 10k D. Zapas 80k z 100k → pula 20k, 20% = 4k — osobny lot nie wchodzi.
+        lab = _planet(
+            "humans",
+            {11101: 21, 11102: 22, 11103: 0},
+            lf_target_tier="start",
+            metal=0,
+            crystal=0,
+            deuterium=0,
+        )
+        lab.lf_autobuild = True
+        lab.account.moons["hub"] = Moon(
+            {"planet_id": "hub", "metal": 1_000_000, "crystal": 1_000_000, "deuterium": 100_000}
+        )
+        settings.dispatch_reserve_deuterium = 80_000
+        row_lf = {
+            "planet_id": lab.id,
+            "name": "Test",
+            "is_hub": False,
+            "pack_kind": "build",
+            "skip_code": "brak_paczki",
+            "skip": "brak_paczki",
+            "can_send": False,
+            "send_at": 0.0,
+            "eta_s": 600,
+            "metal": 0,
+            "crystal": 0,
+            "deuterium": 0,
+            "local_metal": 0,
+            "local_crystal": 0,
+            "local_deuterium": 0,
+            "cap_metal": 10_000_000,
+            "cap_crystal": 10_000_000,
+            "cap_deuterium": 10_000_000,
+            "orders": [],
+        }
+        apply_lf_dispatch(lab.account, row_lf, lab, _Hub(), now=time.time())
+        assert row_lf.get("pack_kind") != "lf", row_lf
+        settings.dispatch_reserve_deuterium = 0
+        row_ok = dict(row_lf)
+        apply_lf_dispatch(lab.account, row_ok, lab, _Hub(), now=time.time())
+        assert row_ok.get("pack_kind") == "lf", row_ok
+        assert int(row_ok.get("deuterium") or 0) > 0
+    finally:
+        settings.lf_build_enabled = old_lf
+        settings.lf_budget_pct = old_pct
+        settings.dispatch_reserve_deuterium = old_res_d
 
 
 def main() -> None:
@@ -721,6 +1289,7 @@ def main() -> None:
     test_research_plus5_vs_plus1()
     test_slot04_needs_population()
     test_lab_after_housing_food()
+    test_lab_right_after_unlock()
     test_budget_20_pct()
     test_never_picks_empty_slots_or_artifacts()
     test_click_refuses_when_status_not_on()
@@ -731,11 +1300,22 @@ def main() -> None:
     test_queue_data_end_plus_3s()
     test_failed_click_sets_backoff_and_skips_revisit()
     test_plan_skips_busy_queue()
+    test_expired_lf_queue_clears_to_none()
     test_presets_all_tiers_all_races()
     test_lf_cheaper_delays_eco()
     test_tie_parallel_and_eco_priority()
     test_sats_for_lf_energy()
+    test_axis_lf_no_duplicate_from_to()
     test_include_lf_false_skips_queue()
+    test_engine_alarm_before_lf_and_exit()
+    test_trim_keeps_lf_combined()
+    test_expired_lf_queue_writes_level_on_account()
+    test_axis_skips_lf_when_disabled()
+    test_run_lf_visit_lfsettings_clears_race()
+    test_housing_pop_unlocks_t2_on_axis()
+    test_fingerprint_changes_with_pop_and_goals()
+    test_lab_without_energy_stays_for_sats()
+    test_dispatch_incoming_hold_and_deuterium_reserve()
     print("OK: planer FŻ, presety tierów, wspólna oś min(t_eco, t_lf)")
 
 

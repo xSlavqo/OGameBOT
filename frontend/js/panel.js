@@ -6505,42 +6505,18 @@ function lfTierPop(planet, tier) {
   return Number(raw || 0);
 }
 
-const LF_TIER_PRESETS = {
-  start: {
-    humans: [21, 22, 1, 0],
-    rocktal: [21, 22, 1, 0],
-    mecha: [21, 22, 1, 0],
-    kaelesh: [21, 22, 1, 0],
-  },
-  tier1: {
-    humans: [27, 28, 1, 0],
-    rocktal: [28, 29, 1, 0],
-    mecha: [24, 25, 1, 0],
-    kaelesh: [27, 28, 1, 0],
-  },
-  tier2: {
-    humans: [50, 51, 5, 8],
-    rocktal: [51, 52, 5, 7],
-    mecha: [48, 49, 5, 6],
-    kaelesh: [49, 50, 5, 8],
-  },
-};
-
 function lfCapsEffective(planet) {
-  const override = !!(planet && planet.lf_caps_override);
-  const tier = String((planet && planet.lf_target_tier) || "");
-  const race = String((planet && planet.lf_race) || "");
-  if (tier === "off" && !override) {
-    return { housing: 0, food: 0, lab: 0, t2: 0, enabled: false };
+  const caps = (planet && planet.lf_caps_effective) || {};
+  if (caps && (caps.housing != null || caps.enabled != null || caps.tier != null)) {
+    return {
+      housing: Number(caps.housing || 0),
+      food: Number(caps.food || 0),
+      lab: Number(caps.lab || 0),
+      t2: Number(caps.t2 || 0),
+      enabled: caps.enabled !== false,
+    };
   }
-  if (override || !tier) {
-    const housing = planet.lf_target_housing != null ? Number(planet.lf_target_housing) : 50;
-    const lab = planet.lf_target_lab != null ? Number(planet.lf_target_lab) : 5;
-    const t2 = planet.lf_target_t2 != null ? Number(planet.lf_target_t2) : 7;
-    return { housing, food: housing + 1, lab, t2, enabled: true };
-  }
-  const row = (LF_TIER_PRESETS[tier] && LF_TIER_PRESETS[tier][race]) || [21, 22, 1, 0];
-  return { housing: row[0], food: row[1], lab: row[2], t2: row[3], enabled: true };
+  return { housing: 0, food: 0, lab: 0, t2: 0, enabled: false };
 }
 
 function lfCapsLine(planet) {

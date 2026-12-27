@@ -2,9 +2,9 @@
 Uniwersalny planer bazy FŻ (4 rasy, sloty 01–04).
 
 Kolejność automatu:
-  1) Jedzenie (Slot 02) aż lvl(02) >= lvl(01) + 1
-  2) Mieszkania (Slot 01) do sufitu z presetu / ręcznego nadpisania
-  3) Labo FŻ (Slot 03) gdy prerequisites z JSON
+  1) Labo FŻ (Slot 03) od razu po prerequisites z JSON, aż do sufitu lab
+  2) Jedzenie (Slot 02) aż lvl(02) >= lvl(01) + 1
+  3) Mieszkania (Slot 01) do sufitu z presetu / ręcznego nadpisania
   4) Konwerter T2 (Slot 04) gdy prerequisites + populacja
 Ręczne cele FŻ są przed automatem. Auto-badania tylko już wybranych technologii.
 Sufity: lf_target_tier (off/start/tier1/tier2) albo stary zapis lf_target_*.
@@ -24,6 +24,8 @@ from backend.bot.data.lifeforms import (
     building_slot,
     building_time,
     population_requirement,
+    race_from_building_id,
+    race_from_tech_id,
     research_cost,
     research_time,
     technology,
@@ -112,6 +114,80 @@ def lf_queue_idle(queue: Any, now: float | None = None) -> bool:
     return moment >= latest
 
 
+def expire_lf_queue(queue: Any, now: float | None = None) -> list[dict[str, Any]] | None:
+    """Wygasła / pusta kolejka FŻ → None, żeby nie wisiała w Account."""
+    if queue is None:
+        return None
+    if lf_queue_idle(queue, now=now):
+        return None
+    if not isinstance(queue, list):
+        return None
+    return [dict(row) for row in queue if isinstance(row, dict)]
+
+
+def _best_queue_targets(queue: Any) -> dict[int, int]:
+    """Najwyższe `to` per id z wygasającej kolejki."""
+    best: dict[int, int] = {}
+    if not isinstance(queue, list):
+        return best
+    for row in queue:
+        if not isinstance(row, dict):
+            continue
+        item_id = _int(row.get("id"))
+        to_level = _int(row.get("to"))
+        if item_id <= 0 or to_level <= 0:
+            continue
+        if to_level > best.get(item_id, 0):
+            best[item_id] = to_level
+    return best
+
+
+def _apply_expired_lf_buildings(planet: Any, queue: Any) -> None:
+    """Jak catch_up dla kopalń: wpisz docelowy poziom budynku FŻ."""
+    best = _best_queue_targets(queue)
+    if not best:
+        return
+    levels = dict(getattr(planet, "lf_buildings", None) or {})
+    for item_id, to_level in best.items():
+        key = str(item_id)
+        have = max(_int(levels.get(key)), _int(levels.get(item_id)))
+        if to_level > have:
+            levels[key] = to_level
+    planet.lf_buildings = levels
+
+
+def _apply_expired_lf_research(planet: Any, queue: Any) -> None:
+    """Wpisz docelowy poziom badania do slotu FŻ."""
+    best = _best_queue_targets(queue)
+    if not best:
+        return
+    slots = getattr(planet, "lf_technologies", None) or {}
+    for row in slots.values():
+        if not isinstance(row, dict):
+            continue
+        tech_id = _int(row.get("tech_id"))
+        want = best.get(tech_id, 0)
+        if want <= 0:
+            continue
+        have = _int(row.get("level"))
+        if want > have:
+            row["level"] = want
+
+
+def expire_lf_queues(planet: Any, now: float | None = None) -> None:
+    """Na planecie: przeterminowany data-end albo pusta kolejka → None i nowy poziom."""
+    if planet is None:
+        return
+    building_q = getattr(planet, "lf_building_queue", None)
+    research_q = getattr(planet, "lf_research_queue", None)
+    if building_q and lf_queue_idle(building_q, now=now):
+        _apply_expired_lf_buildings(planet, building_q)
+    if research_q and lf_queue_idle(research_q, now=now):
+        _apply_expired_lf_research(planet, research_q)
+    planet.lf_building_queue = expire_lf_queue(building_q, now=now)
+    planet.lf_research_queue = expire_lf_queue(research_q, now=now)
+
+
 def slot_level(planet: Any, slot: int) -> int:
     race = getattr(planet, "lf_race", None)
     tech_id = building_id_for_slot(race, slot)
@@ -154,9 +230,9 @@ def prereqs_ok(planet: Any, tech_id: int, *, research: bool = False) -> bool:
         want = _int(need)
         if req_id <= 0 or want <= 0:
             continue
-        if 11101 <= req_id <= 14112:
+        if race_from_building_id(req_id):
             have = lf_lvls.get(req_id, 0)
-        elif 11201 <= req_id <= 14218:
+        elif race_from_tech_id(req_id):
             have = lf_tech_level(planet, req_id)
         elif 1 <= req_id <= 99:
             have = regular_level(planet, req_id)
@@ -184,14 +260,18 @@ def energy_need(tech_id: int, to_level: int) -> int:
     return max(0, next_e - now_e)
 
 
-def energy_ok(planet: Any, tech_id: int, to_level: int) -> bool:
-    need = energy_need(tech_id, to_level)
-    if need <= 0:
+def energy_amount_ok(planet: Any, need: int) -> bool:
+    """Jedna reguła energii: 0 nic nie wymaga; energy_left is None = brak."""
+    if int(need or 0) <= 0:
         return True
     left = getattr(planet, "energy_left", None)
     if left is None:
         return False
-    return _int(left) >= need
+    return _int(left) >= int(need)
+
+
+def energy_ok(planet: Any, tech_id: int, to_level: int) -> bool:
+    return energy_amount_ok(planet, energy_need(tech_id, to_level))
 
 
 def upgrade_cost(tech_id: int, from_level: int, count: int, *, research: bool = False) -> dict[str, int]:
@@ -319,8 +399,27 @@ def _auto_base(planet: Any, *, check_energy: bool = True) -> dict[str, Any] | No
     food = lf_building_level(planet, food_id)
     target_h = max(0, _int(caps.get("housing"), 0))
     food_cap = max(0, _int(caps.get("food"), target_h + 1))
+    target_lab = max(0, _int(caps.get("lab"), 0))
+    lab = lf_building_level(planet, lab_id) if lab_id else 0
 
-    # Zawsze najpierw Jedzenie, aż będzie o 1 wyżej od Mieszkań.
+    # Labo od razu po odblokowaniu z JSON — drzewko badań nie czeka na sufit 01/02.
+    if lab_id and lab < target_lab and prereqs_ok(planet, lab_id, research=False):
+        nxt = lab + 1
+        # Brak energii nie chowa kroku: satelity energia_fz muszą widzieć dziurę.
+        if _can_upgrade_building(planet, lab_id, nxt, check_energy=False):
+            step = _step(
+                kind="building",
+                tech_id=lab_id,
+                from_level=lab,
+                to_level=nxt,
+                why="lab",
+                planet=planet,
+            )
+            step["energy_needed"] = int(step.get("energy") or 0)
+            return step
+        return None
+
+    # W fazie 01/02 najpierw Jedzenie, aż będzie o 1 wyżej od Mieszkań.
     if food <= housing and food < food_cap:
         nxt = food + 1
         if _can_upgrade_building(planet, food_id, nxt, check_energy=check_energy):
@@ -345,20 +444,6 @@ def _auto_base(planet: Any, *, check_energy: bool = True) -> dict[str, Any] | No
                 planet=planet,
             )
         return None
-
-    target_lab = max(0, _int(caps.get("lab"), 0))
-    lab = lf_building_level(planet, lab_id) if lab_id else 0
-    if lab_id and lab < target_lab:
-        nxt = lab + 1
-        if _can_upgrade_building(planet, lab_id, nxt, check_energy=check_energy):
-            return _step(
-                kind="building",
-                tech_id=lab_id,
-                from_level=lab,
-                to_level=nxt,
-                why="lab",
-                planet=planet,
-            )
 
     target_t2 = max(0, _int(caps.get("t2"), 0))
     t2 = lf_building_level(planet, t2_id) if t2_id else 0
@@ -555,6 +640,7 @@ def plan_lf_planet(planet: Any, *, now: float | None = None) -> dict[str, Any]:
     if planet is None or not getattr(planet, "lf_race", None):
         empty["reason"] = "no_race"
         return empty
+    expire_lf_queues(planet, now=now)
     build_idle = lf_queue_idle(getattr(planet, "lf_building_queue", None), now=now)
     research_idle = lf_queue_idle(getattr(planet, "lf_research_queue", None), now=now)
     build = next_lf_build(planet) if build_idle else None
@@ -564,10 +650,12 @@ def plan_lf_planet(planet: Any, *, now: float | None = None) -> dict[str, Any]:
         build = pick_lf_batch(build, planet, stock=stock, has_multi=True)
         if build and int(build.get("batch") or 1) <= 1:
             if not energy_ok(planet, int(build["tech_id"]), int(build["from_level"]) + 1):
-                build = None
+                # Labo zostaje w planie przy braku energii — klik i tak sprawdzi kupkę.
+                if building_slot(int(build.get("tech_id") or 0)) != _LAB:
+                    build = None
         elif build and int(build.get("energy") or 0) > 0:
             left = getattr(planet, "energy_left", None)
-            if left is None:
+            if left is None and building_slot(int(build.get("tech_id") or 0)) != _LAB:
                 build = None
     if research is not None:
         research = pick_lf_batch(research, planet, stock=stock, has_multi=True)

@@ -10,21 +10,23 @@ from backend.bot.browser.chrome import find_game_page, is_game_url
 from backend.bot.browser.human.delays import human_delay
 from backend.bot.browser.input.click import human_click
 from backend.bot.core.state.settings import settings
-from backend.bot.data.lifeforms import building_slot
 from backend.bot.game.account.lifeforms import (
     _apply_buildings_from_page,
+    _apply_no_race_from_page,
     _apply_research_from_page,
     _expo_busy,
     _planets_need_onboard,
+    _url_is_lfsettings,
+    detect_lf_no_race,
 )
 from backend.bot.game.account.store import load_account
 from backend.bot.game.lifeforms.dispatch import lf_build_on
 from backend.bot.game.lifeforms.planner import (
     LF_QUEUE_BUFFER_S,
+    energy_amount_ok,
     lf_click_allowed,
     pick_lf_batch,
     plan_lf_planet,
-    remaining_to_goal,
 )
 from backend.bot.game.nav.left import go_to_lifeform_buildings, go_to_lifeform_research
 from backend.bot.log import logger
@@ -216,9 +218,8 @@ def _covers_planet(planet, step: dict[str, Any]) -> bool:
         return False
     if int(planet.deuterium) < int(step.get("deuterium") or 0):
         return False
-    energy = int(step.get("energy") or 0)
-    if energy > 0 and planet.energy_left is not None:
-        if int(planet.energy_left) < energy:
+    if str(step.get("kind") or "") != "research":
+        if not energy_amount_ok(planet, int(step.get("energy") or 0)):
             return False
     return True
 
@@ -321,14 +322,10 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
         )
         return "busy"
     has_multi = lf_has_multi(page, tech_id, research=research)
-    remain = remaining_to_goal(planet, step)
-    slot = building_slot(tech_id)
-    need_plus10 = (not research) and slot in (1, 2) and remain >= 10
-    batch = pick_lf_batch(step, planet, has_multi=True) or step
+    batch = pick_lf_batch(step, planet, has_multi=has_multi) or step
     plus = _int(batch.get("batch"), 1)
+    need_plus10 = (not research) and plus >= 10
     if need_plus10:
-        plus = 10
-        batch = pick_lf_batch(step, planet, has_multi=True) or batch
         if not has_multi:
             _log_skip(
                 planet,
@@ -341,10 +338,9 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
             return "no_multi"
         if not _covers_planet(planet, batch):
             energy = int(batch.get("energy") or 0)
-            left = planet.energy_left
             reason = (
                 "brak_energii_plus10"
-                if energy > 0 and left is not None and int(left) < energy
+                if energy > 0 and not energy_amount_ok(planet, energy)
                 else "brak_surowcow_plus10"
             )
             _log_skip(
@@ -358,8 +354,7 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
             return "skip"
     elif not _covers_planet(planet, batch):
         energy = int(batch.get("energy") or 0)
-        left = planet.energy_left
-        reason = "brak_energii" if energy > 0 and left is not None and int(left) < energy else "brak_surowcow"
+        reason = "brak_energii" if energy > 0 and not energy_amount_ok(planet, energy) else "brak_surowcow"
         _log_skip(
             planet,
             tech_id=tech_id,
@@ -411,6 +406,17 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
     return "started"
 
 
+def _lf_page_has_no_race(page) -> bool:
+    return bool(detect_lf_no_race(page) or _url_is_lfsettings(page))
+
+
+def _clear_lf_no_race(page, pid: str) -> dict[str, Any]:
+    """lfsettings / brak rasy: wyczyść Account i wyjdź bez backoffu."""
+    _apply_no_race_from_page(page, pid)
+    logger.info("FŻ %s: brak wybranej formy życia — bez ponawiania w kółko", pid)
+    return {"ok": True, "reason": "no_race", "clicked": [], "planet_id": pid}
+
+
 def run_lf_visit(page, planet) -> dict[str, Any]:
     """Jedna planeta: tylko potrzebna zakładka, odczyt DOM, klik albo backoff."""
     from backend.bot.game.expeditions.ui import switch_home_planet
@@ -431,9 +437,13 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
         and not lf_queue_in_backoff(pid, _QUEUE_BUILD, now=now)
     ):
         if not go_to_lifeform_buildings(page):
+            if _lf_page_has_no_race(page):
+                return _clear_lf_no_race(page, pid)
             mark_lf_queue_backoff(pid, _QUEUE_BUILD, now=now, reason="lfbuildings_nav")
             return {"ok": False, "reason": "lfbuildings_nav", "clicked": clicked, "planet_id": pid}
         human_delay(0.7, 0.25)
+        if _lf_page_has_no_race(page):
+            return _clear_lf_no_race(page, pid)
         fresh = refresh_lf_truth(page, pid, research=False) or fresh
         planned = plan_lf_planet(fresh, now=time.time())
         build = planned.get("build")
@@ -477,9 +487,17 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
         and not lf_queue_in_backoff(pid, _QUEUE_RESEARCH, now=time.time())
     ):
         if not go_to_lifeform_research(page):
+            if _lf_page_has_no_race(page):
+                out = _clear_lf_no_race(page, pid)
+                out["clicked"] = clicked
+                return out
             mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason="lfresearch_nav")
             return {"ok": bool(clicked), "reason": "lfresearch_nav", "clicked": clicked, "planet_id": pid}
         human_delay(0.7, 0.25)
+        if _lf_page_has_no_race(page):
+            out = _clear_lf_no_race(page, pid)
+            out["clicked"] = clicked
+            return out
         fresh = refresh_lf_truth(page, pid, research=True) or fresh
         planned = plan_lf_planet(fresh, now=time.time())
         research = planned.get("research")
@@ -533,6 +551,10 @@ def tick_lf_build(context) -> dict[str, Any]:
     now = time.time()
     if not bool(getattr(settings, "lf_build_enabled", False)):
         return {"ok": True, "reason": "disabled"}
+    from backend.bot.game.fleet.alarm_fs import alarm_fs_busy
+
+    if alarm_fs_busy():
+        return {"ok": True, "reason": "alarm_fs"}
     if now < _retry_at:
         return {"ok": True, "reason": "retry_wait"}
     if _expo_busy() or _planets_need_onboard():

@@ -494,6 +494,23 @@ def _scheme_fingerprint(planet: Planet, limit: int, now: float | None = None) ->
             str(int(planet.lf_target_housing)),
             str(int(planet.lf_target_lab)),
             str(int(planet.lf_target_t2)),
+            str(int(getattr(planet, "lf_population", 0) or 0)),
+            str(list(getattr(planet, "lf_goals", None) or [])),
+            str(getattr(planet, "lf_building_queue", None)),
+            str(getattr(planet, "lf_research_queue", None)),
+            str(int(getattr(planet, "lf_auto_research_target", 0) or 0)),
+            str(
+                sorted(
+                    (
+                        str(slot),
+                        int((row or {}).get("tech_id") or 0),
+                        int((row or {}).get("level") or 0),
+                        str((row or {}).get("state") or ""),
+                    )
+                    for slot, row in (getattr(planet, "lf_technologies", None) or {}).items()
+                    if isinstance(row, dict)
+                )
+            ),
             _SCHED_LOGIC,
         ]
     )
@@ -1601,6 +1618,9 @@ def schedule_scheme(
 ) -> dict[str, Any]:
     """Układ zaleceń ROI na osi: kolejka ≤5, lock ogona po przerwie ≥ _GAP_SEC."""
     moment = time.time() if now is None else float(now)
+    from backend.bot.game.lifeforms.dispatch import lf_axis_on
+
+    include_lf = bool(include_lf) and lf_axis_on(planet)
     _ensure_plan_cache()
     cache_key = _plan_cache_key(str(planet.id))
     finger = _scheme_fingerprint(planet, limit, now=moment)
@@ -1839,6 +1859,23 @@ def _queue_start_batch(planet: Planet, free: int) -> dict[str, Any]:
     }
 
 
+def _lf_energy_short(planet: Planet) -> bool:
+    """True gdy następna paczka FŻ nie mieści się w wolnej energii."""
+    from backend.bot.game.lifeforms.planner import plan_lf_planet
+
+    planned = plan_lf_planet(planet)
+    build = planned.get("build") if isinstance(planned, dict) else None
+    if not build:
+        return False
+    need = int(build.get("energy") or 0)
+    if need <= 0:
+        return False
+    left = getattr(planet, "energy_left", None)
+    if left is None:
+        return True
+    return int(left) < need
+
+
 def _pending_sats_live(planet: Planet, now: float) -> int:
     """Satelity z żywym timerem stoczni. Wpis bez `end` nie liczy się jako produkcja."""
     total = 0
@@ -1867,6 +1904,8 @@ def _lf_fz_sat_qty(
     if yard_until > now + 1e-6:
         return 0
     qty = 0
+    horizon = now + _START_DELAY_S + 2.0
+    energia_rows = []
     for row in orders:
         if int(row.get("item_id") or 0) != 212:
             continue
@@ -1876,10 +1915,17 @@ def _lf_fz_sat_qty(
             continue
         if "energia_fz" not in str(row.get("why") or ""):
             continue
+        energia_rows.append(row)
+    soon = any(float(row.get("start_at") or 0) <= horizon for row in energia_rows)
+    # Gdy oś odłożyła wszystkie saty, a FŻ stoi na energii — i tak kliknij pierwszą paczkę.
+    pull_delayed = (not soon) and _lf_energy_short(planet)
+    for row in energia_rows:
         start_at = float(row.get("start_at") or 0)
-        if start_at > now + _START_DELAY_S + 2.0:
+        if start_at > horizon and not pull_delayed:
             continue
         qty += max(0, int(row.get("quantity") or 0))
+        if pull_delayed:
+            break
     qty = max(0, qty - _pending_sats_live(planet, now))
     if qty < 1:
         return 0

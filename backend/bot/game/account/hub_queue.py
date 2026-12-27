@@ -333,6 +333,12 @@ def _recompute_row_send(row: dict[str, Any]) -> None:
         row["build_need_metal"] = int(cost["metal"])
         row["build_need_crystal"] = int(cost["crystal"])
         row["build_need_deuterium"] = int(cost["deuterium"])
+    # Wspólna paczka: po przycięciu orders dopłata FŻ zostaje (brak = koszt FŻ − kupka).
+    if bool(row.get("lf_combined")):
+        for key in _RES:
+            lf_need = int(row.get(f"lf_{key}") or 0)
+            lf_add = max(0, lf_need - int(local[key]))
+            send[key] = int(send[key]) + lf_add
     row["orders"] = orders
     row["cost_metal"] = int(cost["metal"])
     row["cost_crystal"] = int(cost["crystal"])

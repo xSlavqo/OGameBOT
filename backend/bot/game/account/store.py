@@ -40,6 +40,8 @@ T = TypeVar("T")
 
 _lock = threading.RLock()
 _live: Account | None = None
+# Jeden świeży odczyt paska na dany hold dolotu — nie wracaj na planetę w każdym ticku.
+_land_hold_scanned: set[str] = set()
 
 
 def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
@@ -78,6 +80,15 @@ def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
 def _read_from_disk() -> Account:
     raw = load_file(ACCOUNT_PATH) or {}
     account = Account.from_dict(raw) if raw else Account()
+    from backend.bot.game.lifeforms.planner import expire_lf_queues
+
+    expired_lf = False
+    for planet in account.planets.values():
+        before_b = planet.lf_building_queue
+        before_r = planet.lf_research_queue
+        expire_lf_queues(planet)
+        if planet.lf_building_queue != before_b or planet.lf_research_queue != before_r:
+            expired_lf = True
     migrated = _migrate_legacy_into(account, raw)
     moons_migrated = migrate_hub_stock_into_moon_stocks(account)
     sync_hub_stock_from_moons(account)
@@ -88,7 +99,7 @@ def _read_from_disk() -> Account:
         or "expedition_state" not in raw
         or "lf_discovery_state" not in raw
     )
-    if migrated or moons_migrated or missing_moons or missing_runtime:
+    if migrated or moons_migrated or missing_moons or missing_runtime or expired_lf:
         save_file_atomic(ACCOUNT_PATH, account.to_dict())
         if moons_migrated or missing_moons:
             hid = str((account.hub_stock or {}).get("id") or "")
@@ -148,6 +159,7 @@ def reset_account_memory() -> None:
     global _live
     with _lock:
         _live = None
+        _land_hold_scanned.clear()
 
 
 def load_account() -> Account:
@@ -567,20 +579,51 @@ def _reapply_pending_lands(planet: Planet, moment: float) -> bool:
     return changed
 
 
+def _land_hold_token(planet_id: str, row: dict) -> str:
+    key = str(row.get("key") or "").strip()
+    at = int(float(row.get("at") or 0))
+    return f"{planet_id}:{key}:{at}"
+
+
+def _overdue_land_rows(planet: Planet, moment: float) -> list[dict]:
+    rows: list[dict] = []
+    for row in planet.pending_lands or []:
+        if not isinstance(row, dict):
+            continue
+        at = float(row.get("at") or 0)
+        if at > 0 and moment - at >= _LAND_HOLD_S:
+            rows.append(row)
+    return rows
+
+
 def planets_waiting_land_scan(now: float | None = None) -> list[str]:
     """Planety z holdiem dolotu dłuższym niż 180 s — trzeba wejść i odczytać pasek."""
     moment = time.time() if now is None else float(now)
     account = load_account()
     out: list[str] = []
     for planet in account.planets.values():
-        for row in planet.pending_lands or []:
-            if not isinstance(row, dict):
-                continue
-            at = float(row.get("at") or 0)
-            if at > 0 and moment - at >= _LAND_HOLD_S:
-                out.append(str(planet.id))
+        pid = str(planet.id)
+        pending = False
+        for row in _overdue_land_rows(planet, moment):
+            if _land_hold_token(pid, row) not in _land_hold_scanned:
+                pending = True
                 break
+        if pending:
+            out.append(pid)
     return out
+
+
+def mark_land_hold_scanned(planet_id: str, now: float | None = None) -> None:
+    """Po jednym świeżym pasku nie wracaj na tę planetę, dopóki ten hold nie zejdzie."""
+    pid = str(planet_id or "").strip()
+    if not pid:
+        return
+    moment = time.time() if now is None else float(now)
+    planet = load_account().planet(pid)
+    if planet is None:
+        return
+    for row in _overdue_land_rows(planet, moment):
+        _land_hold_scanned.add(_land_hold_token(pid, row))
 
 
 def tick_land_hold_scan(context) -> dict[str, Any]:
@@ -614,7 +657,11 @@ def tick_land_hold_scan(context) -> dict[str, Any]:
     pid = pids[0]
     logger.info("Dolot hold: świeży pasek planety %s po 180 s", pid)
     switch_home_planet(page, pid)
-    apply_resource_bar_correction(read_resource_bar(page), page=page)
+    bar = read_resource_bar(page)
+    apply_resource_bar_correction(bar, page=page)
+    bar_id = str((bar or {}).get("id") or "")
+    if bar_id == pid:
+        mark_land_hold_scanned(pid)
     return {"ok": True, "reason": "visited", "planet_id": pid}
 
 

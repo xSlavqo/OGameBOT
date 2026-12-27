@@ -700,6 +700,10 @@ def tick_autobuild(context) -> dict[str, Any]:
     """Tick silnika: pierwsza pełna planeta z gotowym batchem (≥3 wolne sloty)."""
     if not bool(settings.autobuild_enabled):
         return {"ok": True, "reason": "disabled"}
+    from backend.bot.game.fleet.alarm_fs import alarm_fs_busy
+
+    if alarm_fs_busy():
+        return {"ok": True, "reason": "alarm_fs"}
 
     page = find_game_page(context)
     if page is None:

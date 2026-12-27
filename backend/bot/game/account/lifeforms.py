@@ -1,7 +1,7 @@
-"""Skan Form Życia (read-only): budynki, badania, populacja, żywność, kolejki.
+"""Skan Form Życia: budynki, badania, populacja, żywność, kolejki.
 
 Czytamy DOM po `data-technology`, nie po nazwach — w slocie może stać technologia innej rasy.
-Bot na tym etapie nic nie buduje i nie klika w FŻ poza wejściem w zakładkę do odczytu.
+Ten moduł tylko czyta i zapisuje Account. Budowę FŻ klika `lifeforms.click`.
 """
 
 from __future__ import annotations
@@ -439,10 +439,10 @@ def read_lf_research_page(page) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _queue_from_scan(raw: Any, *, research: bool) -> list[dict[str, Any]]:
+def _queue_from_scan(raw: Any, *, research: bool) -> list[dict[str, Any]] | None:
     rows: list[dict[str, Any]] = []
     if not isinstance(raw, list):
-        return rows
+        return None
     now = time.time()
     for i, item in enumerate(raw[:5]):
         if not isinstance(item, dict):
@@ -460,7 +460,9 @@ def _queue_from_scan(raw: Any, *, research: bool) -> list[dict[str, Any]]:
         name = technology_name(item_id) if research else building_name(item_id)
         ready_at = float(item.get("ready_at") or 0)
         if ready_at <= 0 and end > 0:
-            ready_at = end + 3.0
+            from backend.bot.game.lifeforms.planner import LF_QUEUE_BUFFER_S
+
+            ready_at = end + LF_QUEUE_BUFFER_S
         rows.append(
             {
                 "id": item_id,
@@ -472,7 +474,8 @@ def _queue_from_scan(raw: Any, *, research: bool) -> list[dict[str, Any]]:
                 "paid": paid,
             }
         )
-    return rows
+    # td.idle / pusta kolejka ze skanu → None, nie wisząca pusta lista.
+    return rows or None
 
 
 def apply_lf_buildings_scan(planet, data: dict[str, Any], *, now: float | None = None) -> None:
@@ -511,6 +514,9 @@ def apply_lf_buildings_scan(planet, data: dict[str, Any], *, now: float | None =
             pass
     if "queue" in data:
         planet.lf_building_queue = _queue_from_scan(data.get("queue"), research=False)
+        from backend.bot.game.lifeforms.planner import expire_lf_queues
+
+        expire_lf_queues(planet, now=moment)
     planet.lf_scanned_at = moment
 
 
@@ -628,6 +634,9 @@ def apply_lf_research_scan(planet, data: dict[str, Any], *, now: float | None = 
                 pass
     if "queue" in data:
         planet.lf_research_queue = _queue_from_scan(data.get("queue"), research=True)
+        from backend.bot.game.lifeforms.planner import expire_lf_queues
+
+        expire_lf_queues(planet, now=moment)
     planet.lf_scanned_at = moment
 
 
