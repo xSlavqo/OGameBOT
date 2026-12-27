@@ -4029,11 +4029,19 @@ function disposePlanetsChart() {
   planetsCapSig = "";
 }
 
+function orderFitsChart(order, xMin) {
+  const start = Number(order && order.start_at) * 1000;
+  const end = Number(order && order.complete_at) * 1000;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return false;
+  const cap = (Number(xMin) || Date.now()) + TIMELINE_MAX_MS + 24 * 3600 * 1000;
+  return start < cap && end < cap;
+}
+
 function timelineAxisRange(series, points) {
   const fromSec =
     Number(series && series.from) || Number(points[0] && points[0].t) || Date.now() / 1000;
   const xMin = fromSec * 1000;
-  const orders = mergedPlanOrders(series);
+  const orders = mergedPlanOrders(series).filter((order) => orderFitsChart(order, xMin));
   const orderEnds = orders
     .map((o) => Number(o.complete_at) * 1000)
     .filter((t) => Number.isFinite(t) && t > 0);
@@ -4045,10 +4053,13 @@ function timelineAxisRange(series, points) {
   if (orderEnds.length || orderStarts.length) {
     planEnd = Math.max(xMin, ...orderEnds, ...orderStarts);
   } else if (points && points.length) {
-    planEnd = Math.max(xMin, ...points.map((p) => Number(p.t) * 1000));
+    const clipped = clipTimelinePoints(points, fromSec);
+    if (clipped.length) planEnd = Math.max(xMin, ...clipped.map((p) => Number(p.t) * 1000));
   }
   const stopAt = Number(series && series.stop && series.stop.at) * 1000;
-  if (Number.isFinite(stopAt) && stopAt > planEnd) planEnd = stopAt;
+  if (Number.isFinite(stopAt) && stopAt > planEnd && stopAt < xMin + TIMELINE_MAX_MS + 24 * 3600 * 1000) {
+    planEnd = stopAt;
+  }
 
   const padMs = 20 * 60 * 1000;
   const minSpan = 60 * 60 * 1000;
@@ -4254,18 +4265,31 @@ function onTimelineDataZoom(sourceChart) {
   });
 }
 
+function clipTimelinePoints(raw, fromSec) {
+  const start = Number(fromSec) || Number(raw && raw[0] && raw[0].t) || Date.now() / 1000;
+  const cap = start + TIMELINE_MAX_MS / 1000 + 24 * 3600;
+  return (raw || []).filter((p) => {
+    const t = Number(p && p.t);
+    return Number.isFinite(t) && t >= start - 1 && t <= cap;
+  });
+}
+
 function densifyTimelinePoints(raw) {
   /** Backend daje załamania; tu co ~2–5 min, żeby tooltip był pod kursorem wszędzie. */
   if (!Array.isArray(raw) || raw.length < 2) return raw || [];
-  const span = Math.max(1, Number(raw[raw.length - 1].t) - Number(raw[0].t));
+  const clipped = clipTimelinePoints(raw, Number(raw[0] && raw[0].t));
+  if (clipped.length < 2) return clipped.length ? clipped : raw.slice(0, 1);
+  const span = Math.max(1, Number(clipped[clipped.length - 1].t) - Number(clipped[0].t));
   const step = Math.max(60, Math.min(300, Math.floor(span / 800)));
   const out = [];
-  for (let i = 0; i < raw.length - 1; i++) {
-    const a = raw[i];
-    const b = raw[i + 1];
+  for (let i = 0; i < clipped.length - 1; i++) {
+    const a = clipped[i];
+    const b = clipped[i + 1];
     out.push(a);
     const dt = Number(b.t) - Number(a.t);
     if (dt <= step + 0.5) continue;
+    // Skok poza horyzont osi (np. nanity na 10**12) — nie interpoluj miliardów punktów.
+    if (dt > TIMELINE_MAX_MS / 1000) continue;
     const n = Math.floor(dt / step);
     for (let k = 1; k < n; k++) {
       const t = Number(a.t) + k * step;
@@ -4286,7 +4310,7 @@ function densifyTimelinePoints(raw) {
       });
     }
   }
-  out.push(raw[raw.length - 1]);
+  out.push(clipped[clipped.length - 1]);
   return out;
 }
 
@@ -4457,9 +4481,13 @@ function buildTooltipHtml(orderOrGroup) {
 }
 
 function markAreaForOrders(orders, style) {
-  if (!orders || !orders.length) return { silent: true, data: [] };
-  const startMs = Math.min(...orders.map((o) => Number(o.start_at) * 1000));
-  const endMs = Math.max(...orders.map((o) => Number(o.complete_at) * 1000));
+  const list = (orders || []).filter((order) => {
+    const end = Number(order && order.complete_at);
+    return Number.isFinite(end) && end > 0 && end < Date.now() / 1000 + 8 * 24 * 3600;
+  });
+  if (!list.length) return { silent: true, data: [] };
+  const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
+  const endMs = Math.max(...list.map((o) => Number(o.complete_at) * 1000));
   return {
     silent: true,
     itemStyle: {
@@ -5096,7 +5124,7 @@ function renderBuildPlanList(orders, stop) {
 }
 
 function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
-  const list = orders || [];
+  const list = (orders || []).filter((order) => orderFitsChart(order, xMin));
   const data = list.map((order, i) => ({
     value: [Number(order.start_at) * 1000, Number(order.complete_at) * 1000, 0.5, i],
     order,
@@ -5135,7 +5163,7 @@ function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
           const end = api.coord([api.value(1), 0.5]);
           const size = api.size([0, 1]);
           const h = Math.max(14, size[1] * 0.5);
-          const w = Math.max(3, end[0] - start[0]);
+          const w = Math.max(3, Math.min(end[0] - start[0], 8000));
           // order z data item — soft update nie podmienia renderItem / zamknięcia list
           const raw = params.data || {};
           const order = raw.order || list[api.value(3)] || {};
@@ -5207,7 +5235,7 @@ function renderPlanetTimelineChart(series, opts = {}) {
     }
     return;
   }
-  const points = densifyTimelinePoints(series.points);
+  const points = densifyTimelinePoints(clipTimelinePoints(series.points, series.from));
   planetsResourcePoints = points;
   const metal = points.map((p) => [p.t * 1000, p.metal]);
   const crystal = points.map((p) => [p.t * 1000, p.crystal]);
@@ -5234,10 +5262,11 @@ function renderPlanetTimelineChart(series, opts = {}) {
   } else {
     planetsSoftXRange = { xMin, xMax };
   }
+  const chartOrders = orders.filter((order) => orderFitsChart(order, xMin));
   const dataEndMs = Math.max(
     xMin,
     ...points.map((p) => Number(p.t) * 1000),
-    ...orders.map((o) => Number(o.complete_at) * 1000)
+    ...chartOrders.map((o) => Number(o.complete_at) * 1000)
   );
   const zoomWin = timelineZoomWindow(xMin, xMax, dataEndMs);
   let yAxisMax = resourceYMaxForWindow(points, zoomWin.startValue, zoomWin.endValue);

@@ -460,6 +460,9 @@ def _ship_lock_until(sim: _Sim) -> float:
 
 def _wait_building_lock(sim: _Sim, item_id: int) -> bool:
     until = _building_lock_until(sim, item_id)
+    # Zaślepka „stocznia bez data-end” — nie wstawiaj nanitów na rok 33658.
+    if until >= 10**12:
+        return False
     if until > sim.clock.t + 1e-9:
         sim.tick_until(until)
     return not _past_ceiling(sim)

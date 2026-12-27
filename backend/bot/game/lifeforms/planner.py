@@ -187,18 +187,12 @@ def expire_lf_queues(planet: Any, now: float | None = None) -> None:
         return
     building_q = getattr(planet, "lf_building_queue", None)
     research_q = getattr(planet, "lf_research_queue", None)
-    expired = False
     if building_q and lf_queue_idle(building_q, now=now):
         _apply_expired_lf_buildings(planet, building_q)
-        expired = True
     if research_q and lf_queue_idle(research_q, now=now):
         _apply_expired_lf_research(planet, research_q)
-        expired = True
     planet.lf_building_queue = expire_lf_queue(building_q, now=now)
     planet.lf_research_queue = expire_lf_queue(research_q, now=now)
-    # Poziom z kolejki to hipoteza — następny wolny skan FŻ sprawdzi DOM (anulowanie w grze).
-    if expired:
-        planet.lf_needs_verify = True
 
 
 def slot_level(planet: Any, slot: int) -> int:

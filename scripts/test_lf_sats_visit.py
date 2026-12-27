@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import settings
 from backend.bot.game.account.autobuild import run_visit
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
@@ -204,8 +205,13 @@ def test_stale_ship_queue_still_builds_energia_fz() -> None:
 
 
 def main() -> None:
-    test_004_energia_fz_sats_visit_then_lf()
-    test_stale_ship_queue_still_builds_energia_fz()
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    try:
+        settings.lf_build_enabled = True
+        test_004_energia_fz_sats_visit_then_lf()
+        test_stale_ship_queue_still_builds_energia_fz()
+    finally:
+        settings.lf_build_enabled = old_lf
     print("OK: 004 energia_fz — wizyta satelit przy energii na plusie, potem FŻ")
 
 

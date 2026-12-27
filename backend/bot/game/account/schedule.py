@@ -1276,6 +1276,9 @@ def _schedule_fresh(
             lock_until, _lock_why = building_blocked_until(
                 planet.account, planet, item_id, earliest
             )
+            if lock_until >= 10**12:
+                stop = _plan_stop(step, stock, potential, cost, "stocznia")
+                break
             earliest = max(earliest, lock_until)
             if item_id in (15, 21):
                 earliest = max(earliest, ship_free_at)
@@ -1745,6 +1748,9 @@ def request_and_schedule(
 ) -> dict[str, Any]:
     """Planeta: zegar + ROI + planer; bez budów godzina startu stoi."""
     moment = time.time() if now is None else float(now)
+    # Stary skan stoczni (start=0, end=0) nie może zostać w planie.
+    if hasattr(planet, "drop_stale_ship_queue"):
+        planet.drop_stale_ship_queue(moment)
     # Kupka na „teraz”.
     if planet.resources_at > 0 and moment > planet.resources_at:
         planet.catch_up(planet.resources_at, moment)

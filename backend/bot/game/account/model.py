@@ -194,8 +194,6 @@ class Planet:
         self.lf_research_queue = _lf_queue_field(raw, "lf_research_queue")
         self.lf_tier_populations = _lf_tier_pops(raw.get("lf_tier_populations"))
         self.lf_scanned_at = _float(raw.get("lf_scanned_at"))
-        # Po expire kolejki: następny wolny skan FŻ sprawdzi DOM (anulowanie w grze).
-        self.lf_needs_verify = bool(raw.get("lf_needs_verify"))
         # Cele bazy FŻ — edytowalne per planeta. Stary zapis dostaje domyślne sufity.
         self.lf_autobuild = bool(raw.get("lf_autobuild"))
         self.lf_target_housing = _lf_cap(raw.get("lf_target_housing"), 50)
@@ -229,10 +227,33 @@ class Planet:
         }
         self.recalc()
 
+    def drop_stale_ship_queue(self, now: float | None = None) -> None:
+        """Kolejka stoczni bez żadnego timera (start=0, end=0) to stary skan."""
+        rows = list(self.ship_queue or [])
+        if not rows:
+            return
+        moment = time.time() if now is None else float(now)
+        for row in rows:
+            end = float(row.get("end") or 0)
+            start = float(row.get("start") or 0)
+            if end > moment or start > 0:
+                return
+        self.ship_queue = []
+
     def pending_sats(self) -> int:
         """Satelity w kolejce stoczni (jeszcze nie na orbicie)."""
+        rows = list(self.ship_queue or [])
+        live = False
+        for row in rows:
+            end = float(row.get("end") or 0)
+            start = float(row.get("start") or 0)
+            if end > 0 or start > 0:
+                live = True
+                break
+        if not live:
+            return 0
         total = 0
-        for row in self.ship_queue or []:
+        for row in rows:
             if int(row.get("id") or 0) == 212:
                 total += max(0, int(row.get("quantity") or 0))
         return total
@@ -685,6 +706,7 @@ class Planet:
         Ułamki w `_resource_frac` — krótkie kroki nie gubią produkcji/h.
         Sync paska robi `snap_stocks` i nadpisuje kupkę; stąd catch_up tylko między syncami.
         """
+        self.drop_stale_ship_queue(t1 if t1 > 0 else time.time())
         if t1 <= t0:
             return
         # Kolejka FŻ po data-end+3 s: dopisz poziom, zanim oś / dosył wezmą stary stan.
@@ -860,7 +882,6 @@ class Planet:
             "lf_research_queue": _lf_queue_dump(self.lf_research_queue),
             "lf_tier_populations": dict(self.lf_tier_populations),
             "lf_scanned_at": float(self.lf_scanned_at or 0),
-            "lf_needs_verify": bool(self.lf_needs_verify),
             "lf_building_rows": _lf_building_rows(self.lf_buildings),
             "lf_tech_rows": _lf_tech_rows(self.lf_technologies),
             "lf_autobuild": bool(self.lf_autobuild),

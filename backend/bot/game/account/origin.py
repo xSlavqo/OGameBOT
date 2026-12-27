@@ -65,7 +65,6 @@ def apply_origin(export: dict[str, Any], previous: Account | None = None) -> Acc
                 )
                 body["lf_tier_populations"] = dict(old.lf_tier_populations)
                 body["lf_scanned_at"] = old.lf_scanned_at
-                body["lf_needs_verify"] = bool(old.lf_needs_verify)
                 body["lf_autobuild"] = bool(old.lf_autobuild)
                 body["lf_target_housing"] = int(old.lf_target_housing)
                 body["lf_target_lab"] = int(old.lf_target_lab)

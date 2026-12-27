@@ -481,6 +481,26 @@ def test_idle_busy_until_keeps_plan_fingerprint() -> None:
     assert finger1 == finger2, (finger1, finger2)
 
 
+def test_stale_ship_queue_does_not_send_nanites_to_year_33658() -> None:
+    """003: satelity start=0 end=0 to stary skan, nie blokada na 10**12."""
+    now = time.time()
+    acc = _account({"p1": _planet("p1", name="003", nanite=6, yard=1)})
+    planet = acc.planet("p1")
+    planet.ship_queue = [
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 1, "start": 0.0, "end": 0.0, "paid": True},
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 3, "start": 0.0, "end": 0.0, "paid": True},
+    ]
+    assert shipyard_busy_until(planet, now) == 0
+    until, _why = building_blocked_until(acc, planet, NANITE, now)
+    assert until < now + 10, (until, now)
+    orders = plan_orders(planet, now)
+    assert orders, "plan 003 nie może być pusty przez stary skan stoczni"
+    for row in orders:
+        assert float(row.get("start_at") or 0) < now + 40 * 24 * 3600, row
+    planet.catch_up(now - 5, now)
+    assert planet.ship_queue == []
+
+
 def test_shipyard_without_end_keeps_plan_fingerprint() -> None:
     """Wpis stoczni bez end: stała zajętość, odcisk nie tyka co sekundę."""
     now = time.time()
@@ -568,6 +588,7 @@ def main() -> None:
     test_robot_factory_independent_of_shipyard()
     test_dispatch_packs_mine_while_lab_skipped()
     test_idle_busy_until_keeps_plan_fingerprint()
+    test_stale_ship_queue_does_not_send_nanites_to_year_33658()
     test_shipyard_without_end_keeps_plan_fingerprint()
     test_ready_lab_does_not_escape_start_delay()
     test_web_panel_starts_on_free_port()

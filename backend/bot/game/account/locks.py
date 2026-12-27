@@ -82,24 +82,55 @@ def any_lab_building_until(account: Any, now: float) -> float:
 
 
 def shipyard_busy_until(planet: Any, now: float) -> float:
-    """Koniec całej kolejki stoczni (nie tylko satelity 212). Pusta → 0."""
+    """Koniec całej kolejki stoczni (nie tylko satelity 212). Pusta → 0.
+
+    Wpis ze startem, ale bez data-end: stała zaślepka (odcisk planu nie tyka).
+    Same wiersze start=0 i end=0 to stary skan — nie blokują nanitów na setki lat.
+    """
     moment = float(now)
     until = 0.0
+    open_busy = False
+    pending: list[tuple[int, int]] = []
     for row in getattr(planet, "ship_queue", None) or []:
         if not isinstance(row, dict):
             continue
-        if _int(row.get("id")) <= 0:
-            continue
-        if _int(row.get("quantity") or row.get("qty"), 1) < 1:
+        item_id = _int(row.get("id"))
+        qty = _int(row.get("quantity") or row.get("qty"), 1)
+        if item_id <= 0 or qty < 1:
             continue
         end = _float(row.get("end"))
-        # Wpis bez końca nadal blokuje stocznię — stała flaga, nie `now + 1`.
-        if end <= 0:
-            until = max(until, float(_SHIPYARD_OPEN_BUSY))
+        start = _float(row.get("start"))
+        if end > moment:
+            if end > until:
+                until = end
             continue
-        if end > moment and end > until:
-            until = end
+        if end > 0:
+            continue
+        if start > 0:
+            open_busy = True
+            continue
+        pending.append((item_id, qty))
+    if open_busy and until <= moment:
+        return float(_SHIPYARD_OPEN_BUSY)
+    if until > moment and pending:
+        return until + _queued_ship_seconds(planet, pending)
     return until
+
+
+def _queued_ship_seconds(planet: Any, rows: list[tuple[int, int]]) -> int:
+    """Czas oczekujących sztuk po żywym timerze — skończona liczba, nie zaślepka."""
+    from backend.bot.game.calc.costs import unit_time_s
+
+    yard = int(planet.level(21) or 0) if hasattr(planet, "level") else 0
+    nanite = int(planet.level(15) or 0) if hasattr(planet, "level") else 0
+    account = getattr(planet, "account", None)
+    speed = float(getattr(account, "economy_speed", 1) or 1)
+    if speed <= 0:
+        speed = 1.0
+    total = 0
+    for item_id, qty in rows:
+        total += int(unit_time_s(item_id, qty, shipyard=yard, nanite=nanite, speed=speed))
+    return total
 
 
 def shipyard_locked_by_building_until(planet: Any, now: float) -> float:

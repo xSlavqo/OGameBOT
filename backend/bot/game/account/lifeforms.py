@@ -6,7 +6,6 @@ Ten moduł tylko czyta i zapisuje Account. Budowę FŻ klika `lifeforms.click`.
 
 from __future__ import annotations
 
-import random
 import time
 from typing import Any
 
@@ -24,15 +23,7 @@ from backend.bot.game.account.store import load_account, mutate_account
 from backend.bot.game.nav.left import go_to_lifeform_buildings, go_to_lifeform_research
 from backend.bot.log import logger
 
-_LIVE_GAP_S = 30.0
-_AUTO_MIN_S = 5.5 * 3600
-_AUTO_MAX_S = 6.5 * 3600
-_FIRST_AUTO_MIN_S = 90.0
-_FIRST_AUTO_MAX_S = 180.0
-
-_last_live_at = 0.0
 _retry_at = 0.0
-_next_auto_at = 0.0
 _pending_planet_id = ""
 
 _READ_LF_BUILDINGS_JS = """() => {
@@ -530,7 +521,6 @@ def apply_lf_no_race_scan(planet, *, now: float | None = None) -> None:
     planet.lf_research_queue = None
     planet.lf_tier_populations = {}
     planet.lf_scanned_at = moment
-    planet.lf_needs_verify = False
 
 
 def _slot_row_from_scan(slot: int, raw: Any) -> dict[str, Any] | None:
@@ -680,19 +670,6 @@ def _apply_no_race_from_page(page, planet_id: str, *, now: float | None = None) 
     return bool(mutate_account(_apply))
 
 
-def _clear_lf_verify(planet_id: str) -> None:
-    """Pełny skan budynków + badań: DOM sprawdził poziomy po expire."""
-
-    def _apply(account) -> bool:
-        planet = account.planet(planet_id)
-        if planet is None:
-            return False
-        planet.lf_needs_verify = False
-        return True
-
-    mutate_account(_apply)
-
-
 def _apply_research_from_page(page, planet_id: str, *, now: float | None = None) -> bool:
     data = read_lf_research_page(page)
     if not data:
@@ -708,15 +685,50 @@ def _apply_research_from_page(page, planet_id: str, *, now: float | None = None)
     return bool(mutate_account(_apply))
 
 
+def lf_planet_id(raw_id: str) -> str:
+    """Tylko planeta z Account.planets. Księżyc → planeta-matka, nigdy id księżyca."""
+    pid = str(raw_id or "").strip()
+    if not pid:
+        return ""
+    try:
+        account = load_account()
+    except Exception:
+        return ""
+    if account.planet(pid) is not None:
+        return pid
+    moon = account.moon(pid) if hasattr(account, "moon") else None
+    if moon is None:
+        return ""
+    parent = str(getattr(moon, "parent_planet_id", "") or "").strip()
+    if parent and account.planet(parent) is not None:
+        return parent
+    return ""
+
+
+def _unscanned_planet_id() -> str:
+    """Pierwsza planeta bez odczytu FŻ (`lf_scanned_at` puste / 0)."""
+    try:
+        account = load_account()
+    except Exception:
+        return ""
+    for planet in account.planets.values():
+        if float(getattr(planet, "lf_scanned_at", 0) or 0) <= 0:
+            return str(planet.id)
+    return ""
+
+
 def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
     """Wejdź w budynki FŻ i badania FŻ tej planety i zapisz odczyt. Nic nie buduje."""
     from backend.bot.game.expeditions.ui import switch_home_planet
 
-    pid = str(planet_id or "").strip()
+    pid = lf_planet_id(planet_id)
     if not pid:
-        return {"ok": False, "reason": "no_planet"}
+        return {"ok": False, "reason": "not_planet", "planet_id": str(planet_id or "")}
     switch_home_planet(page, pid)
     human_delay(0.6, 0.2)
+    here = _planet_id_from_page(page)
+    if here and lf_planet_id(here) != pid:
+        return {"ok": False, "reason": "wrong_body", "planet_id": pid}
 
     # Przed kliknięciem: tylko DOM. Sam URL lfsettings może być stroną zarządzania rasy.
     if detect_lf_no_race(page):
@@ -773,8 +785,6 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
             "buildings": buildings_ok,
         }
     research_ok = _apply_research_from_page(page, pid)
-    if buildings_ok and research_ok:
-        _clear_lf_verify(pid)
     logger.info(
         "Skan FŻ %s: budynki=%s badania=%s",
         pid,
@@ -793,9 +803,13 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
 def request_lf_scan(planet_id: str = "") -> dict[str, Any]:
     """WWW: w następnej wolnej chwili zeskanuj FŻ wybranej planety."""
     global _pending_planet_id
-    _pending_planet_id = str(planet_id or "").strip()
+    raw = str(planet_id or "").strip()
+    pid = lf_planet_id(raw) if raw else ""
+    if raw and not pid:
+        return {"ok": False, "queued": False, "reason": "not_planet", "planet_id": raw}
+    _pending_planet_id = pid
     settings.lf_scan_now = True
-    logger.info("Skan FŻ: w kolejce (przycisk WWW) planeta=%s", _pending_planet_id or "aktywna")
+    logger.info("Skan FŻ: w kolejce (przycisk WWW) planeta=%s", _pending_planet_id or "planeta")
     return {"ok": True, "queued": True, "planet_id": _pending_planet_id}
 
 
@@ -821,69 +835,43 @@ def _other_scan_pending() -> bool:
     return bool(settings.research_scan_now) or bool(settings.universe_scan_now)
 
 
-def _schedule_next_auto(now: float) -> None:
-    global _next_auto_at
-    _next_auto_at = float(now) + random.uniform(_AUTO_MIN_S, _AUTO_MAX_S)
-
-
-def _oldest_planet_id() -> str:
-    account = load_account()
-    oldest_id = ""
-    oldest_at = None
-    for planet in account.planets.values():
-        at = float(planet.lf_scanned_at or 0)
-        if oldest_at is None or at < oldest_at:
-            oldest_at = at
-            oldest_id = str(planet.id)
-    return oldest_id
-
-
-def _verify_planet_id() -> str:
-    """Planeta po expire kolejki — skan DOM zamiast czekać ~6 h."""
-    try:
-        account = load_account()
-    except Exception:
-        return ""
-    for planet in account.planets.values():
-        if bool(getattr(planet, "lf_needs_verify", False)):
-            return str(planet.id)
-    return ""
-
-
-def _auto_scan_due(now: float) -> bool:
-    """True gdy minęło ~6 h od ostatniego skanu FŻ (albo nigdy nie było)."""
-    global _next_auto_at
-    if _next_auto_at <= 0:
-        scanned = 0.0
+def _pick_lf_scan_planet(*, www: bool, unknown_id: str, page) -> str:
+    """Cel skanu: przycisk WWW, potem planeta bez odczytu. Nigdy księżyc z paska."""
+    pending = lf_planet_id(_pending_planet_id)
+    if pending:
+        return pending
+    if www:
+        here = lf_planet_id(_planet_id_from_page(page))
+        if here:
+            return here
         try:
             account = load_account()
-            times = [float(p.lf_scanned_at or 0) for p in account.planets.values()]
-            scanned = min(times) if times else 0.0
         except Exception:
-            scanned = 0.0
-        if scanned > 0:
-            _next_auto_at = scanned + random.uniform(_AUTO_MIN_S, _AUTO_MAX_S)
-        else:
-            _next_auto_at = now + random.uniform(_FIRST_AUTO_MIN_S, _FIRST_AUTO_MAX_S)
-    return now >= _next_auto_at
+            return ""
+        for planet in account.planets.values():
+            return str(planet.id)
+        return ""
+    return lf_planet_id(unknown_id)
 
 
 def tick_lf_scan(context) -> dict[str, Any]:
     """
-    Jeśli już jesteśmy na stronie FŻ — odczyt co 30 s, bez dodatkowego klikania.
-    Przycisk WWW, weryfikacja po expire kolejki albo rzadkie (~6 h) odświeżenie
-    → wejście w lfbuildings + lfresearch, gdy ekspo, onboarding i inne skany nie klikają.
+    Wejście w Formy Życia tylko gdy:
+    - użytkownik kliknął Skan FŻ (`lf_scan_now`), albo
+    - budowa FŻ włączona i planeta nie ma jeszcze `lf_scanned_at`.
     """
-    global _last_live_at, _retry_at, _pending_planet_id
+    global _retry_at, _pending_planet_id
     from backend.bot.game.fleet.alarm_fs import alarm_fs_busy
 
     if alarm_fs_busy():
         return {"ok": True, "reason": "alarm_fs"}
     now = time.time()
     www = bool(settings.lf_scan_now)
-    auto_due = _auto_scan_due(now)
-    verify_id = _verify_planet_id()
-    forced = www or auto_due or bool(verify_id)
+    unknown_id = ""
+    if bool(getattr(settings, "lf_build_enabled", False)):
+        unknown_id = _unscanned_planet_id()
+    if not www and not unknown_id:
+        return {"ok": True, "reason": "idle"}
 
     page = find_game_page(context)
     if page is None:
@@ -895,57 +883,22 @@ def tick_lf_scan(context) -> dict[str, Any]:
     if not is_game_url(url):
         return {"ok": False, "reason": "not_on_game"}
 
-    pid = _planet_id_from_page(page)
-    here_buildings = detect_lf_buildings_view(page)
-    here_research = detect_lf_research_view(page)
-    here_no_race = detect_lf_no_race(page)
-    if (here_buildings or here_research or here_no_race) and pid and (
-        forced or now - _last_live_at >= _LIVE_GAP_S
-    ):
-        if here_no_race:
-            _apply_no_race_from_page(page, pid, now=now)
-        else:
-            if here_buildings:
-                _apply_buildings_from_page(page, pid, now=now)
-            if here_research:
-                _apply_research_from_page(page, pid, now=now)
-        _last_live_at = now
-        if forced and here_no_race and (not _pending_planet_id or _pending_planet_id == pid):
-            settings.lf_scan_now = False
-            _pending_planet_id = ""
-            if www or auto_due:
-                _schedule_next_auto(now)
-            return {"ok": True, "reason": "no_race", "planet_id": pid}
-        if forced and here_buildings and here_research:
-            _clear_lf_verify(pid)
-            settings.lf_scan_now = False
-            _pending_planet_id = ""
-            if www or auto_due:
-                _schedule_next_auto(now)
-        elif not forced:
-            return {"ok": True, "reason": "live", "planet_id": pid}
-
-    if not forced:
-        return {"ok": True, "reason": "idle"}
     if now < _retry_at:
         return {"ok": True, "reason": "retry_wait"}
     if _expo_busy() or _planets_need_onboard() or _other_scan_pending():
         return {"ok": True, "reason": "busy"}
 
-    want = _pending_planet_id or verify_id or pid or _oldest_planet_id()
+    want = _pick_lf_scan_planet(www=www, unknown_id=unknown_id, page=page)
     if not want:
-        want = _oldest_planet_id()
-    if not want:
+        if www:
+            settings.lf_scan_now = False
+            _pending_planet_id = ""
         return {"ok": False, "reason": "no_planet"}
 
     result = scan_planet_lifeforms(page, want)
-    _last_live_at = time.time()
     if result.get("ok"):
         settings.lf_scan_now = False
         _pending_planet_id = ""
-        # Sama weryfikacja po expire nie przesuwa zegara auto ~6 h.
-        if www or auto_due:
-            _schedule_next_auto(time.time())
     else:
         _retry_at = time.time() + 20
     return result

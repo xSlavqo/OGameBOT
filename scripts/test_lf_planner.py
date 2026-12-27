@@ -1008,7 +1008,6 @@ def test_expired_lf_queue_writes_level_on_account() -> None:
     assert planet.lf_research_queue is None
     assert lf_building_level(planet, 14102) == 8
     assert lf_tech_level(planet, 14201) == 2
-    assert planet.lf_needs_verify is True
 
     planet.lf_buildings["14102"] = 7
     planet.lf_technologies["1"]["level"] = 1
@@ -1395,7 +1394,7 @@ def test_trim_lf_combined_subtracts_local_once() -> None:
     assert int(row_hi["metal"]) == 3_000, row_hi
 
 
-def test_housing_expire_raises_pop_and_marks_verify() -> None:
+def test_housing_expire_raises_pop() -> None:
     now = 1_700_001_200.0
     pop40 = population_capacity(11101, 40)
     pop41 = population_capacity(11101, 41)
@@ -1426,7 +1425,6 @@ def test_housing_expire_raises_pop_and_marks_verify() -> None:
     expire_lf_queues(planet, now=now)
     assert lf_building_level(planet, 11101) == 41
     assert int(planet.lf_population) >= pop41
-    assert planet.lf_needs_verify is True
     step = next_lf_build(planet)
     assert step is not None, step
     assert int(step.get("tech_id") or 0) == 11104, step
@@ -1576,7 +1574,7 @@ def main() -> None:
     test_lab_without_energy_stays_for_sats()
     test_dispatch_incoming_hold_and_deuterium_reserve()
     test_trim_lf_combined_subtracts_local_once()
-    test_housing_expire_raises_pop_and_marks_verify()
+    test_housing_expire_raises_pop()
     test_food_plus1_without_energy_stays_for_sats()
     test_tick_lf_scan_exits_on_alarm()
     test_covers_planet_respects_queue_reserve()

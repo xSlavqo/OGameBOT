@@ -100,7 +100,6 @@ def _pull_scan_into(planet: Planet) -> None:
     )
     planet.lf_tier_populations = dict(fresh.lf_tier_populations or {})
     planet.lf_scanned_at = float(fresh.lf_scanned_at or 0)
-    planet.lf_needs_verify = bool(getattr(fresh, "lf_needs_verify", False))
     if fresh.temperature_max is not None:
         planet.temperature_max = int(fresh.temperature_max)
     planet.recalc()
@@ -518,13 +517,14 @@ def onboard_planet(page, planet: Planet) -> dict[str, Any]:
         return {"ok": False, "reason": "facilities_view", "planet_id": planet.id}
     _scan_page(page, planet, view="facilities")
 
-    # Pełny skan planety: dopisz Formy Życia (tylko odczyt, bez budowy).
-    try:
-        from backend.bot.game.account.lifeforms import scan_planet_lifeforms
+    # FŻ tylko przy włączonej budowie — inaczej bot sam nie wchodzi w Formy Życia.
+    if bool(getattr(settings, "lf_build_enabled", False)):
+        try:
+            from backend.bot.game.account.lifeforms import scan_planet_lifeforms
 
-        scan_planet_lifeforms(page, str(planet.id))
-    except Exception as exc:
-        logger.debug("Onboarding FŻ %s — %s", planet.name or planet.id, exc)
+            scan_planet_lifeforms(page, str(planet.id))
+        except Exception as exc:
+            logger.debug("Onboarding FŻ %s — %s", planet.name or planet.id, exc)
 
     if temp is not None:
         planet.temperature_max = temp
