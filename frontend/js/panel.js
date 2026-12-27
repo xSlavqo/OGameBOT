@@ -2966,6 +2966,14 @@ async function patchSettings(patch) {
       for (const key of Object.keys(patch)) {
         setSettingUi(key, patch[key]);
       }
+      if (activeTab === "quick") renderQuickPlanetViews();
+      if (
+        "autobuild_paused_planets" in patch ||
+        "dispatch_paused_planets" in patch ||
+        "dispatch_hub_id" in patch
+      ) {
+        refreshRightPlanetsRail();
+      }
     } else {
       const msg = (data && data.message) || "błąd zapisu";
       if (settingsOpen) settingsHint(msg, "err");
@@ -3057,6 +3065,7 @@ async function loadSettings() {
     if (activeTab === "planets" && planetsAccount) {
       renderPlanetsMenu(planetsAccount, { soft: true });
     }
+    if (activeTab === "quick") renderQuickPlanetViews();
   } catch (_) {
     settingsHint("nie wczytano", "err");
   }
@@ -3090,10 +3099,45 @@ function quickPlanetRows() {
   });
 }
 
-function quickLfBusy() {
-  const box = document.getElementById("quick-lf-list");
+function quickMoonId(planetId) {
+  const pid = String(planetId || "");
+  const moons = (planetsAccount && planetsAccount.moons) || {};
+  for (const moon of Object.values(moons)) {
+    if (moon && String(moon.parent_planet_id || "") === pid) {
+      return String(moon.planet_id || moon.id || "");
+    }
+  }
+  const watch = (rightRailPlanets || []).find((p) => String(p.planet_id || p.id || "") === pid);
+  return watch && watch.moon ? String(watch.moon.planet_id || "") : "";
+}
+
+function quickBodyIds(planetId) {
+  const pid = String(planetId || "");
+  const mid = quickMoonId(pid);
+  return mid ? [pid, mid] : [pid];
+}
+
+function quickIdMatches(settingId, planetId) {
+  const want = String(settingId || "");
+  if (!want || want === "auto") return false;
+  return quickBodyIds(planetId).includes(want);
+}
+
+function quickPreferredBodyId(planetId) {
+  return quickMoonId(planetId) || String(planetId || "");
+}
+
+function quickSelectedPlanet() {
+  const rows = quickPlanetRows();
+  if (!rows.length) return null;
+  const want = String(planetsObjectsSelectedId || planetsActiveId || "");
+  return rows.find((p) => String(p.id) === want) || rows[0];
+}
+
+function quickViewsBusy() {
   const el = document.activeElement;
-  return !!(box && el && box.contains(el));
+  const table = document.getElementById("quick-planet-table");
+  return !!(el && table && table.contains(el));
 }
 
 function quickLfTierOptions(tier) {
@@ -3114,72 +3158,150 @@ function quickLfTierOptions(tier) {
   return opts.join("");
 }
 
-function renderQuickLfList() {
-  const box = document.getElementById("quick-lf-list");
+function quickPlanetTitle(planet) {
+  const coords = [planet.galaxy, planet.system, planet.position].join(":");
+  return `${planet.name || "?"} [${coords}]`;
+}
+
+function renderQuickPlanetTable() {
+  const box = document.getElementById("quick-planet-table");
   if (!box) return;
-  if (quickLfBusy()) return;
+  if (box.contains(document.activeElement)) return;
   const planets = quickPlanetRows();
   if (!planets.length) {
     box.innerHTML = `<p class="muted">Brak planet — uruchom bota.</p>`;
     return;
   }
-  box.innerHTML = planets
+  const selected = String((quickSelectedPlanet() && quickSelectedPlanet().id) || "");
+  const rows = planets
     .map((planet) => {
       const pid = String(planet.id || "");
-      const coords = [planet.galaxy, planet.system, planet.position].join(":");
-      const name = `${planet.name || "?"} [${coords}]`;
-      const on = !!planet.lf_autobuild;
+      const name = quickPlanetTitle(planet);
+      const on = pid === selected ? " is-selected" : "";
       return (
-        `<div class="quick-lf-row" data-quick-lf="${esc(pid)}">` +
-        `<span class="quick-lf-name" data-tip="${esc(name)}">${esc(name)}</span>` +
-        `<select data-quick-lf-tier="${esc(pid)}" data-tip="Sufit bazy FŻ na tej planecie: Wył., Start, Tier 1 albo Tier 2.">${quickLfTierOptions(
-          planet.lf_target_tier
-        )}</select>` +
-        `<label class="quick-lf-auto" data-tip="Włączone: bot buduje FŻ na tej planecie. Wyłączone: ta planeta nie dostaje kolejki FŻ.">` +
-        `<input type="checkbox" data-quick-lf-auto="${esc(pid)}"${on ? " checked" : ""} />` +
-        `FŻ</label>` +
-        `</div>`
+        `<tr class="${on.trim()}" data-quick-planet="${esc(pid)}">` +
+        `<td class="quick-planet-name" data-tip="${esc(name)}">${esc(name)}</td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-planet-build="${esc(pid)}"${planetBuildOn(pid) ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-planet-dispatch="${esc(pid)}"${planetDispatchOn(pid) ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-quick-lf-auto="${esc(pid)}"${planet.lf_autobuild ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-quick-hub="${esc(pid)}"${quickIdMatches(dispatchHubPlanetId, pid) ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-quick-expo="${esc(pid)}"${quickIdMatches(expoHomePlanetId, pid) ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-quick-lab="${esc(pid)}"${String(researchPlanetId || "") === pid ? " checked" : ""} /></td>` +
+        `<td class="quick-col-check"><input type="checkbox" data-quick-origin="${esc(pid)}"${quickIdMatches(lfDiscoveryOriginId, pid) ? " checked" : ""} /></td>` +
+        `<td><select data-quick-lf-tier="${esc(pid)}">${quickLfTierOptions(planet.lf_target_tier)}</select></td>` +
+        `</tr>`
       );
     })
     .join("");
+  box.innerHTML =
+    `<table>` +
+    `<thead><tr>` +
+    `<th data-tip="Nazwa i współrzędne planety. Kliknięcie wiersza wybiera tę planetę.">Planeta</th>` +
+    `<th class="quick-col-check" data-tip="Włączone: bot dokłada budowy na tej planecie. Wyłączone: pauza budowy.">Budowa</th>` +
+    `<th class="quick-col-check" data-tip="Włączone: planeta dostaje paczki z huba. Wyłączone: pauza dosyłu.">Dosył</th>` +
+    `<th class="quick-col-check" data-tip="Włączone: bot buduje Formy Życia na tej planecie. Wyłączone: bez kolejki FŻ.">FŻ</th>` +
+    `<th class="quick-col-check" data-tip="Zaznaczenie ustawia hub na księżyc tej planety, a gdy księżyca nie ma — na planetę.">Hub</th>` +
+    `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę albo jej księżyc jako start ekspedycji.">Ekspo</th>` +
+    `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę jako lab badań.">Lab</th>` +
+    `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę albo jej księżyc jako źródło odkryć FŻ.">Źródło</th>` +
+    `<th data-tip="Sufit bazy FŻ: Wył., Start, Tier 1 albo Tier 2.">Tier FŻ</th>` +
+    `</tr></thead>` +
+    `<tbody>${rows}</tbody>` +
+    `</table>`;
+}
+
+function renderQuickPlanetViews() {
+  if (activeTab !== "quick") return;
+  renderQuickPlanetTable();
 }
 
 async function refreshQuickPlanets() {
-  if (quickLfBusy()) return;
+  if (quickViewsBusy()) return;
   try {
     const account = await fetchPlanetsJson("/api/account");
     if (account) planetsAccount = account;
     syncLfScanButtons(planetsAccount);
-    renderQuickLfList();
+    renderQuickPlanetViews();
   } catch (_) {}
 }
 
 async function openQuickTab() {
   openSettings();
   await refreshQuickPlanets();
+  highlightRightRail();
+}
+
+function selectQuickPlanet(planetId) {
+  const pid = String(planetId || "");
+  if (!pid) return;
+  planetsObjectsMoonId = "";
+  planetsObjectsSelectedId = pid;
+  planetsFollowActive = false;
+  planetsSelectedId = pid;
+  highlightRightRail();
+  renderQuickPlanetViews();
 }
 
 function bindQuickLfList() {
-  const box = document.getElementById("quick-lf-list");
-  if (box && box.dataset.bound !== "1") {
-    box.dataset.bound = "1";
-    box.addEventListener("change", (ev) => {
-      const el = ev.target;
-      if (!(el instanceof HTMLElement)) return;
-      const row = el.closest("[data-quick-lf]");
+  const table = document.getElementById("quick-planet-table");
+  const onChange = (ev) => {
+    const el = ev.target;
+    if (!(el instanceof HTMLElement)) return;
+    const pid =
+      String(el.getAttribute("data-quick-lf-auto") || "") ||
+      String(el.getAttribute("data-quick-lf-tier") || "") ||
+      String(el.getAttribute("data-quick-hub") || "") ||
+      String(el.getAttribute("data-quick-expo") || "") ||
+      String(el.getAttribute("data-quick-lab") || "") ||
+      String(el.getAttribute("data-quick-origin") || "");
+    if (el.hasAttribute("data-quick-lf-auto") && pid) {
+      patchLfGoals({ action: "save", planet_id: pid, lf_autobuild: !!el.checked });
+      return;
+    }
+    if (el.hasAttribute("data-quick-lf-tier") && pid) {
+      patchLfGoals({ action: "save", planet_id: pid, lf_target_tier: String(el.value || "") });
+      return;
+    }
+    if (el.hasAttribute("data-quick-hub") && pid) {
+      if (!el.checked) {
+        el.checked = true;
+        return;
+      }
+      patchSettings({ dispatch_hub_id: quickPreferredBodyId(pid) });
+      return;
+    }
+    if (el.hasAttribute("data-quick-expo") && pid) {
+      if (!el.checked) {
+        el.checked = true;
+        return;
+      }
+      patchSettings({ expedition_home_planet_id: quickPreferredBodyId(pid) });
+      return;
+    }
+    if (el.hasAttribute("data-quick-lab") && pid) {
+      if (!el.checked) {
+        el.checked = true;
+        return;
+      }
+      patchSettings({ research_lab_planet_id: pid });
+      return;
+    }
+    if (el.hasAttribute("data-quick-origin") && pid) {
+      if (!el.checked) {
+        el.checked = true;
+        return;
+      }
+      patchSettings({ lf_discovery_origin_id: quickPreferredBodyId(pid) });
+    }
+  };
+  if (table && table.dataset.bound !== "1") {
+    table.dataset.bound = "1";
+    table.addEventListener("change", onChange);
+    table.addEventListener("click", (ev) => {
+      if (ev.target.closest("input, select, button")) return;
+      const row = ev.target.closest("[data-quick-planet]");
       if (!row) return;
-      const pid = String(row.getAttribute("data-quick-lf") || "");
-      if (!pid) return;
-      const tierEl = row.querySelector("[data-quick-lf-tier]");
-      const autoEl = row.querySelector("[data-quick-lf-auto]");
-      const body = { action: "save", planet_id: pid };
-      if (el.hasAttribute("data-quick-lf-tier")) {
-        body.lf_target_tier = String((tierEl && tierEl.value) || "");
-      }
-      if (el.hasAttribute("data-quick-lf-auto")) {
-        body.lf_autobuild = !!(autoEl && autoEl.checked);
-      }
-      patchLfGoals(body);
+      selectQuickPlanet(row.getAttribute("data-quick-planet"));
     });
   }
   const scanBtn = document.getElementById("quick-lf-scan");
@@ -3470,6 +3592,7 @@ function selectPlanetsObject(planetId) {
     planetsSelectedId = planetsObjectsSelectedId;
   }
   highlightRightRail();
+  if (activeTab === "quick") renderQuickPlanetViews();
 }
 
 document.getElementById("planets-list").addEventListener("click", (ev) => {
@@ -6142,7 +6265,7 @@ async function refreshPlanetsData({ withSchedule = true } = {}) {
   syncResearchScanButtons(account);
   syncUniverseScanButtons(account);
   syncLfScanButtons(account);
-  if (activeTab === "quick") renderQuickLfList();
+  if (activeTab === "quick") renderQuickPlanetViews();
   if (!withSchedule) {
     // Zachowaj stary plan ROI na osi — goła timeline bez schedule miga STOP/pustką.
     planetsTimeline = mergeScheduleIntoTimeline(timeline, {
@@ -7115,6 +7238,8 @@ document.addEventListener("change", (ev) => {
     else dispatchPausedIds.add(id);
     patchSettings({ dispatch_paused_planets: Array.from(dispatchPausedIds) }).then(() => {
       if (activeTab === "dispatch") refreshDispatch();
+      if (activeTab === "quick") renderQuickPlanetViews();
+      refreshRightPlanetsRail();
     });
     return;
   }
@@ -7164,10 +7289,13 @@ document.addEventListener("change", (ev) => {
   else autobuildPausedIds.add(id);
   patchSettings({ autobuild_paused_planets: Array.from(autobuildPausedIds) });
   if (planetsAccount && isChartsTab()) renderPlanetsMenu(planetsAccount, { soft: true });
+  if (planetsAccount && isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
   document.querySelectorAll("#planets-list .planet-card").forEach((card) => {
     const pid = card.getAttribute("data-planet-id");
     card.classList.toggle("is-paused", !planetBuildOn(pid));
   });
+  if (activeTab === "quick") renderQuickPlanetViews();
+  refreshRightPlanetsRail();
 });
 async function patchLfGoals(body) {
   try {
@@ -7195,7 +7323,7 @@ async function patchLfGoals(body) {
       }
     }
     if (planetsObjectsSelectedId) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
-    if (activeTab === "quick") renderQuickLfList();
+    if (activeTab === "quick") renderQuickPlanetViews();
   } catch (_) {}
 }
 
@@ -8341,6 +8469,7 @@ function pendingHubFlight(account, planetId, coords) {
 
 function railSelectedPlanetId() {
   if (planetsObjectsMoonId) return "";
+  if (activeTab === "quick") return String(planetsObjectsSelectedId || "");
   if (isResearchTab()) return String(researchPlanetId || "");
   if (isChartsTab() && planetsSelectedId && planetsSelectedId !== "__all__") {
     return String(planetsSelectedId);
@@ -8514,6 +8643,10 @@ async function selectPlanetFromRail(planetId) {
   const pid = String(planetId || "");
   if (!pid) return;
   planetsObjectsMoonId = "";
+  if (activeTab === "quick") {
+    selectQuickPlanet(pid);
+    return;
+  }
   if (isPlanetsTab()) {
     selectPlanetsObject(pid);
     return;

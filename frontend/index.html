@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs102" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs105" />
 </head>
 <body>
   <div class="layout">
@@ -594,121 +594,129 @@
             <span id="quick-save-hint" class="settings-save-hint" aria-live="polite"></span>
           </header>
           <div class="quick-grid">
-            <section class="quick-card panel-card" aria-label="Flota i FS">
-              <h3>
-                <span data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów.">Flota i FS</span>
-                <button type="button" class="quick-help" data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów." aria-label="Opis: Flota i FS">?</button>
-              </h3>
-              <label class="quick-toggle" data-tip="Włączone: bot wysyła fale ekspedycji z wybranej planety. Wyłączone: nowe fale nie startują, loty w drodze wracają same.">
-                <span>Ekspedycje</span>
-                <input type="checkbox" data-setting="expedition_enabled" checked />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie.">
-                <span>Alarmowy FS</span>
-                <input type="checkbox" data-setting="alarm_fs_enabled" checked />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
-                <span>Odkrycia FŻ</span>
-                <input type="checkbox" data-setting="lf_discovery_enabled" />
-              </label>
-              <div class="quick-fields">
-                <label data-tip="Ile slotów floty bot może zająć ekspedycjami. 0 = bez własnego limitu.">
-                  Slotów ekspo
-                  <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
+            <div class="quick-col quick-col-global">
+              <section class="quick-card panel-card" aria-label="Flota i FS">
+                <h3>
+                  <span data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów.">Flota i FS</span>
+                  <button type="button" class="quick-help" data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów." aria-label="Opis: Flota i FS">?</button>
+                </h3>
+                <label class="quick-toggle" data-tip="Włączone: bot wysyła fale ekspedycji z wybranej planety. Wyłączone: nowe fale nie startują, loty w drodze wracają same.">
+                  <span>Ekspedycje</span>
+                  <input type="checkbox" data-setting="expedition_enabled" checked />
                 </label>
-                <label data-tip="Ile lotów odkryć FŻ bot może wysłać w jednej fali.">
-                  Slotów odkryć
-                  <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" />
+                <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie.">
+                  <span>Alarmowy FS</span>
+                  <input type="checkbox" data-setting="alarm_fs_enabled" checked />
                 </label>
-              </div>
-            </section>
+                <label class="quick-toggle" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
+                  <span>Odkrycia FŻ</span>
+                  <input type="checkbox" data-setting="lf_discovery_enabled" />
+                </label>
+                <div class="quick-fields">
+                  <label data-tip="Ile slotów floty bot może zająć ekspedycjami. 0 = bez własnego limitu.">
+                    Slotów ekspo
+                    <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
+                  </label>
+                  <label data-tip="Ile lotów odkryć FŻ bot może wysłać w jednej fali.">
+                    Slotów odkryć
+                    <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" />
+                  </label>
+                </div>
+              </section>
 
-            <section class="quick-card panel-card" aria-label="Hub i Dosył">
-              <h3>
-                <span data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ.">Hub i Dosył</span>
-                <button type="button" class="quick-help" data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ." aria-label="Opis: Hub i Dosył">?</button>
-              </h3>
-              <label class="quick-toggle" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują. Wyłączone: paczki nie lecą, kolejka zostaje tylko do podglądu.">
-                <span>Dosył</span>
-                <input type="checkbox" data-setting="dispatch_enabled" />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: bot sam wybiera hub według floty i planu. Wyłączone: hub zostaje ten, który ustawisz ręcznie.">
-                <span>Auto-hub</span>
-                <input type="checkbox" data-setting="hub_mode" checked />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: surowce z nieaktywnych księżyców wracają na hub. Wyłączone: księżyce zostają z tym, co mają.">
-                <span>Zwózka na hub</span>
-                <input type="checkbox" data-setting="hub_auto_sweep_enabled" checked />
-              </label>
-              <div class="quick-fields">
-                <label data-tip="Tyle metalu zostaje na hubie i nie idzie w paczki dosyłu.">
-                  Zapas M
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" />
-                </label>
-                <label data-tip="Tyle kryształu zostaje na hubie i nie idzie w paczki dosyłu.">
-                  Zapas K
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" />
-                </label>
-                <label data-tip="Tyle deuteru zostaje na hubie i nie idzie w paczki dosyłu.">
-                  Zapas D
-                  <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" />
-                </label>
-                <label data-tip="Na ile minut do przodu bot liczy paczkę dosyłu. Domyślnie 120.">
-                  Horyzont min
-                  <input type="number" min="15" max="1440" step="1" data-setting="dispatch_pack_horizon_m" />
-                </label>
-                <label data-tip="Ile procent dostępnej puli huba wolno wydać na Formy Życia.">
-                  FŻ %
-                  <input type="number" min="0" max="100" step="1" data-setting="lf_budget_pct" />
-                </label>
-              </div>
-            </section>
+              <section class="quick-card panel-card" aria-label="Hub i Dosył">
+                <h3>
+                  <span data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ.">Hub i Dosył</span>
+                  <button type="button" class="quick-help" data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ." aria-label="Opis: Hub i Dosył">?</button>
+                </h3>
+                <div class="quick-toggle-grid">
+                  <label class="quick-toggle" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują. Wyłączone: paczki nie lecą, kolejka zostaje tylko do podglądu.">
+                    <span>Dosył</span>
+                    <input type="checkbox" data-setting="dispatch_enabled" />
+                  </label>
+                  <label class="quick-toggle" data-tip="Włączone: bot sam wybiera hub według floty i planu. Wyłączone: hub zostaje ten, który ustawisz ręcznie.">
+                    <span>Auto-hub</span>
+                    <input type="checkbox" data-setting="hub_mode" checked />
+                  </label>
+                  <label class="quick-toggle" data-tip="Włączone: surowce z nieaktywnych księżyców wracają na hub. Wyłączone: księżyce zostają z tym, co mają.">
+                    <span>Zwózka na hub</span>
+                    <input type="checkbox" data-setting="hub_auto_sweep_enabled" checked />
+                  </label>
+                </div>
+                <div class="quick-fields quick-fields-5">
+                  <label data-tip="Tyle metalu zostaje na hubie i nie idzie w paczki dosyłu.">
+                    Zapas M
+                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" />
+                  </label>
+                  <label data-tip="Tyle kryształu zostaje na hubie i nie idzie w paczki dosyłu.">
+                    Zapas K
+                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" />
+                  </label>
+                  <label data-tip="Tyle deuteru zostaje na hubie i nie idzie w paczki dosyłu.">
+                    Zapas D
+                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" />
+                  </label>
+                  <label data-tip="Na ile minut do przodu bot liczy paczkę dosyłu. Domyślnie 120.">
+                    Horyzont
+                    <input type="number" min="15" max="1440" step="1" data-setting="dispatch_pack_horizon_m" />
+                  </label>
+                  <label data-tip="Ile procent dostępnej puli huba wolno wydać na Formy Życia.">
+                    FŻ %
+                    <input type="number" min="0" max="100" step="1" data-setting="lf_budget_pct" />
+                  </label>
+                </div>
+              </section>
 
-            <section class="quick-card panel-card" aria-label="Rozwój i Badania">
-              <h3>
-                <span data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów.">Rozwój i Badania</span>
-                <button type="button" class="quick-help" data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów." aria-label="Opis: Rozwój i Badania">?</button>
-              </h3>
-              <label class="quick-toggle" data-tip="Włączone: bot buduje według planu ROI i klika zielone strzałki. Wyłączone: kolejka budów nie jest dokładana ani klikana.">
-                <span>Autobudowa</span>
-                <input type="checkbox" data-setting="autobuild_enabled" />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: przy wolnym labie bot startuje badania z ręcznej kolejki. Wyłączone: kolejka czeka, bot nic nie klika w labie.">
-                <span>Badania (kolejka)</span>
-                <input type="checkbox" data-setting="autoresearch_enabled" />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1. Wyłączone: pusta kolejka oznacza, że lab stoi.">
-                <span>Dobór 3:2:1</span>
-                <input type="checkbox" data-setting="auto_research_enabled" />
-              </label>
-              <label class="quick-toggle" data-tip="Włączone: planeta labu ma priorytet pilne w dosyle z huba. Wyłączone: lab czeka w zwykłej kolejce dosyłu.">
-                <span>Dosył badań</span>
-                <input type="checkbox" data-setting="research_hub_enabled" />
-              </label>
-              <div class="quick-fields">
-                <label data-tip="Gdy następna kopalnia trwa dłużej niż ten próg, plan ROI bierze nanity. 0 = tylko spłata.">
-                  Nanity min
-                  <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-                </label>
-              </div>
-            </section>
+              <section class="quick-card panel-card" aria-label="Rozwój i Badania">
+                <h3>
+                  <span data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów.">Rozwój i Badania</span>
+                  <button type="button" class="quick-help" data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów." aria-label="Opis: Rozwój i Badania">?</button>
+                </h3>
+                <div class="quick-toggle-grid">
+                  <label class="quick-toggle" data-tip="Włączone: bot buduje według planu ROI i klika zielone strzałki. Wyłączone: kolejka budów nie jest dokładana ani klikana.">
+                    <span>Autobudowa</span>
+                    <input type="checkbox" data-setting="autobuild_enabled" />
+                  </label>
+                  <label class="quick-toggle" data-tip="Włączone: przy wolnym labie bot startuje badania z ręcznej kolejki. Wyłączone: kolejka czeka, bot nic nie klika w labie.">
+                    <span>Badania (kolejka)</span>
+                    <input type="checkbox" data-setting="autoresearch_enabled" />
+                  </label>
+                  <label class="quick-toggle" data-tip="Włączone: gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1. Wyłączone: pusta kolejka oznacza, że lab stoi.">
+                    <span>Dobór 3:2:1</span>
+                    <input type="checkbox" data-setting="auto_research_enabled" />
+                  </label>
+                  <label class="quick-toggle" data-tip="Włączone: planeta labu ma priorytet pilne w dosyle z huba. Wyłączone: lab czeka w zwykłej kolejce dosyłu.">
+                    <span>Dosył badań</span>
+                    <input type="checkbox" data-setting="research_hub_enabled" />
+                  </label>
+                </div>
+                <div class="quick-fields">
+                  <label data-tip="Gdy następna kopalnia trwa dłużej niż ten próg, plan ROI bierze nanity. 0 = tylko spłata.">
+                    Nanity min
+                    <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+                  </label>
+                </div>
+              </section>
+            </div>
 
-            <section class="quick-card panel-card quick-card-lf" aria-label="Formy Życia">
-              <h3>
-                <span data-tip="Budowa FŻ, skan planet oraz tier i autobudowa na każdej planecie.">Formy Życia</span>
-                <button type="button" class="quick-help" data-tip="Budowa FŻ, skan planet oraz tier i autobudowa na każdej planecie." aria-label="Opis: Formy Życia">?</button>
-              </h3>
-              <div class="quick-lf-head">
-                <label class="quick-toggle" data-tip="Włączone: bot buduje bazę FŻ i wybrane technologie na planetach z Autobudową FŻ. Wyłączone: kolejka FŻ nie jest klikana.">
-                  <span>Formy Życia (budowa)</span>
-                  <input type="checkbox" data-setting="lf_build_enabled" />
-                </label>
-                <button type="button" id="quick-lf-scan" class="btn calc-btn planets-sync-btn lf-scan-btn" data-tip="W wolnej chwili bot odczyta budynki i badania FŻ wybranej albo aktywnej planety.">Skan FŻ</button>
-              </div>
-              <div id="quick-lf-list" class="quick-lf-list" aria-label="Planety FŻ">
-                <p class="muted">Brak planet — uruchom bota.</p>
-              </div>
-            </section>
+            <div class="quick-col quick-col-planets">
+              <section class="quick-card panel-card quick-card-lf" aria-label="Planety">
+                <h3>
+                  <span data-tip="Szybkie przełączniki każdej planety: budowa, dosył, FŻ, hub, ekspo, lab i źródło odkryć.">Planety</span>
+                  <button type="button" class="quick-help" data-tip="Szybkie przełączniki każdej planety: budowa, dosył, FŻ, hub, ekspo, lab i źródło odkryć." aria-label="Opis: Planety">?</button>
+                </h3>
+                <div class="quick-lf-head">
+                  <label class="quick-toggle" data-tip="Włączone: bot buduje bazę FŻ i wybrane technologie na planetach z Autobudową FŻ. Wyłączone: kolejka FŻ nie jest klikana.">
+                    <span>Formy Życia (budowa)</span>
+                    <input type="checkbox" data-setting="lf_build_enabled" />
+                  </label>
+                  <button type="button" id="quick-lf-scan" class="btn calc-btn planets-sync-btn lf-scan-btn" data-tip="W wolnej chwili bot odczyta budynki i badania FŻ wybranej albo aktywnej planety.">Skan FŻ</button>
+                </div>
+                <div id="quick-planet-table" class="quick-planet-table" aria-label="Planety">
+                  <p class="muted">Brak planet — uruchom bota.</p>
+                </div>
+              </section>
+            </div>
           </div>
         </section>
 
@@ -837,6 +845,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs104"></script>
+  <script src="/js/panel.js?v=tabs107"></script>
 </body>
 </html>
