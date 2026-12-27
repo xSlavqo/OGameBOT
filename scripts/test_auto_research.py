@@ -317,8 +317,14 @@ def test_lab_priority_holds_research_and_dispatch() -> None:
     live = store.load_account()
 
     until, why = research_blocked_until(live, now)
-    assert until > now, (until, why)
-    assert why == "laby_w_planie", why
+    # Budowa OFF: cel Lab 31 nie trzyma badań — i tak nikt tego labu nie zbuduje.
+    assert why != "laby_w_planie", (until, why)
+    assert need_now(live) is not None
+
+    settings.autobuild_enabled = True
+    until_on, why_on = research_blocked_until(live, now)
+    assert until_on > now, (until_on, why_on)
+    assert why_on == "laby_w_planie", why_on
     assert need_now(live) is None
     status = auto_status(live)
     assert status.get("wait") == "czeka na Laby w planie", status
@@ -326,6 +332,7 @@ def test_lab_priority_holds_research_and_dispatch() -> None:
     assert out.get("reason") == "laby_w_planie", out
     row = _lab_dispatch_row(live)
     assert _research_send_held(row), row
+    settings.autobuild_enabled = False
 
     def _queue_lab(account) -> None:
         planet = account.planet(COL_ID)

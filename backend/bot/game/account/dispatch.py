@@ -1,10 +1,10 @@
 """
-Dosył: ta sama lista co autobudowa (Plan / cache osi).
+Dosył: trzy niezależne źródła — Budowa, FŻ, Badania.
 
-Hub nie liczy własnych budynków. Bierze orders z wyniku schedule,
-składa paczkę (energia + min. 1 budynek, okno = max(2 h, lot TAM),
-max 5 budynków, dokładanie stop przy 80% magazynu) i wysyła brak:
-  send = max(0, koszt − kupka przy ETA).
+Hub nie liczy własnych budynków. Paczka Budowy bierze orders eko z schedule
+(energia + min. 1 budynek, okno = max(2 h, lot TAM), max 5 budynków, 80% magu).
+FŻ i Badania dokładają własny koszt, gdy ich źródło jest włączone.
+send = max(0, koszt włączonych źródeł − kupka przy ETA).
 Kolejka w grze → wylot, by dolecieć 60 s przed końcem slotu.
 Pusty slot → wylot od razu (uzupełnienie pierwszego kliku Planu).
 """
@@ -19,7 +19,12 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.account.hub_resolve import get_active_hub_id
 from backend.bot.game.account.locks import building_blocked_until, shipyard_blocked_until
 from backend.bot.game.account.model import Account, Planet
-from backend.bot.game.account.queue_flags import planet_queue_enabled
+from backend.bot.game.account.dispatch_sources import (
+    build_dispatch_on,
+    lab_research_dispatch_on,
+    planet_dispatch_sources,
+    planet_has_dispatch_source,
+)
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
 from backend.bot.game.calc.data import BUILDINGS
@@ -147,6 +152,14 @@ def _role(step: dict[str, Any]) -> str:
     if item_id == _SOLAR:
         return "solar"
     return "eco"
+
+
+def _is_lf_sat_order(step: dict[str, Any]) -> bool:
+    """Satelity energia_fz należą do źródła FŻ, nie do paczki Budowy."""
+    item_id = int(step.get("item_id") or 0)
+    if item_id != _SAT and str(step.get("kind") or "") != "ship":
+        return False
+    return "energia_fz" in str(step.get("why") or "")
 
 
 def _is_building(step: dict[str, Any]) -> bool:
@@ -315,6 +328,8 @@ def _pending_from_orders(
         if raw.get("paid"):
             continue
         if int(raw.get("item_id") or 0) <= 0:
+            continue
+        if _is_lf_sat_order(raw):
             continue
         # Lab przeskoczony na osi nie wchodzi; zablokowany krok czeka na realny start.
         lock_until = _step_lock_until(planet, raw, moment)
@@ -568,10 +583,8 @@ def _dispatch_on(planet_id: str) -> bool:
 
 
 def _autobuild_on(planet_id: str) -> bool:
-    """Dosył tylko gdy autobudowa globalnie i na tej planecie jest włączona."""
-    if not bool(settings.autobuild_enabled):
-        return False
-    return planet_queue_enabled(planet_id)
+    """Źródło Budowa: globalna Autobudowa i planeta bez pauzy budowy."""
+    return build_dispatch_on(planet_id)
 
 
 def _is_hub_planet(planet: Planet, hub: HubPlace | None) -> bool:
@@ -695,7 +708,8 @@ def _row_from_planet(
 
         incoming = incoming_stock_for_planet(live_for_fly, planet)
     local = _local_at_eta(stock, pot, caps, eta_s, incoming)
-    pending = _pending_from_orders(planet, orders, moment)
+    build_on = _autobuild_on(planet.id)
+    pending = _pending_from_orders(planet, orders, moment) if build_on else []
     prefix, rest = _energy_prefix(pending)
     first_eco = rest[0] if rest else None
     first_click = list(prefix) + ([first_eco] if first_eco is not None else [])
@@ -741,8 +755,8 @@ def _row_from_planet(
         skip_code = "needs_sync"
     elif planet_land_hold(planet):
         skip_code = "dolot_hold"
-    elif not _autobuild_on(planet.id):
-        skip_code = "autobudowa"
+    elif not build_on:
+        skip_code = "brak_paczki"
     elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
         skip_code = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
@@ -827,7 +841,7 @@ def _send_at(
     if is_hub or skip_code in (
         "hub",
         "brak_huba",
-        "autobudowa",
+        "brak_zadan",
         "brak_paczki",
         "wylaczona",
         "needs_sync",
@@ -947,7 +961,7 @@ def apply_lab_research(
     )
 
     row.setdefault("pack_kind", "build")
-    if not research_click_on(account):
+    if not lab_research_dispatch_on(account, str(planet.id)):
         return
     moment = time.time() if now is None else float(now)
     blocked_until, _why = research_blocked_until(account, moment)
@@ -1005,9 +1019,16 @@ def apply_lab_research(
         r_send_at = moment + wait
     b_send_at = float(row.get("send_at") or 0)
     b_skip = str(row.get("skip_code") or "")
-    build_ready = b_skip not in ("za_wczesnie", "hub", "brak_huba", "wylaczona", "autobudowa", "brak_paczki")
+    build_ready = b_skip not in (
+        "za_wczesnie",
+        "hub",
+        "brak_huba",
+        "wylaczona",
+        "brak_zadan",
+        "brak_paczki",
+    )
     similar = False
-    if b_skip not in ("hub", "brak_huba", "wylaczona", "autobudowa"):
+    if b_skip not in ("hub", "brak_huba", "wylaczona", "brak_zadan"):
         if r_send_at > 0 and b_send_at > 0:
             similar = abs(r_send_at - b_send_at) <= max(eta_s, float(_SAME_FLIGHT_S))
         elif build_ready and idle:
@@ -1133,6 +1154,7 @@ def plan_dispatch(
             from backend.bot.game.lifeforms.dispatch import apply_lf_dispatch
 
             apply_lf_dispatch(account, packed, planet, hub, now=now)
+            finalize_dispatch_sources(account, packed, planet)
         dispatch[str(pid)] = packed
     flying_all = set(flying or [])
     flying_all |= flying_dests_from_pending(account)
@@ -1209,7 +1231,7 @@ def _restore_build_dispatch(
     if not bool(row.get("dispatch_on")):
         skip = "wylaczona"
     elif not _autobuild_on(pid):
-        skip = "autobudowa"
+        skip = "brak_paczki"
     elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
         skip = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
@@ -1221,6 +1243,65 @@ def _restore_build_dispatch(
     row["skip"] = skip
     row["can_send"] = skip == ""
     row["send_at"] = _send_at(skip, timing_remain, eta_s, False, now=now)
+
+
+def _zero_dispatch_row(row: dict[str, Any], skip: str) -> None:
+    row["orders"] = []
+    row["n"] = 0
+    row["seconds"] = 0
+    row["cost_metal"] = 0
+    row["cost_crystal"] = 0
+    row["cost_deuterium"] = 0
+    row["metal"] = 0
+    row["crystal"] = 0
+    row["deuterium"] = 0
+    row["skip_code"] = skip
+    row["skip"] = skip
+    row["can_send"] = False
+    row["send_at"] = 0.0
+
+
+def finalize_dispatch_sources(
+    account: Account,
+    row: dict[str, Any],
+    planet: Planet,
+) -> None:
+    """Po nakładkach: flagi źródeł i status, gdy nic nie jest włączone."""
+    flags = planet_dispatch_sources(account, planet)
+    row["build_on"] = bool(flags["build"])
+    row["lf_on"] = bool(flags["lf"])
+    row["research_on"] = bool(flags["research"])
+    follow = row.get("followup")
+    if isinstance(follow, dict):
+        follow["build_on"] = bool(flags["build"])
+        follow["lf_on"] = bool(flags["lf"])
+        follow["research_on"] = bool(flags["research"])
+    hard = ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold")
+    skip = str(row.get("skip_code") or "")
+    if skip in hard:
+        if isinstance(follow, dict) and str(follow.get("skip_code") or "") not in hard:
+            finalize_dispatch_sources(account, follow, planet)
+        return
+    if planet_has_dispatch_source(account, planet):
+        if isinstance(follow, dict):
+            fskip = str(follow.get("skip_code") or "")
+            if fskip not in hard and not follow.get("can_send") and fskip in ("", "brak_paczki"):
+                send_n = (
+                    int(follow.get("metal") or 0)
+                    + int(follow.get("crystal") or 0)
+                    + int(follow.get("deuterium") or 0)
+                )
+                if send_n <= 0 and fskip != "za_wczesnie":
+                    follow["skip_code"] = "brak_paczki"
+                    follow["skip"] = "brak_paczki"
+        return
+    _zero_dispatch_row(row, "brak_zadan")
+    row["pack_kind"] = "build"
+    row["purpose"] = ""
+    row.pop("followup", None)
+    row["lf_label"] = ""
+    row["research_label"] = ""
+    row["next_label"] = ""
 
 
 def dispatch_from_plan(
@@ -1243,6 +1324,8 @@ def dispatch_from_plan(
             continue
         if raw.get("paid"):
             continue
+        if _is_lf_sat_order(raw):
+            continue
         if planet is not None:
             skip_active = False
             for i, qrow in enumerate(planet.build_queue or []):
@@ -1263,6 +1346,24 @@ def dispatch_from_plan(
         lock_until = _step_lock_until(planet, pending[0], moment)
         if lock_until > moment + 1.0:
             out["lock_remain_s"] = lock_until - moment
+    pid = str(out.get("planet_id") or "")
+    if not _autobuild_on(pid):
+        out["orders"] = []
+        out["n"] = 0
+        out["seconds"] = 0
+        out["cost_metal"] = 0
+        out["cost_crystal"] = 0
+        out["cost_deuterium"] = 0
+        out["metal"] = 0
+        out["crystal"] = 0
+        out["deuterium"] = 0
+        out["next_label"] = ""
+        out["next_metal"] = 0
+        out["next_crystal"] = 0
+        out["next_deuterium"] = 0
+        _restore_build_dispatch(out, account, now=moment)
+        return out
+    pending = [row for row in pending if not _is_lf_sat_order(row)]
     if not pending:
         _restore_build_dispatch(out, account, now=moment)
         return out

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.model import Account, Planet
+from backend.bot.game.calc.costs import unit_cost
+from backend.bot.game.calc.production import energy_production_factor, satellite_energy
 from backend.bot.game.lifeforms.planner import (
     cost_fits_budget,
     lf_budget_of,
@@ -18,6 +21,7 @@ from backend.bot.game.lifeforms.planner import (
 _RES = ("metal", "crystal", "deuterium")
 _ARRIVE_LEAD_S = 60
 _SAME_FLIGHT_S = 15 * 60
+_SAT = 212
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -78,6 +82,65 @@ def _fits_storage(
     return True
 
 
+def _sat_energy_each(planet: Planet) -> int:
+    tmax = int(getattr(planet, "temperature_max", 0) or 0)
+    account = getattr(planet, "account", None)
+    factor = 1.0
+    if account is not None:
+        factor = energy_production_factor(
+            collector=account.player_class == "collector",
+            engineer=account.officer("engineer"),
+            commanding_staff=account.commanding_staff,
+            alliance_merchant=account.alliance_trader,
+        )
+    raw = satellite_energy(tmax)
+    per = math.floor(raw * factor + 1e-9) if abs(factor - 1.0) >= 1e-12 else int(raw)
+    return max(1, int(per))
+
+
+def _pending_sats(planet: Planet, now: float | None = None) -> int:
+    moment = time.time() if now is None else float(now)
+    total = 0
+    for row in getattr(planet, "ship_queue", None) or []:
+        if _int(row.get("id")) != _SAT:
+            continue
+        if float(row.get("end") or 0) > moment:
+            total += max(0, _int(row.get("quantity") or row.get("qty"), 1))
+    return total
+
+
+def lf_energia_fz_qty(planet: Planet, *, now: float | None = None) -> int:
+    """Ile satelit energia_fz brakuje pod następny krok FŻ."""
+    if not lf_axis_on(planet):
+        return 0
+    yard = int(planet.level(21) if hasattr(planet, "level") else 0)
+    if yard < 1:
+        return 0
+    planned = plan_lf_planet(planet, now=now)
+    build = planned.get("build") if planned.get("build_idle") else None
+    if not build:
+        return 0
+    need = int(build.get("energy") or build.get("energy_needed") or 0)
+    if need <= 0:
+        return 0
+    left = getattr(planet, "energy_left", None)
+    have = 0 if left is None else int(left)
+    per = _sat_energy_each(planet)
+    have += _pending_sats(planet, now) * per
+    hole = need - have
+    if hole <= 0:
+        return 0
+    return int(math.ceil(hole / float(per)))
+
+
+def lf_energia_fz_cost(planet: Planet, *, now: float | None = None) -> dict[str, int]:
+    qty = lf_energia_fz_qty(planet, now=now)
+    if qty < 1:
+        return {key: 0 for key in _RES}
+    cost = unit_cost(_SAT, qty)
+    return {key: int(cost.get(key) or 0) for key in _RES}
+
+
 def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> dict[str, Any]:
     """Koszt następnego kliku FŻ (paczka albo +1), tylko gdy kolejka wolna."""
     planned = plan_lf_planet(planet)
@@ -87,6 +150,7 @@ def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> d
         "build": None,
         "research": None,
         "idle": True,
+        "sat_qty": 0,
     }
     if not planned.get("ok"):
         return empty
@@ -122,6 +186,12 @@ def _lf_need(planet: Planet, local: dict[str, int], budget: dict[str, int]) -> d
             need = _add(need, cost)
             parts.append(str(batch.get("label") or batch.get("name") or "badanie"))
             empty["research"] = batch
+    sat_qty = lf_energia_fz_qty(planet)
+    if sat_qty > 0:
+        sat_cost = unit_cost(_SAT, sat_qty)
+        need = _add(need, {key: int(sat_cost.get(key) or 0) for key in _RES})
+        parts.append(f"sat. ×{sat_qty}")
+        empty["sat_qty"] = sat_qty
     empty["need"] = need
     empty["label"] = " · ".join(parts)
     empty["idle"] = bool(planned.get("build_idle") or planned.get("research_idle"))
@@ -134,6 +204,7 @@ def _fill_lf_fields(row: dict[str, Any], info: dict[str, Any]) -> None:
     row["lf_metal"] = int(need.get("metal") or 0)
     row["lf_crystal"] = int(need.get("crystal") or 0)
     row["lf_deuterium"] = int(need.get("deuterium") or 0)
+    row["lf_sat_qty"] = int(info.get("sat_qty") or 0)
 
 
 def apply_lf_dispatch(
@@ -155,7 +226,7 @@ def apply_lf_dispatch(
         return
     if not _dispatch_on(planet.id):
         return
-    if not lf_build_on(planet):
+    if not lf_axis_on(planet):
         return
     if not planet.lf_race:
         return
@@ -173,8 +244,6 @@ def apply_lf_dispatch(
     need = info.get("need") or {key: 0 for key in _RES}
     lack = _lack(need, local)
     if not _has(lack):
-        return
-    if not cost_fits_budget(lack, budget):
         return
 
     kind = str(row.get("pack_kind") or "build")
@@ -205,21 +274,24 @@ def apply_lf_dispatch_row(
 ) -> None:
     del planet, budget
     from backend.bot.game.account.dispatch import pack_storage_pct
+    from backend.bot.game.account.dispatch_sources import build_dispatch_on
 
     _fill_lf_fields(row, info)
     pct = pack_storage_pct()
+    build_on = build_dispatch_on(str(row.get("planet_id") or ""))
     build_send = {key: int(row.get(key) or 0) for key in _RES}
     combined = _add(build_send, lack)
     skip = str(row.get("skip_code") or "")
     send_at = float(row.get("send_at") or 0)
     eta_s = float(row.get("eta_s") or 0)
-    build_wants = skip not in ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold") and (
-        _has(build_send) or skip in ("", "za_wczesnie", "brak_paczki", "autobudowa")
+    idle_build = skip in ("brak_paczki", "brak_zadan", "autobudowa") or not _has(build_send)
+    build_wants = build_on and skip not in ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold") and (
+        _has(build_send) or skip in ("", "za_wczesnie")
     )
     same_window = False
     if skip in ("", "za_wczesnie") and send_at > 0:
         same_window = True
-    elif skip in ("brak_paczki", "autobudowa") or not _has(build_send):
+    elif idle_build:
         same_window = False
     elif skip == "" and send_at <= moment + 1.0:
         same_window = True
@@ -235,7 +307,7 @@ def apply_lf_dispatch_row(
         else:
             row["pack_kind"] = "build"
         row["lf_combined"] = True
-        if skip in ("brak_paczki", "autobudowa", "za_wczesnie") and send_at <= moment + 1.0:
+        if skip in ("brak_paczki", "brak_zadan", "autobudowa", "za_wczesnie") and send_at <= moment + 1.0:
             row["skip_code"] = ""
             row["skip"] = ""
             row["can_send"] = True
@@ -256,12 +328,11 @@ def apply_lf_dispatch_row(
         if lf_row is not None and not row.get("followup"):
             row["followup"] = lf_row
         return
-    if skip in ("brak_paczki", "autobudowa", "") or not _has(build_send):
+    if idle_build or skip in ("",) or not _has(build_send) or not build_on:
         lf_row = _lf_only_row(row, None, info, lack, local, caps, moment)
         if lf_row is None:
             return
-        if skip in ("brak_paczki", "autobudowa") or not row.get("can_send"):
-            # Podmień pusty wiersz budowy na paczkę FŻ.
+        if idle_build or not build_on or not row.get("can_send"):
             keep_follow = row.get("followup")
             row.update(lf_row)
             if keep_follow:

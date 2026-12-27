@@ -122,7 +122,7 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_lf_resource_bonus_pct": 0.0,
     # jednorazowy skan zakładki Badania — po skanie bot wyłącza
     "research_scan_now": False,
-    # Dosył pod lab: planeta labu ma priorytet pilne w kolejce huba
+    # Dosył pod lab: hub wysyła surowce na badania, gdy klik badań jest włączony
     "research_hub_enabled": False,
     "research_lab_planet_id": "",
     # jednorazowy skan overlay Ustawienia serwera — po skanie bot wyłącza

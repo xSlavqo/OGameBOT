@@ -2102,6 +2102,7 @@ function fmtSendWhen(row) {
   if (code === "tam_w_locie" || code === "TAM w locie") return "po dolocie";
   if (
     code === "autobudowa" ||
+    code === "brak_zadan" ||
     code === "brak_paczki" ||
     code === "brak_huba" ||
     code === "wylaczona" ||
@@ -2222,7 +2223,19 @@ function dispatchPackKind(row) {
   if (String((row && row.purpose) || "") === "research" && String((row && row.research_label) || "").trim()) {
     return Array.isArray(row.orders) && row.orders.length ? "both" : "research";
   }
+  if (String((row && row.purpose) || "") === "lf") return "lf";
   return "build";
+}
+
+function dispatchSourceHint(row) {
+  const buildOn = row && row.build_on !== false && row.build_on !== 0;
+  const lfOn = !!(row && row.lf_on);
+  const researchOn = !!(row && row.research_on);
+  if (row && row.build_on === false && !lfOn && !researchOn) return "";
+  if (!buildOn && lfOn && !researchOn) return "Tylko FŻ";
+  if (!buildOn && researchOn && !lfOn) return "Tylko badania";
+  if (!buildOn && lfOn && researchOn) return "FŻ + badania";
+  return "";
 }
 
 function dispatchPrioPill(row) {
@@ -2337,7 +2350,7 @@ function dispatchPackLine(row) {
     const line = dispatchResearchLine(row);
     if (line) parts.push(line);
   }
-  if (kind !== "research" && kind !== "lf") {
+  if (kind !== "research" && kind !== "lf" && row.build_on !== false) {
     const line = dispatchBuildLine(row);
     if (line) parts.push(line);
   }
@@ -2371,6 +2384,10 @@ function dispatchMissingHub(row, hub) {
 }
 
 function dispatchIdleWhy(row) {
+  const code = String((row && (row.skip_code || row.skip)) || "");
+  if (code === "brak_zadan" || code === "brak zadan") return "Brak aktywnych zadań";
+  const hint = dispatchSourceHint(row);
+  if (hint && (code === "brak_paczki" || code === "brak paczki" || !code)) return hint;
   const next = dispatchShortBuild({
     label: row.next_label,
     item_id: (Array.isArray(row.orders) && row.orders[0] && row.orders[0].item_id) || 0,
@@ -2394,7 +2411,8 @@ function dispatchStatus(row, hub) {
     };
   }
   if (row.can_send) {
-    return { text: "Do wysłania teraz", kind: "now" };
+    const hint = dispatchSourceHint(row);
+    return { text: hint ? `${hint} · teraz` : "Do wysłania teraz", kind: "now" };
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
     const clk = sendAt ? formatClockHm(sendAt) : "";
@@ -2409,11 +2427,16 @@ function dispatchStatus(row, hub) {
   if (code === "wylaczona") return { text: "Pauza planety", kind: "hold" };
   if (code === "needs_sync") return { text: "Czeka na pasek", kind: "hold" };
   if (code === "dolot_hold") return { text: "Czeka na księgowanie dolotu", kind: "hold" };
+  if (code === "brak_zadan" || code === "brak zadan") {
+    return { text: "Brak aktywnych zadań", kind: "idle" };
+  }
   if (code === "autobudowa" || code === "autobudowa wyłączona") {
-    return { text: "Autobudowa wyłączona", kind: "hold" };
+    return { text: "Brak aktywnych zadań", kind: "idle" };
   }
   if (code === "brak_huba" || code === "brak huba") return { text: "Brak huba", kind: "hold" };
   if (code === "brak_paczki" || code === "brak paczki") {
+    const hint = dispatchSourceHint(row);
+    if (hint) return { text: hint, kind: "idle" };
     return { text: dispatchIdleWhy(row), kind: "idle" };
   }
   if (eta > 0 && sendAt) {
@@ -2497,7 +2520,7 @@ function dispatchSectionOf(row) {
   const code = String(row.skip_code || row.skip || "");
   if (code === "tam_w_locie" || code === "TAM w locie" || row.can_send) return "now";
   if (code === "za_wczesnie" || code === "za wcześnie") return "queue";
-  if (code === "brak_paczki" || code === "brak paczki") return "idle";
+  if (code === "brak_paczki" || code === "brak paczki" || code === "brak_zadan") return "idle";
   return "hold";
 }
 

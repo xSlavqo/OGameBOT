@@ -2,8 +2,8 @@
 Wzajemne blokady silnika OGame — czyste funkcje, bez schedule / dispatch / autobuild.
 
 1. Trwa badanie → Lab (31) stoi na wszystkich planetach.
-2. Lab (31) w budowie, w kolejce albo jako nieosiągnięty cel na dowolnej planecie
-   → start badania stoi na koncie.
+2. Lab (31) w budowie, w kolejce albo jako nieosiągnięty cel na planecie z włączoną Budową
+   → start badania stoi na koncie. Cel Lab przy wyłączonej Budowie nie trzyma badań.
 3. Stocznia produkuje (całe ship_queue) → Nanity (15) i Stocznia (21) stoją na tej planecie.
 4. Nanity (15) albo Stocznia (21) w budowie → produkcja w stoczni stoi na tej planecie.
 
@@ -209,10 +209,22 @@ def lab_in_build_queue(account: Any) -> bool:
     return False
 
 
+def _planet_build_clicks_on(planet: Any) -> bool:
+    """Cel Lab 31 trzyma badania tylko gdy ta planeta naprawdę buduje."""
+    from backend.bot.core.state.settings import settings
+    from backend.bot.game.account.queue_flags import planet_queue_enabled
+
+    if not bool(getattr(settings, "autobuild_enabled", False)):
+        return False
+    return planet_queue_enabled(str(getattr(planet, "id", "") or ""))
+
+
 def lab_goal_unreached(account: Any) -> bool:
-    """Na którejkolwiek planecie Lab (31) jest celem i poziom jeszcze nie doszedł."""
+    """Lab (31) jest celem i poziom nie doszedł — tylko na planetach z włączoną Budową."""
     planets = getattr(account, "planets", None) or {}
     for planet in planets.values():
+        if not _planet_build_clicks_on(planet):
+            continue
         have = 0
         if hasattr(planet, "level"):
             have = int(planet.level(_LAB) or 0)
@@ -227,7 +239,7 @@ def lab_goal_unreached(account: Any) -> bool:
 
 
 def labs_hold_research(account: Any) -> bool:
-    """Lab w kolejce albo nieosiągnięty cel Lab — badania czekają."""
+    """Lab w kolejce gry albo cel Lab na planecie, która nadal buduje."""
     return lab_in_build_queue(account) or lab_goal_unreached(account)
 
 

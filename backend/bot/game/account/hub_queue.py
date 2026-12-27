@@ -479,7 +479,7 @@ def planned_arrivals(
         "paused",
         "hub",
         "brak_huba",
-        "autobudowa",
+        "brak_zadan",
         "brak_paczki",
     }
     ready_rows: list[tuple[str, dict[str, Any]]] = []
@@ -543,8 +543,8 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
     from backend.bot.game.account.research_plan import research_click_on
 
     hold_labs = labs_hold_research(account)
-    research_on = (not hold_labs) and (
-        bool(getattr(settings, "research_hub_enabled", False)) or research_click_on(account)
+    research_on = (not hold_labs) and bool(getattr(settings, "research_hub_enabled", False)) and research_click_on(
+        account
     )
     lab = lab_planet_id(account) if research_on else ""
     for row in rows:

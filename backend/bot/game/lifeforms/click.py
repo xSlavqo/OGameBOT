@@ -20,7 +20,7 @@ from backend.bot.game.account.lifeforms import (
     detect_lf_no_race,
 )
 from backend.bot.game.account.store import load_account
-from backend.bot.game.lifeforms.dispatch import lf_build_on
+from backend.bot.game.lifeforms.dispatch import lf_axis_on, lf_build_on, lf_energia_fz_cost, lf_energia_fz_qty
 from backend.bot.game.lifeforms.planner import (
     LF_QUEUE_BUFFER_S,
     energy_amount_ok,
@@ -313,6 +313,28 @@ def _planets_round_robin(account) -> list[Any]:
     return planets[idx + 1 :] + planets[: idx + 1]
 
 
+def _stock_covers(planet, cost: dict[str, Any]) -> bool:
+    if hasattr(planet, "stock_free_of_queue"):
+        free = planet.stock_free_of_queue()
+    else:
+        free = {
+            "metal": int(getattr(planet, "metal", 0) or 0),
+            "crystal": int(getattr(planet, "crystal", 0) or 0),
+            "deuterium": int(getattr(planet, "deuterium", 0) or 0),
+        }
+    for key in ("metal", "crystal", "deuterium"):
+        if int(free.get(key) or 0) < int(cost.get(key) or 0):
+            return False
+    return True
+
+
+def _planet_needs_lf_sats(planet, *, now: float | None = None) -> bool:
+    qty = lf_energia_fz_qty(planet, now=now)
+    if qty < 1:
+        return False
+    return _stock_covers(planet, lf_energia_fz_cost(planet, now=now))
+
+
 def _pick_planet(account, *, now: float | None = None) -> Any:
     moment = time.time() if now is None else float(now)
     for planet in _planets_round_robin(account):
@@ -320,6 +342,10 @@ def _pick_planet(account, *, now: float | None = None) -> Any:
             continue
         if not planet.lf_race:
             continue
+        if not lf_axis_on(planet):
+            continue
+        if _planet_needs_lf_sats(planet, now=moment):
+            return planet
         planned = plan_lf_planet(planet, now=moment)
         build = planned.get("build")
         research = planned.get("research")
@@ -339,6 +365,51 @@ def _pick_planet(account, *, now: float | None = None) -> Any:
         ):
             return planet
     return None
+
+
+def run_lf_sat_visit(page, planet) -> dict[str, Any]:
+    """Stocznia: satelity energia_fz pod FŻ, bez zwykłej Autobudowy."""
+    from backend.bot.game.account.autobuild import (
+        _build_satellites,
+        _sats_requirements_ok,
+        _scan_page,
+    )
+    from backend.bot.game.account.locks import shipyard_blocked_until
+    from backend.bot.game.expeditions.ui import switch_home_planet
+    from backend.bot.game.nav.left import go_to_supplies
+
+    pid = str(planet.id)
+    now = time.time()
+    qty = lf_energia_fz_qty(planet, now=now)
+    if qty < 1:
+        return {"ok": True, "reason": "no_sats", "clicked": [], "planet_id": pid, "sats": 0}
+    yard_until, yard_why = shipyard_blocked_until(planet, now)
+    if yard_until > now + 1e-6:
+        logger.info("FŻ satelity %s zablokowane (%s)", planet.name or pid, yard_why)
+        return {"ok": True, "reason": "yard_locked", "clicked": [], "planet_id": pid, "sats": 0}
+    if not _stock_covers(planet, lf_energia_fz_cost(planet, now=now)):
+        return {"ok": True, "reason": "sats_stock", "clicked": [], "planet_id": pid, "sats": 0}
+
+    switch_home_planet(page, pid)
+    human_delay(0.55, 0.2)
+    if not go_to_supplies(page):
+        return {"ok": False, "reason": "supplies_nav", "clicked": [], "planet_id": pid, "sats": 0}
+    human_delay(0.8, 0.25)
+    _scan_page(page, planet, view="supplies")
+    _refresh_bar(page)
+    if not _sats_requirements_ok(page):
+        logger.info("FŻ satelity %s: wymagania stoczni jeszcze niegotowe", planet.name or pid)
+        return {"ok": True, "reason": "sats_req", "clicked": [], "planet_id": pid, "sats": 0}
+    if not _build_satellites(page, qty):
+        return {"ok": False, "reason": "sats_click", "clicked": [], "planet_id": pid, "sats": 0}
+    logger.info("FŻ %s: satelity energia_fz ×%s", planet.name or pid, qty)
+    return {
+        "ok": True,
+        "reason": "energia_fz",
+        "clicked": [f"sat. ×{qty}"],
+        "planet_id": pid,
+        "sats": qty,
+    }
 
 
 def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
@@ -621,7 +692,10 @@ def tick_lf_build(context) -> dict[str, Any]:
     if planet is None:
         return {"ok": True, "reason": "idle"}
     note_lf_planet_served(str(planet.id))
-    result = run_lf_visit(page, planet)
+    if _planet_needs_lf_sats(planet, now=now):
+        result = run_lf_sat_visit(page, planet)
+    else:
+        result = run_lf_visit(page, planet)
     if not result.get("ok"):
         _retry_at = now + 20
     return result

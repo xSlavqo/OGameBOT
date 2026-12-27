@@ -88,7 +88,7 @@
             <span class="side-task-label">Dobór 3:2:1</span>
             <input type="checkbox" data-setting="auto_research_enabled" />
           </label>
-          <label class="side-task" data-tip="Włączone: planeta labu ma priorytet pilne w dosyle z huba. Wyłączone: lab czeka w zwykłej kolejce dosyłu.">
+          <label class="side-task" data-tip="Włączone: hub dosyła surowce na badania planety labu. Wyłączone: badania nie generują dosyłu, nawet gdy klik badań jest włączony.">
             <span class="side-task-label">Dosył badań</span>
             <input type="checkbox" data-setting="research_hub_enabled" />
           </label>
@@ -242,9 +242,9 @@
             <button type="button" id="research-scan-now-tab" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
               Skan badań
             </button>
-            <label class="expo-enabled-wrap" title="Ta planeta labu jest pilne w kolejce huba, przed goniącymi">
+            <label class="expo-enabled-wrap" title="Włączone: hub dosyła surowce na badania labu. Wyłączone: badania nie generują dosyłu.">
               <input type="checkbox" data-setting="research_hub_enabled" />
-              dosył labu: pilne
+              dosył badań
             </label>
             <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
               <input type="checkbox" data-setting="auto_research_enabled" />
@@ -685,7 +685,7 @@
                     <span>Dobór 3:2:1</span>
                     <input type="checkbox" data-setting="auto_research_enabled" />
                   </label>
-                  <label class="quick-toggle" data-tip="Włączone: planeta labu ma priorytet pilne w dosyle z huba. Wyłączone: lab czeka w zwykłej kolejce dosyłu.">
+                  <label class="quick-toggle" data-tip="Włączone: hub dosyła surowce na badania planety labu. Wyłączone: badania nie generują dosyłu.">
                     <span>Dosył badań</span>
                     <input type="checkbox" data-setting="research_hub_enabled" />
                   </label>

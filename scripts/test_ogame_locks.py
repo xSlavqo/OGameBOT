@@ -255,6 +255,39 @@ def test_research_skips_lab_then_lab_returns() -> None:
         assert ids2.index(LAB) < ids2.index(MINE), ids2
 
 
+def test_lab_goal_holds_research_only_when_build_on() -> None:
+    from backend.bot.core.state.settings import settings
+    from backend.bot.game.account.locks import labs_hold_research
+
+    now = time.time()
+    acc = _account(
+        {
+            "lab": _planet("lab", name="LabPlan", lab=10),
+            "col": _planet("col", name="Kopalnia", goals=[{"id": LAB, "to": 9}]),
+        },
+        research_plan=[{"id": 113, "kind": "one", "to": 11}],
+    )
+    old_auto = bool(settings.autobuild_enabled)
+    old_paused = list(settings.autobuild_paused_planets or [])
+    try:
+        settings.autobuild_enabled = False
+        settings.autobuild_paused_planets = []
+        assert labs_hold_research(acc) is False
+        until, why = research_blocked_until(acc, now)
+        assert why != "laby_w_planie", (until, why)
+
+        settings.autobuild_enabled = True
+        assert labs_hold_research(acc) is True
+        until_on, why_on = research_blocked_until(acc, now)
+        assert why_on == "laby_w_planie", (until_on, why_on)
+
+        settings.autobuild_paused_planets = ["col"]
+        assert labs_hold_research(acc) is False
+    finally:
+        settings.autobuild_enabled = old_auto
+        settings.autobuild_paused_planets = old_paused
+
+
 def test_lab_building_holds_research() -> None:
     now = time.time()
     lab_end = now + 2 * 3600
@@ -582,6 +615,7 @@ def test_web_panel_starts_on_free_port() -> None:
 def main() -> None:
     test_locks_leaf_functions()
     test_research_skips_lab_then_lab_returns()
+    test_lab_goal_holds_research_only_when_build_on()
     test_lab_building_holds_research()
     test_shipyard_queue_delays_nanite_and_yard()
     test_nanite_or_yard_delays_sats()
