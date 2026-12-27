@@ -11,6 +11,95 @@ function esc(text) {
     .replace(/"/g, "&quot;");
 }
 
+const UI_TIP_DELAY_MS = 150;
+let uiTipEl = null;
+let uiTipTimer = 0;
+let uiTipTarget = null;
+
+function uiTipNode() {
+  if (uiTipEl) return uiTipEl;
+  uiTipEl = document.createElement("div");
+  uiTipEl.className = "ui-tip";
+  uiTipEl.setAttribute("role", "tooltip");
+  uiTipEl.hidden = true;
+  document.body.appendChild(uiTipEl);
+  return uiTipEl;
+}
+
+function uiTipHost(node) {
+  if (!(node instanceof Element)) return null;
+  return node.closest("[data-tip]");
+}
+
+function hideUiTip() {
+  if (uiTipTimer) {
+    clearTimeout(uiTipTimer);
+    uiTipTimer = 0;
+  }
+  uiTipTarget = null;
+  if (uiTipEl) uiTipEl.hidden = true;
+}
+
+function placeUiTip(host) {
+  const text = String((host && host.getAttribute("data-tip")) || "").trim();
+  if (!text) {
+    hideUiTip();
+    return;
+  }
+  const tip = uiTipNode();
+  tip.textContent = text;
+  tip.hidden = false;
+  const pad = 8;
+  const rect = host.getBoundingClientRect();
+  tip.style.left = "0px";
+  tip.style.top = "0px";
+  const tw = tip.offsetWidth;
+  const th = tip.offsetHeight;
+  let left = rect.right + 8;
+  let top = rect.top + Math.max(0, (rect.height - th) / 2);
+  if (left + tw > window.innerWidth - pad) left = rect.left - tw - 8;
+  if (left < pad) left = pad;
+  if (left + tw > window.innerWidth - pad) {
+    left = Math.max(pad, window.innerWidth - tw - pad);
+  }
+  if (top + th > window.innerHeight - pad) top = window.innerHeight - th - pad;
+  if (top < pad) top = pad;
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function scheduleUiTip(host) {
+  if (uiTipTarget === host && uiTipEl && !uiTipEl.hidden) return;
+  if (uiTipTimer) clearTimeout(uiTipTimer);
+  uiTipTarget = host;
+  uiTipTimer = setTimeout(() => {
+    uiTipTimer = 0;
+    if (uiTipTarget === host) placeUiTip(host);
+  }, UI_TIP_DELAY_MS);
+}
+
+function bindUiTips() {
+  if (document.body.dataset.tipsBound === "1") return;
+  document.body.dataset.tipsBound = "1";
+  document.addEventListener("mouseover", (ev) => {
+    const host = uiTipHost(ev.target);
+    if (!host) return;
+    scheduleUiTip(host);
+  });
+  document.addEventListener("mouseout", (ev) => {
+    const host = uiTipHost(ev.target);
+    if (!host) return;
+    const next = uiTipHost(ev.relatedTarget);
+    if (next === host) return;
+    hideUiTip();
+  });
+  document.addEventListener("scroll", hideUiTip, true);
+  window.addEventListener("resize", hideUiTip);
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") hideUiTip();
+  });
+}
+
 function formatCountdown(nextAt) {
   if (!nextAt) return null;
   const left = Math.max(0, Math.floor(Number(nextAt) - Date.now() / 1000));
@@ -155,14 +244,18 @@ function renderUpcoming(rows) {
   const sig = upcomingSignature(items);
   if (sig !== upcomingSig) {
     list.innerHTML = items
-      .map(
-        (row, i) =>
-          `<li data-up="${i}">` +
-          `<span class="uk">${esc(row.label || "")}</span>` +
-          `<span class="ud">${esc(row.detail || "—")}</span>` +
+      .map((row, i) => {
+        const label = String(row.label || "");
+        const detail = String(row.detail || "—");
+        const full = [label, detail].filter(Boolean).join(" · ");
+        return (
+          `<li data-up="${i}" data-tip="${esc(full)}">` +
+          `<span class="uk" data-tip="${esc(label)}">${esc(label)}</span>` +
+          `<span class="ud" data-tip="${esc(detail)}">${esc(detail)}</span>` +
           `<span class="ue">${esc(formatUpcomingEta(row.at))}</span>` +
-          `</li>`,
-      )
+          `</li>`
+        );
+      })
       .join("");
     upcomingSig = sig;
     return;
@@ -290,6 +383,7 @@ const KNOWN_TABS = [
   "calc",
   "stats",
   "logs",
+  "quick",
   "settings",
 ];
 let activeTab = "overview";
@@ -2625,11 +2719,13 @@ let settingsLoaded = false;
 const settingsDebounce = new Map();
 
 function settingsHint(text, kind) {
-  const el = document.getElementById("settings-save-hint");
-  if (!el) return;
-  el.textContent = text || "";
-  el.classList.toggle("ok", kind === "ok");
-  el.classList.toggle("err", kind === "err");
+  for (const id of ["settings-save-hint", "quick-save-hint"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.textContent = text || "";
+    el.classList.toggle("ok", kind === "ok");
+    el.classList.toggle("err", kind === "err");
+  }
 }
 
 function setExpoEnabledUi(on) {
@@ -2834,13 +2930,18 @@ function syncHubSweepUi() {
   const manual = hubModeNow() === "manual";
   document.querySelectorAll('[data-setting="hub_auto_sweep_enabled"]').forEach((box) => {
     box.disabled = Boolean(manual);
-    const row = box.closest(".side-task, label");
+    const row = box.closest(".side-task, .quick-toggle, label");
     if (row) row.classList.toggle("is-disabled", Boolean(manual));
   });
 }
 
 async function patchSettings(patch) {
-  const settingsOpen = activeTab === "settings" || activeTab === "expo" || activeTab === "dispatch" || activeTab === "fleets";
+  const settingsOpen =
+    activeTab === "settings" ||
+    activeTab === "expo" ||
+    activeTab === "dispatch" ||
+    activeTab === "fleets" ||
+    activeTab === "quick";
   try {
     const res = await fetch("/api/settings", {
       method: "POST",
@@ -2975,6 +3076,122 @@ function openSettings() {
 
 function closeSettings() {}
 
+function quickPlanetRows() {
+  const raw = planetsAccount && planetsAccount.planets;
+  if (!raw || typeof raw !== "object") return [];
+  return Object.values(raw).sort((a, b) => {
+    const ga = Number(a && a.galaxy) || 0;
+    const gb = Number(b && b.galaxy) || 0;
+    if (ga !== gb) return ga - gb;
+    const sa = Number(a && a.system) || 0;
+    const sb = Number(b && b.system) || 0;
+    if (sa !== sb) return sa - sb;
+    return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+  });
+}
+
+function quickLfBusy() {
+  const box = document.getElementById("quick-lf-list");
+  const el = document.activeElement;
+  return !!(box && el && box.contains(el));
+}
+
+function quickLfTierOptions(tier) {
+  const rows = [
+    ["off", "Wył."],
+    ["start", "Start"],
+    ["tier1", "Tier 1"],
+    ["tier2", "Tier 2"],
+  ];
+  const current = String(tier || "");
+  const opts = [];
+  if (!current) opts.push(`<option value="" selected>Ręcznie</option>`);
+  for (const [value, label] of rows) {
+    opts.push(
+      `<option value="${esc(value)}"${current === value ? " selected" : ""}>${esc(label)}</option>`
+    );
+  }
+  return opts.join("");
+}
+
+function renderQuickLfList() {
+  const box = document.getElementById("quick-lf-list");
+  if (!box) return;
+  if (quickLfBusy()) return;
+  const planets = quickPlanetRows();
+  if (!planets.length) {
+    box.innerHTML = `<p class="muted">Brak planet — uruchom bota.</p>`;
+    return;
+  }
+  box.innerHTML = planets
+    .map((planet) => {
+      const pid = String(planet.id || "");
+      const coords = [planet.galaxy, planet.system, planet.position].join(":");
+      const name = `${planet.name || "?"} [${coords}]`;
+      const on = !!planet.lf_autobuild;
+      return (
+        `<div class="quick-lf-row" data-quick-lf="${esc(pid)}">` +
+        `<span class="quick-lf-name" data-tip="${esc(name)}">${esc(name)}</span>` +
+        `<select data-quick-lf-tier="${esc(pid)}" data-tip="Sufit bazy FŻ na tej planecie: Wył., Start, Tier 1 albo Tier 2.">${quickLfTierOptions(
+          planet.lf_target_tier
+        )}</select>` +
+        `<label class="quick-lf-auto" data-tip="Włączone: bot buduje FŻ na tej planecie. Wyłączone: ta planeta nie dostaje kolejki FŻ.">` +
+        `<input type="checkbox" data-quick-lf-auto="${esc(pid)}"${on ? " checked" : ""} />` +
+        `FŻ</label>` +
+        `</div>`
+      );
+    })
+    .join("");
+}
+
+async function refreshQuickPlanets() {
+  if (quickLfBusy()) return;
+  try {
+    const account = await fetchPlanetsJson("/api/account");
+    if (account) planetsAccount = account;
+    syncLfScanButtons(planetsAccount);
+    renderQuickLfList();
+  } catch (_) {}
+}
+
+async function openQuickTab() {
+  openSettings();
+  await refreshQuickPlanets();
+}
+
+function bindQuickLfList() {
+  const box = document.getElementById("quick-lf-list");
+  if (box && box.dataset.bound !== "1") {
+    box.dataset.bound = "1";
+    box.addEventListener("change", (ev) => {
+      const el = ev.target;
+      if (!(el instanceof HTMLElement)) return;
+      const row = el.closest("[data-quick-lf]");
+      if (!row) return;
+      const pid = String(row.getAttribute("data-quick-lf") || "");
+      if (!pid) return;
+      const tierEl = row.querySelector("[data-quick-lf-tier]");
+      const autoEl = row.querySelector("[data-quick-lf-auto]");
+      const body = { action: "save", planet_id: pid };
+      if (el.hasAttribute("data-quick-lf-tier")) {
+        body.lf_target_tier = String((tierEl && tierEl.value) || "");
+      }
+      if (el.hasAttribute("data-quick-lf-auto")) {
+        body.lf_autobuild = !!(autoEl && autoEl.checked);
+      }
+      patchLfGoals(body);
+    });
+  }
+  const scanBtn = document.getElementById("quick-lf-scan");
+  if (scanBtn && scanBtn.dataset.bound !== "1") {
+    scanBtn.dataset.bound = "1";
+    scanBtn.addEventListener("click", () => {
+      const pid = String(planetsObjectsSelectedId || planetsActiveId || "");
+      requestLfScan(pid);
+    });
+  }
+}
+
 function showTab(id) {
   const next = KNOWN_TABS.includes(String(id || "")) ? String(id) : "overview";
   const prev = activeTab;
@@ -3006,7 +3223,8 @@ function showTab(id) {
   if (next === "logs") openLogs();
   if (next === "stats") openStats();
   if (next === "calc") openCalc();
-  if (next === "settings" || next === "expo" || next === "dispatch") openSettings();
+  if (next === "settings" || next === "expo" || next === "dispatch" || next === "quick") openSettings();
+  if (next === "quick") openQuickTab();
   if (next === "dispatch") refreshDispatch();
   if (next === "charts") {
     openPlanetsMenu();
@@ -5924,6 +6142,7 @@ async function refreshPlanetsData({ withSchedule = true } = {}) {
   syncResearchScanButtons(account);
   syncUniverseScanButtons(account);
   syncLfScanButtons(account);
+  if (activeTab === "quick") renderQuickLfList();
   if (!withSchedule) {
     // Zachowaj stary plan ROI na osi — goła timeline bez schedule miga STOP/pustką.
     planetsTimeline = mergeScheduleIntoTimeline(timeline, {
@@ -6976,6 +7195,7 @@ async function patchLfGoals(body) {
       }
     }
     if (planetsObjectsSelectedId) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+    if (activeTab === "quick") renderQuickLfList();
   } catch (_) {}
 }
 
@@ -8900,6 +9120,8 @@ document.getElementById("overview-grid").addEventListener("click", (ev) => {
   ensurePlanetsObjectTab().then(() => selectPlanetsObject(pid));
 });
 
+bindUiTips();
+bindQuickLfList();
 bindSettingsAutosave();
 loadSettings().then(() => {
   refreshPlanets();
@@ -8918,4 +9140,7 @@ setInterval(refreshPlanets, 1000);
 setInterval(refreshRightPlanetsRail, 1000);
 setInterval(() => {
   if (activeTab === "dispatch") refreshDispatch();
+}, 2000);
+setInterval(() => {
+  if (activeTab === "quick") refreshQuickPlanets();
 }, 2000);

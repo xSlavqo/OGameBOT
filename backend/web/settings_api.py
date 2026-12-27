@@ -40,6 +40,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "dispatch_reserve_metal",
     "dispatch_reserve_crystal",
     "dispatch_reserve_deuterium",
+    "dispatch_pack_horizon_m",
     "expedition_ships",
     "expedition_speed_percent",
     "expedition_duration_h",
@@ -135,6 +136,7 @@ def get_settings_payload() -> dict[str, Any]:
         "dispatch_reserve_metal": int(getattr(settings, "dispatch_reserve_metal", 0) or 0),
         "dispatch_reserve_crystal": int(getattr(settings, "dispatch_reserve_crystal", 0) or 0),
         "dispatch_reserve_deuterium": int(getattr(settings, "dispatch_reserve_deuterium", 0) or 0),
+        "dispatch_pack_horizon_m": int(getattr(settings, "dispatch_pack_horizon_m", 120) or 120),
         "expedition_ships": modes,
         "expedition_speed_percent": int(settings.expedition_speed_percent or 100),
         "expedition_duration_h": int(settings.expedition_duration_h or 1),
@@ -325,6 +327,9 @@ def _apply_one(key: str, raw: Any) -> None:
         "dispatch_reserve_deuterium",
     ):
         setattr(settings, key, max(0, int(raw or 0)))
+        return
+    if key == "dispatch_pack_horizon_m":
+        settings.dispatch_pack_horizon_m = max(15, min(1440, int(raw or 120)))
         return
     if key == "expedition_speed_percent":
         pct = int(raw or 100)
