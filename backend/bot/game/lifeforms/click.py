@@ -37,6 +37,7 @@ _BACKOFF_MAX_S = 90.0
 _MULTI_WAIT_MIN_S = 5.0
 _MULTI_WAIT_MAX_S = 10.0
 _queue_backoff: dict[tuple[str, str], float] = {}
+_last_lf_served = ""
 _BUILD_BOX = "#productionboxlfbuildingcomponent"
 _RESEARCH_BOX = "#productionboxlfresearchcomponent"
 _QUEUE_BUILD = "lf_building"
@@ -69,7 +70,15 @@ def _int(value: Any, default: int = 0) -> int:
 
 def clear_lf_backoff() -> None:
     """Czyści backoff — testy i restart procesu."""
+    global _last_lf_served
     _queue_backoff.clear()
+    _last_lf_served = ""
+
+
+def note_lf_planet_served(planet_id: str) -> None:
+    """Ostatnia planeta z ticku FŻ — następny pick idzie round-robin."""
+    global _last_lf_served
+    _last_lf_served = str(planet_id or "")
 
 
 def lf_queue_in_backoff(planet_id: str, queue: str, *, now: float | None = None) -> bool:
@@ -122,8 +131,15 @@ def lf_queue_box_end(page, *, research: bool = False) -> float:
         return 0.0
 
 
-def save_lf_queue_ready(planet_id: str, *, research: bool, end_ts: float) -> None:
-    """Zapisz data-end oraz data-end+3 na kolejce FŻ planety."""
+def save_lf_queue_ready(
+    planet_id: str,
+    *,
+    research: bool,
+    end_ts: float,
+    tech_id: int = 0,
+    to_level: int = 0,
+) -> None:
+    """Zapisz kolejkę FŻ tylko po data-end z żywego DOM. Bez wymyślonego id=1/to=1."""
     from backend.bot.game.account.store import mutate_account
 
     end = float(end_ts or 0)
@@ -131,6 +147,8 @@ def save_lf_queue_ready(planet_id: str, *, research: bool, end_ts: float) -> Non
         return
     ready = end + LF_QUEUE_BUFFER_S
     key = "lf_research_queue" if research else "lf_building_queue"
+    item_id = _int(tech_id)
+    want_to = _int(to_level)
 
     def _apply(account) -> bool:
         planet = account.planet(planet_id)
@@ -138,11 +156,13 @@ def save_lf_queue_ready(planet_id: str, *, research: bool, end_ts: float) -> Non
             return False
         rows = list(getattr(planet, key, None) or [])
         if not rows:
+            if item_id <= 0 or want_to <= 0:
+                return False
             rows = [
                 {
-                    "id": 1,
+                    "id": item_id,
                     "name": "",
-                    "to": 1,
+                    "to": want_to,
                     "start": 0.0,
                     "end": end,
                     "ready_at": ready,
@@ -212,11 +232,19 @@ def click_lf_upgrade(page, tech_id: int, *, plus: int, research: bool = False) -
 
 
 def _covers_planet(planet, step: dict[str, Any]) -> bool:
-    if int(planet.metal) < int(step.get("metal") or 0):
+    if hasattr(planet, "stock_free_of_queue"):
+        free = planet.stock_free_of_queue()
+    else:
+        free = {
+            "metal": int(getattr(planet, "metal", 0) or 0),
+            "crystal": int(getattr(planet, "crystal", 0) or 0),
+            "deuterium": int(getattr(planet, "deuterium", 0) or 0),
+        }
+    if int(free.get("metal") or 0) < int(step.get("metal") or 0):
         return False
-    if int(planet.crystal) < int(step.get("crystal") or 0):
+    if int(free.get("crystal") or 0) < int(step.get("crystal") or 0):
         return False
-    if int(planet.deuterium) < int(step.get("deuterium") or 0):
+    if int(free.get("deuterium") or 0) < int(step.get("deuterium") or 0):
         return False
     if str(step.get("kind") or "") != "research":
         if not energy_amount_ok(planet, int(step.get("energy") or 0)):
@@ -274,9 +302,20 @@ def _queue_name(*, research: bool) -> str:
     return _QUEUE_RESEARCH if research else _QUEUE_BUILD
 
 
+def _planets_round_robin(account) -> list[Any]:
+    planets = list(account.planets.values())
+    if not _last_lf_served or not planets:
+        return planets
+    ids = [str(p.id) for p in planets]
+    if _last_lf_served not in ids:
+        return planets
+    idx = ids.index(_last_lf_served)
+    return planets[idx + 1 :] + planets[: idx + 1]
+
+
 def _pick_planet(account, *, now: float | None = None) -> Any:
     moment = time.time() if now is None else float(now)
-    for planet in account.planets.values():
+    for planet in _planets_round_robin(account):
         if not lf_build_on(planet):
             continue
         if not planet.lf_race:
@@ -388,8 +427,15 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
     fresh = refresh_lf_truth(page, pid, research=research) or planet
     still_idle = lf_queue_box_idle(page, research=research)
     end_ts = lf_queue_box_end(page, research=research)
-    if end_ts > 0:
-        save_lf_queue_ready(pid, research=research, end_ts=end_ts)
+    # Kolejka w Account tylko gdy DOM potwierdził zajęty slot i nowe data-end.
+    if (not still_idle) and end_ts > 0:
+        save_lf_queue_ready(
+            pid,
+            research=research,
+            end_ts=end_ts,
+            tech_id=_int(batch.get("tech_id")),
+            to_level=_int(batch.get("to_level")),
+        )
         fresh = load_account().planet(pid) or fresh
     if still_idle:
         _log_skip(
@@ -463,7 +509,7 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
                 mark_lf_queue_backoff(pid, _QUEUE_BUILD, reason=outcome)
         elif not planned.get("build_idle"):
             end_ts = lf_queue_box_end(page, research=False)
-            if end_ts > 0:
+            if end_ts > 0 and not lf_queue_box_idle(page, research=False):
                 save_lf_queue_ready(pid, research=False, end_ts=end_ts)
         else:
             _log_skip(
@@ -510,7 +556,7 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
                 mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason=outcome)
         elif not planned.get("research_idle"):
             end_ts = lf_queue_box_end(page, research=True)
-            if end_ts > 0:
+            if end_ts > 0 and not lf_queue_box_idle(page, research=True):
                 save_lf_queue_ready(pid, research=True, end_ts=end_ts)
         else:
             _log_skip(
@@ -574,6 +620,7 @@ def tick_lf_build(context) -> dict[str, Any]:
     planet = _pick_planet(account, now=now)
     if planet is None:
         return {"ok": True, "reason": "idle"}
+    note_lf_planet_served(str(planet.id))
     result = run_lf_visit(page, planet)
     if not result.get("ok"):
         _retry_at = now + 20

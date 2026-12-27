@@ -117,7 +117,11 @@ def test_004_energia_fz_sats_visit_then_lf() -> None:
 
     mine31 = upgrade(2, 30, 31)
     assert int(planet.metal) < int(mine31["metal"]), mine31
-    assert next_lf_build(planet) is None
+    step_short = next_lf_build(planet)
+    # Brak energii zostawia Kondensator w planie — satelity energia_fz widzą dziurę.
+    assert step_short is not None, step_short
+    assert int(step_short.get("tech_id") or 0) == FOOD, step_short
+    assert int(step_short.get("energy_needed") or step_short.get("energy") or 0) > 0, step_short
     assert energy_ok(planet, FOOD, 39) is False
 
     painted = request_and_schedule(planet, now=now, hub_fed=False)

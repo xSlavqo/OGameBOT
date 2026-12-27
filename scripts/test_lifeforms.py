@@ -104,6 +104,7 @@ def test_old_account_gets_lf_defaults() -> None:
     assert planet.lf_technologies == {}
     assert planet.lf_research_queue == []
     assert planet.lf_scanned_at == 0.0
+    assert planet.lf_needs_verify is False
     assert planet.lf_autobuild is False
     assert planet.lf_target_housing == 50
     assert planet.lf_target_lab == 5
@@ -139,6 +140,7 @@ def test_account_roundtrip_keeps_lf_fields() -> None:
                         {"id": 13202, "to": 5, "start": 11, "end": 22, "paid": True}
                     ],
                     "lf_scanned_at": 123.5,
+                    "lf_needs_verify": True,
                 }
             }
         }
@@ -155,6 +157,7 @@ def test_account_roundtrip_keeps_lf_fields() -> None:
     assert again.lf_food == 94790
     assert again.lf_buildings["14101"] == 34
     assert again.lf_research_queue[0]["id"] == 13202
+    assert again.lf_needs_verify is True
     rows = dumped["planets"]["11"]["lf_tech_rows"]
     assert rows[0]["name"] == "Napęd Plazmowy"
 
@@ -192,6 +195,8 @@ def test_apply_scan_reads_foreign_race_tech_by_id() -> None:
     assert planet.lf_population == 5710980
     assert planet.lf_food == 94790
     assert planet.lf_scanned_at == 51.0
+    # Sam odczyt zakładki nie zamyka weryfikacji — pełny skan robi tick / scan_planet.
+    assert planet.lf_needs_verify is True
 
 
 def test_apply_no_race_clears_lf_and_marks_scan() -> None:
@@ -216,6 +221,7 @@ def test_apply_no_race_clears_lf_and_marks_scan() -> None:
     assert planet.lf_technologies == {}
     assert planet.lf_research_queue is None
     assert planet.lf_scanned_at == 77.0
+    assert planet.lf_needs_verify is False
     dumped = planet.to_dict()
     assert dumped["lf_race"] is None
     assert dumped["lf_building_queue"] is None
@@ -528,6 +534,40 @@ def test_parser_reads_dawn_lfresearch_slots_and_artifacts() -> None:
     assert again_rows[5]["level"] == 0
 
 
+def test_expire_marks_verify_until_full_scan() -> None:
+    from backend.bot.game.lifeforms.planner import expire_lf_queues
+
+    account = Account()
+    planet = Planet(
+        {
+            "id": "11",
+            "name": "Test",
+            "lf_race": "humans",
+            "lf_buildings": {"11101": 10, "11102": 11},
+            "lf_building_queue": [
+                {
+                    "id": 11102,
+                    "to": 12,
+                    "start": 10,
+                    "end": 20,
+                    "ready_at": 23,
+                    "paid": True,
+                }
+            ],
+        },
+        account,
+    )
+    expire_lf_queues(planet, now=30.0)
+    assert planet.lf_buildings["11102"] == 12
+    assert planet.lf_needs_verify is True
+    dumped = planet.to_dict()
+    assert dumped["lf_needs_verify"] is True
+    again = Planet(dumped, account)
+    assert again.lf_needs_verify is True
+    apply_lf_no_race_scan(planet, now=40.0)
+    assert planet.lf_needs_verify is False
+
+
 def main() -> None:
     test_catalog_counts()
     test_kaelesh_population_and_food()
@@ -540,6 +580,7 @@ def main() -> None:
     test_parser_reads_data_technology_not_names()
     test_parser_detects_planet_without_lifeform()
     test_parser_reads_dawn_lfresearch_slots_and_artifacts()
+    test_expire_marks_verify_until_full_scan()
     print("OK: wzory FŻ, model Account, parser lfresearch, brak rasy")
 
 

@@ -100,6 +100,7 @@ def _pull_scan_into(planet: Planet) -> None:
     )
     planet.lf_tier_populations = dict(fresh.lf_tier_populations or {})
     planet.lf_scanned_at = float(fresh.lf_scanned_at or 0)
+    planet.lf_needs_verify = bool(getattr(fresh, "lf_needs_verify", False))
     if fresh.temperature_max is not None:
         planet.temperature_max = int(fresh.temperature_max)
     planet.recalc()

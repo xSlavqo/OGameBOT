@@ -194,6 +194,8 @@ class Planet:
         self.lf_research_queue = _lf_queue_field(raw, "lf_research_queue")
         self.lf_tier_populations = _lf_tier_pops(raw.get("lf_tier_populations"))
         self.lf_scanned_at = _float(raw.get("lf_scanned_at"))
+        # Po expire kolejki: następny wolny skan FŻ sprawdzi DOM (anulowanie w grze).
+        self.lf_needs_verify = bool(raw.get("lf_needs_verify"))
         # Cele bazy FŻ — edytowalne per planeta. Stary zapis dostaje domyślne sufity.
         self.lf_autobuild = bool(raw.get("lf_autobuild"))
         self.lf_target_housing = _lf_cap(raw.get("lf_target_housing"), 50)
@@ -858,6 +860,7 @@ class Planet:
             "lf_research_queue": _lf_queue_dump(self.lf_research_queue),
             "lf_tier_populations": dict(self.lf_tier_populations),
             "lf_scanned_at": float(self.lf_scanned_at or 0),
+            "lf_needs_verify": bool(self.lf_needs_verify),
             "lf_building_rows": _lf_building_rows(self.lf_buildings),
             "lf_tech_rows": _lf_tech_rows(self.lf_technologies),
             "lf_autobuild": bool(self.lf_autobuild),

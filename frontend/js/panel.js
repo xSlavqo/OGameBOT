@@ -5825,8 +5825,7 @@ function mergeScheduleIntoTimeline(timeline, schedule) {
     const lfRows = Array.isArray(row.lf_buildings) ? row.lf_buildings : [];
     const stop = row.stop && row.stop.message ? row.stop : null;
     const hasPoints = Array.isArray(row.points) && row.points.length;
-    // Zawsze nadpisuj orders/stop — nawet puste (czyści stary STOP z cache / soft).
-    if (!hasPoints && !orders.length && !lfRows.length && !stop) continue;
+    // Zawsze nadpisuj orders / pasek FŻ / stop — pusta planeta czyści stary cache.
     const base = timeline.planets[id] || {};
     timeline.planets[id] = Object.assign({}, base, row, {
       name: row.name || base.name,

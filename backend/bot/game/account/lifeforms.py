@@ -530,6 +530,7 @@ def apply_lf_no_race_scan(planet, *, now: float | None = None) -> None:
     planet.lf_research_queue = None
     planet.lf_tier_populations = {}
     planet.lf_scanned_at = moment
+    planet.lf_needs_verify = False
 
 
 def _slot_row_from_scan(slot: int, raw: Any) -> dict[str, Any] | None:
@@ -679,6 +680,19 @@ def _apply_no_race_from_page(page, planet_id: str, *, now: float | None = None) 
     return bool(mutate_account(_apply))
 
 
+def _clear_lf_verify(planet_id: str) -> None:
+    """Pełny skan budynków + badań: DOM sprawdził poziomy po expire."""
+
+    def _apply(account) -> bool:
+        planet = account.planet(planet_id)
+        if planet is None:
+            return False
+        planet.lf_needs_verify = False
+        return True
+
+    mutate_account(_apply)
+
+
 def _apply_research_from_page(page, planet_id: str, *, now: float | None = None) -> bool:
     data = read_lf_research_page(page)
     if not data:
@@ -759,6 +773,8 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
             "buildings": buildings_ok,
         }
     research_ok = _apply_research_from_page(page, pid)
+    if buildings_ok and research_ok:
+        _clear_lf_verify(pid)
     logger.info(
         "Skan FŻ %s: budynki=%s badania=%s",
         pid,
@@ -822,6 +838,18 @@ def _oldest_planet_id() -> str:
     return oldest_id
 
 
+def _verify_planet_id() -> str:
+    """Planeta po expire kolejki — skan DOM zamiast czekać ~6 h."""
+    try:
+        account = load_account()
+    except Exception:
+        return ""
+    for planet in account.planets.values():
+        if bool(getattr(planet, "lf_needs_verify", False)):
+            return str(planet.id)
+    return ""
+
+
 def _auto_scan_due(now: float) -> bool:
     """True gdy minęło ~6 h od ostatniego skanu FŻ (albo nigdy nie było)."""
     global _next_auto_at
@@ -843,12 +871,19 @@ def _auto_scan_due(now: float) -> bool:
 def tick_lf_scan(context) -> dict[str, Any]:
     """
     Jeśli już jesteśmy na stronie FŻ — odczyt co 30 s, bez dodatkowego klikania.
-    Przycisk WWW albo rzadkie (~6 h) odświeżenie → wejście w lfbuildings + lfresearch,
-    gdy ekspo, onboarding i inne skany nie klikają.
+    Przycisk WWW, weryfikacja po expire kolejki albo rzadkie (~6 h) odświeżenie
+    → wejście w lfbuildings + lfresearch, gdy ekspo, onboarding i inne skany nie klikają.
     """
     global _last_live_at, _retry_at, _pending_planet_id
+    from backend.bot.game.fleet.alarm_fs import alarm_fs_busy
+
+    if alarm_fs_busy():
+        return {"ok": True, "reason": "alarm_fs"}
     now = time.time()
-    forced = bool(settings.lf_scan_now) or _auto_scan_due(now)
+    www = bool(settings.lf_scan_now)
+    auto_due = _auto_scan_due(now)
+    verify_id = _verify_planet_id()
+    forced = www or auto_due or bool(verify_id)
 
     page = find_game_page(context)
     if page is None:
@@ -878,12 +913,15 @@ def tick_lf_scan(context) -> dict[str, Any]:
         if forced and here_no_race and (not _pending_planet_id or _pending_planet_id == pid):
             settings.lf_scan_now = False
             _pending_planet_id = ""
-            _schedule_next_auto(now)
+            if www or auto_due:
+                _schedule_next_auto(now)
             return {"ok": True, "reason": "no_race", "planet_id": pid}
         if forced and here_buildings and here_research:
+            _clear_lf_verify(pid)
             settings.lf_scan_now = False
             _pending_planet_id = ""
-            _schedule_next_auto(now)
+            if www or auto_due:
+                _schedule_next_auto(now)
         elif not forced:
             return {"ok": True, "reason": "live", "planet_id": pid}
 
@@ -894,7 +932,7 @@ def tick_lf_scan(context) -> dict[str, Any]:
     if _expo_busy() or _planets_need_onboard() or _other_scan_pending():
         return {"ok": True, "reason": "busy"}
 
-    want = _pending_planet_id or pid or _oldest_planet_id()
+    want = _pending_planet_id or verify_id or pid or _oldest_planet_id()
     if not want:
         want = _oldest_planet_id()
     if not want:
@@ -905,7 +943,9 @@ def tick_lf_scan(context) -> dict[str, Any]:
     if result.get("ok"):
         settings.lf_scan_now = False
         _pending_planet_id = ""
-        _schedule_next_auto(time.time())
+        # Sama weryfikacja po expire nie przesuwa zegara auto ~6 h.
+        if www or auto_due:
+            _schedule_next_auto(time.time())
     else:
         _retry_at = time.time() + 20
     return result
