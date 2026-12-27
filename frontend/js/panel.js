@@ -4629,13 +4629,57 @@ function onTimelineDataZoom(sourceChart) {
   });
 }
 
+function clipCapAmount(value, cap) {
+  const n = Math.round(Number(value) || 0);
+  const c = Number(cap);
+  if (Number.isFinite(c) && c > 0) return Math.max(0, Math.min(n, Math.round(c)));
+  return Math.max(0, n);
+}
+
+function interpolateTimelineCapPoint(a, b, capT) {
+  const dt = Number(b.t) - Number(a.t);
+  const frac = dt > 0 ? (Number(capT) - Number(a.t)) / dt : 0;
+  const mix = (key) => Number(a[key]) + (Number(b[key]) - Number(a[key])) * frac;
+  const capOf = (key) => (a[key] != null ? a[key] : b[key]);
+  return {
+    t: capT,
+    h: a.h != null && b.h != null ? Number(a.h) + (Number(b.h) - Number(a.h)) * frac : a.h,
+    metal: clipCapAmount(mix("metal"), capOf("cap_metal")),
+    crystal: clipCapAmount(mix("crystal"), capOf("cap_crystal")),
+    deuterium: clipCapAmount(mix("deuterium"), capOf("cap_deuterium")),
+    rate_metal: a.rate_metal,
+    rate_crystal: a.rate_crystal,
+    rate_deuterium: a.rate_deuterium,
+    cap_metal: a.cap_metal,
+    cap_crystal: a.cap_crystal,
+    cap_deuterium: a.cap_deuterium,
+    potential_metal: a.potential_metal,
+    potential_crystal: a.potential_crystal,
+    potential_deuterium: a.potential_deuterium,
+  };
+}
+
 function clipTimelinePoints(raw, fromSec) {
   const start = Number(fromSec) || Number(raw && raw[0] && raw[0].t) || Date.now() / 1000;
   const cap = start + TIMELINE_MAX_MS / 1000 + 24 * 3600;
-  return (raw || []).filter((p) => {
+  const kept = [];
+  const later = [];
+  for (const p of raw || []) {
     const t = Number(p && p.t);
-    return Number.isFinite(t) && t >= start - 1 && t <= cap;
-  });
+    if (!Number.isFinite(t)) continue;
+    if (t >= start - 1 && t <= cap) kept.push(p);
+    else if (t > cap) later.push(p);
+  }
+  // Długi skok poza okno: jeden punkt w środku nie narysuje linii — dokładamy krawędź.
+  if (kept.length === 1 && later.length) {
+    later.sort((a, b) => Number(a.t) - Number(b.t));
+    const a = kept[0];
+    const b = later[0];
+    if (Number(a.t) < cap - 0.5 && Number(b.t) > Number(a.t)) {
+      kept.push(interpolateTimelineCapPoint(a, b, cap));
+    }
+  }
+  return kept;
 }
 
 function densifyTimelinePoints(raw) {

@@ -12,12 +12,11 @@ from backend.bot.browser.input.click import human_click
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.lifeforms import (
     _apply_buildings_from_page,
-    _apply_no_race_from_page,
     _apply_research_from_page,
     _expo_busy,
     _planets_need_onboard,
     _url_is_lfsettings,
-    detect_lf_no_race,
+    detect_lf_buildings_view,
 )
 from backend.bot.game.account.store import load_account
 from backend.bot.game.lifeforms.dispatch import lf_axis_on, lf_build_on, lf_energia_fz_cost, lf_energia_fz_qty
@@ -523,15 +522,45 @@ def _try_lf_click(page, planet, step: dict[str, Any], *, research: bool) -> str:
     return "started"
 
 
-def _lf_page_has_no_race(page) -> bool:
-    return bool(detect_lf_no_race(page) or _url_is_lfsettings(page))
+def _planet_has_saved_lf(planet) -> bool:
+    """Zapisana rasa, populacja albo budynki FŻ — klik nie może tego ruszać."""
+    if str(getattr(planet, "lf_race", "") or "").strip():
+        return True
+    if _int(getattr(planet, "lf_population", 0)) > 0:
+        return True
+    buildings = getattr(planet, "lf_buildings", None) or {}
+    if isinstance(buildings, dict):
+        for value in buildings.values():
+            if _int(value) > 0:
+                return True
+    techs = getattr(planet, "lf_technologies", None) or {}
+    return bool(techs)
 
 
-def _clear_lf_no_race(page, pid: str) -> dict[str, Any]:
-    """lfsettings / brak rasy: wyczyść Account i wyjdź bez backoffu."""
-    _apply_no_race_from_page(page, pid)
-    logger.info("FŻ %s: brak wybranej formy życia — bez ponawiania w kółko", pid)
-    return {"ok": True, "reason": "no_race", "clicked": [], "planet_id": pid}
+def _lf_click_view_unreliable(page, *, research: bool = False) -> bool:
+    """lfsettings albo brak widoku budynków FŻ — to błąd nawigacji/DOM, nie skan rasy."""
+    if _url_is_lfsettings(page):
+        return True
+    if research:
+        return False
+    return not detect_lf_buildings_view(page)
+
+
+def _lf_click_nav_backoff(planet, queue: str, clicked: list[str]) -> dict[str, Any]:
+    """Klik FŻ nigdy nie kasuje rasy ani budynków — tylko ostrzeżenie i backoff."""
+    pid = str(planet.id)
+    if _planet_has_saved_lf(planet):
+        logger.warning(
+            "FŻ %s: lfsettings albo brak budynków FŻ przy zapisanej rasie/populacji — backoff, konto bez zmian",
+            getattr(planet, "name", None) or pid,
+        )
+    else:
+        logger.warning(
+            "FŻ %s: lfsettings albo brak budynków FŻ — backoff, bez kasowania rasy",
+            getattr(planet, "name", None) or pid,
+        )
+    mark_lf_queue_backoff(pid, queue, reason="lf_nav_dom")
+    return {"ok": False, "reason": "lf_nav_dom", "clicked": list(clicked), "planet_id": pid}
 
 
 def run_lf_visit(page, planet) -> dict[str, Any]:
@@ -554,13 +583,13 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
         and not lf_queue_in_backoff(pid, _QUEUE_BUILD, now=now)
     ):
         if not go_to_lifeform_buildings(page):
-            if _lf_page_has_no_race(page):
-                return _clear_lf_no_race(page, pid)
+            if _lf_click_view_unreliable(page):
+                return _lf_click_nav_backoff(fresh, _QUEUE_BUILD, clicked)
             mark_lf_queue_backoff(pid, _QUEUE_BUILD, now=now, reason="lfbuildings_nav")
             return {"ok": False, "reason": "lfbuildings_nav", "clicked": clicked, "planet_id": pid}
         human_delay(0.7, 0.25)
-        if _lf_page_has_no_race(page):
-            return _clear_lf_no_race(page, pid)
+        if _lf_click_view_unreliable(page):
+            return _lf_click_nav_backoff(fresh, _QUEUE_BUILD, clicked)
         fresh = refresh_lf_truth(page, pid, research=False) or fresh
         planned = plan_lf_planet(fresh, now=time.time())
         build = planned.get("build")
@@ -604,17 +633,13 @@ def run_lf_visit(page, planet) -> dict[str, Any]:
         and not lf_queue_in_backoff(pid, _QUEUE_RESEARCH, now=time.time())
     ):
         if not go_to_lifeform_research(page):
-            if _lf_page_has_no_race(page):
-                out = _clear_lf_no_race(page, pid)
-                out["clicked"] = clicked
-                return out
+            if _lf_click_view_unreliable(page, research=True):
+                return _lf_click_nav_backoff(fresh, _QUEUE_RESEARCH, clicked)
             mark_lf_queue_backoff(pid, _QUEUE_RESEARCH, reason="lfresearch_nav")
             return {"ok": bool(clicked), "reason": "lfresearch_nav", "clicked": clicked, "planet_id": pid}
         human_delay(0.7, 0.25)
-        if _lf_page_has_no_race(page):
-            out = _clear_lf_no_race(page, pid)
-            out["clicked"] = clicked
-            return out
+        if _lf_click_view_unreliable(page, research=True):
+            return _lf_click_nav_backoff(fresh, _QUEUE_RESEARCH, clicked)
         fresh = refresh_lf_truth(page, pid, research=True) or fresh
         planned = plan_lf_planet(fresh, now=time.time())
         research = planned.get("research")

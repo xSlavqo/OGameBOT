@@ -1084,16 +1084,19 @@ def test_axis_skips_lf_when_disabled() -> None:
         planet.lf_autobuild = True
 
 
-def test_run_lf_visit_lfsettings_clears_race() -> None:
+def test_run_lf_visit_lfsettings_keeps_race() -> None:
     from unittest.mock import patch
 
     clear_lf_backoff()
     planet = _planet("humans", {11101: 0, 11102: 0}, lf_target_tier="start")
     planet.lf_autobuild = True
+    planet.lf_population = 1200
     account = planet.account
+    saved_buildings = dict(planet.lf_buildings)
+    wiped = {"n": 0}
 
     class _Page:
-        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings"
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings&cp=11"
 
         def evaluate(self, _js, *_a, **_k):
             return True
@@ -1103,6 +1106,7 @@ def test_run_lf_visit_lfsettings_clears_race() -> None:
 
     def _mutate(fn, save=True):
         del save
+        wiped["n"] += 1
         return fn(account)
 
     old_lf = bool(getattr(settings, "lf_build_enabled", False))
@@ -1116,14 +1120,58 @@ def test_run_lf_visit_lfsettings_clears_race() -> None:
             patch("backend.bot.game.account.lifeforms.mutate_account", side_effect=_mutate),
         ):
             first = run_lf_visit(_Page(), planet)
+            in_backoff = lf_queue_in_backoff(str(planet.id), "lf_building")
+            clear_lf_backoff()
             second = run_lf_visit(_Page(), planet)
-        assert first.get("reason") == "no_race", first
-        assert planet.lf_race is None
-        assert planet.lf_buildings == {}
-        assert not lf_queue_in_backoff(str(planet.id), "lf_building")
-        # Druga wizyta nie zapętla backoffu — planeta bez rasy jest idle.
-        assert second.get("reason") in ("no_race", "idle"), second
-        assert not lf_queue_in_backoff(str(planet.id), "lf_building")
+        assert first.get("reason") == "lf_nav_dom", first
+        assert planet.lf_race == "humans"
+        assert planet.lf_buildings == saved_buildings
+        assert planet.lf_population == 1200
+        assert wiped["n"] == 0
+        assert in_backoff
+        # Druga wizyta też nie kasuje rasy — to chwilowy błąd nawigacji/DOM.
+        assert second.get("reason") == "lf_nav_dom", second
+        assert planet.lf_race == "humans"
+        assert wiped["n"] == 0
+    finally:
+        settings.lf_build_enabled = old_lf
+        clear_lf_backoff()
+
+
+def test_run_lf_visit_missing_buildings_keeps_race() -> None:
+    from unittest.mock import patch
+
+    clear_lf_backoff()
+    planet = _planet("kaelesh", {14101: 40, 14102: 50}, lf_target_tier="start")
+    planet.lf_autobuild = True
+    planet.lf_population = 3_279_960
+    account = planet.account
+    saved_buildings = dict(planet.lf_buildings)
+
+    class _Page:
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfbuildings&cp=11"
+
+        def evaluate(self, _js, *_a, **_k):
+            return False
+
+    def _load():
+        return account
+
+    old_lf = bool(getattr(settings, "lf_build_enabled", False))
+    try:
+        settings.lf_build_enabled = True
+        with (
+            patch("backend.bot.game.lifeforms.click.load_account", side_effect=_load),
+            patch("backend.bot.game.lifeforms.click.human_delay", return_value=None),
+            patch("backend.bot.game.lifeforms.click.go_to_lifeform_buildings", return_value=True),
+            patch("backend.bot.game.expeditions.ui.switch_home_planet", return_value=None),
+        ):
+            out = run_lf_visit(_Page(), planet)
+        assert out.get("reason") == "lf_nav_dom", out
+        assert planet.lf_race == "kaelesh"
+        assert planet.lf_buildings == saved_buildings
+        assert planet.lf_population == 3_279_960
+        assert lf_queue_in_backoff(str(planet.id), "lf_building")
     finally:
         settings.lf_build_enabled = old_lf
         clear_lf_backoff()
@@ -1568,7 +1616,8 @@ def main() -> None:
     test_trim_keeps_lf_combined()
     test_expired_lf_queue_writes_level_on_account()
     test_axis_skips_lf_when_disabled()
-    test_run_lf_visit_lfsettings_clears_race()
+    test_run_lf_visit_lfsettings_keeps_race()
+    test_run_lf_visit_missing_buildings_keeps_race()
     test_housing_pop_unlocks_t2_on_axis()
     test_fingerprint_changes_with_pop_and_goals()
     test_lab_without_energy_stays_for_sats()

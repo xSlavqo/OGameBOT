@@ -6,6 +6,7 @@ Ten moduł tylko czyta i zapisuje Account. Budowę FŻ klika `lifeforms.click`.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -394,6 +395,41 @@ def _url_is_lfsettings(page) -> bool:
     return "component=lfsettings" in url
 
 
+_CP_RE = re.compile(r"[?&]cp=(\d+)")
+
+
+def _page_url_cp(page) -> str:
+    try:
+        url = str(page.url or "")
+    except Exception:
+        return ""
+    match = _CP_RE.search(url or "")
+    return match.group(1) if match else ""
+
+
+def lf_page_matches_planet(page, planet_id: str) -> bool:
+    """Czy otwarta strona to ta planeta: najpierw cp z URL, potem pasek zasobów."""
+    want = str(planet_id or "").strip()
+    if not want:
+        return False
+    cp = _page_url_cp(page)
+    if cp:
+        mapped = lf_planet_id(cp) or cp
+        if mapped != want and cp != want:
+            return False
+        here = _planet_id_from_page(page)
+        if here:
+            here_mapped = lf_planet_id(here) or here
+            if here_mapped != want and here != want:
+                return False
+        return mapped == want or cp == want
+    here = _planet_id_from_page(page)
+    if not here:
+        return False
+    mapped = lf_planet_id(here) or here
+    return mapped == want or here == want
+
+
 def detect_lf_research_view(page) -> bool:
     try:
         return bool(
@@ -660,6 +696,14 @@ def _apply_buildings_from_page(page, planet_id: str, *, now: float | None = None
 
 
 def _apply_no_race_from_page(page, planet_id: str, *, now: float | None = None) -> bool:
+    """Kasowanie rasy tylko ze skanu FŻ, na właściwym cp i przy jawnym braku rasy."""
+    if not lf_page_matches_planet(page, planet_id):
+        logger.warning("Skan FŻ %s: złe cp — nie kasuję rasy ani budynków", planet_id)
+        return False
+    if not detect_lf_no_race(page):
+        logger.warning("Skan FŻ %s: brak potwierdzenia braku rasy — nie kasuję", planet_id)
+        return False
+
     def _apply(account) -> bool:
         planet = account.planet(planet_id)
         if planet is None:
@@ -729,6 +773,8 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
     here = _planet_id_from_page(page)
     if here and lf_planet_id(here) != pid:
         return {"ok": False, "reason": "wrong_body", "planet_id": pid}
+    if _page_url_cp(page) and not lf_page_matches_planet(page, pid):
+        return {"ok": False, "reason": "wrong_body", "planet_id": pid}
 
     # Przed kliknięciem: tylko DOM. Sam URL lfsettings może być stroną zarządzania rasy.
     if detect_lf_no_race(page):
@@ -743,7 +789,8 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
         }
 
     if not go_to_lifeform_buildings(page):
-        if detect_lf_no_race(page) or _url_is_lfsettings(page):
+        # Sam URL lfsettings nie znaczy braku rasy — tylko jawny odczyt DOM.
+        if detect_lf_no_race(page):
             none_ok = _apply_no_race_from_page(page, pid)
             logger.info("Skan FŻ %s: brak wybranej formy życia", pid)
             return {
@@ -755,7 +802,7 @@ def scan_planet_lifeforms(page, planet_id: str) -> dict[str, Any]:
             }
         return {"ok": False, "reason": "lfbuildings_nav", "planet_id": pid}
     human_delay(0.8, 0.25)
-    if detect_lf_no_race(page) or _url_is_lfsettings(page):
+    if detect_lf_no_race(page):
         none_ok = _apply_no_race_from_page(page, pid)
         logger.info("Skan FŻ %s: brak wybranej formy życia", pid)
         return {

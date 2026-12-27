@@ -25,6 +25,7 @@ from backend.bot.game.account.lifeforms import (
     apply_lf_buildings_scan,
     apply_lf_no_race_scan,
     apply_lf_research_scan,
+    scan_planet_lifeforms,
 )
 from backend.bot.game.account.model import Account, Moon, Planet
 
@@ -227,6 +228,128 @@ def test_apply_no_race_clears_lf_and_marks_scan() -> None:
     assert again.lf_building_queue is None
     assert again.lf_research_queue is None
     assert again.lf_scanned_at == 77.0
+
+
+def _lf_scan_account() -> tuple[Account, Planet]:
+    account = Account()
+    planet = Planet(
+        {
+            "id": "22",
+            "name": "002",
+            "lf_race": "kaelesh",
+            "lf_buildings": {"14101": 40, "14102": 50},
+            "lf_technologies": {"1": {"tech_id": 14201, "level": 2}},
+            "lf_population": 3279960,
+            "lf_scanned_at": 10.0,
+        },
+        account,
+    )
+    account.planets[planet.id] = planet
+    return account, planet
+
+
+def test_scan_lfsettings_url_alone_does_not_wipe_race() -> None:
+    from unittest.mock import patch
+
+    account, planet = _lf_scan_account()
+
+    class _Page:
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings&cp=22"
+
+        def evaluate(self, _js, *_a, **_k):
+            return False
+
+    def _load():
+        return account
+
+    def _mutate(fn, save=True):
+        del save
+        return fn(account)
+
+    with (
+        patch("backend.bot.game.account.lifeforms.load_account", side_effect=_load),
+        patch("backend.bot.game.account.lifeforms.mutate_account", side_effect=_mutate),
+        patch("backend.bot.game.account.lifeforms.human_delay", return_value=None),
+        patch("backend.bot.game.account.lifeforms.go_to_lifeform_buildings", return_value=True),
+        patch("backend.bot.game.account.lifeforms.detect_lf_no_race", return_value=False),
+        patch("backend.bot.game.account.lifeforms.detect_lf_buildings_view", return_value=False),
+        patch("backend.bot.game.account.lifeforms._planet_id_from_page", return_value="22"),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet", return_value=None),
+    ):
+        out = scan_planet_lifeforms(_Page(), "22")
+    assert out.get("reason") == "lfbuildings_view", out
+    assert planet.lf_race == "kaelesh"
+    assert planet.lf_buildings == {"14101": 40, "14102": 50}
+    assert planet.lf_population == 3279960
+    assert planet.lf_scanned_at == 10.0
+
+
+def test_scan_wrong_cp_does_not_wipe_race() -> None:
+    from unittest.mock import patch
+
+    account, planet = _lf_scan_account()
+
+    class _Page:
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings&cp=99"
+
+        def evaluate(self, _js, *_a, **_k):
+            return True
+
+    def _load():
+        return account
+
+    def _mutate(fn, save=True):
+        del save
+        return fn(account)
+
+    with (
+        patch("backend.bot.game.account.lifeforms.load_account", side_effect=_load),
+        patch("backend.bot.game.account.lifeforms.mutate_account", side_effect=_mutate),
+        patch("backend.bot.game.account.lifeforms.human_delay", return_value=None),
+        patch("backend.bot.game.account.lifeforms.detect_lf_no_race", return_value=True),
+        patch("backend.bot.game.account.lifeforms._planet_id_from_page", return_value="99"),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet", return_value=None),
+    ):
+        out = scan_planet_lifeforms(_Page(), "22")
+    assert out.get("reason") == "wrong_body", out
+    assert planet.lf_race == "kaelesh"
+    assert planet.lf_buildings["14101"] == 40
+    assert planet.lf_scanned_at == 10.0
+
+
+def test_scan_confirmed_no_race_on_correct_cp_clears() -> None:
+    from unittest.mock import patch
+
+    account, planet = _lf_scan_account()
+
+    class _Page:
+        url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame&component=lfsettings&cp=22"
+
+        def evaluate(self, _js, *_a, **_k):
+            return True
+
+    def _load():
+        return account
+
+    def _mutate(fn, save=True):
+        del save
+        return fn(account)
+
+    with (
+        patch("backend.bot.game.account.lifeforms.load_account", side_effect=_load),
+        patch("backend.bot.game.account.lifeforms.mutate_account", side_effect=_mutate),
+        patch("backend.bot.game.account.lifeforms.human_delay", return_value=None),
+        patch("backend.bot.game.account.lifeforms.detect_lf_no_race", return_value=True),
+        patch("backend.bot.game.account.lifeforms._planet_id_from_page", return_value="22"),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet", return_value=None),
+    ):
+        out = scan_planet_lifeforms(_Page(), "22")
+    assert out.get("reason") == "no_race", out
+    assert out.get("ok") is True, out
+    assert planet.lf_race is None
+    assert planet.lf_buildings == {}
+    assert planet.lf_technologies == {}
+    assert planet.lf_scanned_at > 10.0
 
 
 _BUILDINGS_HTML = """
@@ -644,6 +767,9 @@ def main() -> None:
     test_account_roundtrip_keeps_lf_fields()
     test_apply_scan_reads_foreign_race_tech_by_id()
     test_apply_no_race_clears_lf_and_marks_scan()
+    test_scan_lfsettings_url_alone_does_not_wipe_race()
+    test_scan_wrong_cp_does_not_wipe_race()
+    test_scan_confirmed_no_race_on_correct_cp_clears()
     test_parser_reads_data_technology_not_names()
     test_parser_detects_planet_without_lifeform()
     test_parser_reads_dawn_lfresearch_slots_and_artifacts()
