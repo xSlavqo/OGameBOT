@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 from typing import Any
 
@@ -41,9 +42,57 @@ _SCAN_EMPTY: dict[str, Any] = {
     "storage": 0,
     "duration": "",
     "consumption": 0,
+    "consumptionText": "",
+    "consumptionOvermark": False,
+    "sendFleetOff": False,
     "playerClassId": 0,
     "playerClassName": "",
 }
+
+
+class NoDeuteriumError(RuntimeError):
+    """Brak deuteru na lot — nie klikać #sendFleet w kółko."""
+
+    def __init__(self, *, consumption: int, have: int, need: int) -> None:
+        self.consumption = max(0, int(consumption or 0))
+        self.have = max(0, int(have or 0))
+        self.need = max(0, int(need or 0))
+        super().__init__("no_deuterium")
+
+
+def parse_consumption_text(text: Any) -> int:
+    """`38.934` (kropka tysięcy) → 38934."""
+    raw = str(text or "").replace("\u00a0", "").replace(" ", "")
+    match = re.search(r"(\d[\d.]*)", raw)
+    if not match:
+        return 0
+    digits = match.group(1).replace(".", "")
+    try:
+        return max(0, int(digits))
+    except (TypeError, ValueError):
+        return 0
+
+
+def consumption_has_overmark(class_name: Any = "", html: Any = "") -> bool:
+    blob = f"{class_name or ''} {html or ''}".lower()
+    return "overmark" in blob
+
+
+def fuel_shortage(
+    *,
+    consumption: int,
+    have: int,
+    overmark: bool = False,
+    send_off: bool = False,
+    need: int | None = None,
+) -> bool:
+    del send_off
+    want = int(need) if need is not None else max(0, int(consumption or 0))
+    if overmark:
+        return True
+    if want > 0 and int(have or 0) < want:
+        return True
+    return False
 
 
 def scan_fleetdispatch(page) -> dict[str, Any]:
@@ -63,15 +112,23 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
                 const v = Number(t);
                 return Number.isFinite(v) ? Math.floor(v) : 0;
             };
+            const fuelEl = document.querySelector('#consumption');
             const parseFuel = () => {
-                const el = document.querySelector('#consumption');
-                if (!el) return 0;
-                const t = String(el.textContent || '').replace(/\\s/g, '');
+                if (!fuelEl) return 0;
+                const t = String(fuelEl.textContent || '').replace(/\\s/g, '');
                 const m = t.match(/(\\d[\\d.]*)/);
                 if (!m) return 0;
                 const v = Number(String(m[1]).replace(/\\./g, ''));
                 return Number.isFinite(v) ? Math.floor(v) : 0;
             };
+            const fuelOvermark = !!(
+                fuelEl && (
+                    fuelEl.classList.contains('overmark')
+                    || fuelEl.querySelector('.overmark')
+                )
+            );
+            const sendBtn = document.querySelector('#sendFleet');
+            const sendOff = !sendBtn || String(sendBtn.className || '').split(/\\s+/).includes('off');
             const meta = (name) => {
                 const el = document.querySelector('head meta[name=\"' + name + '\"]');
                 return el ? String(el.getAttribute('content') || '').trim() : '';
@@ -151,6 +208,9 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
                 storage: parseAmt('#storage'),
                 duration: (document.querySelector('#duration') || {}).textContent || '',
                 consumption: parseFuel(),
+                consumptionText: fuelEl ? String(fuelEl.textContent || '') : '',
+                consumptionOvermark: fuelOvermark,
+                sendFleetOff: sendOff,
             };
         }"""
     )
@@ -206,6 +266,8 @@ def send_fleet(
     expedition_hours: int | None = None,
     max_cargo_dkm: bool = False,
     send_all_ships: bool = False,
+    wave_count: int = 0,
+    deuterium_reserve: int = 0,
 ) -> None:
     """Jedna flota. Po Wyślij gra wraca na fleet1."""
     from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
@@ -237,11 +299,23 @@ def send_fleet(
     set_speed_percent(page, speed_percent)
 
     if max_cargo_dkm:
-        fill_max_cargo_dkm(page)
+        fill_max_cargo_dkm(page, deuterium_reserve=deuterium_reserve)
     elif cargo:
         _fill_cargo(page, cargo)
     if expedition_hours is not None:
         set_expedition_hours(page, expedition_hours)
+    status = read_fuel_status(page)
+    if int(mission) == 15:
+        try:
+            from backend.bot.game.fleet.fuel_wait import remember_expo_consumption
+
+            remember_expo_consumption(
+                str(status.get("origin_id") or origin_id or ""),
+                int(status.get("consumption") or 0),
+            )
+        except Exception:
+            pass
+    _raise_if_no_deuterium(page, wave_count=wave_count)
     click_send_fleet(page)
     _wait_fleet1(page)
 
@@ -439,10 +513,46 @@ def set_expedition_hours(page, hours: int) -> None:
     human_delay(0.5, 0.18)
 
 
+def read_fuel_status(page) -> dict[str, Any]:
+    """Odczyt #consumption, .overmark, #sendFleet.off i deuteru na obiekcie."""
+    scan = scan_fleetdispatch(page)
+    text = str(scan.get("consumptionText") or "")
+    consumption = int(scan.get("consumption") or 0)
+    if consumption <= 0 and text:
+        consumption = parse_consumption_text(text)
+    return {
+        "consumption": consumption,
+        "have": int(scan.get("deuteriumOnPlanet") or 0),
+        "overmark": bool(scan.get("consumptionOvermark"))
+        or consumption_has_overmark(html=text),
+        "send_off": bool(scan.get("sendFleetOff")),
+        "origin_id": str(scan.get("originPlanetId") or ""),
+    }
+
+
+def _raise_if_no_deuterium(page, *, wave_count: int = 0) -> None:
+    status = read_fuel_status(page)
+    consumption = int(status.get("consumption") or 0)
+    have = int(status.get("have") or 0)
+    n = max(0, int(wave_count or 0))
+    need = n * consumption if n > 1 and consumption > 0 else consumption
+    if fuel_shortage(
+        consumption=consumption,
+        have=have,
+        overmark=bool(status.get("overmark")),
+        send_off=bool(status.get("send_off")),
+        need=need if need > 0 else None,
+    ):
+        raise NoDeuteriumError(consumption=consumption, have=have, need=max(need, consumption))
+    if bool(status.get("send_off")):
+        raise RuntimeError("#sendFleet nie jest aktywny")
+
+
 def click_send_fleet(page) -> None:
+    _raise_if_no_deuterium(page)
     btn = page.locator("#sendFleet.on, #sendFleet").first
     cls = btn.get_attribute("class") or ""
-    if "on" not in cls:
+    if "on" not in cls.split():
         raise RuntimeError("#sendFleet nie jest aktywny")
     human_click(btn, dismiss=False, scroll=True)
     human_delay(1.5, 0.5)
@@ -501,21 +611,24 @@ def _pick_slbox(page, galaxy: int, system: int, position: int, target_type: int)
     return True
 
 
-def fill_max_cargo_dkm(page) -> None:
+def fill_max_cargo_dkm(page, *, deuterium_reserve: int = 0) -> None:
     """
     Max ładunek D → K → M. Bez #allresources (Formy Życia dają Pożywienie).
     Gra przy max deuteru zostawia paliwo na lot.
+    Przy zapasie deuteru nie klikamy max D — zostaje paliwo na kolejne fale.
     """
-    clicked = True
-    for sel in ("#selectMaxDeuterium", "#selectMaxCrystal", "#selectMaxMetal"):
-        loc = page.locator(sel)
-        if loc.count() == 0 or not loc.first.is_visible():
-            clicked = False
-            break
-        human_click(loc.first, dismiss=False, scroll=True)
-        human_delay(0.35, 0.12)
-    if clicked:
-        return
+    reserve = max(0, int(deuterium_reserve or 0))
+    if reserve <= 0:
+        clicked = True
+        for sel in ("#selectMaxDeuterium", "#selectMaxCrystal", "#selectMaxMetal"):
+            loc = page.locator(sel)
+            if loc.count() == 0 or not loc.first.is_visible():
+                clicked = False
+                break
+            human_click(loc.first, dismiss=False, scroll=True)
+            human_delay(0.35, 0.12)
+        if clicked:
+            return
     scan = scan_fleetdispatch(page)
     cargo = plan_load_dkm(
         {
@@ -525,6 +638,7 @@ def fill_max_cargo_dkm(page) -> None:
         },
         cargo_cap=int(scan.get("maxresources") or 0),
         fuel=int(scan.get("consumption") or 0),
+        deuterium_reserve=reserve,
     )
     _fill_cargo(page, cargo)
 
@@ -534,14 +648,16 @@ def plan_load_dkm(
     *,
     cargo_cap: int,
     fuel: int = 0,
+    deuterium_reserve: int = 0,
 ) -> dict[str, int]:
     """Ładownia: najpierw deuter (po paliwie), potem kryształ, na końcu metal. Bez Pożywienia."""
     have = stock if isinstance(stock, dict) else {}
     left = max(0, int(cargo_cap or 0))
     fuel_n = max(0, int(fuel or 0))
+    reserve_n = max(0, int(deuterium_reserve or 0))
     out = {"metal": 0, "crystal": 0, "deuterium": 0}
     avail_d = max(0, int(have.get("deuterium") or 0) - fuel_n)
-    take_d = min(avail_d, left)
+    take_d = min(max(0, avail_d - reserve_n), left)
     out["deuterium"] = take_d
     left -= take_d
     take_c = min(max(0, int(have.get("crystal") or 0)), left)

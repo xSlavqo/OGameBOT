@@ -16,8 +16,9 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.dispatch import find_hub
 from backend.bot.game.account.hub_resolve import own_moon_index
-from backend.bot.game.account.hub_scan import apply_moon_landed_on
+from backend.bot.game.account.hub_scan import apply_moon_landed_on, save_from_bar
 from backend.bot.game.account.model import Account
+from backend.bot.game.fleet_watch import pending_transports
 from backend.bot.game.fleet_watch import store as fleet_store
 from backend.bot.game.planet_watch import store as watch_store
 
@@ -211,11 +212,117 @@ def test_hub_after_restart_empty_watch() -> None:
     fleet_store._landed_transports = []
 
 
+def _moon_needs_sync_raw() -> dict:
+    raw = _moons_ready_raw()
+    raw["pending_transports"] = {"transports": {}, "needs_sync": [MOON_A]}
+    return raw
+
+
+def test_moon_bar_clears_needs_sync_once() -> None:
+    """Jeden udany pasek księżyca zdejmuje needs_sync i nie woła Discorda."""
+    from unittest.mock import patch
+
+    _use_temp(_moon_needs_sync_raw())
+    pending_transports.reset_sync_retry_state()
+    live = store.load_account()
+    assert MOON_A in ((live.pending_transports or {}).get("needs_sync") or [])
+
+    notifies: list[str] = []
+
+    def _catch_notify(message, *args, **kwargs):
+        text = str(message) % args if args else str(message)
+        notifies.append(text)
+
+    bar = {
+        "id": MOON_A,
+        "metal": 2_000_000,
+        "crystal": 1_000_000,
+        "deuterium": 400_000,
+    }
+    with patch("backend.bot.game.fleet_watch.pending_transports.logger.notify", side_effect=_catch_notify):
+        assert save_from_bar(bar) is True
+    live = store.load_account()
+    sync = (live.pending_transports or {}).get("needs_sync") or []
+    assert MOON_A not in sync, sync
+    assert not any("Sync po dolocie offline" in row for row in notifies), notifies
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=overview"
+
+    with (
+        patch("backend.bot.game.fleet_watch.pending_transports.logger.notify", side_effect=_catch_notify),
+        patch("backend.bot.browser.chrome.find_game_page", return_value=_Page()),
+        patch("backend.bot.browser.chrome.is_game_url", return_value=True),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet") as switched,
+    ):
+        again = pending_transports.tick_stale_landing_sync(object())
+    assert again.get("reason") == "idle", again
+    switched.assert_not_called()
+    assert not any("Sync po dolocie offline" in row for row in notifies), notifies
+
+
+def test_moon_sync_tick_clears_and_backs_off() -> None:
+    """Tick sync: udany pasek zdejmuje księżyc; nieudany czeka, bez spamu Discord."""
+    from unittest.mock import patch
+
+    _use_temp(_moon_needs_sync_raw())
+    pending_transports.reset_sync_retry_state()
+    notifies: list[str] = []
+
+    def _catch_notify(message, *args, **kwargs):
+        text = str(message) % args if args else str(message)
+        notifies.append(text)
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=overview"
+
+    bad_bar = {"id": "other", "metal": 1, "crystal": 1, "deuterium": 1}
+    with (
+        patch("backend.bot.game.fleet_watch.pending_transports.logger.notify", side_effect=_catch_notify),
+        patch("backend.bot.browser.chrome.find_game_page", return_value=_Page()),
+        patch("backend.bot.browser.chrome.is_game_url", return_value=True),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.read_resource_bar", return_value=bad_bar),
+        patch("backend.bot.game.expeditions.ui.apply_resource_bar_correction", return_value=False),
+    ):
+        first = pending_transports.tick_stale_landing_sync(object())
+        second = pending_transports.tick_stale_landing_sync(object())
+    assert first.get("reason") == "sync_retry", first
+    assert second.get("reason") == "backoff", second
+    live = store.load_account()
+    assert MOON_A in ((live.pending_transports or {}).get("needs_sync") or [])
+    assert not any("Sync po dolocie offline" in row for row in notifies), notifies
+
+    pending_transports.reset_sync_retry_state()
+    good_bar = {
+        "id": MOON_A,
+        "metal": 2_000_100,
+        "crystal": 1_000_050,
+        "deuterium": 400_020,
+    }
+    with (
+        patch("backend.bot.game.fleet_watch.pending_transports.logger.notify", side_effect=_catch_notify),
+        patch("backend.bot.browser.chrome.find_game_page", return_value=_Page()),
+        patch("backend.bot.browser.chrome.is_game_url", return_value=True),
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.read_resource_bar", return_value=good_bar),
+    ):
+        done = pending_transports.tick_stale_landing_sync(object())
+    assert done.get("ok") is True, done
+    live = store.load_account()
+    sync = (live.pending_transports or {}).get("needs_sync") or []
+    assert MOON_A not in sync, sync
+    assert not any("Sync po dolocie offline" in row for row in notifies), notifies
+    pending_transports.reset_sync_retry_state()
+
+
 def main() -> None:
     test_migrate_moon_stocks_to_moons()
     test_api_view_hub_and_moon_stocks()
     test_hub_after_restart_empty_watch()
-    print("OK: migracja moons, find_hub/own_moon_index/dolot bez paska, widok API")
+    test_moon_bar_clears_needs_sync_once()
+    test_moon_sync_tick_clears_and_backs_off()
+    print("OK: migracja moons, find_hub/own_moon_index/dolot bez paska, widok API, needs_sync księżyca")
 
 
 if __name__ == "__main__":

@@ -211,6 +211,13 @@ def apply_resource_bar_correction(
             return None
         return amount if amount > 0 else None
 
+    try:
+        from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
+
+        maybe_clear_fuel_wait(pid, int(deuterium))
+    except Exception:
+        pass
+
     ok = bool(
         correct_planet_stocks(
             pid,
@@ -267,6 +274,7 @@ def send_one_expedition(
     speed_percent: int,
     duration_h: int,
     origin_id: str | None = None,
+    wave_count: int = 0,
 ) -> None:
     """Jedna ekspo przez send_fleet (misja 15, cel :16)."""
     from backend.bot.core.state.settings import settings
@@ -286,4 +294,5 @@ def send_one_expedition(
         target_type=1,
         speed_percent=speed_percent,
         expedition_hours=duration_h,
+        wave_count=int(wave_count or 0),
     )

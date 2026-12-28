@@ -3,6 +3,7 @@ Alarmowy FS: reaktywna ucieczka przed atakiem.
 
 Wykrycie z fleet_watch (Atak / ACS / Niszcz, nie powrót, nie szpieg).
 Losuje raz okno 3–7 min przed dolotem. Cel: własny albo najbliższy księżyc.
+Ten sam atak może mieć kilka fal FS, gdy własne floty wracają przed uderzeniem.
 """
 
 from __future__ import annotations
@@ -19,13 +20,21 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.data import SHIP_DRIVES
 from backend.bot.game.calc.flight import distance, fleet_duration_s, ship_speed
-from backend.bot.game.fleet.send import plan_load_dkm, scan_fleetdispatch, send_fleet
+from backend.bot.game.fleet.send import NoDeuteriumError, plan_load_dkm, scan_fleetdispatch, send_fleet
 from backend.bot.log import logger
 
 _ALARM_MISSIONS = {1, 2, 9}
 _IMMOBILE = {212, 217}
 _SPEEDS = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
 _SEND_TRIES = 3
+_RETURN_MARGIN_S = 20.0
+_AFTER_RETURN_S = 5.0
+_GROUP_GAP_S = 20.0
+_SWEEP_MIN_S = 60.0
+_SWEEP_MAX_S = 90.0
+_RETRY_MIN_S = 15.0
+_RETRY_MAX_S = 20.0
+_MIN_ATTACK_LEFT_S = 20.0
 
 # obiekty z żywym atakiem (pauza ekspo / dosył)
 _attacked_ids: set[str] = set()
@@ -567,6 +576,288 @@ def roll_flee_at(
     return float(arrival) - lead_s, lead_s
 
 
+def _is_own_fleet(fleet: dict[str, Any] | None) -> bool:
+    if not isinstance(fleet, dict):
+        return False
+    if fleet.get("is_own"):
+        return True
+    return str(fleet.get("relation") or "") == "own"
+
+
+def _pos16(coords: tuple[int, int, int]) -> bool:
+    return coords != (0, 0, 0) and coords[2] == 16
+
+
+def fleet_landing_place(fleet: dict[str, Any]) -> tuple[tuple[int, int, int], bool] | None:
+    """Gdzie wyląduje własna flota: powrót na dom, lot tam na cel."""
+    origin = parse_coords(fleet.get("origin_coords"))
+    dest = parse_coords(fleet.get("dest_coords"))
+    if fleet.get("return_flight"):
+        if _pos16(origin) and dest != (0, 0, 0) and not _pos16(dest):
+            return dest, bool(fleet.get("dest_moon"))
+        if origin != (0, 0, 0) and not _pos16(origin):
+            return origin, bool(fleet.get("origin_moon"))
+        if dest != (0, 0, 0) and not _pos16(dest):
+            return dest, bool(fleet.get("dest_moon"))
+        return None
+    if dest == (0, 0, 0) or _pos16(dest):
+        return None
+    return dest, bool(fleet.get("dest_moon"))
+
+
+def fleet_lands_on_object(fleet: dict[str, Any], obj: dict[str, Any]) -> bool:
+    if not _is_own_fleet(fleet):
+        return False
+    place = fleet_landing_place(fleet)
+    if place is None:
+        return False
+    land_c, land_moon = place
+    if land_c != _obj_coords(obj):
+        return False
+    return bool(land_moon) == bool(obj.get("is_moon"))
+
+
+def own_landing_etas(
+    fleets: list[dict[str, Any]] | None,
+    obj: dict[str, Any],
+    *,
+    attack_arrival: int,
+    now: float,
+) -> list[float]:
+    """ETA własnych flot lądujących na obiekcie przed atakiem (zapas 20 s)."""
+    limit = float(attack_arrival or 0) - _RETURN_MARGIN_S
+    out: list[float] = []
+    for fleet in fleets or []:
+        if not fleet_lands_on_object(fleet, obj):
+            continue
+        eta = float(fleet.get("arrival_time") or 0)
+        if eta <= 0:
+            continue
+        if eta >= limit:
+            continue
+        out.append(eta)
+    out.sort()
+    return out
+
+
+def returning_count_before_attack(
+    fleets: list[dict[str, Any]] | None,
+    obj: dict[str, Any],
+    *,
+    attack_arrival: int,
+    now: float,
+) -> int:
+    """Ile własnych flot jeszcze wraca na obiekt przed atakiem."""
+    n = 0
+    for eta in own_landing_etas(fleets, obj, attack_arrival=attack_arrival, now=now):
+        if float(eta) > float(now):
+            n += 1
+    return n
+
+
+def fs_deuterium_reserve(returning_count: int) -> int:
+    """Zapas D na kolejne fale. Ostatnia fala (0 powrotów) → 0, ładujemy do zera."""
+    n = max(0, int(returning_count or 0))
+    if n <= 0:
+        return 0
+    return min(1_000_000, max(200_000, 100_000 * n))
+
+
+def next_return_wave_at(
+    etas: list[float],
+    *,
+    attack_arrival: float,
+    now: float,
+) -> float | None:
+    """
+    Najbliższy powrót + 5 s.
+    Kilka dolotów w oknie ~20 s → jedna fala po ostatnim z grupy,
+    gdy do ataku zostaje zapas czasu.
+    """
+    if not etas:
+        return None
+    group_end = float(etas[0])
+    for eta in etas[1:]:
+        gap_ok = float(eta) - group_end <= _GROUP_GAP_S
+        time_ok = float(eta) + _AFTER_RETURN_S <= float(attack_arrival) - _MIN_ATTACK_LEFT_S
+        if gap_ok and time_ok:
+            group_end = float(eta)
+            continue
+        break
+    wave = group_end + _AFTER_RETURN_S
+    if wave < now:
+        wave = float(now)
+    if float(attack_arrival) - wave < _MIN_ATTACK_LEFT_S:
+        if float(attack_arrival) - now < _MIN_ATTACK_LEFT_S:
+            return None
+        wave = float(now)
+    return wave
+
+
+def roll_sweep_at(
+    arrival_time: int,
+    *,
+    rng: random.Random | None = None,
+) -> float:
+    dice = rng if rng is not None else random.Random()
+    lead = dice.uniform(_SWEEP_MIN_S, _SWEEP_MAX_S)
+    return float(arrival_time or 0) - lead
+
+
+def roll_retry_delay(*, rng: random.Random | None = None) -> float:
+    dice = rng if rng is not None else random.Random()
+    return dice.uniform(_RETRY_MIN_S, _RETRY_MAX_S)
+
+
+def attack_time_left(plan: dict[str, Any], now: float) -> float:
+    return float(int(plan.get("arrival_time") or 0) - now)
+
+
+def _landing_watch_key(fleet: dict[str, Any]) -> str:
+    eid = str(fleet.get("event_id") or "").strip()
+    if eid:
+        return eid
+    return "|".join(
+        [
+            str(int(fleet.get("mission_type") or 0)),
+            str(fleet.get("origin_coords") or ""),
+            str(fleet.get("dest_coords") or ""),
+            str(int(fleet.get("arrival_time") or 0)),
+        ]
+    )
+
+
+def refresh_landing_watch(
+    plan: dict[str, Any],
+    fleets: list[dict[str, Any]] | None,
+    obj: dict[str, Any],
+    *,
+    now: float,
+) -> bool:
+    """Zapamiętaj doloty; zniknięcie po ETA = coś wylądowało."""
+    attack_arrival = int(plan.get("arrival_time") or 0)
+    watch = dict(plan.get("watch_landings") or {})
+    live: dict[str, float] = {}
+    for fleet in fleets or []:
+        if not fleet_lands_on_object(fleet, obj):
+            continue
+        eta = float(fleet.get("arrival_time") or 0)
+        if eta <= 0:
+            continue
+        if eta >= float(attack_arrival) - _RETURN_MARGIN_S:
+            continue
+        live[_landing_watch_key(fleet)] = eta
+        if eta <= now + 1:
+            plan["landed_pending"] = True
+            plan["last_land_at"] = max(float(plan.get("last_land_at") or 0), eta)
+    landed = False
+    for key, eta in list(watch.items()):
+        if key in live:
+            continue
+        if float(eta) <= now + 2:
+            landed = True
+            plan["last_land_at"] = max(float(plan.get("last_land_at") or 0), float(eta), now)
+        watch.pop(key, None)
+    watch.update(live)
+    plan["watch_landings"] = watch
+    if landed:
+        plan["landed_pending"] = True
+    return bool(plan.get("landed_pending"))
+
+
+def schedule_followup_wave(
+    plan: dict[str, Any],
+    fleets: list[dict[str, Any]] | None,
+    *,
+    now: float,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """
+    Po fali / no_ships: kolejna fala po powrocie, ewentualny sweep, albo czysto.
+    """
+    obj = dict(plan.get("object") or {})
+    arrival = float(int(plan.get("arrival_time") or 0))
+    left = arrival - now
+    refresh_landing_watch(plan, fleets, obj, now=now)
+    last_wave = float(plan.get("last_wave_at") or 0)
+    if last_wave > 0 and float(plan.get("last_land_at") or 0) <= last_wave:
+        plan["landed_pending"] = False
+    etas = own_landing_etas(fleets, obj, attack_arrival=int(arrival), now=now)
+    if last_wave > 0:
+        etas = [eta for eta in etas if eta > last_wave]
+    retry_at = float(plan.get("retry_at") or 0)
+
+    if left < _MIN_ATTACK_LEFT_S:
+        plan["handled"] = True
+        plan["clean"] = True
+        plan["retry_at"] = 0
+        return plan
+
+    if retry_at > now:
+        plan["handled"] = False
+        plan["flee_at"] = retry_at
+        return plan
+
+    wave_at = next_return_wave_at(etas, attack_arrival=arrival, now=now)
+    if wave_at is not None:
+        plan["handled"] = False
+        plan["clean"] = False
+        plan["flee_at"] = float(wave_at)
+        plan["retry_at"] = 0
+        return plan
+
+    if bool(plan.get("landed_pending")) and not bool(plan.get("awaiting_sweep")):
+        plan["handled"] = False
+        plan["clean"] = False
+        plan["flee_at"] = float(now)
+        plan["retry_at"] = 0
+        return plan
+
+    sweep_at = float(plan.get("sweep_at") or 0)
+    if sweep_at <= 0 and arrival > 0:
+        sweep_at = roll_sweep_at(int(arrival), rng=rng)
+        plan["sweep_at"] = sweep_at
+    landed_any = bool(plan.get("landed_pending")) or float(plan.get("last_land_at") or 0) > 0
+    need_sweep = (
+        bool(plan.get("started"))
+        and landed_any
+        and not bool(plan.get("sweep_done"))
+        and sweep_at > 0
+        and sweep_at < arrival - _MIN_ATTACK_LEFT_S
+    )
+    if need_sweep:
+        plan["handled"] = False
+        plan["clean"] = False
+        plan["awaiting_sweep"] = True
+        plan["flee_at"] = float(now) if now >= sweep_at else sweep_at
+        return plan
+
+    plan["handled"] = True
+    plan["clean"] = True
+    plan["retry_at"] = 0
+    plan["awaiting_sweep"] = False
+    return plan
+
+
+def mark_retry(event_id: str, *, now: float | None = None, rng: random.Random | None = None) -> None:
+    ts = float(now if now is not None else time.time())
+    plans = _load_plans()
+    plan = plans.get(str(event_id))
+    if plan is None:
+        return
+    if attack_time_left(plan, ts) < _MIN_ATTACK_LEFT_S:
+        plan["handled"] = True
+        plan["clean"] = True
+        _save_plans(plans)
+        return
+    delay = roll_retry_delay(rng=rng)
+    plan["handled"] = False
+    plan["retry_at"] = ts + delay
+    plan["flee_at"] = ts + delay
+    _save_plans(plans)
+    logger.info("Alarm FS: ponowię za %.0fs (slot / chwilowy błąd)", delay)
+
+
 def sync_alarm_plans(
     fleets: list[dict[str, Any]] | None,
     objects: list[dict[str, Any]],
@@ -602,9 +893,36 @@ def sync_alarm_plans(
             plan = plans[eid]
             new_arrival = int(fleet.get("arrival_time") or plan.get("arrival_time") or 0)
             if int(plan.get("arrival_time") or 0) != new_arrival:
+                old_arrival = int(plan.get("arrival_time") or 0)
                 plan["arrival_time"] = new_arrival
+                sweep_lead = float(plan.get("sweep_lead_s") or 0)
+                if sweep_lead > 0:
+                    plan["sweep_at"] = float(new_arrival) - sweep_lead
+                elif old_arrival > 0 and float(plan.get("sweep_at") or 0) > 0:
+                    plan["sweep_at"] = float(plan.get("sweep_at") or 0) + (new_arrival - old_arrival)
                 changed = True
             plan["object"] = dict(obj)
+            if plan.get("started") and not plan.get("handled"):
+                before = (
+                    float(plan.get("flee_at") or 0),
+                    bool(plan.get("handled")),
+                    bool(plan.get("landed_pending")),
+                    dict(plan.get("watch_landings") or {}),
+                )
+                schedule_followup_wave(plan, fleets, now=float(ts), rng=rng)
+                after = (
+                    float(plan.get("flee_at") or 0),
+                    bool(plan.get("handled")),
+                    bool(plan.get("landed_pending")),
+                    dict(plan.get("watch_landings") or {}),
+                )
+                if after != before:
+                    changed = True
+            else:
+                watch_before = dict(plan.get("watch_landings") or {})
+                refresh_landing_watch(plan, fleets, obj, now=float(ts))
+                if dict(plan.get("watch_landings") or {}) != watch_before:
+                    changed = True
             continue
         flee_at, lead_s = roll_flee_at(
             int(fleet.get("arrival_time") or 0),
@@ -613,13 +931,15 @@ def sync_alarm_plans(
             lead_max_m=hi,
             rng=rng,
         )
+        sweep_lead = (rng if rng is not None else random.Random()).uniform(_SWEEP_MIN_S, _SWEEP_MAX_S)
+        arrival_i = int(fleet.get("arrival_time") or 0)
         plans[eid] = {
             "event_id": eid,
             "object_id": str(obj.get("id") or ""),
             "object": dict(obj),
             "dest_coords": str(fleet.get("dest_coords") or ""),
             "dest_moon": bool(fleet.get("dest_moon")),
-            "arrival_time": int(fleet.get("arrival_time") or 0),
+            "arrival_time": arrival_i,
             "mission_type": int(fleet.get("mission_type") or 0),
             "lead_s": lead_s,
             "flee_at": flee_at,
@@ -627,7 +947,18 @@ def sync_alarm_plans(
             "cancelled": False,
             "no_ships": False,
             "no_target": False,
+            "started": False,
+            "clean": False,
+            "waves_sent": 0,
+            "target": {},
+            "sweep_lead_s": sweep_lead,
+            "sweep_at": float(arrival_i) - sweep_lead if arrival_i else 0.0,
+            "sweep_done": False,
+            "landed_pending": False,
+            "watch_landings": {},
+            "retry_at": 0.0,
         }
+        refresh_landing_watch(plans[eid], fleets, obj, now=float(ts))
         changed = True
         logger.info(
             "Alarm FS: plan %s na %s, ucieczka za %.0fs (próg %.1f min)",
@@ -643,7 +974,7 @@ def sync_alarm_plans(
         expired = bool(arrival) and arrival < ts
         if eid in live_ids and not expired:
             continue
-        if plan.get("handled") or expired:
+        if plan.get("handled") or plan.get("started") or expired:
             plans.pop(eid, None)
             changed = True
             continue
@@ -688,6 +1019,29 @@ def mark_handled(event_id: str, **extra: Any) -> None:
     _save_plans(plans)
 
 
+def save_plan(event_id: str, plan: dict[str, Any]) -> None:
+    plans = _load_plans()
+    plans[str(event_id)] = dict(plan)
+    _save_plans(plans)
+
+
+def _saved_target(plan: dict[str, Any]) -> dict[str, Any] | None:
+    target = plan.get("target")
+    if not isinstance(target, dict):
+        return None
+    if not str(target.get("id") or "").strip():
+        return None
+    if int(target.get("galaxy") or 0) <= 0:
+        return None
+    return dict(target)
+
+
+def _slots_full(scan: dict[str, Any]) -> bool:
+    maximum = int(scan.get("maxFleetCount") or 0)
+    used = int(scan.get("fleetCount") or 0)
+    return maximum > 0 and used >= maximum
+
+
 def _ships_from_scan(scan: dict[str, Any]) -> dict[int, int]:
     return movable_ships(scan.get("shipsOnPlanet") or [])
 
@@ -727,11 +1081,52 @@ def _notify(msg: str, *, ping: bool = False) -> None:
         logger.debug("alarm fs discord: %s", exc)
 
 
-def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> None:
+def _finish_wave(
+    eid: str,
+    plan: dict[str, Any],
+    fleets: list[dict[str, Any]] | None,
+    *,
+    now: float | None = None,
+    sweep: bool = False,
+) -> None:
+    ts = float(now if now is not None else time.time())
+    stored = _load_plans().get(eid) or {}
+    live = dict(stored)
+    live.update(plan)
+    live["started"] = True
+    live["retry_at"] = 0
+    live["last_wave_at"] = ts
+    live["landed_pending"] = False
+    live["awaiting_sweep"] = False
+    if sweep:
+        live["sweep_done"] = True
+    schedule_followup_wave(live, fleets, now=ts)
+    save_plan(eid, live)
+    if live.get("handled"):
+        logger.info("Alarm FS: %s — obiekt czysty, koniec fal", eid)
+    else:
+        logger.info(
+            "Alarm FS: %s — kolejna fala za %.0fs",
+            eid,
+            max(0.0, float(live.get("flee_at") or 0) - ts),
+        )
+
+
+def _execute_plan(
+    page,
+    plan: dict[str, Any],
+    objects: list[dict[str, Any]],
+    fleets: list[dict[str, Any]] | None = None,
+) -> None:
     origin = dict(plan.get("object") or {})
     origin_id = str(origin.get("id") or plan.get("object_id") or "")
     eid = str(plan.get("event_id") or "")
     name = str(origin.get("name") or origin_id)
+    now = time.time()
+    sweep = bool(plan.get("awaiting_sweep"))
+    if plan.get("started") and attack_time_left(plan, now) < _MIN_ATTACK_LEFT_S:
+        mark_handled(eid, clean=True)
+        return
 
     from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
 
@@ -742,14 +1137,23 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
         logger.info("Alarm FS: %s — Flota jeszcze niegotowa, ponowię", name)
         return
     scan = scan_fleetdispatch(page)
+    if _slots_full(scan):
+        logger.info("Alarm FS: %s — brak wolnego slotu floty", name)
+        mark_retry(eid, now=now)
+        return
     ships = _ships_from_scan(scan)
     if not ships:
         logger.info("Alarm FS: %s — brak ruchomych statków", name)
-        _notify(f"Alarm FS: {name} — brak statków do ewakuacji.")
-        mark_handled(eid, no_ships=True)
+        if not plan.get("started"):
+            _notify(f"Alarm FS: {name} — brak statków do ewakuacji.")
+        live = dict(plan)
+        live["no_ships"] = True
+        _finish_wave(eid, live, fleets, now=now, sweep=sweep)
         return
 
-    target = pick_fs_target(origin, objects, ships=ships)
+    target = _saved_target(plan)
+    if target is None:
+        target = pick_fs_target(origin, objects, ships=ships)
     if target is None:
         logger.info("Alarm FS: %s — brak innego księżyca", name)
         _notify(
@@ -758,6 +1162,30 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
         )
         mark_handled(eid, no_target=True)
         return
+
+    live_fleets = fleets
+    try:
+        from backend.bot.game.fleet_watch.store import get_live_snapshot
+
+        snap_fleets = list(get_live_snapshot().get("fleets") or [])
+        if snap_fleets:
+            live_fleets = snap_fleets
+    except Exception:
+        live_fleets = fleets
+    returning_n = returning_count_before_attack(
+        live_fleets,
+        origin,
+        attack_arrival=int(plan.get("arrival_time") or 0),
+        now=now,
+    )
+    reserve_d = fs_deuterium_reserve(returning_n)
+    if reserve_d > 0:
+        logger.info(
+            "Alarm FS: %s — wraca %s flot, zostawiam %s deuteru na kolejne fale",
+            name,
+            returning_n,
+            reserve_d,
+        )
 
     last_exc: Exception | None = None
     for attempt in range(1, _SEND_TRIES + 1):
@@ -775,16 +1203,29 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
                 speed_percent=int(target["speed_percent"]),
                 max_cargo_dkm=True,
                 send_all_ships=True,
+                deuterium_reserve=reserve_d,
             )
             last_exc = None
             break
         except StopRequested:
             raise
+        except NoDeuteriumError as exc:
+            logger.info(
+                "Alarm FS: %s — brak deuteru (jest %s, potrzeba %s)",
+                name,
+                exc.have,
+                exc.need,
+            )
+            mark_retry(eid, now=now)
+            return
         except Exception as exc:
             if "brak_statkow" in str(exc):
                 logger.info("Alarm FS: %s — brak statków do ewakuacji.", name)
-                _notify(f"Alarm FS: {name} — brak statków do ewakuacji.")
-                mark_handled(eid, no_ships=True)
+                if not plan.get("started"):
+                    _notify(f"Alarm FS: {name} — brak statków do ewakuacji.")
+                live = dict(plan)
+                live["no_ships"] = True
+                _finish_wave(eid, live, fleets, now=now, sweep=sweep)
                 return
             last_exc = exc
             logger.debug("Alarm FS: próba %s/%s — %s", attempt, _SEND_TRIES, exc)
@@ -796,10 +1237,13 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
             f"Alarm FS BŁĄD: {name} → {target.get('name')} — {last_exc}",
             ping=True,
         )
-        mark_handled(eid, send_failed=True)
+        mark_retry(eid, now=now)
         return
 
-    mark_handled(eid)
+    live = dict(plan)
+    live["target"] = dict(target)
+    live["waves_sent"] = int(plan.get("waves_sent") or 0) + 1
+    live["no_ships"] = False
     if origin.get("is_moon") and target.get("is_moon"):
         try:
             from backend.bot.game.account.hub_resolve import remember_hub_fs
@@ -815,12 +1259,21 @@ def _execute_plan(page, plan: dict[str, Any], objects: list[dict[str, Any]]) -> 
     except Exception as exc:
         logger.debug("alarm fs eventlist: %s", exc)
 
-    from backend.bot.game.fleet_watch.store import format_eta
+    from backend.bot.game.fleet_watch.store import format_eta, get_live_snapshot
+
+    fresh = fleets
+    try:
+        fresh = list(get_live_snapshot().get("fleets") or []) or fleets
+    except Exception:
+        fresh = fleets
+    _finish_wave(eid, live, fresh, now=time.time(), sweep=sweep)
 
     eta_atk = max(0, int(plan.get("arrival_time") or 0) - int(time.time()))
+    wave_n = int(live.get("waves_sent") or 1)
     _notify(
-        "Alarm FS: %s [%s] → %s [%s] | %s%% | lot %s | ETA ataku %s"
+        "Alarm FS fala %s: %s [%s] → %s [%s] | %s%% | lot %s | ETA ataku %s"
         % (
+            wave_n,
             name,
             coords_text(origin),
             target.get("name"),
@@ -906,7 +1359,7 @@ def tick_alarm_fs_on_page(page) -> None:
     _busy = True
     try:
         control.set_state(STATE_RUNNING, "alarm FS — ucieczka")
-        _execute_plan(page, due[0], objects)
+        _execute_plan(page, due[0], objects, fleets)
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:
         raise
@@ -935,6 +1388,11 @@ __all__ = [
     "plan_load_dkm",
     "reset_alarm_fs_state",
     "roll_flee_at",
+    "schedule_followup_wave",
     "sync_alarm_plans",
     "tick_alarm_fs",
+    "next_return_wave_at",
+    "own_landing_etas",
+    "returning_count_before_attack",
+    "fs_deuterium_reserve",
 ]

@@ -28,7 +28,7 @@ from backend.bot.game.fleet.alarm_fs import (
     attacked_object_ids,
     movable_ships,
 )
-from backend.bot.game.fleet.send import scan_fleetdispatch, send_fleet
+from backend.bot.game.fleet.send import NoDeuteriumError, scan_fleetdispatch, send_fleet
 from backend.bot.log import logger
 
 _COOLDOWN_S = 180.0
@@ -472,6 +472,15 @@ def _send_sweep(page, plan: dict[str, Any]) -> bool:
         )
     except StopRequested:
         raise
+    except NoDeuteriumError as exc:
+        from backend.bot.game.fleet.fuel_wait import set_fuel_wait
+
+        set_fuel_wait(
+            origin_id,
+            need_deut=int(exc.need or exc.consumption),
+            have=int(exc.have or 0),
+        )
+        return False
     except Exception as exc:
         if "brak_statkow" in str(exc):
             logger.info("Zwózka: %s — brak statków", origin_id)
@@ -525,6 +534,10 @@ def tick_hub_sweep(context) -> None:
 
     step = plans[0]
     moon_id = str(step.get("moon_id") or "")
+    from backend.bot.game.fleet.fuel_wait import fuel_wait_blocks, origin_deuterium
+
+    if moon_id and fuel_wait_blocks(moon_id, deuterium=origin_deuterium(moon_id)):
+        return
     _busy = True
     try:
         control.set_state(STATE_RUNNING, "zwózka na hub")

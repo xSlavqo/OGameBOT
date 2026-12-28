@@ -104,7 +104,7 @@ def save_from_bar(data: dict[str, Any] | None) -> bool:
             return None
         return n if n > 0 else None
 
-    return save_hub_bar(
+    ok = save_hub_bar(
         pid,
         int(metal),
         int(crystal),
@@ -113,6 +113,29 @@ def save_from_bar(data: dict[str, Any] | None) -> bool:
         storage_crystal=_cap("storage_crystal"),
         storage_deuterium=_cap("storage_deuterium"),
     )
+    try:
+        from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
+
+        maybe_clear_fuel_wait(pid, int(deuterium))
+    except Exception:
+        pass
+    if ok:
+        _clear_needs_sync_after_bar(pid)
+    return ok
+
+
+def _clear_needs_sync_after_bar(pid: str) -> None:
+    """Udany pasek księżyca zdejmuje needs_sync — correct_planet_stocks widzi tylko planety."""
+    moon_id = str(pid or "").strip()
+    if not moon_id:
+        return
+    try:
+        from backend.bot.game.fleet_watch.pending_transports import mark_planet_synced, planet_needs_sync
+
+        if planet_needs_sync(moon_id):
+            mark_planet_synced(moon_id)
+    except Exception:
+        pass
 
 
 def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str) -> bool:
@@ -121,12 +144,20 @@ def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str) -> bool:
     origin = str(scan.get("originPlanetId") or "").strip() or str(pid or "").strip()
     if not origin or not pid_is_own_moon(origin):
         return False
-    return save_hub_bar(
+    deut = int(scan.get("deuteriumOnPlanet") or 0)
+    ok = save_hub_bar(
         origin,
         int(scan.get("metalOnPlanet") or 0),
         int(scan.get("crystalOnPlanet") or 0),
-        int(scan.get("deuteriumOnPlanet") or 0),
+        deut,
     )
+    try:
+        from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
+
+        maybe_clear_fuel_wait(origin, deut)
+    except Exception:
+        pass
+    return ok
 
 
 def _hub_near(stock: dict[str, int], target: dict[str, int], cargo: dict[str, int]) -> bool:

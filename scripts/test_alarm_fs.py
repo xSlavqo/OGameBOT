@@ -25,12 +25,17 @@ from backend.bot.game.fleet.alarm_fs import (
     collect_alarm_attacks,
     dispatch_dest_blocked,
     dispatch_paused_by_alarm,
+    due_plans,
     expeditions_paused_by_alarm,
+    fs_deuterium_reserve,
     is_alarm_attack,
+    next_return_wave_at,
     pick_fs_target,
     plan_load_dkm,
     reset_alarm_fs_state,
+    returning_count_before_attack,
     roll_flee_at,
+    schedule_followup_wave,
     sync_alarm_plans,
 )
 from backend.bot.game.nav.left import _already_here
@@ -142,6 +147,35 @@ def _fleet(**kwargs) -> dict:
     }
     row.update(kwargs)
     return row
+
+
+def _expo_return(**kwargs) -> dict:
+    row = {
+        "event_id": "expo-r1",
+        "mission_type": 15,
+        "return_flight": True,
+        "relation": "own",
+        "is_own": True,
+        "origin_coords": "1:10:8",
+        "origin_moon": False,
+        "dest_coords": "1:10:16",
+        "dest_moon": False,
+        "arrival_time": int(time.time()) + 90,
+    }
+    row.update(kwargs)
+    return row
+
+
+def _save_plan(plan: dict) -> None:
+    from backend.bot.game.account.store import mutate_account
+
+    def _apply(account):
+        plans = dict(account.alarm_fs_plans or {})
+        plans[str(plan.get("event_id"))] = dict(plan)
+        account.alarm_fs_plans = plans
+        return True
+
+    mutate_account(_apply, save=True)
 
 
 def test_ignore_spy_and_returns() -> None:
@@ -272,6 +306,11 @@ def test_cargo_priority_dkm() -> None:
     assert loaded3["crystal"] == 40_000
     assert loaded3["metal"] == 10_500
     assert plan_load_dkm_send(stock, cargo_cap=12_000, fuel=500) == loaded
+
+    reserved = plan_load_dkm(stock, cargo_cap=80_000, fuel=500, deuterium_reserve=10_000)
+    assert reserved["deuterium"] == 19_500
+    assert reserved["crystal"] == 40_000
+    assert reserved["metal"] == 20_500
 
 
 def test_skip_zero_cargo_fields() -> None:
@@ -509,6 +548,351 @@ def test_send_uses_send_all_ships() -> None:
     reset_alarm_fs_state()
 
 
+def _base_started_plan(now: int, arrival: int) -> dict:
+    return {
+        "event_id": "atk-1",
+        "object_id": "11",
+        "object": dict(PLANET_A),
+        "dest_coords": "1:10:8",
+        "dest_moon": False,
+        "arrival_time": arrival,
+        "mission_type": 1,
+        "lead_s": 300.0,
+        "flee_at": float(now),
+        "handled": False,
+        "cancelled": False,
+        "started": True,
+        "clean": False,
+        "waves_sent": 1,
+        "no_ships": False,
+        "target": {
+            "id": "91",
+            "name": "Dom (k)",
+            "galaxy": 1,
+            "system": 10,
+            "position": 8,
+            "coords": "1:10:8",
+            "is_moon": True,
+            "speed_percent": 100,
+            "flight_s": 12,
+        },
+        "sweep_lead_s": 75.0,
+        "sweep_at": float(arrival) - 75.0,
+        "sweep_done": False,
+        "landed_pending": False,
+        "watch_landings": {},
+        "retry_at": 0.0,
+        "last_wave_at": float(now),
+        "last_land_at": 0.0,
+        "awaiting_sweep": False,
+    }
+
+
+def test_second_wave_after_expo_return() -> None:
+    """(a) Po 1. FS wraca ekspo → 2. fala na ten sam cel, max ładunek."""
+    from unittest.mock import patch
+
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    _use_temp_account()
+    reset_alarm_fs_state()
+    now = int(time.time())
+    arrival = now + 180
+    plan = _base_started_plan(now - 30, arrival)
+    ret_eta = now + 40
+    fleets = [_fleet(arrival_time=arrival), _expo_return(arrival_time=ret_eta)]
+    schedule_followup_wave(plan, fleets, now=float(now))
+    assert plan.get("handled") is False, plan
+    assert abs(float(plan.get("flee_at") or 0) - (ret_eta + 5)) < 1.0, plan
+    _save_plan(plan)
+
+    later = ret_eta + 5
+    due = due_plans(now=float(later))
+    assert due and due[0]["event_id"] == "atk-1", due
+
+    captured: dict = {}
+
+    def fake_send(page, **kwargs):
+        captured.update(kwargs)
+
+    scan = {
+        "shipsOnPlanet": [{"id": 203, "number": 8}],
+        "fleetCount": 1,
+        "maxFleetCount": 8,
+    }
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.open_fleet_page"),
+        patch.object(alarm_mod, "human_delay"),
+        patch.object(alarm_mod, "_wait_fleet_ships", return_value=True),
+        patch.object(alarm_mod, "scan_fleetdispatch", return_value=scan),
+        patch.object(alarm_mod, "send_fleet", side_effect=fake_send),
+        patch.object(alarm_mod, "_notify"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+        patch("backend.bot.game.fleet_watch.store.get_live_snapshot", return_value={"fleets": fleets}),
+        patch.object(alarm_mod.time, "time", return_value=float(later)),
+    ):
+        alarm_mod._execute_plan(_Page(), due[0], [PLANET_A, MOON_A], fleets)
+
+    assert captured.get("galaxy") == 1, captured
+    assert captured.get("system") == 10, captured
+    assert captured.get("position") == 8, captured
+    assert captured.get("max_cargo_dkm") is True, captured
+    assert captured.get("send_all_ships") is True, captured
+    saved = alarm_mod.alarm_fs_plans().get("atk-1") or {}
+    assert int((saved.get("target") or {}).get("id") or 0) == 91 or str(
+        (saved.get("target") or {}).get("id")
+    ) == "91"
+    reset_alarm_fs_state()
+
+
+def test_fs_after_no_ships_when_expo_returns() -> None:
+    """(b) Najpierw no_ships, potem ekspo wraca przed atakiem → FS po powrocie."""
+    from unittest.mock import patch
+
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    _use_temp_account()
+    reset_alarm_fs_state()
+    now = int(time.time())
+    arrival = now + 200
+    plan = _base_started_plan(now, arrival)
+    plan["waves_sent"] = 0
+    plan["no_ships"] = True
+    plan["target"] = {}
+    ret_eta = now + 50
+    fleets = [_fleet(arrival_time=arrival), _expo_return(arrival_time=ret_eta)]
+    alarm_mod._finish_wave("atk-1", plan, fleets, now=float(now))
+    saved = alarm_mod.alarm_fs_plans().get("atk-1") or {}
+    assert saved.get("handled") is False, saved
+    assert abs(float(saved.get("flee_at") or 0) - (ret_eta + 5)) < 1.0, saved
+
+    later = ret_eta + 6
+    due = due_plans(now=float(later))
+    assert due, due
+    captured: dict = {}
+
+    def fake_send(page, **kwargs):
+        captured.update(kwargs)
+
+    scan = {
+        "shipsOnPlanet": [{"id": 203, "number": 12}],
+        "fleetCount": 0,
+        "maxFleetCount": 8,
+    }
+    target = {
+        "id": "91",
+        "name": "Dom (k)",
+        "galaxy": 1,
+        "system": 10,
+        "position": 8,
+        "coords": "1:10:8",
+        "is_moon": True,
+        "speed_percent": 100,
+        "flight_s": 12,
+    }
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.open_fleet_page"),
+        patch.object(alarm_mod, "human_delay"),
+        patch.object(alarm_mod, "_wait_fleet_ships", return_value=True),
+        patch.object(alarm_mod, "scan_fleetdispatch", return_value=scan),
+        patch.object(alarm_mod, "pick_fs_target", return_value=target),
+        patch.object(alarm_mod, "send_fleet", side_effect=fake_send),
+        patch.object(alarm_mod, "_notify"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+        patch(
+            "backend.bot.game.fleet_watch.store.get_live_snapshot",
+            return_value={"fleets": [_fleet(arrival_time=arrival)]},
+        ),
+        patch.object(alarm_mod.time, "time", return_value=float(later)),
+    ):
+        alarm_mod._execute_plan(_Page(), due[0], [PLANET_A, MOON_A], [_fleet(arrival_time=arrival)])
+
+    assert captured.get("send_all_ships") is True, captured
+    assert captured.get("max_cargo_dkm") is True, captured
+    reset_alarm_fs_state()
+
+
+def test_no_ships_no_returns_no_loop() -> None:
+    """(c) Brak statków i brak powrotów → plan zamknięty, bez ponownego due."""
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    _use_temp_account()
+    reset_alarm_fs_state()
+    now = int(time.time())
+    arrival = now + 200
+    plan = _base_started_plan(now, arrival)
+    plan["waves_sent"] = 0
+    plan["target"] = {}
+    fleets = [_fleet(arrival_time=arrival)]
+    alarm_mod._finish_wave("atk-1", plan, fleets, now=float(now))
+    saved = alarm_mod.alarm_fs_plans().get("atk-1") or {}
+    assert saved.get("handled") is True, saved
+    assert saved.get("clean") is True, saved
+    assert due_plans(now=float(now) + 10) == []
+    sync_alarm_plans(fleets, [PLANET_A, MOON_A], now=now + 15)
+    again = alarm_mod.alarm_fs_plans().get("atk-1") or {}
+    assert again.get("handled") is True, again
+    assert due_plans(now=float(now) + 20) == []
+    reset_alarm_fs_state()
+
+
+def test_fs_deuterium_reserve_formula() -> None:
+    assert fs_deuterium_reserve(0) == 0
+    assert fs_deuterium_reserve(1) == 200_000
+    assert fs_deuterium_reserve(2) == 200_000
+    assert fs_deuterium_reserve(3) == 300_000
+    assert fs_deuterium_reserve(10) == 1_000_000
+    assert fs_deuterium_reserve(12) == 1_000_000
+
+
+def test_multiwave_fs_keeps_deuterium_reserve() -> None:
+    """Gdy ekspo jeszcze wraca, fala FS zostawia reserve_d; ostatnia fala bierze D do 0."""
+    from unittest.mock import patch
+
+    from backend.bot.game.fleet import alarm_fs as alarm_mod
+
+    _use_temp_account()
+    reset_alarm_fs_state()
+    now = int(time.time())
+    arrival = now + 240
+    later_eta = now + 80
+    origin = dict(PLANET_A)
+    fleets_mid = [
+        _fleet(arrival_time=arrival),
+        _expo_return(event_id="expo-r1", arrival_time=later_eta),
+        _expo_return(event_id="expo-r2", arrival_time=later_eta + 15),
+    ]
+    n_mid = returning_count_before_attack(
+        fleets_mid,
+        origin,
+        attack_arrival=arrival,
+        now=float(now),
+    )
+    assert n_mid == 2, n_mid
+    assert fs_deuterium_reserve(n_mid) == 200_000
+
+    captured_mid: dict = {}
+
+    def fake_send_mid(page, **kwargs):
+        captured_mid.update(kwargs)
+
+    plan_mid = {
+        "event_id": "atk-reserve",
+        "object_id": "11",
+        "object": origin,
+        "arrival_time": arrival,
+        "started": True,
+        "target": {
+            "id": "91",
+            "name": "Dom (k)",
+            "galaxy": 1,
+            "system": 10,
+            "position": 8,
+            "coords": "1:10:8",
+            "is_moon": True,
+            "speed_percent": 100,
+            "flight_s": 12,
+        },
+    }
+    scan = {
+        "shipsOnPlanet": [{"id": 203, "number": 8}],
+        "fleetCount": 1,
+        "maxFleetCount": 8,
+        "deuteriumOnPlanet": 800_000,
+        "crystalOnPlanet": 10_000,
+        "metalOnPlanet": 10_000,
+        "maxresources": 2_000_000,
+        "consumption": 1_000,
+    }
+
+    class _Page:
+        url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.open_fleet_page"),
+        patch.object(alarm_mod, "human_delay"),
+        patch.object(alarm_mod, "_wait_fleet_ships", return_value=True),
+        patch.object(alarm_mod, "scan_fleetdispatch", return_value=scan),
+        patch.object(alarm_mod, "send_fleet", side_effect=fake_send_mid),
+        patch.object(alarm_mod, "_notify"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+        patch("backend.bot.game.fleet_watch.store.get_live_snapshot", return_value={"fleets": fleets_mid}),
+        patch.object(alarm_mod.time, "time", return_value=float(now)),
+    ):
+        alarm_mod._execute_plan(_Page(), plan_mid, [PLANET_A, MOON_A], fleets_mid)
+
+    assert captured_mid.get("max_cargo_dkm") is True, captured_mid
+    assert int(captured_mid.get("deuterium_reserve") or 0) == 200_000, captured_mid
+    loaded_mid = plan_load_dkm(
+        {"metal": 10_000, "crystal": 10_000, "deuterium": 800_000},
+        cargo_cap=2_000_000,
+        fuel=1_000,
+        deuterium_reserve=int(captured_mid.get("deuterium_reserve") or 0),
+    )
+    assert loaded_mid["deuterium"] == 599_000, loaded_mid
+
+    fleets_last = [_fleet(arrival_time=arrival)]
+    n_last = returning_count_before_attack(
+        fleets_last,
+        origin,
+        attack_arrival=arrival,
+        now=float(now),
+    )
+    assert n_last == 0, n_last
+    captured_last: dict = {}
+
+    def fake_send_last(page, **kwargs):
+        captured_last.update(kwargs)
+
+    plan_last = dict(plan_mid)
+    plan_last["event_id"] = "atk-last"
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.open_fleet_page"),
+        patch.object(alarm_mod, "human_delay"),
+        patch.object(alarm_mod, "_wait_fleet_ships", return_value=True),
+        patch.object(alarm_mod, "scan_fleetdispatch", return_value=scan),
+        patch.object(alarm_mod, "send_fleet", side_effect=fake_send_last),
+        patch.object(alarm_mod, "_notify"),
+        patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+        patch("backend.bot.game.fleet_watch.store.get_live_snapshot", return_value={"fleets": fleets_last}),
+        patch.object(alarm_mod.time, "time", return_value=float(now)),
+    ):
+        alarm_mod._execute_plan(_Page(), plan_last, [PLANET_A, MOON_A], fleets_last)
+
+    assert int(captured_last.get("deuterium_reserve") or 0) == 0, captured_last
+    loaded_last = plan_load_dkm(
+        {"metal": 10_000, "crystal": 10_000, "deuterium": 800_000},
+        cargo_cap=2_000_000,
+        fuel=1_000,
+        deuterium_reserve=int(captured_last.get("deuterium_reserve") or 0),
+    )
+    assert loaded_last["deuterium"] == 799_000, loaded_last
+    reset_alarm_fs_state()
+
+
+def test_group_returns_in_short_window() -> None:
+    now = 1_000_000.0
+    wave = next_return_wave_at(
+        [now + 10, now + 25],
+        attack_arrival=now + 180,
+        now=now,
+    )
+    assert wave is not None
+    assert abs(wave - (now + 30)) < 1e-6, wave
+
+
 def test_flee_now_when_late() -> None:
     now = 1_000_000
     flee_at, lead_s = roll_flee_at(
@@ -572,8 +956,14 @@ def main() -> None:
     test_flee_now_when_late()
     test_fleet_not_ready_on_movement()
     test_send_uses_send_all_ships()
+    test_second_wave_after_expo_return()
+    test_fs_after_no_ships_when_expo_returns()
+    test_no_ships_no_returns_no_loop()
+    test_fs_deuterium_reserve_formula()
+    test_multiwave_fs_keeps_deuterium_reserve()
+    test_group_returns_in_short_window()
     test_web_panel_free_port()
-    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, restart planu, brak księżyca, Flota, sendall, WWW")
+    print("OK: alarm FS — szpieg/powrót, cel/prędkość, DKM, anulowanie, pauza, restart planu, brak księżyca, Flota, sendall, fale powrotów, zapas D, WWW")
 
 
 if __name__ == "__main__":

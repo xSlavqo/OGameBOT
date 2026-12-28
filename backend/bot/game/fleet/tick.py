@@ -27,7 +27,7 @@ from backend.bot.game.account.hub_resolve import (
     hub_in_flight,
 )
 from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
-from backend.bot.game.fleet.send import pack_transports, scan_fleetdispatch, send_fleet
+from backend.bot.game.fleet.send import NoDeuteriumError, pack_transports, scan_fleetdispatch, send_fleet
 from backend.bot.game.fleet_watch import (
     get_live_snapshot,
     refresh_eventlist_now,
@@ -160,6 +160,11 @@ def _run_dispatch(context) -> None:
 
     if dispatch_paused_by_alarm(str(hub.id)):
         _log_skip("pauza — atak na hub")
+        return
+    from backend.bot.game.fleet.fuel_wait import fuel_wait_blocks, origin_deuterium
+
+    if fuel_wait_blocks(str(hub.id), deuterium=origin_deuterium(str(hub.id))):
+        _log_skip("czekam na deuter na hubie")
         return
     if hub.is_moon:
         from backend.bot.game.account.hub_scan import save_from_bar
@@ -479,6 +484,15 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
                 speed_percent=100,
                 cargo=cargo,
             )
+        except NoDeuteriumError as exc:
+            from backend.bot.game.fleet.fuel_wait import set_fuel_wait
+
+            set_fuel_wait(
+                origin_id,
+                need_deut=int(exc.need or exc.consumption),
+                have=int(exc.have or 0),
+            )
+            break
         except Exception as exc:
             logger.error("dosył → %s: %s", row.get("name"), exc)
             break

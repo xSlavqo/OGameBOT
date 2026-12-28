@@ -1102,6 +1102,8 @@ class Account:
         self.dispatch_last: dict[str, Any] = {}
         # Stan fali ekspo — restart nie gubi przerwy / fill_remaining.
         self.expedition_state: dict[str, Any] = blank_expedition_state()
+        # Czekanie na deuter: origin_id → need_deut + fuel_wait_until.
+        self.fuel_wait: dict[str, dict[str, Any]] = {}
         # Odkrycia FŻ: kursory układów i liczniki — restart nic nie gubi.
         self.lf_discovery_state: dict[str, Any] = blank_lf_discovery_state()
         # Artefakty FŻ są wspólne dla konta (pasek na lfresearch).
@@ -1204,6 +1206,7 @@ class Account:
             "fleet_slots": copy_fleet_slots(self.fleet_slots),
             "dispatch_last": copy_dispatch_last(self.dispatch_last),
             "expedition_state": copy_expedition_state(self.expedition_state),
+            "fuel_wait": copy_fuel_wait(self.fuel_wait),
             "lf_discovery_state": copy_lf_discovery_state(self.lf_discovery_state),
             "lf_artifacts": int(self.lf_artifacts or 0),
             "lf_artifacts_cap": int(self.lf_artifacts_cap or 0),
@@ -1253,6 +1256,7 @@ class Account:
         account.fleet_slots = copy_fleet_slots(raw.get("fleet_slots"))
         account.dispatch_last = copy_dispatch_last(raw.get("dispatch_last"))
         account.expedition_state = copy_expedition_state(raw.get("expedition_state"))
+        account.fuel_wait = copy_fuel_wait(raw.get("fuel_wait"))
         account.lf_discovery_state = copy_lf_discovery_state(raw.get("lf_discovery_state"))
         account.lf_artifacts = max(0, _int(raw.get("lf_artifacts")))
         account.lf_artifacts_cap = max(0, _int(raw.get("lf_artifacts_cap")))
@@ -1536,6 +1540,12 @@ def copy_alarm_fs_plans(raw: Any) -> dict[str, dict[str, Any]]:
         obj = item.get("object")
         if isinstance(obj, dict):
             item["object"] = dict(obj)
+        target = item.get("target")
+        if isinstance(target, dict):
+            item["target"] = dict(target)
+        watch = item.get("watch_landings")
+        if isinstance(watch, dict):
+            item["watch_landings"] = dict(watch)
         out[eid] = item
     return out
 
@@ -1603,6 +1613,12 @@ def copy_lf_discovery_state(raw: Any) -> dict[str, Any]:
     data["last_run_at"] = _float(raw.get("last_run_at"))
     data["wave_fleet_used"] = max(0, _int(raw.get("wave_fleet_used")))
     return data
+
+
+def copy_fuel_wait(raw: Any) -> dict[str, dict[str, Any]]:
+    from backend.bot.game.fleet.fuel_wait import copy_fuel_wait as _copy
+
+    return _copy(raw)
 
 
 def copy_expedition_state(raw: Any) -> dict[str, Any]:

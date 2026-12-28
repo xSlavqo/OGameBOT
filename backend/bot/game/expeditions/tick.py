@@ -367,6 +367,15 @@ def _tick_expeditions_body(context) -> None:
         logger.debug("ekspo: pauza — aktywny atak na obiekt startu")
         return
 
+    from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+    from backend.bot.game.account.store import load_account
+    from backend.bot.game.fleet.fuel_wait import fuel_wait_blocks, origin_deuterium
+
+    home_wait = get_active_expedition_home_id(load_account(), settings)
+    if home_wait and fuel_wait_blocks(home_wait, deuterium=origin_deuterium(home_wait)):
+        logger.debug("ekspo: czekam na deuter na %s", home_wait)
+        return
+
     # Dosył dopiero gdy wszystkie ekspo lecą (tick_dispatch). Nie przed falą.
 
     _wave_busy = True
@@ -405,7 +414,14 @@ def _tick_expeditions_body(context) -> None:
             )
         else:
             _fill_remaining = False
-        if sent <= 0:
+        from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
+        from backend.bot.game.account.store import load_account
+        from backend.bot.game.fleet.fuel_wait import fuel_wait_blocks
+
+        home_wait = get_active_expedition_home_id(load_account(), settings)
+        if sent <= 0 and home_wait and fuel_wait_blocks(home_wait):
+            logger.debug("ekspo: pusta fala — czekam na deuter")
+        elif sent <= 0:
             delay = random.uniform(60.0, 90.0)
             _wake_ready_at = time.time() + delay
             logger.debug("ekspo: pusta próba — kolejna za %.0fs", delay)
@@ -829,6 +845,37 @@ def _run_wave(page) -> tuple[int, int]:
         free,
         systems,
     )
+
+    from backend.bot.game.fleet.fuel_wait import (
+        estimate_expo_wave_deut,
+        origin_deuterium,
+        remember_expo_consumption,
+        set_fuel_wait,
+    )
+    from backend.bot.game.fleet.send import NoDeuteriumError
+
+    origin_id = str(scan.get("originPlanetId") or home_id or "").strip()
+    have_d = int(scan.get("deuteriumOnPlanet") or 0)
+    if have_d <= 0 and origin_id:
+        have_d = origin_deuterium(origin_id)
+    wave_need = estimate_expo_wave_deut(
+        fleets,
+        systems,
+        galaxy=galaxy,
+        home_system=home_system,
+        home_pos=home_pos,
+        speed_percent=speed,
+        origin_id=origin_id,
+    )
+    if wave_need > 0 and have_d < wave_need:
+        set_fuel_wait(
+            origin_id,
+            need_deut=wave_need,
+            have=have_d,
+            wave_n=planned,
+        )
+        return 0, 0
+
     sent = 0
 
     for i, (composition, system) in enumerate(zip(fleets, systems)):
@@ -858,6 +905,7 @@ def _run_wave(page) -> tuple[int, int]:
             composition,
         )
         ok_send = False
+        wave_n = planned if i == 0 else 0
         try:
             send_one_expedition(
                 page,
@@ -866,8 +914,22 @@ def _run_wave(page) -> tuple[int, int]:
                 system=system,
                 speed_percent=speed,
                 duration_h=hours,
+                wave_count=wave_n,
             )
             ok_send = True
+        except NoDeuteriumError as exc:
+            have_now = int(exc.have or have_d)
+            need_now = int(exc.need or wave_need or exc.consumption)
+            if i == 0 and planned > 1 and int(exc.consumption or 0) > 0:
+                remember_expo_consumption(origin_id, int(exc.consumption))
+                need_now = max(need_now, planned * int(exc.consumption))
+            set_fuel_wait(
+                origin_id,
+                need_deut=need_now,
+                have=have_now,
+                wave_n=planned if i == 0 else 0,
+            )
+            break
         except Exception as exc:
             logger.error("ekspo wysyłka [%s]: %s", i + 1, exc)
             try:
@@ -880,9 +942,20 @@ def _run_wave(page) -> tuple[int, int]:
                     system=system,
                     speed_percent=speed,
                     duration_h=hours,
+                    wave_count=wave_n,
                 )
                 ok_send = True
                 logger.debug("ekspo: retry [%s] OK", i + 1)
+            except NoDeuteriumError as exc2:
+                have_now = int(exc2.have or have_d)
+                need_now = int(exc2.need or wave_need or exc2.consumption)
+                set_fuel_wait(
+                    origin_id,
+                    need_deut=need_now,
+                    have=have_now,
+                    wave_n=planned if i == 0 else 0,
+                )
+                break
             except Exception as exc2:
                 logger.error("ekspo retry [%s] fail: %s", i + 1, exc2)
                 break

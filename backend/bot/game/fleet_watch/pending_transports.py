@@ -14,6 +14,13 @@ from backend.bot.game.account.model import Account, copy_pending_transports
 from backend.bot.log import logger
 
 _startup_done = False
+_SYNC_RETRY_S = 30.0
+_sync_retry_at: dict[str, float] = {}
+
+
+def reset_sync_retry_state() -> None:
+    """Testy: zapomnij backoff nieudanego sync."""
+    _sync_retry_at.clear()
 
 
 def _pending(account: Account) -> dict[str, Any]:
@@ -302,14 +309,30 @@ def mark_planet_synced(planet_id: str) -> None:
     mutate_account(_apply, save=True)
 
 
+def _due_sync_ids(now: float | None = None) -> list[str]:
+    ts = time.time() if now is None else float(now)
+    out: list[str] = []
+    for raw in needs_sync_ids():
+        pid = str(raw or "").strip()
+        if not pid:
+            continue
+        if float(_sync_retry_at.get(pid) or 0) > ts:
+            continue
+        out.append(pid)
+    return out
+
+
 def tick_stale_landing_sync(context) -> dict[str, Any]:
     """Wejdź na planetę z needs_sync i odczytaj pasek. Jedna planeta na tick."""
     from backend.bot.browser.chrome import find_game_page, is_game_url
     from backend.bot.game.expeditions.ui import switch_home_planet
 
-    pids = needs_sync_ids()
-    if not pids:
+    waiting = needs_sync_ids()
+    if not waiting:
         return {"ok": True, "reason": "idle"}
+    pids = _due_sync_ids()
+    if not pids:
+        return {"ok": True, "reason": "backoff"}
     try:
         from backend.bot.game.expeditions import expeditions_busy
 
@@ -327,12 +350,26 @@ def tick_stale_landing_sync(context) -> dict[str, Any]:
     if not is_game_url(url):
         return {"ok": False, "reason": "not_on_game"}
     pid = pids[0]
-    logger.notify("Sync po dolocie offline: wchodzę na planetę %s", pid, kind="dispatch")
+    logger.info("Sync po dolocie offline: wchodzę na planetę %s", pid)
     switch_home_planet(page, pid)
-    if planet_needs_sync(pid):
-        from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar
+    from backend.bot.game.expeditions.ui import apply_resource_bar_correction, read_resource_bar
 
-        apply_resource_bar_correction(read_resource_bar(page), page=page)
+    bar = None
+    if planet_needs_sync(pid):
+        bar = read_resource_bar(page)
+        apply_resource_bar_correction(bar, page=page)
+        bar_id = str((bar or {}).get("id") or "").strip()
+        if bar_id == pid and planet_needs_sync(pid):
+            mark_planet_synced(pid)
+    if planet_needs_sync(pid):
+        _sync_retry_at[pid] = time.time() + _SYNC_RETRY_S
+        logger.info(
+            "Sync po dolocie offline: %s — pasek niezdjęty, ponowię za %.0fs",
+            pid,
+            _SYNC_RETRY_S,
+        )
+        return {"ok": False, "reason": "sync_retry", "planet_id": pid}
+    _sync_retry_at.pop(pid, None)
     return {"ok": True, "reason": "visited", "planet_id": pid}
 
 
