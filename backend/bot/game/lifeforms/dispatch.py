@@ -99,13 +99,23 @@ def _sat_energy_each(planet: Planet) -> int:
 
 
 def _pending_sats(planet: Planet, now: float | None = None) -> int:
+    """Satelity w stoczni: aktywne i te, które czekają w kolejce za inną produkcją."""
+    if hasattr(planet, "pending_sats"):
+        return int(planet.pending_sats())
     moment = time.time() if now is None else float(now)
     total = 0
-    for row in getattr(planet, "ship_queue", None) or []:
+    live = False
+    rows = list(getattr(planet, "ship_queue", None) or [])
+    for row in rows:
+        if float(row.get("end") or 0) > moment or float(row.get("start") or 0) > 0:
+            live = True
+            break
+    if not live:
+        return 0
+    for row in rows:
         if _int(row.get("id")) != _SAT:
             continue
-        if float(row.get("end") or 0) > moment:
-            total += max(0, _int(row.get("quantity") or row.get("qty"), 1))
+        total += max(0, _int(row.get("quantity") or row.get("qty"), 1))
     return total
 
 

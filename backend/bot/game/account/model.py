@@ -241,13 +241,14 @@ class Planet:
         self.ship_queue = []
 
     def pending_sats(self) -> int:
-        """Satelity w kolejce stoczni (jeszcze nie na orbicie)."""
+        """Satelity w kolejce stoczni (jeszcze nie na orbicie), także za inną produkcją."""
         rows = list(self.ship_queue or [])
         live = False
+        now = time.time()
         for row in rows:
             end = float(row.get("end") or 0)
             start = float(row.get("start") or 0)
-            if end > 0 or start > 0:
+            if end > now or start > 0:
                 live = True
                 break
         if not live:
@@ -1104,6 +1105,10 @@ class Account:
         self.expedition_state: dict[str, Any] = blank_expedition_state()
         # Czekanie na deuter: origin_id → need_deut + fuel_wait_until.
         self.fuel_wait: dict[str, dict[str, Any]] = {}
+        # Ostatnie #consumption jednej floty ekspo — przeżywa restart.
+        self.last_expo_consumption: dict[str, int] = {}
+        # Ciągły FS: postój / partner / okno dosyłu (odtwarzane z flot i księżyców).
+        self.continuous_fs_state: dict[str, Any] = {}
         # Odkrycia FŻ: kursory układów i liczniki — restart nic nie gubi.
         self.lf_discovery_state: dict[str, Any] = blank_lf_discovery_state()
         # Artefakty FŻ są wspólne dla konta (pasek na lfresearch).
@@ -1207,6 +1212,8 @@ class Account:
             "dispatch_last": copy_dispatch_last(self.dispatch_last),
             "expedition_state": copy_expedition_state(self.expedition_state),
             "fuel_wait": copy_fuel_wait(self.fuel_wait),
+            "last_expo_consumption": copy_last_expo_consumption(self.last_expo_consumption),
+            "continuous_fs_state": copy_continuous_fs_state(self.continuous_fs_state),
             "lf_discovery_state": copy_lf_discovery_state(self.lf_discovery_state),
             "lf_artifacts": int(self.lf_artifacts or 0),
             "lf_artifacts_cap": int(self.lf_artifacts_cap or 0),
@@ -1257,6 +1264,8 @@ class Account:
         account.dispatch_last = copy_dispatch_last(raw.get("dispatch_last"))
         account.expedition_state = copy_expedition_state(raw.get("expedition_state"))
         account.fuel_wait = copy_fuel_wait(raw.get("fuel_wait"))
+        account.last_expo_consumption = copy_last_expo_consumption(raw.get("last_expo_consumption"))
+        account.continuous_fs_state = copy_continuous_fs_state(raw.get("continuous_fs_state"))
         account.lf_discovery_state = copy_lf_discovery_state(raw.get("lf_discovery_state"))
         account.lf_artifacts = max(0, _int(raw.get("lf_artifacts")))
         account.lf_artifacts_cap = max(0, _int(raw.get("lf_artifacts_cap")))
@@ -1619,6 +1628,18 @@ def copy_fuel_wait(raw: Any) -> dict[str, dict[str, Any]]:
     from backend.bot.game.fleet.fuel_wait import copy_fuel_wait as _copy
 
     return _copy(raw)
+
+
+def copy_last_expo_consumption(raw: Any) -> dict[str, int]:
+    from backend.bot.game.fleet.fuel_wait import copy_last_expo_consumption as _copy
+
+    return _copy(raw)
+
+
+def copy_continuous_fs_state(raw: Any) -> dict[str, Any]:
+    from backend.bot.game.fleet.continuous_fs import copy_cycle_state
+
+    return copy_cycle_state(raw)
 
 
 def copy_expedition_state(raw: Any) -> dict[str, Any]:

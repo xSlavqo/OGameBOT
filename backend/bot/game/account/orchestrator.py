@@ -13,6 +13,7 @@ from typing import Any
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.dispatch import (
     dispatch_board,
+    find_dispatch_origin,
     find_hub,
     outbound_transport_dests,
     plan_dispatch,
@@ -60,7 +61,9 @@ def collect_inputs(
     flying = outbound_transport_dests(trip_rows)
     flying |= flying_dests_from_pending(account)
     hub_id = get_active_hub_id(account, settings)
-    hub = find_hub(account)
+    hub = find_dispatch_origin(account)
+    if hub is not None:
+        hub_id = str(hub.id or hub_id)
     return {
         "now": moment,
         "hub_id": hub_id,

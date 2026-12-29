@@ -42,6 +42,10 @@ _busy = False
 _skip_log_at = 0.0
 
 
+def dispatch_busy() -> bool:
+    return bool(_busy)
+
+
 def _log_skip(reason: str, *args: object) -> None:
     global _skip_log_at
     now = time.time()
@@ -113,21 +117,43 @@ def _run_dispatch(context) -> None:
     if not bool(settings.dispatch_enabled):
         return
     from backend.bot.game.account.store import load_account
+    from backend.bot.game.fleet.continuous_fs import (
+        continuous_fs_on,
+        dispatch_origin_id,
+        dispatch_window_open,
+        expeditions_ready_now,
+        mark_dispatch_idle,
+    )
 
+    continuous = continuous_fs_on()
     account_now = load_account()
-    hub_id = get_active_hub_id(account_now, settings)
-    if not hub_id:
-        return
-    if hub_in_flight(account_now):
-        _log_skip("hub w locie FS — czekam na lądowanie")
-        return
+    if continuous:
+        if not dispatch_window_open():
+            _log_skip("ciągły FS w locie — dosył tylko po lądowaniu")
+            return
+        origin_id = dispatch_origin_id()
+        if not origin_id:
+            return
+        from backend.bot.game.fleet.continuous_fs import expo_moon_id
+
+        if origin_id == expo_moon_id(settings, account_now) and expeditions_ready_now():
+            _log_skip("ciągły FS: najpierw ekspo")
+            return
+        hub_id = origin_id
+    else:
+        hub_id = get_active_hub_id(account_now, settings)
+        if not hub_id:
+            return
+        if hub_in_flight(account_now):
+            _log_skip("hub w locie FS — czekam na lądowanie")
+            return
     if _busy:
         return
     now = time.time()
     if now < _next_at:
         return
 
-    if bool(settings.expedition_enabled):
+    if bool(settings.expedition_enabled) and not continuous:
         full, why = _all_expos_in_flight()
         if not full:
             _log_skip(why)
@@ -149,12 +175,16 @@ def _run_dispatch(context) -> None:
         return
 
     account = apply_landed_cargo()
-    hub = find_hub(account)
+    from backend.bot.game.account.dispatch import find_dispatch_origin
+
+    hub = find_dispatch_origin(account) if continuous else find_hub(account)
     if hub is None:
         _log_skip("brak huba (księżyc nie w pasku)")
         from backend.bot.game.account.dispatch_audit import audit_every
 
         audit_every("no_hub", 30.0, "delay", why="brak_huba")
+        if continuous:
+            mark_dispatch_idle()
         return
     from backend.bot.game.fleet.alarm_fs import dispatch_dest_blocked, dispatch_paused_by_alarm
 
@@ -263,6 +293,8 @@ def _run_dispatch(context) -> None:
         if ready:
             audit("delay", why="can_send ale send_at jeszcze nie", rows=ready)
         _next_at = now + random.uniform(18.0, 28.0)
+        if continuous:
+            mark_dispatch_idle()
         return
 
     fleet_max = int(get_slots().get("fleet_max") or 0)

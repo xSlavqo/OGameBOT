@@ -18,15 +18,63 @@ _LAND_EXTRA_S = 5.0
 _last_expo_consumption: dict[str, int] = {}
 
 
+def copy_last_expo_consumption(raw: Any) -> dict[str, int]:
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        oid = str(key or "").strip()
+        try:
+            n = max(0, int(value or 0))
+        except (TypeError, ValueError):
+            n = 0
+        if oid and n > 0:
+            out[oid] = n
+    return out
+
+
+def forget_expo_consumption_ram() -> None:
+    """Restart procesu: RAM pusta, zapis w account.json zostaje."""
+    _last_expo_consumption.clear()
+
+
 def remember_expo_consumption(origin_id: str, consumption: int) -> None:
     oid = str(origin_id or "").strip()
     n = max(0, int(consumption or 0))
-    if oid and n > 0:
-        _last_expo_consumption[oid] = n
+    if not oid or n <= 0:
+        return
+    _last_expo_consumption[oid] = n
+    try:
+        from backend.bot.game.account.store import mutate_account
+
+        def _apply(account: Any) -> bool:
+            rows = copy_last_expo_consumption(getattr(account, "last_expo_consumption", None))
+            rows[oid] = n
+            account.last_expo_consumption = rows
+            return True
+
+        mutate_account(_apply, save=True)
+    except Exception:
+        pass
 
 
 def last_expo_consumption(origin_id: str) -> int:
-    return int(_last_expo_consumption.get(str(origin_id or "").strip()) or 0)
+    oid = str(origin_id or "").strip()
+    if not oid:
+        return 0
+    remembered = int(_last_expo_consumption.get(oid) or 0)
+    if remembered > 0:
+        return remembered
+    try:
+        from backend.bot.game.account.store import load_account
+
+        rows = copy_last_expo_consumption(getattr(load_account(), "last_expo_consumption", None))
+        n = int(rows.get(oid) or 0)
+        if n > 0:
+            _last_expo_consumption[oid] = n
+        return n
+    except Exception:
+        return 0
 
 
 def reset_fuel_wait_state() -> None:
@@ -37,6 +85,7 @@ def reset_fuel_wait_state() -> None:
 
         def _apply(account: Any) -> bool:
             account.fuel_wait = {}
+            account.last_expo_consumption = {}
             return True
 
         mutate_account(_apply, save=True)

@@ -69,6 +69,21 @@ def _parse_coords(text: str) -> tuple[int, int, int]:
         return (0, 0, 0)
 
 
+def find_dispatch_origin(account: Account) -> HubPlace | None:
+    """Start dosyłu: w ciągłym FS księżyc postoju FS (chwilowy hub), inaczej aktywny hub."""
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, dispatch_origin_id
+
+    if continuous_fs_on():
+        oid = dispatch_origin_id()
+        if not oid:
+            return None
+        moon = account.moon(oid) if hasattr(account, "moon") else (account.moons or {}).get(oid)
+        if moon is not None:
+            return _hub_place_from_moon(account, oid, moon)
+        return None
+    return find_hub(account)
+
+
 def find_hub(account: Account) -> HubPlace | None:
     hid = get_active_hub_id(account, settings)
     if not hid:

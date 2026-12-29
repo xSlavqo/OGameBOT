@@ -318,6 +318,25 @@ body {
   flex: 0 0 auto;
 }
 
+.side-task-select select,
+.quick-fields select {
+  max-width: 7.4rem;
+  border: 1px solid #3a4258;
+  border-radius: 6px;
+  padding: 0.12rem 0.28rem;
+  background: #121722;
+  color: #e8eaf0;
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.quick-fields select {
+  max-width: none;
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 0.18rem 0.35rem;
+}
+
 .btn.btn-side-scan {
   flex: 0 0 auto;
   width: 100%;
@@ -3477,6 +3496,10 @@ dd.alert {
 .discord-notify-card {
   background: #161b28;
   border-color: #2a3144;
+}
+
+.discord-connect-grid {
+  margin: 0 0 0.7rem;
 }
 
 .discord-notify-list {

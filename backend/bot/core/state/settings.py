@@ -6,6 +6,7 @@ Użycie: settings.lobby_url  /  settings.cdp_port = 9223
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +141,9 @@ _DEFAULTS: dict[str, Any] = {
     "lf_discovery_origin_id": "auto",
     "lf_discovery_max_slots": 15,
     "lf_discovery_dispatch_reserve_pct": 50,
+    # Ciągły FS: Stacjonuj 10% między księżycem ekspo a najbliższym księżycem
+    "continuous_fs_enabled": False,
+    "continuous_fs_expo_moon_id": "",
     # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
     "alarm_fs_enabled": True,
     "alarm_fs_lead_min_m": 3,
@@ -158,6 +162,18 @@ _DEFAULTS: dict[str, Any] = {
 }
 
 _ensured = False
+# Testy: kopia _DEFAULTS w pamięci. None = zwykły odczyt z settings.json.
+_test_store: dict[str, Any] | None = None
+
+
+def begin_test_settings() -> None:
+    """Testy: własne ustawienia z wartości domyślnych, bez ruszania settings.json."""
+    global _test_store
+    _test_store = copy.deepcopy(_DEFAULTS)
+
+
+def test_settings_active() -> bool:
+    return _test_store is not None
 
 
 def resolve_path(value: str | Path) -> Path:
@@ -219,10 +235,15 @@ class Settings:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_") or name not in _DEFAULTS:
             raise AttributeError(f"nieznane ustawienie: {name}")
-        path = _ensure_config_file()
-        value = get_data(path, name, _DEFAULTS[name])
+        if _test_store is not None:
+            value = _test_store.get(name, _DEFAULTS[name])
+        else:
+            path = _ensure_config_file()
+            value = get_data(path, name, _DEFAULTS[name])
         if isinstance(_DEFAULTS[name], bool):
             return as_bool(value, bool(_DEFAULTS[name]))
+        if isinstance(value, (dict, list)):
+            return copy.deepcopy(value)
         return value
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -231,6 +252,10 @@ class Settings:
             return
         if name not in _DEFAULTS:
             raise AttributeError(f"nieznane ustawienie: {name}")
+        if _test_store is not None:
+            stored = copy.deepcopy(value) if isinstance(value, (dict, list)) else value
+            _test_store[name] = stored
+            return
         path = _ensure_config_file()
         save_data(path, name, value)
 

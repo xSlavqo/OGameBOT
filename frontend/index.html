@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs107" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs108" />
 </head>
 <body>
   <div class="layout">
@@ -44,7 +44,17 @@
             <span class="side-task-label">Ekspedycje</span>
             <input type="checkbox" data-setting="expedition_enabled" checked />
           </label>
-          <label class="side-task" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie.">
+          <label class="side-task" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Gdy ekspo lecą, FS zabiera całą flotę; deuter na 4 fale zostaje. Gdy ekspo nie wyleciały, zostają statki fali. Alarmowy FS wtedy nie działa.">
+            <span class="side-task-label">Ciągły FS</span>
+            <input type="checkbox" data-setting="continuous_fs_enabled" />
+          </label>
+          <label class="side-task side-task-select" data-tip="Księżyc, z którego lecą ekspedycje. Drugi koniec trasy FS to losowy najbliższy własny księżyc.">
+            <span class="side-task-label">Księżyc ekspo</span>
+            <select id="continuous-fs-moon-side" data-setting="continuous_fs_expo_moon_id">
+              <option value="">— wybierz —</option>
+            </select>
+          </label>
+          <label class="side-task" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
             <span class="side-task-label">Alarmowy FS</span>
             <input type="checkbox" data-setting="alarm_fs_enabled" checked />
           </label>
@@ -345,18 +355,6 @@
                   <label>Między flotami max (s)
                     <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
                   </label>
-                  <label>Eventbox min (min)
-                    <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
-                  </label>
-                  <label>Eventbox max (min)
-                    <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
-                  </label>
-                  <label>Eventbox przy ataku min (min)
-                    <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
-                  </label>
-                  <label>Eventbox przy ataku max (min)
-                    <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
-                  </label>
                   <label>Ping ataku co (min)
                     <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
                   </label>
@@ -604,10 +602,22 @@
                   <span>Ekspedycje</span>
                   <input type="checkbox" data-setting="expedition_enabled" checked />
                 </label>
-                <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie.">
+                <label class="quick-toggle" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Gdy ekspo lecą, FS zabiera całą flotę; deuter na 4 fale zostaje. Gdy ekspo nie wyleciały, zostają statki fali. Alarmowy FS wtedy nie działa.">
+                  <span>Ciągły FS</span>
+                  <input type="checkbox" data-setting="continuous_fs_enabled" />
+                </label>
+                <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
                   <span>Alarmowy FS</span>
                   <input type="checkbox" data-setting="alarm_fs_enabled" checked />
                 </label>
+                <div class="quick-fields">
+                  <label data-tip="Księżyc, z którego lecą ekspedycje. Drugi koniec trasy FS to losowy najbliższy własny księżyc.">
+                    Księżyc ekspo
+                    <select id="continuous-fs-moon-quick" data-setting="continuous_fs_expo_moon_id">
+                      <option value="">— wybierz —</option>
+                    </select>
+                  </label>
+                </div>
                 <label class="quick-toggle" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
                   <span>Odkrycia FŻ</span>
                   <input type="checkbox" data-setting="lf_discovery_enabled" />
@@ -760,7 +770,15 @@
 
               <section class="settings-group discord-notify-card" data-group="discord">
                 <h3>Powiadomienia Discord</h3>
-                <p class="hint">Filtry dotyczą tylko kanału Discord. Logi na dysku i w zakładce Logi zapisują się zawsze. Alarm ATAK / FS jest zawsze włączony.</p>
+                <p class="hint">Token i kanał zapisują się tutaj. Zmiana działa po restarcie panelu. Filtry poniżej dotyczą tylko Discorda. Logi na dysku zostają zawsze. Alarm ATAK / FS jest zawsze włączony.</p>
+                <div class="settings-grid discord-connect-grid">
+                  <label class="span-2">Token bota
+                    <input type="text" data-setting="discord_token" autocomplete="off" spellcheck="false" />
+                  </label>
+                  <label class="span-2">ID kanału powiadomień
+                    <input type="text" data-setting="discord_log_channel_id" inputmode="numeric" autocomplete="off" />
+                  </label>
+                </div>
                 <div class="discord-notify-list">
                   <label class="discord-notify-row">
                     <input type="checkbox" data-setting="discord_notify_expeditions" checked />
@@ -807,6 +825,25 @@
                 </div>
               </section>
 
+              <section class="settings-group" data-group="eventbox">
+                <h3>Eventbox / lista lotów</h3>
+                <p class="hint">Co ile minut bot sprawdza eventbox. Bez ataku rzadziej, przy ataku częściej. Domyślnie 10–15 i 1–3.</p>
+                <div class="settings-grid">
+                  <label>Bez ataku min (min)
+                    <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
+                  </label>
+                  <label>Bez ataku max (min)
+                    <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
+                  </label>
+                  <label>Przy ataku min (min)
+                    <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
+                  </label>
+                  <label>Przy ataku max (min)
+                    <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
+                  </label>
+                </div>
+              </section>
+
               <section class="settings-group" data-group="chrome">
                 <h3>Chrome / CDP</h3>
                 <div class="settings-grid">
@@ -845,6 +882,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs113"></script>
+  <script src="/js/panel.js?v=tabs114"></script>
 </body>
 </html>

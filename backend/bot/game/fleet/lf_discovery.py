@@ -191,7 +191,9 @@ def resolve_discovery_origin(account: Any, settings_obj: Any) -> str:
 
 def alarm_fs_active() -> bool:
     """Aktywny Alarm FS: atak, plan ucieczki albo trwająca ewakuacja."""
-    if not bool(getattr(settings, "alarm_fs_enabled", True)):
+    from backend.bot.game.fleet.continuous_fs import alarm_fs_runtime_on
+
+    if not alarm_fs_runtime_on(settings):
         return False
     try:
         from backend.bot.game.fleet import alarm_fs as alarm_mod

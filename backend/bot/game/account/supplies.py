@@ -168,14 +168,31 @@ _READ_TECH_JS = """() => {
             const th = root.querySelector('th');
             return th ? String(th.textContent || '').trim() : '';
         };
+        const unixSec = (raw) => {
+            const n = Number(raw);
+            if (!Number.isFinite(n) || n <= 0) return 0;
+            return n > 1e12 ? n / 1000 : n;
+        };
+        const isoDurSec = (iso) => {
+            const m = String(iso || '').match(/PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+(?:\\.\\d+)?)S)?/i);
+            if (!m) return 0;
+            return (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+        };
         const timesFrom = (root) => {
-            const timeEl = root.querySelector(
-                'time.shipyardCountdown[data-end], time.countdown[data-end], time[data-end]'
-            );
-            return {
-                start: timeEl ? Number(timeEl.getAttribute('data-start')) : 0,
-                end: timeEl ? Number(timeEl.getAttribute('data-end')) : 0,
-            };
+            // Gra często nie daje data-end — tylko datetime="PT17H9M29S".
+            const timeEl = root.querySelector('time.shipyardCountdown')
+                || root.querySelector('time.countdown[data-end], time[data-end], time.countdown');
+            let start = timeEl ? unixSec(timeEl.getAttribute('data-start')) : 0;
+            let end = timeEl ? unixSec(timeEl.getAttribute('data-end')) : 0;
+            if (end <= 0 && timeEl) {
+                const sec = isoDurSec(timeEl.getAttribute('datetime'));
+                if (sec > 0) {
+                    const now = Date.now() / 1000;
+                    end = now + sec;
+                    if (start <= 0) start = now;
+                }
+            }
+            return { start, end };
         };
         const push = (id, name, qty, start, end) => {
             if (!Number.isFinite(qty) || qty < 1) return;

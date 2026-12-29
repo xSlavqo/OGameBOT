@@ -1883,13 +1883,21 @@ def _lf_energy_short(planet: Planet) -> bool:
 
 
 def _pending_sats_live(planet: Planet, now: float) -> int:
-    """Satelity z żywym timerem stoczni. Wpis bez `end` nie liczy się jako produkcja."""
+    """Satelity już w stoczni, także w kolejce za transporterem (bez własnego `end`)."""
+    if hasattr(planet, "pending_sats"):
+        return int(planet.pending_sats())
     total = 0
+    live = False
+    for row in planet.ship_queue or []:
+        if float(row.get("end") or 0) > now or float(row.get("start") or 0) > 0:
+            live = True
+            break
+    if not live:
+        return 0
     for row in planet.ship_queue or []:
         if int(row.get("id") or 0) != 212:
             continue
-        if float(row.get("end") or 0) > now:
-            total += max(0, int(row.get("quantity") or 0))
+        total += max(0, int(row.get("quantity") or 0))
     return total
 
 

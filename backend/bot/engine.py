@@ -158,66 +158,81 @@ def _loop_until_stop(context) -> None:
         except Exception as exc:
             logger.debug("alarm fs — %s", exc)
         # Brak temp / skanu → overview, surowce, stacja. Pełne planety: orkiestrator planu.
+        fs_quiet = False
         try:
-            from backend.bot.game.account.autobuild import tick_planet_sim
+            from backend.bot.game.fleet.continuous_fs import fs_landing_quiet
 
-            tick_planet_sim(context)
+            fs_quiet = bool(fs_landing_quiet())
         except Exception as exc:
-            logger.debug("planet sim — %s", exc)
-        try:
-            from backend.bot.game.account.research import tick_research_scan
+            logger.debug("cisza FS — %s", exc)
+        if not fs_quiet:
+            try:
+                from backend.bot.game.account.autobuild import tick_planet_sim
 
-            tick_research_scan(context)
-        except Exception as exc:
-            logger.debug("skan badań — %s", exc)
-        try:
-            from backend.bot.game.account.lifeforms import tick_lf_scan
+                tick_planet_sim(context)
+            except Exception as exc:
+                logger.debug("planet sim — %s", exc)
+            try:
+                from backend.bot.game.account.research import tick_research_scan
 
-            tick_lf_scan(context)
-        except Exception as exc:
-            logger.debug("skan FŻ — %s", exc)
-        try:
-            from backend.bot.game.account.research_auto import tick_autoresearch
+                tick_research_scan(context)
+            except Exception as exc:
+                logger.debug("skan badań — %s", exc)
+            try:
+                from backend.bot.game.account.lifeforms import tick_lf_scan
 
-            tick_autoresearch(context)
-        except Exception as exc:
-            logger.debug("autobadanie — %s", exc)
-        try:
-            from backend.bot.game.account.autobuild import tick_autobuild
+                tick_lf_scan(context)
+            except Exception as exc:
+                logger.debug("skan FŻ — %s", exc)
+            try:
+                from backend.bot.game.account.research_auto import tick_autoresearch
 
-            tick_autobuild(context)
-        except Exception as exc:
-            logger.debug("autobuild — %s", exc)
-        try:
-            from backend.bot.game.account.universe import tick_universe_scan
+                tick_autoresearch(context)
+            except Exception as exc:
+                logger.debug("autobadanie — %s", exc)
+            try:
+                from backend.bot.game.account.autobuild import tick_autobuild
 
-            tick_universe_scan(context)
-        except Exception as exc:
-            logger.debug("skan serwera — %s", exc)
-        try:
-            from backend.bot.game.fleet.hub_sweep import tick_hub_sweep
+                tick_autobuild(context)
+            except Exception as exc:
+                logger.debug("autobuild — %s", exc)
+            try:
+                from backend.bot.game.account.universe import tick_universe_scan
 
-            context = _safe_tick(context, "hub_sweep", tick_hub_sweep)
-        except Exception as exc:
-            logger.debug("zwózka hub — %s", exc)
+                tick_universe_scan(context)
+            except Exception as exc:
+                logger.debug("skan serwera — %s", exc)
+            try:
+                from backend.bot.game.fleet.hub_sweep import tick_hub_sweep
+
+                context = _safe_tick(context, "hub_sweep", tick_hub_sweep)
+            except Exception as exc:
+                logger.debug("zwózka hub — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
         from backend.bot.game.fleet.tick import tick_dispatch
 
         context = _safe_tick(context, "dispatch", tick_dispatch)
         try:
-            from backend.bot.game.fleet.lf_discovery import tick_lf_discovery
+            from backend.bot.game.fleet.continuous_fs import tick_continuous_fs
 
-            context = _safe_tick(context, "lf_discovery", tick_lf_discovery)
+            context = _safe_tick(context, "continuous_fs", tick_continuous_fs)
         except Exception as exc:
-            logger.debug("odkrycia FŻ — %s", exc)
-        try:
-            from backend.bot.game.lifeforms.click import lf_build_tick_allowed, tick_lf_build
+            logger.debug("ciągły FS — %s", exc)
+        if not fs_quiet:
+            try:
+                from backend.bot.game.fleet.lf_discovery import tick_lf_discovery
 
-            # Backoff kolejki FŻ: nie skacz od razu z powrotem na lfbuildings / lfresearch.
-            if lf_build_tick_allowed():
-                tick_lf_build(context)
-        except Exception as exc:
-            logger.debug("budowa FŻ — %s", exc)
+                context = _safe_tick(context, "lf_discovery", tick_lf_discovery)
+            except Exception as exc:
+                logger.debug("odkrycia FŻ — %s", exc)
+            try:
+                from backend.bot.game.lifeforms.click import lf_build_tick_allowed, tick_lf_build
+
+                # Backoff kolejki FŻ: nie skacz od razu z powrotem na lfbuildings / lfresearch.
+                if lf_build_tick_allowed():
+                    tick_lf_build(context)
+            except Exception as exc:
+                logger.debug("budowa FŻ — %s", exc)
 
         try:
             context = _tick_session_health(context)

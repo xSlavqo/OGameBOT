@@ -19,6 +19,7 @@ from backend.bot.game.account.model import (
     copy_expedition_state,
     copy_fleet_slots,
     copy_fuel_wait,
+    copy_last_expo_consumption,
     copy_hub_stock,
     copy_lf_discovery_state,
     copy_pending_transports,
@@ -857,6 +858,7 @@ def import_origin_export(export: dict[str, Any]) -> Account:
         account.dispatch_last = copy_dispatch_last(previous.dispatch_last)
         account.expedition_state = copy_expedition_state(previous.expedition_state)
         account.fuel_wait = copy_fuel_wait(previous.fuel_wait)
+        account.last_expo_consumption = copy_last_expo_consumption(previous.last_expo_consumption)
         account.lf_discovery_state = copy_lf_discovery_state(previous.lf_discovery_state)
         return account
 

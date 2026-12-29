@@ -510,6 +510,13 @@ def _finish_return_confirm() -> None:
     _return_confirmed = True
     _wake_ready_at = None
 
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+    if continuous_fs_on():
+        _resend_ready_at = time.time()
+        logger.debug("ekspo: powrót potwierdzony — ciągły FS, kolejna fala od razu")
+        return
+
     lo = float(settings.expedition_resend_min_m or 1.0)
     hi = float(settings.expedition_resend_max_m or 2.0)
     if hi < lo:

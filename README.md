@@ -25,6 +25,7 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 ## Discord
 
 - `backend/integrations/discord/config.json` (poza gitem, wzór: `config.example.json`)
+- token bota i ID kanału: Ustawienia → Powiadomienia Discord (po zmianie restart panelu)
 - na kanał idą wyłącznie kolorowe embedy (`notify` / `error` / `warning(user=True)`)
 - kategorie: fala/łup/dzień, odkrycia FŻ, dosył/hub, system, ostrzeżenie, błąd; ATAK/FS zawsze
 - filtry `discord_notify_*` w Ustawieniach; logi na dysku niezależne od Discorda
@@ -55,3 +56,7 @@ python scripts/install_startup.py
 | `runtime/lf_discovery_reports.json` | raporty odkryć Form Życia (statystyki) |
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
 | `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety) |
+
+## Ciągły FS
+
+Przełącznik w panelu (domyślnie wyłączony). FS lata Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Ekspo ruszają od razu po powrocie. Gdy ekspo już lecą, FS zabiera całą flotę z księżyca; deuter na 4 fale zostaje. Gdy ekspo nie mogły wylecieć, FS zostawia statki tej fali. Hubem jest księżyc, na którym właśnie ląduje FS — stamtąd idzie dosył, potem kolejny lot. Alarmowy FS wtedy nie działa.

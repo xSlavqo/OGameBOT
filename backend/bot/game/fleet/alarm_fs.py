@@ -84,9 +84,15 @@ def attacked_object_ids() -> set[str]:
     return set(_attacked_ids)
 
 
+def _alarm_runtime_on() -> bool:
+    from backend.bot.game.fleet.continuous_fs import alarm_fs_runtime_on
+
+    return alarm_fs_runtime_on(settings)
+
+
 def alarm_fs_busy() -> bool:
     """Plan, atak albo trwająca ucieczka — inne ticki klikające schodzą z karty."""
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         return False
     if _busy:
         return True
@@ -107,7 +113,7 @@ def is_object_under_attack(object_id: str) -> bool:
 
 def expeditions_paused_by_alarm() -> bool:
     """Ekspo z domu — pauza gdy ten obiekt (albo jego księżyc) jest atakowany."""
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         return False
     if not _attacked_ids:
         return False
@@ -122,7 +128,7 @@ def expeditions_paused_by_alarm() -> bool:
 
 def dispatch_paused_by_alarm(hub_id: str = "") -> bool:
     """Dosył z huba — pauza gdy hub jest atakowany."""
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         return False
     hid = str(hub_id or "").strip()
     if hid:
@@ -132,7 +138,7 @@ def dispatch_paused_by_alarm(hub_id: str = "") -> bool:
 
 def dispatch_dest_blocked(planet_id: str) -> bool:
     """Dosył na planetę — pauza gdy ta planeta jest atakowana."""
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         return False
     return is_object_under_attack(planet_id)
 
@@ -1290,7 +1296,7 @@ def poll_alarm_from_page(page) -> bool:
     Odczyt eventlisty w trakcie fali ekspo / dosyłu.
     True = jest aktywny atak, trzeba przerwać wysyłkę.
     """
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         return False
     if page is None:
         return False
@@ -1330,7 +1336,7 @@ def tick_alarm_fs_on_page(page) -> None:
     """Ta sama ucieczka, gdy wołane z fali ekspo (mamy już page)."""
     global _busy
 
-    if not bool(settings.alarm_fs_enabled):
+    if not _alarm_runtime_on():
         _attacked_ids.clear()
         return
     if _busy:

@@ -63,6 +63,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "lf_discovery_origin_id",
     "lf_discovery_max_slots",
     "lf_discovery_dispatch_reserve_pct",
+    "continuous_fs_enabled",
+    "continuous_fs_expo_moon_id",
     "alarm_fs_enabled",
     "alarm_fs_lead_min_m",
     "alarm_fs_lead_max_m",
@@ -75,6 +77,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "discord_notify_system",
     "discord_notify_warnings",
     "discord_notify_errors",
+    "discord_token",
+    "discord_log_channel_id",
 )
 
 
@@ -161,6 +165,8 @@ def get_settings_payload() -> dict[str, Any]:
         "lf_discovery_dispatch_reserve_pct": int(
             getattr(settings, "lf_discovery_dispatch_reserve_pct", 50) or 50
         ),
+        "continuous_fs_enabled": bool(getattr(settings, "continuous_fs_enabled", False)),
+        "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
         "alarm_fs_enabled": bool(settings.alarm_fs_enabled),
         "alarm_fs_lead_min_m": float(settings.alarm_fs_lead_min_m or 3),
         "alarm_fs_lead_max_m": float(settings.alarm_fs_lead_max_m or 7),
@@ -174,6 +180,9 @@ def get_settings_payload() -> dict[str, Any]:
         "discord_notify_warnings": bool(getattr(settings, "discord_notify_warnings", True)),
         "discord_notify_errors": bool(getattr(settings, "discord_notify_errors", True)),
     }
+    from backend.integrations.discord import get_discord_settings
+
+    values.update(get_discord_settings())
     return {
         "ok": True,
         "values": values,
@@ -309,6 +318,12 @@ def _apply_one(key: str, raw: Any) -> None:
     if key == "lf_discovery_dispatch_reserve_pct":
         settings.lf_discovery_dispatch_reserve_pct = max(0, min(100, int(raw or 50)))
         return
+    if key == "continuous_fs_enabled":
+        settings.continuous_fs_enabled = as_bool(raw, False)
+        return
+    if key == "continuous_fs_expo_moon_id":
+        settings.continuous_fs_expo_moon_id = str(raw if raw is not None else "")
+        return
     if key == "alarm_fs_enabled":
         settings.alarm_fs_enabled = as_bool(raw, True)
         return
@@ -396,5 +411,15 @@ def _apply_one(key: str, raw: Any) -> None:
         "discord_notify_errors",
     ):
         setattr(settings, key, as_bool(raw, True))
+        return
+    if key == "discord_token":
+        from backend.integrations.discord import save_discord_settings
+
+        save_discord_settings(token=str(raw if raw is not None else ""))
+        return
+    if key == "discord_log_channel_id":
+        from backend.integrations.discord import save_discord_settings
+
+        save_discord_settings(channel_id=str(raw if raw is not None else ""))
         return
     raise ValueError("nieobsługiwany klucz")

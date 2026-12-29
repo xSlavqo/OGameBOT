@@ -12,7 +12,7 @@ from typing import Any
 
 import discord
 
-from backend.bot.core.state.json_io import load_file
+from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.log import logger
 from backend.bot.log.logger import is_user_facing
 from backend.integrations.discord.embeds import (
@@ -69,6 +69,45 @@ def _load_config() -> dict[str, Any]:
         if key in raw:
             cfg[key] = raw[key]
     return cfg
+
+
+def get_discord_settings() -> dict[str, str]:
+    """Token i kanał dla panelu. Kanał jako tekst — ID Discorda nie mieści się w JS Number."""
+    cfg = _load_config()
+    try:
+        channel_id = int(cfg.get("log_channel_id") or 0)
+    except (TypeError, ValueError):
+        channel_id = 0
+    return {
+        "discord_token": str(cfg.get("token") or ""),
+        "discord_log_channel_id": str(channel_id) if channel_id > 0 else "",
+    }
+
+
+def save_discord_settings(*, token: str | None = None, channel_id: str | None = None) -> None:
+    """Zapisz token i/albo kanał. Reszta config.json zostaje."""
+    _ensure_config()
+    raw = load_file(_CONFIG_PATH)
+    cfg = dict(_DEFAULTS)
+    for key in _DEFAULTS:
+        if key in raw:
+            cfg[key] = raw[key]
+    if token is not None:
+        cfg["token"] = str(token).strip()
+    if channel_id is not None:
+        text = str(channel_id).strip()
+        if not text:
+            cfg["log_channel_id"] = 0
+        else:
+            if not text.isdigit():
+                raise ValueError("kanał musi być liczbą (ID Discorda)")
+            cfg["log_channel_id"] = int(text)
+    try:
+        saved_channel = int(cfg.get("log_channel_id") or 0)
+    except (TypeError, ValueError):
+        saved_channel = 0
+    cfg["enabled"] = bool(str(cfg.get("token") or "").strip() and saved_channel > 0)
+    save_file_atomic(_CONFIG_PATH, cfg)
 
 
 def spec_to_embed(spec: dict[str, Any]) -> discord.Embed:

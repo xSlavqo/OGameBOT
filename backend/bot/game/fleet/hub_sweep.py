@@ -243,6 +243,10 @@ def plan_hub_sweeps(
     action=scan — najpierw odczyt księżyca; action=send — Stacjonuj na hub.
     """
     moment = time.time() if now is None else float(now)
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+    if continuous_fs_on(settings_obj):
+        return []
     if hub_mode_of(settings_obj) != "auto":
         return []
     if not bool(getattr(settings_obj, "hub_auto_sweep_enabled", True)):
@@ -504,6 +508,10 @@ def tick_hub_sweep(context) -> None:
     """Jeden krok: skan nieaktywnego księżyca albo jedna zwózka na hub."""
     global _busy
 
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+    if continuous_fs_on(settings):
+        return
     if hub_mode_of(settings) != "auto":
         return
     if not bool(getattr(settings, "hub_auto_sweep_enabled", True)):

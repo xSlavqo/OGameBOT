@@ -441,7 +441,14 @@ def get_active_hub_id(account: Any, settings: Any) -> str:
     manual: dispatch_hub_id z ustawień.
     auto: zapisany active_hub_id; gdy pusty — fallback 3:2:1 bez zapisu.
     Przełączenie po FS / histerezie robi reconcile_active_hub.
+    Ciągły FS: hub = księżyc, na którym właśnie ląduje albo stoi FS.
     """
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+    if continuous_fs_on(settings):
+        hid = current_fs_hub_id(account)
+        if hid:
+            return hid
     if hub_mode_of(settings) == "manual":
         return _manual_hub_id(settings)
     acc = _account_or_load(account)
@@ -459,6 +466,27 @@ def reconcile_active_hub(settings: Any, now: float | None = None) -> str:
     Jedno miejsce zapisu active_hub_id: lądowanie FS albo histereza 3:2:1.
     mutate_account(..., save=True) tylko gdy stan faktycznie się zmienił.
     """
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+    if continuous_fs_on(settings):
+        from backend.bot.game.account.store import load_account, mutate_account
+
+        live = load_account()
+        hid = current_fs_hub_id(live)
+        if not hid:
+            return ""
+        live_id = str(getattr(live, "active_hub_id", "") or "").strip()
+        fs_left = str(getattr(live, "hub_fs_target_id", "") or "").strip()
+        if live_id == hid and not fs_left:
+            return hid
+
+        def _follow(account: Any) -> str:
+            account.active_hub_id = hid
+            account.hub_fs_target_id = None
+            account.hub_fs_eta_ts = None
+            return hid
+
+        return str(mutate_account(_follow, save=True) or hid)
     if hub_mode_of(settings) == "manual":
         return _manual_hub_id(settings)
     moment = time.time() if now is None else float(now)
@@ -497,6 +525,12 @@ def _id_is_moon(hub_id: str, account: Any) -> bool:
 
 def get_active_expedition_home_id(account: Any, settings: Any) -> str:
     """W auto: aktywny hub gdy to księżyc. W manual: expedition_home_planet_id."""
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, expo_moon_id
+
+    if continuous_fs_on(settings):
+        pinned = expo_moon_id(settings, account)
+        if pinned:
+            return pinned
     if hub_mode_of(settings) == "manual":
         return str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
     acc = _account_or_load(account)

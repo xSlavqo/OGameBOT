@@ -2022,10 +2022,100 @@ function fillExpoHomeSelect(planets) {
   fillPlanetMoonSelect("expo-home-select", expoHomePlanetId, planets);
 }
 
+function fillMoonOnlySelect(selId, currentId, planets) {
+  const sel = document.getElementById(selId);
+  if (!sel || document.activeElement === sel) return;
+  const prev = String(currentId || sel.value || "");
+  const opts = ['<option value="">— wybierz —</option>'];
+  for (const p of planets || []) {
+    const moon = p.moon;
+    const mid = moon ? String(moon.planet_id || "") : "";
+    if (!mid) continue;
+    const label = `${p.name || "?"} [${p.coords || "?"}] (k)`;
+    const selected = mid === prev ? " selected" : "";
+    opts.push(`<option value="${esc(mid)}"${selected}>${esc(label)}</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  if (prev && [...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+function accountMoonSelectRows(account) {
+  const planets = (account && account.planets) || {};
+  const moons = (account && account.moons) || {};
+  const rows = [];
+  for (const moon of Object.values(moons)) {
+    if (!moon) continue;
+    const mid = String(moon.planet_id || moon.id || "");
+    if (!mid) continue;
+    const parent = planets[String(moon.parent_planet_id || "")] || {};
+    rows.push({
+      name: parent.name || moon.name || "?",
+      coords: moon.coords || parent.coords || "?",
+      moon: { planet_id: mid },
+    });
+  }
+  return rows;
+}
+
+function fillContinuousFsMoonSelects(planets) {
+  const want = String(
+    (panelSettings && panelSettings.continuous_fs_expo_moon_id) || ""
+  );
+  let rows = Array.isArray(planets) ? planets : [];
+  const hasMoon = rows.some((p) => p && p.moon && p.moon.planet_id);
+  if (!hasMoon) {
+    rows = accountMoonSelectRows(planetsAccount || overviewAccount || rightRailAccount);
+  }
+  fillMoonOnlySelect("continuous-fs-moon-side", want, rows);
+  fillMoonOnlySelect("continuous-fs-moon-quick", want, rows);
+}
+
+function syncContinuousFsUi() {
+  const on = Boolean(panelSettings && panelSettings.continuous_fs_enabled);
+  document.querySelectorAll('[data-setting="alarm_fs_enabled"]').forEach((box) => {
+    box.disabled = on;
+    const row = box.closest(".side-task, .quick-toggle, label");
+    if (row) row.classList.toggle("is-disabled", on);
+  });
+}
+
+let dispatchHubSavePending = false;
+
+function liveActiveHubId() {
+  return String(
+    (rightRailAccount && rightRailAccount.active_hub_id) ||
+      (overviewAccount && overviewAccount.active_hub_id) ||
+      (planetsAccount && planetsAccount.active_hub_id) ||
+      ""
+  );
+}
+
+function dispatchHubSelectValue() {
+  const userBusy =
+    dispatchHubSavePending || settingsDebounce.has("dispatch_hub_id");
+  if (hubModeNow() === "auto" && !userBusy) {
+    const live = liveActiveHubId();
+    if (live) return live;
+  }
+  return String(dispatchHubPlanetId || "");
+}
+
+function syncDispatchHubSelect() {
+  const sel = document.getElementById("dispatch-hub-select");
+  if (!sel || document.activeElement === sel) return;
+  const want = dispatchHubSelectValue();
+  if (!want) return;
+  if ([...sel.options].some((o) => o.value === want) && sel.value !== want) {
+    sel.value = want;
+  }
+}
+
 function fillDispatchHubSelect(planets) {
   const sel = document.getElementById("dispatch-hub-select");
   if (sel && document.activeElement === sel) return;
-  fillPlanetMoonSelect("dispatch-hub-select", dispatchHubPlanetId, planets);
+  fillPlanetMoonSelect("dispatch-hub-select", dispatchHubSelectValue(), planets);
 }
 
 let lfDiscoveryOriginId = "auto";
@@ -2693,6 +2783,7 @@ function renderPlanets(data) {
 
   const planets = Array.isArray(data.planets) ? data.planets : [];
   fillExpoHomeSelect(planets);
+  fillContinuousFsMoonSelects(planets);
   fillDispatchHubSelect(planets);
   fillLfDiscoveryOriginSelect(planets);
 
@@ -2818,6 +2909,10 @@ function setSettingUi(key, value) {
   }
   if (key === "hub_mode" || key === "hub_auto_sweep_enabled") {
     syncHubSweepUi();
+  }
+  if (key === "continuous_fs_enabled") {
+    panelSettings.continuous_fs_enabled = Boolean(value);
+    syncContinuousFsUi();
   }
 }
 
@@ -2983,12 +3078,14 @@ function fillSettingsForm(values) {
   const sel = document.getElementById("expo-home-select");
   if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
   const hubSel = document.getElementById("dispatch-hub-select");
-  if (hubSel && dispatchHubPlanetId && document.activeElement !== hubSel) hubSel.value = dispatchHubPlanetId;
+  const shownHub = dispatchHubSelectValue();
+  if (hubSel && shownHub && document.activeElement !== hubSel) hubSel.value = shownHub;
   const hubModeSel = document.getElementById("hub-mode-select");
   if (hubModeSel && document.activeElement === hubModeSel) {
     /* zostaw wybór użytkownika w trakcie edycji */
   }
   syncHubSweepUi();
+  syncContinuousFsUi();
 }
 
 function hubModeNow() {
@@ -3100,10 +3197,25 @@ function scheduleSettingSave(el) {
     if (key === "expedition_home_planet_id") {
       expoHomePlanetId = String(value || "");
     }
+    if (key === "continuous_fs_enabled") {
+      panelSettings.continuous_fs_enabled = Boolean(value);
+      syncContinuousFsUi();
+    }
+    if (key === "continuous_fs_expo_moon_id") {
+      panelSettings.continuous_fs_expo_moon_id = String(value || "");
+    }
     if (key === "dispatch_hub_id") {
       dispatchHubPlanetId = String(value || "");
+      // W auto ręczny wybór z listy znaczy: użytkownik chce ten hub na stałe.
+      if (hubModeNow() === "auto") body.hub_mode = "manual";
+      dispatchHubSavePending = true;
     }
-    patchSettings(body);
+    const save = patchSettings(body);
+    if (key === "dispatch_hub_id") {
+      save.finally(() => {
+        dispatchHubSavePending = false;
+      });
+    }
   }, delay);
   settingsDebounce.set(key, timer);
 }
@@ -3147,6 +3259,7 @@ async function loadSettings() {
       renderExpoShips(data.ship_catalog || [], values.expedition_ships || {});
     }
     settingsLoaded = true;
+    fillContinuousFsMoonSelects();
     if (activeTab === "planets" && planetsAccount) {
       renderPlanetsMenu(planetsAccount, { soft: true });
     }
@@ -3168,7 +3281,8 @@ function openSettings() {
     const sel = document.getElementById("expo-home-select");
     if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
     const hubSel = document.getElementById("dispatch-hub-select");
-    if (hubSel && dispatchHubPlanetId && document.activeElement !== hubSel) hubSel.value = dispatchHubPlanetId;
+    const shownHub = dispatchHubSelectValue();
+    if (hubSel && shownHub && document.activeElement !== hubSel) hubSel.value = shownHub;
   }
 }
 
@@ -3310,6 +3424,7 @@ async function refreshQuickPlanets() {
     const account = await fetchPlanetsJson("/api/account");
     if (account) planetsAccount = account;
     syncLfScanButtons(planetsAccount);
+    fillContinuousFsMoonSelects();
     renderQuickPlanetViews();
   } catch (_) {}
 }
@@ -8697,6 +8812,7 @@ function renderRightPlanetsRail(planetsData, account) {
       : [];
   rightRailPlanets = planets;
   if (account) rightRailAccount = account;
+  syncDispatchHubSelect();
   const used = (planetsData && planetsData.used) || planets.filter((p) => !p.is_moon).length;
   const max = (planetsData && planetsData.max) || used;
   if (limitEl) limitEl.textContent = used || max ? `${used}/${max}` : "—";
@@ -9552,13 +9668,17 @@ function overviewGridSignature(planets) {
       const sq = (planet.ship_queue || [])[0] || {};
       const lq = (planet.lf_building_queue || [])[0] || {};
       const st = planetQueueStatuses(pid, queueStatusCtx(overviewAccount, overviewSchedule, overviewDispatch));
+      const hubId = String((overviewAccount && overviewAccount.active_hub_id) || "");
+      const mid = String(moon.planet_id || "");
+      const isHub = hubId && (hubId === mid || hubId === pid) ? "1" : "0";
       return [
         pid,
         p.name,
         p.coords,
         p.img,
-        moon.planet_id || "",
+        mid,
         moon.img || "",
+        isHub,
         planetBuildOn(pid) ? "1" : "0",
         planetDispatchOn(pid) ? "1" : "0",
         planet.lf_autobuild ? "1" : "0",

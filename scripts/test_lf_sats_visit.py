@@ -11,12 +11,53 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.autobuild import run_visit
 from backend.bot.game.account.model import Account
-from backend.bot.game.account.schedule import pick_visit_batch, request_and_schedule
+from backend.bot.game.account.schedule import (
+    _energy_patch_sat_qty,
+    pick_visit_batch,
+    request_and_schedule,
+)
 from backend.bot.game.calc.costs import upgrade
+from backend.bot.game.account.supplies import _READ_TECH_JS
+from backend.bot.game.lifeforms.dispatch import lf_energia_fz_qty
 from backend.bot.game.lifeforms.planner import energy_ok, next_lf_build
+
+_SHIPYARD_HTML = """
+<div id="supplies">
+  <ul id="producers"></ul>
+  <div id="productionboxshipyardcomponent">
+    <table class="construction active">
+      <tr><th colspan="2">Duży transporter</th></tr>
+      <tr class="data">
+        <td class="first" rowspan="5">
+          <a href="https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&amp;component=shipyard&amp;openTech=203">
+            <img class="queuePic" alt="Duży transporter">
+          </a>
+          <div class="shipSumCount">30855</div>
+        </td>
+      </tr>
+      <tr class="data"><td class="desc timer">
+        <time class="countdown shipyardCountdownUnit" datetime="PT1S">wykonano</time>
+      </td></tr>
+      <tr class="data"><td class="desc timer">
+        <time class="countdown shipyardCountdown" datetime="PT17H9M29S">17g 9min. 8sek.</time>
+      </td></tr>
+    </table>
+    <table class="queue"><tr>
+      <td><img class="queuePic" alt="Satelita słoneczny"><br>1</td>
+      <td><img class="queuePic" alt="Satelita słoneczny"><br>1</td>
+      <td><img class="queuePic" alt="Satelita słoneczny"><br>18</td>
+      <td><img class="queuePic" alt="Satelita słoneczny"><br>18</td>
+    </tr></table>
+  </div>
+</div>
+"""
 
 PID = "33622593"
 SAT = 212
@@ -109,6 +150,8 @@ def _sat_orders(now: float, qty: int = 9) -> list[dict]:
 
 
 def test_004_energia_fz_sats_visit_then_lf() -> None:
+    begin_test_settings()
+    settings.lf_build_enabled = True
     now = time.time()
     acc = _account(now)
     planet = acc.planet(PID)
@@ -179,6 +222,8 @@ def test_004_energia_fz_sats_visit_then_lf() -> None:
 
 def test_stale_ship_queue_still_builds_energia_fz() -> None:
     """Wpis stoczni bez timera nie może odłożyć satelit FŻ na później."""
+    begin_test_settings()
+    settings.lf_build_enabled = True
     now = time.time()
     acc = _account(now)
     planet = acc.planet(PID)
@@ -204,12 +249,82 @@ def test_stale_ship_queue_still_builds_energia_fz() -> None:
     assert int(batch.get("sat_qty") or 0) >= 1, batch
 
 
+def test_queued_sats_behind_dt_cover_energy() -> None:
+    """002: DT w stoczni + saty w kolejce — nie dokładaj drugiej paczki."""
+    begin_test_settings()
+    settings.lf_build_enabled = True
+    now = time.time()
+    acc = _account(now)
+    planet = acc.planet(PID)
+    assert planet is not None
+    planet.energy_left = -647
+    planet.metal = 5_000_000
+    planet.crystal = 5_000_000
+    planet.deuterium = 5_000_000
+    planet.ship_queue = [
+        {
+            "id": 203,
+            "name": "Duży transporter",
+            "quantity": 30855,
+            "start": now,
+            "end": now + 17 * 3600,
+            "paid": True,
+        },
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 1, "start": 0.0, "end": 0.0, "paid": True},
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 1, "start": 0.0, "end": 0.0, "paid": True},
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 18, "start": 0.0, "end": 0.0, "paid": True},
+        {"id": SAT, "name": "Satelita słoneczny", "quantity": 18, "start": 0.0, "end": 0.0, "paid": True},
+    ]
+    planet.catch_up(now - 2, now)
+    assert planet.ship_queue, "żywa kolejka stoczni nie może zniknąć"
+    assert planet.pending_sats() == 38, planet.pending_sats()
+    stock = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+    assert _energy_patch_sat_qty(planet, stock) == 0
+    planet.lf_buildings = {"14101": 10, "14102": 7, "14103": 0, "14104": 0}
+    planet.lf_target_tier = "tier2"
+    assert lf_energia_fz_qty(planet, now=now) == 0
+
+
+def test_shipyard_parser_reads_datetime_without_data_end() -> None:
+    """HTML 002: countdown bez data-end, saty w table.queue."""
+    begin_test_settings()
+    from playwright.sync_api import sync_playwright
+
+    now = time.time()
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content(_SHIPYARD_HTML)
+        data = page.evaluate(_READ_TECH_JS)
+        browser.close()
+
+    rows = list((data or {}).get("ship_queue") or [])
+    assert rows, data
+    active = rows[0]
+    assert int(active.get("id") or 0) == 203, active
+    assert int(active.get("quantity") or 0) == 30855, active
+    end = float(active.get("end") or 0)
+    assert end > now + 17 * 3600 - 30, (end, now)
+    sats = sum(
+        int(row.get("quantity") or 0)
+        for row in rows
+        if "Satelit" in str(row.get("name") or "")
+    )
+    assert sats == 38, rows
+
+
 def main() -> None:
     old_lf = bool(getattr(settings, "lf_build_enabled", False))
     try:
         settings.lf_build_enabled = True
         test_004_energia_fz_sats_visit_then_lf()
         test_stale_ship_queue_still_builds_energia_fz()
+        test_queued_sats_behind_dt_cover_energy()
+        test_shipyard_parser_reads_datetime_without_data_end()
     finally:
         settings.lf_build_enabled = old_lf
     print("OK: 004 energia_fz — wizyta satelit przy energii na plusie, potem FŻ")
