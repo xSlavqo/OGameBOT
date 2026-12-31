@@ -7,10 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
-from backend.bot.core.state.settings import settings
+from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.log import logger
 
 WAVES_KEEP = 4
+_MT = 202
+_DT = 203
+_PF = 219
 
 
 def need_path() -> Path:
@@ -35,6 +38,13 @@ def _int_ships(raw: Any) -> dict[str, int]:
     return out
 
 
+def _ships_int(raw: Any) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for key, value in _int_ships(raw).items():
+        out[int(key)] = int(value)
+    return out
+
+
 def _expo_moon_id(account: Any) -> str:
     from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
     from backend.bot.game.fleet.continuous_fs import expo_moon_id
@@ -51,35 +61,169 @@ def _slots_now() -> int:
     return max(1, int(_expo_slots_max() or 1))
 
 
-def _settings_sig() -> dict[str, Any]:
+def _plan_kwargs(account: Any) -> dict[str, Any]:
+    from backend.bot.game.expeditions.compose import resolve_ship_modes
+    from backend.bot.game.expeditions.top1 import effective_top1_points
+
+    hs = int(account.research(114)) if hasattr(account, "research") else 0
+    pclass = str(getattr(account, "player_class", "none") or "none")
+    eco = float(getattr(account, "economy_speed", 0) or 0) or 1.0
     return {
-        "expedition_enabled": bool(getattr(settings, "expedition_enabled", False)),
-        "expedition_home_planet_id": str(getattr(settings, "expedition_home_planet_id", "") or ""),
-        "expedition_ships": dict(getattr(settings, "expedition_ships", None) or {}),
-        "expedition_allow_ships": dict(getattr(settings, "expedition_allow_ships", None) or {}),
-        "expedition_send_probe": bool(getattr(settings, "expedition_send_probe", False)),
-        "expedition_send_explorer": bool(getattr(settings, "expedition_send_explorer", False)),
-        "expedition_speed_percent": int(getattr(settings, "expedition_speed_percent", 100) or 100),
-        "expedition_slots_limit": int(getattr(settings, "expedition_slots_limit", 1) or 1),
-        "expedition_use_cargo_cap": bool(getattr(settings, "expedition_use_cargo_cap", True)),
-        "expedition_per_system": int(getattr(settings, "expedition_per_system", 2) or 2),
-        "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
+        "ship_modes": resolve_ship_modes(
+            expedition_ships=settings.expedition_ships,
+            allow_ships=settings.expedition_allow_ships,
+            send_probe=bool(settings.expedition_send_probe),
+            send_explorer=bool(settings.expedition_send_explorer),
+        ),
+        "hyperspace_tech": hs,
+        "player_class": pclass,
+        "economy_speed": eco,
+        "top1_points": effective_top1_points(),
+        "lf_bonus_pct": float(settings.expedition_lf_resource_bonus_pct or 0.0),
+        "use_cargo_cap": as_bool(settings.expedition_use_cargo_cap, True),
     }
 
 
-def need_inputs(account: Any) -> dict[str, Any]:
-    """Stan, z którego liczono zapotrzebowanie ekspo."""
-    from backend.bot.game.fleet.fuel_wait import last_expo_consumption
-
-    moon_id = _expo_moon_id(account)
+def _moon_coords(account: Any, moon_id: str) -> str:
     moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
-    ships = _int_ships(getattr(moon, "ships", None) if moon is not None else {})
+    return str(getattr(moon, "coords", "") or "").strip()
+
+
+def _moon_stock(account: Any, moon_id: str) -> dict[int, int]:
+    moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
+    return _ships_int(getattr(moon, "ships", None) if moon is not None else {})
+
+
+def returning_expo_ships(
+    account: Any,
+    moon_id: str,
+    trips: list[dict[str, Any]] | None = None,
+) -> dict[int, int]:
+    """Statki ekspo wracające na księżyc — z eventlisty, razem ze znalezionymi."""
+    from backend.bot.game.expeditions.compose import own_expedition_trips_any
+    from backend.bot.game.expeditions.flights import _coerce_to_ids
+
+    if trips is None:
+        try:
+            from backend.bot.game.fleet_watch import get_live_snapshot
+
+            trips = list((get_live_snapshot() or {}).get("trips") or [])
+        except Exception:
+            trips = []
+    home = _moon_coords(account, moon_id)
+    total: dict[int, int] = {}
+    for trip in own_expedition_trips_any(trips):
+        origin = str(trip.get("origin_coords") or "").strip()
+        if home and origin and origin != home:
+            continue
+        raw = (
+            trip.get("ships_return")
+            or trip.get("ships")
+            or trip.get("ships_sent")
+            or trip.get("ships_out")
+            or {}
+        )
+        ids = _coerce_to_ids(raw if isinstance(raw, dict) else {})
+        if not ids:
+            ids = _ships_int(raw)
+        for sid, n in ids.items():
+            if n > 0:
+                total[int(sid)] = int(total.get(int(sid)) or 0) + int(n)
+    return total
+
+
+def _add_stock(a: dict[int, int], b: dict[int, int]) -> dict[int, int]:
+    out = dict(a)
+    for sid, n in (b or {}).items():
+        out[int(sid)] = int(out.get(int(sid)) or 0) + int(n or 0)
+    return out
+
+
+def fs_keep_from_gap(
+    *,
+    cargo_target_wave: int,
+    standing: dict[int, int],
+    returning: dict[int, int],
+    ships_need: dict[int, int],
+    hyperspace_tech: int,
+    player_class: str,
+    ships_data: Any = None,
+    ship_modes: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Brakująca pojemność → DT potem MT + brakujący Pionierzy i statki ×1."""
+    from backend.bot.game.expeditions.compose import (
+        composition_cargo,
+        normalize_ship_modes,
+        ships_for_cargo_gap,
+        unit_transporter_cargo,
+        _one_ship_ids,
+    )
+
+    have = _add_stock(standing, returning)
+    cargo_have = composition_cargo(
+        have,
+        ships_data=ships_data,
+        hyperspace_tech=hyperspace_tech,
+        player_class=player_class,
+    )
+    missing = max(0, int(cargo_target_wave or 0) - cargo_have)
+    returning_cargo = composition_cargo(
+        returning,
+        ships_data=ships_data,
+        hyperspace_tech=hyperspace_tech,
+        player_class=player_class,
+    )
+    # Po odlocie FS na księżycu ma zostać ładowność: cel fali minus to, co dowiozą ekspo.
+    want_on_moon = max(0, int(cargo_target_wave or 0) - returning_cargo)
+    lad_dt = unit_transporter_cargo(
+        ships_data, _DT, hyperspace_tech=hyperspace_tech, player_class=player_class
+    )
+    lad_mt = unit_transporter_cargo(
+        ships_data, _MT, hyperspace_tech=hyperspace_tech, player_class=player_class
+    )
+    modes = normalize_ship_modes(ship_modes)
+    dt_on = modes.get("transporterLarge") != "off"
+    mt_on = modes.get("transporterSmall") != "off"
+    keep: dict[int, int] = {}
+    kept_ones: dict[int, int] = {}
+    for sid in _one_ship_ids(modes):
+        need_n = int((ships_need or {}).get(sid) or (ships_need or {}).get(str(sid)) or 0)
+        if need_n > 0:
+            keep[sid] = need_n
+            kept_ones[sid] = need_n
+    ones_cargo = composition_cargo(
+        kept_ones,
+        ships_data=ships_data,
+        hyperspace_tech=hyperspace_tech,
+        player_class=player_class,
+    )
+    dt, mt = ships_for_cargo_gap(
+        max(0, want_on_moon - ones_cargo),
+        lad_dt=lad_dt,
+        lad_mt=lad_mt,
+        have_dt=10**9,
+        have_mt=10**9,
+        dt_on=dt_on,
+        mt_on=mt_on,
+    )
+    if dt > 0:
+        keep[_DT] = dt
+    if mt > 0:
+        keep[_MT] = mt
+    keep_on_moon: dict[int, int] = {}
+    for sid, n in keep.items():
+        stand_n = int(standing.get(sid) or 0)
+        leave = min(stand_n, max(0, int(n)))
+        if leave > 0:
+            keep_on_moon[sid] = leave
     return {
-        "moon_id": moon_id,
-        "slots": _slots_now(),
-        "ships": ships,
-        "consumption": int(last_expo_consumption(moon_id) or 0) if moon_id else 0,
-        "settings": _settings_sig(),
+        "cargo_have": cargo_have,
+        "cargo_missing": missing,
+        "cargo_leave": want_on_moon,
+        "keep": keep,
+        "keep_on_moon": keep_on_moon,
+        "lad_dt": lad_dt,
+        "lad_mt": lad_mt,
     }
 
 
@@ -92,41 +236,139 @@ def _source_label(raw: str) -> str:
     return text or "wzór"
 
 
+def need_inputs(account: Any) -> dict[str, Any]:
+    """Stan, z którego liczono zapotrzebowanie ekspo."""
+    from backend.bot.game.fleet.fuel_wait import last_expo_consumption
+    from backend.bot.game.expeditions.top1 import effective_top1
+
+    moon_id = _expo_moon_id(account)
+    moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
+    ships = _int_ships(getattr(moon, "ships", None) if moon is not None else {})
+    top1 = effective_top1()
+    returning = returning_expo_ships(account, moon_id)
+    return {
+        "moon_id": moon_id,
+        "slots": _slots_now(),
+        "ships": ships,
+        "returning": {str(k): int(v) for k, v in returning.items()},
+        "consumption": int(last_expo_consumption(moon_id) or 0) if moon_id else 0,
+        "top1_points": int(top1.get("points") or 0),
+        "settings": {
+            "expedition_enabled": bool(getattr(settings, "expedition_enabled", False)),
+            "expedition_home_planet_id": str(getattr(settings, "expedition_home_planet_id", "") or ""),
+            "expedition_ships": dict(getattr(settings, "expedition_ships", None) or {}),
+            "expedition_use_cargo_cap": bool(getattr(settings, "expedition_use_cargo_cap", True)),
+            "expedition_lf_resource_bonus_pct": float(
+                getattr(settings, "expedition_lf_resource_bonus_pct", 0.0) or 0.0
+            ),
+            "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
+        },
+    }
+
+
 def build_expo_need(
     account: Any,
     *,
     now: float | None = None,
     prev_ver: Any = 0,
+    trips: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Policz zapotrzebowanie tą samą ścieżką co dotychczasowy FS."""
+    """Cel fali + brak dla FS. Nie zapisuje ostatniego składu wysyłki."""
     from backend.bot.game.account.freshness import next_ver
-    from backend.bot.game.fleet.continuous_fs import estimate_wave_deut_info, expo_wave_keep_ships
+    from backend.bot.game.expeditions.compose import wave_target_plan
+    from backend.bot.game.expeditions.found import load_found, ships_with_labels
+    from backend.bot.game.expeditions.top1 import effective_top1
+    from backend.bot.game.fleet.continuous_fs import cycle_state, estimate_wave_deut_info
 
     moment = time.time() if now is None else float(now)
     inputs = need_inputs(account)
     moon_id = str(inputs.get("moon_id") or "")
     slots = int(inputs.get("slots") or 1)
-    wave_d, src = estimate_wave_deut_info(account, moon_id, slots)
-    ships_raw = inputs.get("ships") or {}
-    ships_need = expo_wave_keep_ships(
-        {int(k): int(v) for k, v in ships_raw.items()},
+    kw = _plan_kwargs(account)
+    standing = _moon_stock(account, moon_id)
+    returning = returning_expo_ships(account, moon_id, trips=trips)
+    plan = wave_target_plan(
         expo_slots=slots,
-        account=account,
+        stock=_add_stock(standing, returning),
+        ship_modes=kw["ship_modes"],
+        hyperspace_tech=kw["hyperspace_tech"],
+        player_class=kw["player_class"],
+        economy_speed=kw["economy_speed"],
+        top1_points=kw["top1_points"],
+        lf_bonus_pct=kw["lf_bonus_pct"],
     )
-    ships_out = {str(sid): int(n) for sid, n in ships_need.items() if int(n or 0) > 0}
+    ships_need = {int(k): int(v) for k, v in (plan.get("ships_need") or {}).items()}
+    gap = fs_keep_from_gap(
+        cargo_target_wave=int(plan.get("cargo_target_wave") or 0),
+        standing=standing,
+        returning=returning,
+        ships_need=ships_need,
+        hyperspace_tech=kw["hyperspace_tech"],
+        player_class=kw["player_class"],
+        ship_modes=kw["ship_modes"],
+    )
+    wave_d, src = estimate_wave_deut_info(account, moon_id, slots)
     wave_d = max(0, int(wave_d or 0))
+    top1 = effective_top1()
+    found = load_found()
+    fs_state = {}
+    try:
+        fs_state = cycle_state()
+    except Exception:
+        fs_state = {}
+    moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
+    moon_name = str(getattr(moon, "name", "") or moon_id)
+    keep = gap.get("keep") or {}
+    ships_out = {str(sid): int(n) for sid, n in ships_need.items() if int(n or 0) > 0}
+    keep_out = {str(sid): int(n) for sid, n in keep.items() if int(n or 0) > 0}
     return {
         "moon_id": moon_id,
+        "moon_name": moon_name,
         "ships": ships_out,
+        "ships_need": dict(ships_out),
         "flights": slots,
         "wave_d": wave_d,
         "waves_keep": WAVES_KEEP,
         "deut_need": wave_d * WAVES_KEEP,
-        "ships_need": dict(ships_out),
         "source": _source_label(src),
         "at": moment,
         "ver": next_ver(prev_ver),
         "inputs": inputs,
+        "top1_points": int(top1.get("points") or 0),
+        "top1_at": float(top1.get("at") or 0),
+        "top1_date": str(top1.get("date") or ""),
+        "top1_source": str(top1.get("source") or ""),
+        "top1_name": str(top1.get("name") or ""),
+        "lf_bonus_pct": float(kw["lf_bonus_pct"]),
+        "target_with_pathfinder": int(plan.get("target_with_pathfinder") or 0),
+        "target_without_pathfinder": int(plan.get("target_without_pathfinder") or 0),
+        "cargo_target_wave": int(plan.get("cargo_target_wave") or 0),
+        "fleets_with_pathfinder": int(plan.get("fleets_with_pathfinder") or 0),
+        "last_wave_cargo": 0,
+        "cargo_have": int(gap.get("cargo_have") or 0),
+        "cargo_missing": int(gap.get("cargo_missing") or 0),
+        "fs_keep": keep_out,
+        "fs_keep_on_moon": {
+            str(sid): int(n) for sid, n in (gap.get("keep_on_moon") or {}).items() if int(n) > 0
+        },
+        "standing": {str(k): int(v) for k, v in standing.items()},
+        "returning": {str(k): int(v) for k, v in returning.items()},
+        "found_ships": dict(found.get("ships") or {}),
+        "found_labels": ships_with_labels(found.get("ships") or {}),
+        "found_prev": dict((found.get("prev") or {}).get("ships") or {}),
+        "found_prev_labels": ships_with_labels((found.get("prev") or {}).get("ships") or {}),
+        "found_period_started_at": float(found.get("period_started_at") or 0),
+        "last_fs_depart_at": float(found.get("last_fs_depart_at") or 0),
+        "last_fs_took": dict(found.get("last_fs_took") or {}),
+        "last_fs_took_labels": ships_with_labels(found.get("last_fs_took") or {}),
+        "fs_phase": str(fs_state.get("phase") or ""),
+        "fs_eta": float(fs_state.get("eta") or 0),
+        "fs_landed_at": float(fs_state.get("landed_at") or 0),
+        "fs_dest_id": str(fs_state.get("dest_id") or fs_state.get("sent_dest_id") or ""),
+        "hyperspace_tech": int(kw["hyperspace_tech"]),
+        "player_class": str(kw["player_class"]),
+        "economy_speed": float(kw["economy_speed"]),
+        "target_fleets": plan.get("fleets") or [],
     }
 
 
@@ -139,13 +381,21 @@ def save_expo_need(data: dict[str, Any]) -> None:
     save_file_atomic(need_path(), data)
 
 
-def refresh_expo_need(account: Any | None = None, *, now: float | None = None) -> dict[str, Any]:
+def refresh_expo_need(
+    account: Any | None = None,
+    *,
+    now: float | None = None,
+    trips: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Przelicz i zapisz. Woła tylko moduł ekspedycji."""
     from backend.bot.game.account.store import load_account
 
     live = account if account is not None else load_account()
     prev = load_expo_need()
-    data = build_expo_need(live, now=now, prev_ver=prev.get("ver"))
+    data = build_expo_need(live, now=now, prev_ver=prev.get("ver"), trips=trips)
+    prev_cargo = int(prev.get("last_wave_cargo") or 0)
+    if prev_cargo > 0:
+        data["last_wave_cargo"] = prev_cargo
     save_expo_need(data)
     return data
 
@@ -161,11 +411,13 @@ def expo_need_stale_reason(data: dict[str, Any] | None, account: Any) -> str:
         return "skład albo ustawienia nowsze niż plik"
     if "deut_need" not in data or "ships_need" not in data:
         return "brak deut_need/ships_need"
+    if "cargo_target_wave" not in data:
+        return "brak celu fali"
     return ""
 
 
 def tick_expo_need(account: Any | None = None) -> bool:
-    """Odśwież gdy pliku brak albo zmienił się skład / ustawienia."""
+    """Odśwież gdy pliku brak albo zmienił się skład / ustawienia / powroty."""
     from backend.bot.game.account.store import load_account
 
     live = account if account is not None else load_account()
@@ -182,31 +434,50 @@ def fs_need_from_file_or_fallback(
     stock: dict[int, int] | dict[str, int] | None,
 ) -> tuple[int, str, dict[int, int]]:
     """
-    FS: deut fali i statki fali z pliku.
-    Brak / stary plik → stary wzór i log fallback.
+    FS: deut fali i statki do zostawienia z pliku.
+    Brak / stary plik → przelicz cel i brak.
     """
-    from backend.bot.game.fleet.continuous_fs import estimate_wave_deut_info, expo_wave_keep_ships
-
     data = load_expo_need()
     reason = expo_need_stale_reason(data, account)
-    if not reason and str(data.get("moon_id") or "") == str(expo_id or ""):
-        wave_d = max(0, int(data.get("wave_d") or 0))
-        source = _source_label(str(data.get("source") or ""))
-        ships = {}
-        raw = data.get("ships_need") or data.get("ships") or {}
-        if isinstance(raw, dict):
-            for key, value in raw.items():
-                try:
-                    sid = int(key)
-                    n = int(value or 0)
-                except (TypeError, ValueError):
-                    continue
-                if sid > 0 and n > 0:
-                    ships[sid] = n
-        return wave_d, source, ships
-    if not reason:
-        reason = "plik innego księżyca"
-    logger.info("expo_need: fallback FS — %s", reason)
-    wave_d, source = estimate_wave_deut_info(account, expo_id, expo_slots)
-    ships = expo_wave_keep_ships(stock, expo_slots=expo_slots, account=account)
-    return max(0, int(wave_d or 0)), str(source or ""), ships
+    if reason or str(data.get("moon_id") or "") != str(expo_id or ""):
+        if not reason:
+            reason = "plik innego księżyca"
+        logger.info("expo_need: fallback FS — %s", reason)
+        data = refresh_expo_need(account)
+    wave_d = max(0, int(data.get("wave_d") or 0))
+    source = _source_label(str(data.get("source") or ""))
+    standing = _ships_int(stock)
+    kw = _plan_kwargs(account)
+    returning = returning_expo_ships(account, expo_id)
+    ships_need = _ships_int(data.get("ships_need") or data.get("ships") or {})
+    gap = fs_keep_from_gap(
+        cargo_target_wave=int(data.get("cargo_target_wave") or 0),
+        standing=standing or _moon_stock(account, expo_id),
+        returning=returning,
+        ships_need=ships_need,
+        hyperspace_tech=kw["hyperspace_tech"],
+        player_class=kw["player_class"],
+        ship_modes=kw["ship_modes"],
+    )
+    keep = {int(sid): int(n) for sid, n in (gap.get("keep") or {}).items() if int(n) > 0}
+    return wave_d, str(source or ""), keep
+
+
+def save_last_wave_cargo(cargo: int) -> None:
+    data = load_expo_need()
+    if not isinstance(data, dict):
+        data = {}
+    data["last_wave_cargo"] = max(0, int(cargo or 0))
+    save_expo_need(data)
+
+
+def expo_panel_payload() -> dict[str, Any]:
+    """Kafelek panelu Ekspedycje — świeże przeliczenie."""
+    from backend.bot.game.account.store import load_account
+
+    try:
+        data = refresh_expo_need(load_account())
+    except Exception as exc:
+        logger.debug("expo panel: %s", exc)
+        data = load_expo_need()
+    return data if isinstance(data, dict) else {}

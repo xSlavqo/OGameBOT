@@ -1,7 +1,7 @@
 """Runda dosyłu: ranking paczek (okno lotu), 1 lot TAM na planetę, stop bez pełnego zapasu.
 
 Gdy ekspo włączone: dosył dopiero gdy wszystkie sloty ekspo są w locie.
-Transportery: N ekspo + 1 część zapasu (compose.split_expo_keep_dispatch), także gdy dosył off.
+Transportery: N ekspo (compose.expo_split_keep_dispatch), także gdy dosył off.
 Ekspo off → dosył bez czekania na falę.
 """
 

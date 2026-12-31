@@ -57,8 +57,10 @@ python scripts/install_startup.py
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
 | `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety) |
 | `runtime/planet_demand.json` | plan osi i linia dosyłu planet (właściciel: demand) |
-| `runtime/expo_need.json` | zapotrzebowanie fali ekspo: D i statki (właściciel: ekspedycje) |
+| `runtime/expo_need.json` | cel fali ekspo: ładowność, statki, brak dla FS (właściciel: ekspedycje) |
+| `runtime/expo_top1.json` | punkty gracza TOP1 z rankingu (odczyt raz na dobę) |
+| `runtime/expo_found.json` | statki znalezione przez ekspo od ostatniego odlotu FS |
 
 ## Ciągły FS
 
-Przełącznik w panelu (domyślnie wyłączony). FS lata Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Ekspo ruszają od razu po powrocie. Gdy ekspo już lecą, FS zabiera całą flotę z księżyca; deuter na 4 fale zostaje. Gdy ekspo nie mogły wylecieć, FS zostawia statki tej fali. Hubem jest księżyc, na którym właśnie ląduje FS — stamtąd idzie dosył, potem kolejny lot. Alarmowy FS wtedy nie działa.
+Przełącznik w panelu (domyślnie wyłączony). FS lata Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Ekspo ruszają od razu po powrocie. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali (DT, potem MT) oraz brakujących Pionierów i statków ×1; deuter na 4 fale zostaje. Hubem jest księżyc, na którym właśnie ląduje FS — stamtąd idzie dosył, potem kolejny lot. Alarmowy FS wtedy nie działa.

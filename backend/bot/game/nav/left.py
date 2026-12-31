@@ -143,6 +143,16 @@ def _go_left(
 # --- duże przyciski (a.menubutton) ---
 
 
+def go_to_highscore(page) -> bool:
+    """Ranking gracza — punkty TOP1 do celu ładowni ekspo."""
+    return _go_left(
+        page,
+        component="highscore",
+        link_selector="#menuTable a[href*='component=highscore']",
+        markers=("#highscoreContent", "#ranks", "table.list"),
+    )
+
+
 def go_to_overview(page) -> bool:
     return _go_left(
         page,

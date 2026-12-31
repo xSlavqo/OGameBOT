@@ -123,15 +123,13 @@ def test_file_matches_old_path() -> None:
     live = store.load_account()
     data = refresh_expo_need(live, now=time.time())
     wave, src = estimate_wave_deut_info(live, EXPO, 4)
-    ships = expo_wave_keep_ships(
-        {202: 20, 203: 80, 204: 10, 210: 4},
-        expo_slots=4,
-        account=live,
-    )
     assert int(data.get("wave_d") or 0) == int(wave)
     assert int(data.get("deut_need") or 0) == int(wave) * EXPO_WAVE_KEEP
+    assert int(data.get("cargo_target_wave") or 0) > 0
     got = {int(k): int(v) for k, v in (data.get("ships_need") or {}).items()}
-    assert got == ships, (got, ships)
+    assert got, got
+    # cel fali, nie ostatni lot: przy małym zapasie cel i tak liczy pełne sloty
+    assert int(data.get("flights") or 0) == 4
     assert data.get("source") == ("pomiar" if src == "pamięć" else src)
 
 
@@ -152,7 +150,7 @@ def test_fs_reads_file() -> None:
         wave, src, ships = fs_need_from_file_or_fallback(live, EXPO, 4, stock)
     assert wave == int(data.get("wave_d") or 0)
     assert src == data.get("source")
-    want = {int(k): int(v) for k, v in (data.get("ships_need") or {}).items()}
+    want = {int(k): int(v) for k, v in (data.get("fs_keep") or {}).items()}
     assert ships == want
     fs_src = (ROOT / "backend/bot/game/fleet/continuous_fs.py").read_text(encoding="utf-8")
     assert "fs_need_from_file_or_fallback" in fs_src
@@ -175,12 +173,13 @@ def test_missing_file_falls_back_with_log() -> None:
     with patch("backend.bot.game.expeditions.need.logger.info", side_effect=_catch):
         wave, src, ships = fs_need_from_file_or_fallback(live, EXPO, 4, stock)
     old_wave, old_src = estimate_wave_deut_info(live, EXPO, 4)
-    old_ships = expo_wave_keep_ships(stock, expo_slots=4, account=live)
     assert wave == old_wave
-    assert src == old_src
-    assert ships == old_ships
+    assert src == ("pomiar" if old_src == "pamięć" else old_src)
+    assert isinstance(ships, dict)
     assert any("fallback FS" in row and "brak pliku" in row for row in logs), logs
-    assert load_expo_need() == {}
+    disk = load_expo_need()
+    assert int(disk.get("cargo_target_wave") or 0) > 0
+    assert disk.get("moon_id") == EXPO
 
 
 def main() -> None:

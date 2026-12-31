@@ -19,6 +19,7 @@ from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.flight import distance
 from backend.bot.game.fleet.alarm_fs import movable_ships, own_objects, parse_coords
+from backend.bot.game.expeditions.top1 import effective_top1_points
 from backend.bot.game.fleet.send import NoDeuteriumError, scan_fleetdispatch, send_fleet
 from backend.bot.log import logger
 
@@ -260,7 +261,7 @@ def expo_wave_keep_ships(
     ship_modes: dict[str, str] | None = None,
     account: Any | None = None,
 ) -> dict[int, int]:
-    """Statki jednej pełnej fali ekspo — FS ich nie zabiera."""
+    """Cel fali ekspo (statki). FS liczy brak pojemności osobno."""
     from backend.bot.game.expeditions.compose import (
         expo_split_keep_dispatch,
         resolve_ship_modes,
@@ -303,7 +304,7 @@ def expo_wave_keep_ships(
         hyperspace_tech=hs,
         player_class=pclass,
         economy_speed=eco,
-        top1_points=int(settings.expedition_top1_points or 0),
+        top1_points=effective_top1_points(),
         lf_bonus_pct=float(settings.expedition_lf_resource_bonus_pct or 0.0),
     )
     used: dict[int, int] = {}
@@ -320,7 +321,7 @@ def fs_ships_to_send(
     expo_id: str,
     keep_ships: dict[int, int] | None = None,
 ) -> dict[int, int]:
-    """Ruchome statki FS. keep_ships zostawia falę tylko gdy ekspo nie wyleciały."""
+    """Ruchome statki FS. Na księżycu ekspo zostawia keep_ships (brak ładowni)."""
     have = movable_ships(stock)
     if str(origin_id or "") != str(expo_id or ""):
         return have
@@ -342,18 +343,40 @@ def keep_ships_for_fs_origin(
     account: Any | None = None,
 ) -> dict[int, int]:
     """
-    Na księżycu ekspo: gdy fala już leci — nic nie zostaje.
-    Gdy ekspo nie wyleciały (np. brak deuteru) — zostają statki jednej fali.
+    Na księżycu ekspo FS zostawia brakującą pojemność do celu fali
+    (ładowność stojących + wracających ekspo) oraz brakujących Pionierów / ×1.
     """
     if str(origin_id or "") != str(expo_id or ""):
         return {}
-    if expeditions_in_flight() and not _expo_wave_still_sending():
-        return {}
-    return expo_wave_keep_ships(
+    from backend.bot.game.expeditions.need import fs_need_from_file_or_fallback
+
+    acc = account
+    if acc is None:
+        try:
+            from backend.bot.game.account.store import load_account
+
+            acc = load_account()
+        except Exception:
+            acc = None
+    _wave, _src, keep = fs_need_from_file_or_fallback(
+        acc,
+        expo_id,
+        expo_slots,
         stock,
-        expo_slots=expo_slots,
-        account=account,
     )
+    have = {}
+    raw = stock or {}
+    for key, val in raw.items():
+        try:
+            have[int(key)] = int(val or 0)
+        except (TypeError, ValueError):
+            continue
+    out: dict[int, int] = {}
+    for sid, n in (keep or {}).items():
+        leave = min(int(have.get(int(sid)) or 0), max(0, int(n or 0)))
+        if leave > 0:
+            out[int(sid)] = leave
+    return out
 
 
 def deut_keep_for_origin(
@@ -1235,7 +1258,7 @@ def _formula_wave_deut(account: Any, origin_id: str, expo_slots: int) -> int:
         occupied_expo_systems,
         plan_wave_systems,
         resolve_ship_modes,
-        split_expo_keep_dispatch,
+        expo_split_keep_dispatch,
     )
     from backend.bot.game.fleet.fuel_wait import estimate_expo_wave_deut
 
@@ -1249,10 +1272,18 @@ def _formula_wave_deut(account: Any, origin_id: str, expo_slots: int) -> int:
         send_probe=bool(getattr(settings, "expedition_send_probe", False)),
         send_explorer=bool(getattr(settings, "expedition_send_explorer", False)),
     )
-    fleets, _leftover = split_expo_keep_dispatch(
+    from backend.bot.game.expeditions.top1 import effective_top1_points as _top1
+
+    fleets, _leftover = expo_split_keep_dispatch(
         expo_slots=slots,
         stock=stock,
         ship_modes=modes,
+        use_cargo_cap=as_bool(settings.expedition_use_cargo_cap, True),
+        hyperspace_tech=int(account.research(114)) if hasattr(account, "research") else 0,
+        player_class=str(getattr(account, "player_class", "none") or "none"),
+        economy_speed=float(getattr(account, "economy_speed", 0) or 0) or 1.0,
+        top1_points=_top1(),
+        lf_bonus_pct=float(settings.expedition_lf_resource_bonus_pct or 0.0),
     )
     if not fleets:
         return 0
@@ -1467,6 +1498,12 @@ def _mark_ships_confirmed(state: dict[str, Any]) -> dict[str, Any]:
     _need_fresh_ships = False
     _save_state(state)
     logger.info("Ciągły FS: okno otwarte")
+    try:
+        from backend.bot.game.expeditions.need import refresh_expo_need
+
+        refresh_expo_need()
+    except Exception as exc:
+        logger.debug("ekspo need po lądowaniu FS — %s", exc)
     return state
 
 
@@ -1597,8 +1634,6 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     )
     if str(standing or "") != str(expo_id or ""):
         keep = {}
-    elif expeditions_in_flight() and not _expo_wave_still_sending():
-        keep = {}
     else:
         keep = wave_ships
     ships = fs_ships_to_send(stock, origin_id=standing, expo_id=expo_id, keep_ships=keep)
@@ -1702,6 +1737,14 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     except Exception:
         pass
     _save_state(state)
+    try:
+        from backend.bot.game.expeditions.found import on_fs_depart
+        from backend.bot.game.expeditions.need import refresh_expo_need
+
+        on_fs_depart(standing, expo_id, ships)
+        refresh_expo_need()
+    except Exception as exc:
+        logger.debug("ekspo need po odlocie FS — %s", exc)
     logger.notify(
         "Ciągły FS: %s → %s (Stacjonuj 10%%)",
         origin.get("name") or standing,

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs108" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs115" />
 </head>
 <body>
   <div class="layout">
@@ -44,7 +44,7 @@
             <span class="side-task-label">Ekspedycje</span>
             <input type="checkbox" data-setting="expedition_enabled" checked />
           </label>
-          <label class="side-task" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Gdy ekspo lecą, FS zabiera całą flotę; deuter na 4 fale zostaje. Gdy ekspo nie wyleciały, zostają statki fali. Alarmowy FS wtedy nie działa.">
+          <label class="side-task" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali oraz Pionierów i statki ×1; deuter na 4 fale zostaje. Alarmowy FS wtedy nie działa.">
             <span class="side-task-label">Ciągły FS</span>
             <input type="checkbox" data-setting="continuous_fs_enabled" />
           </label>
@@ -308,6 +308,9 @@
               </select>
             </label>
           </header>
+          <div id="expo-need-board" class="expo-need-board" aria-label="Cel ładowni i FS">
+            <p class="hint">Ładuję zapotrzebowanie ekspo…</p>
+          </div>
           <div class="expo-layout">
             <section class="expo-fleet panel-card" aria-label="Skład floty">
               <div class="expo-card-head">
@@ -606,7 +609,7 @@
                   <span>Ekspedycje</span>
                   <input type="checkbox" data-setting="expedition_enabled" checked />
                 </label>
-                <label class="quick-toggle" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Gdy ekspo lecą, FS zabiera całą flotę; deuter na 4 fale zostaje. Gdy ekspo nie wyleciały, zostają statki fali. Alarmowy FS wtedy nie działa.">
+                <label class="quick-toggle" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali oraz Pionierów i statki ×1; deuter na 4 fale zostaje. Alarmowy FS wtedy nie działa.">
                   <span>Ciągły FS</span>
                   <input type="checkbox" data-setting="continuous_fs_enabled" />
                 </label>
@@ -886,6 +889,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs114"></script>
+  <script src="/js/panel.js?v=tabs115"></script>
 </body>
 </html>

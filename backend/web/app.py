@@ -12,6 +12,15 @@ from fastapi.staticfiles import StaticFiles
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 
+def _expo_need_payload() -> dict[str, Any]:
+    try:
+        from backend.bot.game.expeditions.need import expo_panel_payload
+
+        return expo_panel_payload()
+    except Exception:
+        return {}
+
+
 def create_app(runner: Any) -> FastAPI:
     app = FastAPI(title="OGameBOT", docs_url=None, redoc_url=None)
     app.state.runner = runner
@@ -87,6 +96,7 @@ def create_app(runner: Any) -> FastAPI:
             "eventbox": eventbox,
             "fleet": fleet,
             "upcoming": upcoming,
+            "expo_need": _expo_need_payload(),
         }
 
     @app.get("/api/logs")

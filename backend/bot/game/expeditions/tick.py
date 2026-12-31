@@ -13,6 +13,7 @@ from backend.bot.core.control.flags import STATE_RUNNING
 from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.expeditions.compose import (
     all_own_expos_at_zero,
+    composition_cargo,
     expo_split_keep_dispatch,
     occupied_expo_systems,
     own_expedition_count,
@@ -21,6 +22,7 @@ from backend.bot.game.expeditions.compose import (
     resolve_ship_modes,
     stock_by_id,
 )
+from backend.bot.game.expeditions.top1 import effective_top1_points
 from backend.bot.game.expeditions.ui import (
     open_fleet_page,
     refresh_fleet_page,
@@ -825,7 +827,7 @@ def _run_wave(page) -> tuple[int, int]:
         hyperspace_tech=hs,
         player_class=pclass,
         economy_speed=eco,
-        top1_points=int(settings.expedition_top1_points or 0),
+        top1_points=effective_top1_points(),
         lf_bonus_pct=float(settings.expedition_lf_resource_bonus_pct or 0.0),
         ships_data=scan.get("shipsData"),
     )
@@ -839,7 +841,7 @@ def _run_wave(page) -> tuple[int, int]:
             eco,
         )
     logger.debug(
-        "ekspo N+1: free=%s expo=%s zapas MT/DT=%s/%s",
+        "ekspo N: free=%s expo=%s zapas MT/DT=%s/%s",
         free,
         len(fleets),
         leftover.get(202) or 0,
@@ -1029,8 +1031,17 @@ def _run_wave(page) -> tuple[int, int]:
             kind="wave",
         )
         try:
-            from backend.bot.game.expeditions.need import refresh_expo_need
+            from backend.bot.game.expeditions.need import refresh_expo_need, save_last_wave_cargo
 
+            last_cargo = 0
+            for fleet in fleets[:sent]:
+                last_cargo += composition_cargo(
+                    fleet,
+                    ships_data=scan.get("shipsData"),
+                    hyperspace_tech=hs,
+                    player_class=pclass,
+                )
+            save_last_wave_cargo(last_cargo)
             refresh_expo_need()
         except Exception as exc:
             logger.debug("ekspo need po fali — %s", exc)

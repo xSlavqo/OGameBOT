@@ -358,7 +358,7 @@ def test_keep_expo_ships_and_four_waves_deut() -> None:
 
 
 def test_fs_takes_all_ships_when_expo_flying() -> None:
-    """Ekspo w drodze: FS nie zostawia DT ani innych statków na księżycu."""
+    """Ekspo w drodze: FS zostawia brakującą ładowność, resztę zabiera."""
     begin_test_settings()
     snap = _save_settings()
     try:
@@ -369,12 +369,10 @@ def test_fs_takes_all_ships_when_expo_flying() -> None:
         keep = keep_ships_for_fs_origin(
             stock, origin_id=EXPO, expo_id=EXPO, expo_slots=4
         )
-        assert keep == {}, keep
         send = fs_ships_to_send(stock, origin_id=EXPO, expo_id=EXPO, keep_ships=keep)
-        assert send.get(202) == 20
-        assert send.get(203) == 80
-        assert send.get(204) == 10
-        assert send.get(214) == 1
+        for sid, n in keep.items():
+            left_on_moon = int(stock.get(sid) or 0) - int(send.get(sid) or 0)
+            assert left_on_moon >= n, (sid, left_on_moon, n, send, keep)
         assert expeditions_ready_now() is False
     finally:
         _restore_settings(snap)

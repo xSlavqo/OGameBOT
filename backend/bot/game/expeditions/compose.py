@@ -313,14 +313,9 @@ def class_expo_mult(player_class: str, economy_speed: float) -> float:
     return 1.0
 
 
-def pioneer_mult(*, ship_modes: dict[str, str] | None, stock: dict[int, int]) -> int:
-    """×2 gdy pionier jest tryb one i jest na stanie."""
-    modes = normalize_ship_modes(ship_modes)
-    if modes.get("explorer") != MODE_ONE:
-        return 1
-    if int(stock.get(219) or 0) > 0:
-        return 2
-    return 1
+def pioneer_mult(*, has_pathfinder: bool) -> int:
+    """×2 tylko gdy w TEJ flocie jest Pionier."""
+    return 2 if has_pathfinder else 1
 
 
 def unit_transporter_cargo(
@@ -353,6 +348,69 @@ def unit_transporter_cargo(
     return max(0, int(out.get("cargo") or 0))
 
 
+def fleet_cargo_target(
+    *,
+    top1_points: int,
+    player_class: str,
+    economy_speed: float,
+    has_pathfinder: bool,
+    lf_bonus_pct: float,
+) -> int:
+    """Cel ładowni jednej floty: baza × klasa × Pionier tej floty × bonus FŻ."""
+    base = cargo_base_from_top1(int(top1_points or 0))
+    c_mult = class_expo_mult(player_class, economy_speed)
+    p_mult = pioneer_mult(has_pathfinder=has_pathfinder)
+    bonus = 1.0 + float(lf_bonus_pct or 0.0) / 100.0
+    return int(base * c_mult * p_mult * bonus)
+
+
+def composition_cargo(
+    composition: dict[int, int] | None,
+    *,
+    ships_data: Any = None,
+    hyperspace_tech: int = 0,
+    player_class: str = "none",
+) -> int:
+    """Ładowność wszystkich statków we flocie (DT, MT, Pionier, OW, …)."""
+    total = 0
+    for sid, n in (composition or {}).items():
+        count = int(n or 0)
+        if count <= 0:
+            continue
+        unit = unit_transporter_cargo(
+            ships_data,
+            int(sid),
+            hyperspace_tech=hyperspace_tech,
+            player_class=player_class,
+        )
+        total += unit * count
+    return total
+
+
+def ships_for_cargo_gap(
+    gap: int,
+    *,
+    lad_dt: int,
+    lad_mt: int,
+    have_dt: int,
+    have_mt: int,
+    dt_on: bool = True,
+    mt_on: bool = True,
+) -> tuple[int, int]:
+    """Brak ładowni: najpierw DT, potem MT. Nigdy mniej niż 0."""
+    left = max(0, int(gap or 0))
+    dt = 0
+    mt = 0
+    cap_dt = max(0, int(lad_dt or 0))
+    cap_mt = max(0, int(lad_mt or 0))
+    if dt_on and cap_dt > 0 and left > 0:
+        dt = min(max(0, int(have_dt or 0)), math.ceil(left / cap_dt))
+        left = max(0, left - dt * cap_dt)
+    if mt_on and cap_mt > 0 and left > 0:
+        mt = min(max(0, int(have_mt or 0)), math.ceil(left / cap_mt))
+    return dt, mt
+
+
 def split_mt_dt_counts(
     *,
     expo_slots: int,
@@ -362,24 +420,282 @@ def split_mt_dt_counts(
     lad_dt: int,
     lad_mt: int,
 ) -> tuple[int, int]:
-    """DT potem MT, cap ładowni, max = stock // (N+1). Zwraca (dt, mt) na flotę."""
-    n = max(0, int(expo_slots))
+    """DT potem MT do celu ładowni. Max = stock // N (podział na N slotów)."""
+    n = max(1, int(expo_slots) or 1)
     modes = normalize_ship_modes(ship_modes)
-    dt_on = modes.get("transporterLarge") == MODE_SPLIT
-    mt_on = modes.get("transporterSmall") == MODE_SPLIT
-    max_dt = int(stock.get(203) or 0) // (n + 1) if dt_on else 0
-    max_mt = int(stock.get(202) or 0) // (n + 1) if mt_on else 0
-    target = max(0, int(target_cargo))
-    dt = 0
-    cap_dt = max(0, int(lad_dt))
-    cap_mt = max(0, int(lad_mt))
-    if dt_on and cap_dt > 0:
-        dt = min(max_dt, math.ceil(target / cap_dt))
-    brak = max(0, target - dt * cap_dt)
-    mt = 0
-    if mt_on and brak > 0 and cap_mt > 0:
-        mt = min(max_mt, math.ceil(brak / cap_mt))
-    return dt, mt
+    dt_on = modes.get("transporterLarge") in (MODE_SPLIT, MODE_ONE)
+    mt_on = modes.get("transporterSmall") in (MODE_SPLIT, MODE_ONE)
+    max_dt = int(stock.get(203) or 0) // n if dt_on else 0
+    max_mt = int(stock.get(202) or 0) // n if mt_on else 0
+    return ships_for_cargo_gap(
+        int(target_cargo or 0),
+        lad_dt=lad_dt,
+        lad_mt=lad_mt,
+        have_dt=max_dt,
+        have_mt=max_mt,
+        dt_on=dt_on,
+        mt_on=mt_on,
+    )
+
+
+def _one_ship_ids(ship_modes: dict[str, str] | None) -> list[int]:
+    """Pionier pierwszy, potem pozostałe typy ×1 (bez MT/DT)."""
+    modes = normalize_ship_modes(ship_modes)
+    ids: list[int] = []
+    explorer = _INPUT_TO_ID.get("explorer")
+    if explorer and modes.get("explorer") in (MODE_ONE, MODE_SPLIT):
+        ids.append(int(explorer))
+    for inp, mode in modes.items():
+        if mode != MODE_ONE:
+            continue
+        if inp in ("explorer", "transporterSmall", "transporterLarge"):
+            continue
+        sid = _INPUT_TO_ID.get(inp)
+        if sid is not None:
+            ids.append(int(sid))
+    return ids
+
+
+def plan_expo_wave(
+    *,
+    expo_slots: int,
+    stock: dict[int, int],
+    ship_modes: dict[str, str] | None,
+    use_cargo_cap: bool,
+    hyperspace_tech: int,
+    player_class: str,
+    economy_speed: float,
+    top1_points: int,
+    lf_bonus_pct: float,
+    ships_data: Any = None,
+) -> tuple[list[dict[int, int]], dict[int, int]]:
+    """
+    Skład fali na N slotów.
+    Najpierw 1 Pionier na flotę, potem statki ×1, potem DT i MT do celu tej floty.
+    """
+    slots = max(0, int(expo_slots))
+    left = {int(sid): int(n or 0) for sid, n in (stock or {}).items() if int(n or 0) > 0}
+    if slots <= 0:
+        return [], dict(left)
+
+    modes = normalize_ship_modes(ship_modes)
+    fleets: list[dict[int, int]] = [{} for _ in range(slots)]
+
+    for sid in _one_ship_ids(modes):
+        have = int(left.get(sid) or 0)
+        for i in range(slots):
+            if have <= 0:
+                break
+            fleets[i][sid] = int(fleets[i].get(sid) or 0) + 1
+            have -= 1
+        left[sid] = have
+
+    split_other: dict[int, int] = {}
+    for inp, mode in modes.items():
+        if mode != MODE_SPLIT:
+            continue
+        if inp in ("transporterSmall", "transporterLarge", "explorer"):
+            continue
+        sid = _INPUT_TO_ID.get(inp)
+        if sid is None:
+            continue
+        have = int(left.get(sid) or 0)
+        if have > 0:
+            split_other[sid] = have
+    if split_other:
+        parts = divide_fleets(
+            free_slots=slots,
+            stock={**left, 202: max(1, int(left.get(202) or 0)), 203: max(1, int(left.get(203) or 0))},
+            ship_modes={inp: (MODE_SPLIT if sid in split_other else MODE_OFF) for inp, sid in _INPUT_TO_ID.items()},
+        )
+        for i, part in enumerate(parts[:slots]):
+            for sid, n in part.items():
+                if int(sid) in (202, 203):
+                    continue
+                if int(n or 0) > 0:
+                    fleets[i][int(sid)] = int(fleets[i].get(int(sid)) or 0) + int(n)
+                    left[int(sid)] = max(0, int(left.get(int(sid)) or 0) - int(n))
+
+    lad_dt = unit_transporter_cargo(
+        ships_data, 203, hyperspace_tech=hyperspace_tech, player_class=player_class
+    )
+    lad_mt = unit_transporter_cargo(
+        ships_data, 202, hyperspace_tech=hyperspace_tech, player_class=player_class
+    )
+    dt_on = modes.get("transporterLarge") in (MODE_SPLIT, MODE_ONE)
+    mt_on = modes.get("transporterSmall") in (MODE_SPLIT, MODE_ONE)
+
+    needs: list[tuple[int, int, int]] = []
+    for fleet in fleets:
+        has_pf = int(fleet.get(219) or 0) > 0
+        if use_cargo_cap:
+            target = fleet_cargo_target(
+                top1_points=top1_points,
+                player_class=player_class,
+                economy_speed=economy_speed,
+                has_pathfinder=has_pf,
+                lf_bonus_pct=lf_bonus_pct,
+            )
+        else:
+            target = 0
+        have_cargo = composition_cargo(
+            fleet,
+            ships_data=ships_data,
+            hyperspace_tech=hyperspace_tech,
+            player_class=player_class,
+        )
+        gap = max(0, target - have_cargo) if use_cargo_cap else 0
+        needs.append((gap, target, have_cargo))
+
+    dt_left = int(left.get(203) or 0) if dt_on else 0
+    mt_left = int(left.get(202) or 0) if mt_on else 0
+    want_dt = 0
+    want_mt = 0
+    per_need: list[tuple[int, int]] = []
+    for gap, _target, _have in needs:
+        dt, mt = ships_for_cargo_gap(
+            gap,
+            lad_dt=lad_dt,
+            lad_mt=lad_mt,
+            have_dt=dt_left,
+            have_mt=mt_left,
+            dt_on=dt_on,
+            mt_on=mt_on,
+        )
+        per_need.append((dt, mt))
+        want_dt += dt
+        want_mt += mt
+
+    even_dt = dt_on and want_dt > dt_left
+    even_mt = mt_on and want_mt > mt_left
+    if (not use_cargo_cap) or even_dt or even_mt:
+        per_need = []
+        dt_share = (dt_left // slots) if slots else 0
+        dt_rem = (dt_left % slots) if slots else 0
+        mt_share = (mt_left // slots) if slots else 0
+        mt_rem = (mt_left % slots) if slots else 0
+        for i in range(slots):
+            dt = (dt_share + (1 if dt_rem and i >= slots - dt_rem else 0)) if dt_on else 0
+            mt = (mt_share + (1 if mt_rem and i >= slots - mt_rem else 0)) if mt_on else 0
+            per_need.append((dt, mt))
+
+    out: list[dict[int, int]] = []
+    for i, fleet in enumerate(fleets):
+        row = dict(fleet)
+        dt, mt = per_need[i]
+        if dt_on and dt > 0:
+            row[203] = dt
+            dt_left -= dt
+        if mt_on and mt > 0:
+            row[202] = mt
+            mt_left -= mt
+        cargo_ships = int(row.get(202) or 0) + int(row.get(203) or 0)
+        if cargo_ships <= 0 and dt_on and dt_left > 0:
+            row[203] = 1
+            dt_left -= 1
+            cargo_ships = 1
+        elif cargo_ships <= 0 and mt_on and mt_left > 0:
+            row[202] = 1
+            mt_left -= 1
+            cargo_ships = 1
+        if cargo_ships <= 0:
+            continue
+        out.append(row)
+
+    left[203] = max(0, dt_left)
+    left[202] = max(0, mt_left)
+    leftover = {int(sid): max(0, int(n or 0)) for sid, n in left.items() if int(n or 0) > 0}
+    for sid, have in (stock or {}).items():
+        leftover.setdefault(int(sid), 0)
+        used = sum(int(f.get(int(sid)) or 0) for f in out)
+        leftover[int(sid)] = max(0, int(have or 0) - used)
+    leftover = {sid: n for sid, n in leftover.items() if n > 0}
+    return out, leftover
+
+
+def wave_target_plan(
+    *,
+    expo_slots: int,
+    stock: dict[int, int],
+    ship_modes: dict[str, str] | None,
+    hyperspace_tech: int,
+    player_class: str,
+    economy_speed: float,
+    top1_points: int,
+    lf_bonus_pct: float,
+    ships_data: Any = None,
+) -> dict[str, Any]:
+    """Cel fali: suma celów ładowni + Pionierzy i statki ×1 do liczby slotów."""
+    slots = max(0, int(expo_slots))
+    modes = normalize_ship_modes(ship_modes)
+    pf_on = modes.get("explorer") in (MODE_ONE, MODE_SPLIT)
+    pf_have = int((stock or {}).get(219) or 0) if pf_on else 0
+    fleets_pf = min(slots, pf_have) if pf_on else 0
+    target_pf = fleet_cargo_target(
+        top1_points=top1_points,
+        player_class=player_class,
+        economy_speed=economy_speed,
+        has_pathfinder=True,
+        lf_bonus_pct=lf_bonus_pct,
+    )
+    target_no = fleet_cargo_target(
+        top1_points=top1_points,
+        player_class=player_class,
+        economy_speed=economy_speed,
+        has_pathfinder=False,
+        lf_bonus_pct=lf_bonus_pct,
+    )
+    cargo_wave = fleets_pf * target_pf + max(0, slots - fleets_pf) * target_no
+
+    ideal_stock = dict(stock or {})
+    for sid in _one_ship_ids(modes):
+        ideal_stock[sid] = max(int(ideal_stock.get(sid) or 0), slots)
+    ideal_stock[203] = max(int(ideal_stock.get(203) or 0), slots * 20_000)
+    ideal_stock[202] = max(int(ideal_stock.get(202) or 0), slots * 20_000)
+    fleets, _leftover = plan_expo_wave(
+        expo_slots=slots,
+        stock=ideal_stock,
+        ship_modes=ship_modes,
+        use_cargo_cap=True,
+        hyperspace_tech=hyperspace_tech,
+        player_class=player_class,
+        economy_speed=economy_speed,
+        top1_points=top1_points,
+        lf_bonus_pct=lf_bonus_pct,
+        ships_data=ships_data,
+    )
+    ships_need: dict[int, int] = {}
+    last_cargo = 0
+    fleet_rows: list[dict[str, Any]] = []
+    for fleet in fleets:
+        cargo = composition_cargo(
+            fleet,
+            ships_data=ships_data,
+            hyperspace_tech=hyperspace_tech,
+            player_class=player_class,
+        )
+        last_cargo = cargo
+        has_pf = int(fleet.get(219) or 0) > 0
+        fleet_rows.append(
+            {
+                "ships": {str(sid): int(n) for sid, n in fleet.items() if int(n) > 0},
+                "has_pathfinder": has_pf,
+                "cargo": cargo,
+                "target": target_pf if has_pf else target_no,
+            }
+        )
+        for sid, n in fleet.items():
+            ships_need[int(sid)] = int(ships_need.get(int(sid)) or 0) + int(n or 0)
+    return {
+        "slots": slots,
+        "fleets_with_pathfinder": fleets_pf,
+        "target_with_pathfinder": target_pf,
+        "target_without_pathfinder": target_no,
+        "cargo_target_wave": cargo_wave,
+        "ships_need": ships_need,
+        "fleets": fleet_rows,
+        "sample_cargo": last_cargo,
+    }
 
 
 def expo_split_keep_dispatch(
@@ -395,36 +711,18 @@ def expo_split_keep_dispatch(
     lf_bonus_pct: float,
     ships_data: Any = None,
 ) -> tuple[list[dict[int, int]], dict[int, int]]:
-    """
-    Floty ekspo + zapas MT/DT: N+1 części i sufit ładowni na slot.
-    Ta sama funkcja dla wysyłki ekspo i planera dosyłu.
-    """
-    cap_mt_dt = None
-    if use_cargo_cap:
-        lad_dt = unit_transporter_cargo(
-            ships_data, 203, hyperspace_tech=hyperspace_tech, player_class=player_class
-        )
-        lad_mt = unit_transporter_cargo(
-            ships_data, 202, hyperspace_tech=hyperspace_tech, player_class=player_class
-        )
-        p_mult = pioneer_mult(ship_modes=ship_modes, stock=stock)
-        c_mult = class_expo_mult(player_class, economy_speed)
-        base = cargo_base_from_top1(int(top1_points or 0))
-        target = int(base * c_mult * p_mult * (1.0 + float(lf_bonus_pct or 0.0) / 100.0))
-        dt, mt = split_mt_dt_counts(
-            expo_slots=expo_slots,
-            stock=stock,
-            ship_modes=ship_modes,
-            target_cargo=target,
-            lad_dt=lad_dt,
-            lad_mt=lad_mt,
-        )
-        cap_mt_dt = (mt, dt)
-    return split_expo_keep_dispatch(
+    """Floty ekspo + reszta na księżycu. Podział na N slotów, cel ładowni na flotę."""
+    return plan_expo_wave(
         expo_slots=expo_slots,
         stock=stock,
         ship_modes=ship_modes,
-        cap_mt_dt=cap_mt_dt,
+        use_cargo_cap=use_cargo_cap,
+        hyperspace_tech=hyperspace_tech,
+        player_class=player_class,
+        economy_speed=economy_speed,
+        top1_points=top1_points,
+        lf_bonus_pct=lf_bonus_pct,
+        ships_data=ships_data,
     )
 
 
@@ -442,15 +740,14 @@ def split_expo_keep_dispatch(
     cap_mt_dt: tuple[int, int] | None = None,
 ) -> tuple[list[dict[int, int]], dict[int, int]]:
     """
-    Transportery na N+1 części (N = sloty ekspo) — zawsze, także gdy dosył wyłączony.
-    9 ekspo → 10 części; 9 lecą, 1 zostaje na planecie.
+    Transportery na N części (N = sloty ekspo).
     cap_mt_dt: (mt, dt) nadpisuje split MT/DT na każdej flocie ekspo.
     """
     slots = max(0, int(expo_slots))
     if slots <= 0:
         return [], dict(stock)
     parts = divide_fleets(
-        free_slots=slots + 1,
+        free_slots=slots,
         stock=stock,
         ship_modes=ship_modes,
     )

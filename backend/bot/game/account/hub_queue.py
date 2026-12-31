@@ -13,6 +13,7 @@ from backend.bot.game.expeditions.compose import (
     resolve_ship_modes,
     unit_transporter_cargo,
 )
+from backend.bot.game.expeditions.top1 import effective_top1_points
 
 _RES = ("metal", "crystal", "deuterium")
 _PRIO = {"pilne": 0, "wysokie": 1, "sredni": 2}
@@ -298,7 +299,7 @@ def _expo_slots_for_reserve() -> int:
 def hub_free_transporters(account: Account, hub: Any | None) -> dict[str, Any]:
     """
     Wolne DT/MT na dosył.
-    Hub = baza ekspo → leftover z expo_dispatch_leftover (N+1 + sufit ładowni).
+    Hub = baza ekspo → leftover z expo_dispatch_leftover (N slotów + sufit ładowni).
     Inny hub → cała pula DT/MT z Account.
     """
     ships, known = hub_cargo_ships(account, hub)
@@ -319,7 +320,7 @@ def hub_free_transporters(account: Account, hub: Any | None) -> dict[str, Any]:
             hyperspace_tech=int(account.research(114)),
             player_class=str(account.player_class or "none"),
             economy_speed=float(account.economy_speed or 0) or 1.0,
-            top1_points=int(settings.expedition_top1_points or 0),
+            top1_points=effective_top1_points(),
             lf_bonus_pct=float(settings.expedition_lf_resource_bonus_pct or 0.0),
         )
         stock = {_MT: int(leftover.get(_MT) or 0), _DT: int(leftover.get(_DT) or 0)}

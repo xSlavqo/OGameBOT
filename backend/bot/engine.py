@@ -203,6 +203,18 @@ def _loop_until_stop(context) -> None:
             except Exception as exc:
                 logger.debug("skan serwera — %s", exc)
             try:
+                from backend.bot.game.expeditions.top1 import tick_top1_scan
+
+                tick_top1_scan(context)
+            except Exception as exc:
+                logger.debug("skan TOP1 — %s", exc)
+            try:
+                from backend.bot.game.expeditions.need import tick_expo_need
+
+                tick_expo_need()
+            except Exception as exc:
+                logger.debug("expo need — %s", exc)
+            try:
                 from backend.bot.game.fleet.hub_sweep import tick_hub_sweep
 
                 context = _safe_tick(context, "hub_sweep", tick_hub_sweep)

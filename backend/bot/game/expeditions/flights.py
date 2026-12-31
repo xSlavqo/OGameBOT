@@ -239,6 +239,20 @@ def _finish_returned(fl: dict[str, Any]) -> None:
         fl["outcome"] = "resources"
     else:
         fl["outcome"] = "ok"
+    gained = {sid: int(n) for sid, n in delta.items() if int(n or 0) > 0}
+    if gained:
+        try:
+            from backend.bot.game.expeditions.found import add_found_ships
+
+            add_found_ships(gained, seen_id=str(fl.get("flight_id") or ""))
+        except Exception:
+            pass
+    try:
+        from backend.bot.game.expeditions.need import refresh_expo_need
+
+        refresh_expo_need()
+    except Exception:
+        pass
 
 
 def _maybe_mark_lost(fl: dict[str, Any], now: int) -> None:
@@ -250,6 +264,12 @@ def _maybe_mark_lost(fl: dict[str, Any], now: int) -> None:
         else:
             fl["status"] = "returned"
             fl["outcome"] = "ok"
+            try:
+                from backend.bot.game.expeditions.need import refresh_expo_need
+
+                refresh_expo_need()
+            except Exception:
+                pass
         return
 
     if not fl.get("linked"):
@@ -261,6 +281,12 @@ def _maybe_mark_lost(fl: dict[str, Any], now: int) -> None:
             fl["ships_delta"] = {
                 sid: -n for sid, n in (fl.get("ships_sent") or {}).items() if n
             }
+            try:
+                from backend.bot.game.expeditions.need import refresh_expo_need
+
+                refresh_expo_need()
+            except Exception:
+                pass
         return
 
     hold_end = int(fl.get("hold_end_at") or 0)
@@ -279,6 +305,12 @@ def _maybe_mark_lost(fl: dict[str, Any], now: int) -> None:
         sid: -int(n) for sid, n in (fl.get("ships_sent") or {}).items() if int(n) > 0
     }
     fl["cargo"] = {}
+    try:
+        from backend.bot.game.expeditions.need import refresh_expo_need
+
+        refresh_expo_need()
+    except Exception:
+        pass
 
 
 def _pick_trip(

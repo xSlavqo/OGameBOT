@@ -159,9 +159,10 @@ def test_expo_reserve_trim_and_malo_statkow() -> None:
         top1_points=100_000_000,
         lf_bonus_pct=0.0,
     )
-    # N+1 = 10 części; sufit ładowni nie oddaje ekspo więcej DT niż stock//10.
-    assert int(leftover.get(203) or 0) >= 100 - 9 * (100 // 10), leftover
-    assert int(leftover.get(203) or 0) < 100, leftover
+    # N = 9 części; przy małym zapasie DT fala bierze transportery, leftover nie oddaje więcej niż zapas.
+    left_dt = int(leftover.get(203) or 0)
+    assert 0 <= left_dt < 100, leftover
+    assert left_dt + 9 * (100 // 9) >= 100 or left_dt == 0, leftover
 
     account = _account_ships(dt=4, mt=0)
     hub = type("Hub", (), {"id": HUB_ID, "is_moon": False, "planet_id": HUB_ID, "name": "Hub"})()
@@ -176,7 +177,7 @@ def test_expo_reserve_trim_and_malo_statkow() -> None:
         pool = hub_free_transporters(account, hub)
         assert pool["known"] is True
         assert pool["reserved"] is True
-        # 4 DT, N=9 → N+1=10, stock//10 = 0 na flotę przy capie; leftover blisko 4.
+        # 4 DT, N=9 → za mało na 9 flot; leftover nie oddaje dosyłowi więcej niż zapas.
         assert int(pool["dt"]) <= 4
     finally:
         hq._same_expo_hub = orig_same

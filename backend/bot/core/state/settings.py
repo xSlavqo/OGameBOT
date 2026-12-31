@@ -121,6 +121,7 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_scan_messages_now": False,
     # cap ładowni split MT/DT: baza z Top 1, bonus FŻ w %
     "expedition_use_cargo_cap": True,
+    # zapas, gdy ranking TOP1 jeszcze nieodczytany
     "expedition_top1_points": 100000000,
     "expedition_lf_resource_bonus_pct": 0.0,
     # jednorazowy skan zakładki Badania — po skanie bot wyłącza

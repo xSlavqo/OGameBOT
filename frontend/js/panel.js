@@ -353,6 +353,7 @@ async function refreshStatus() {
 
     renderUpcoming(data.upcoming);
     renderPowerButton(data);
+    renderExpoNeed(data.expo_need);
 
     const verEl = document.getElementById("app-version");
     if (verEl && data.version) {
@@ -3328,6 +3329,95 @@ function captureExpoScroll() {
 function restoreExpoScroll(top) {
   const pane = document.getElementById("pane-expo");
   if (pane) pane.scrollTop = top;
+}
+
+function fmtHour(ts) {
+  const n = Number(ts) || 0;
+  if (n <= 0) return "—";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("pl-PL", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function fmtMln(n) {
+  const v = Number(n) || 0;
+  return (v / 1_000_000).toLocaleString("pl-PL", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+function shipBits(map) {
+  const row = map && typeof map === "object" ? map : {};
+  const parts = [];
+  for (const [k, v] of Object.entries(row)) {
+    const n = Number(v) || 0;
+    if (n > 0) parts.push(`${k} ${n}`);
+  }
+  return parts.length ? parts.join(", ") : "brak";
+}
+
+function renderExpoNeed(need) {
+  const box = document.getElementById("expo-need-board");
+  if (!box) return;
+  const data = need && typeof need === "object" ? need : {};
+  if (!data.moon_id && !data.cargo_target_wave) {
+    box.innerHTML = `<p class="hint">Brak wyliczenia zapotrzebowania ekspo.</p>`;
+    return;
+  }
+  const moon = String(data.moon_name || data.moon_id || "księżyc ekspo");
+  const keep = data.fs_keep || {};
+  const keepLine = [
+    `DT ${Number(keep["203"] || keep[203] || 0)}`,
+    `MT ${Number(keep["202"] || keep[202] || 0)}`,
+    `Pionier ${Number(keep["219"] || keep[219] || 0)}`,
+    `OW ${Number(keep["207"] || keep[207] || 0)}`,
+    `Sonda ${Number(keep["210"] || keep[210] || 0)}`,
+  ].join(" · ");
+  const extra = [];
+  for (const [sid, n] of Object.entries(keep)) {
+    if (["202", "203", "207", "210", "219"].includes(String(sid))) continue;
+    if (Number(n) > 0) extra.push(`${sid} ${n}`);
+  }
+  const foundNow = shipBits(data.found_labels || data.found_ships);
+  const foundPrev = shipBits(data.found_prev_labels || data.found_prev);
+  const took = shipBits(data.last_fs_took_labels || data.last_fs_took);
+  const fsLand =
+    String(data.fs_dest_id || "") === String(data.moon_id || "")
+      ? data.fs_landed_at || data.fs_eta
+      : data.fs_eta;
+  box.innerHTML = `
+    <section class="expo-need-card panel-card">
+      <h3>Następny FS ma zostawić na ${esc(moon)}</h3>
+      <p>${esc(keepLine)}${extra.length ? " · " + esc(extra.join(", ")) : ""}</p>
+      <p>Brakująca ładowność: <b>${esc(fmtMln(data.cargo_missing))} mln</b></p>
+      <p class="expo-need-meta">Przeliczono ${esc(fmtHour(data.at))} · lądowanie FS ${esc(
+        fmtHour(fsLand)
+      )}</p>
+    </section>
+    <section class="expo-need-card panel-card">
+      <h3>Znalezione od ostatniego FS</h3>
+      <p>${esc(foundNow)}</p>
+      <p class="expo-need-meta">Okres od ${esc(fmtHour(data.found_period_started_at))}</p>
+      <p>Poprzedni okres: ${esc(foundPrev)}</p>
+      <p class="expo-need-meta">Ostatni odlot FS z ekspo: ${esc(
+        fmtHour(data.last_fs_depart_at)
+      )} · zabrał ${esc(took)}</p>
+    </section>
+    <section class="expo-need-card panel-card">
+      <h3>Cel ładowni</h3>
+      <p>TOP1: <b>${esc(String(data.top1_points || 0))}</b>
+        <span class="expo-need-meta">(${esc(data.top1_date || data.top1_source || "zapas")})</span></p>
+      <p>Z Pionierem: ${esc(fmtMln(data.target_with_pathfinder))} mln ·
+         bez Pioniera: ${esc(fmtMln(data.target_without_pathfinder))} mln</p>
+      <p>Ostatnia fala: ${esc(fmtMln(data.last_wave_cargo))} mln ·
+         bonus FŻ: ${esc(String(data.lf_bonus_pct || 0))}%</p>
+    </section>`;
 }
 
 function renderExpoShips(catalog, modes, force) {
