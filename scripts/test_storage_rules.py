@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 
 from backend.bot.game.account.model import Account
@@ -110,6 +114,7 @@ def _storage_ids(orders: list) -> list[tuple[int, int]]:
 
 def test_lab18_no_half_cap_storage() -> None:
     """Lab 18 przy capach 60,5M K / 33M D — bez Mag. K 15 i Zbiornika D 14."""
+    begin_test_settings()
     cost = upgrade(LAB, 17, 18, robotics=10, nanite=6, speed=1.0)
     acc = _account(
         _planet(
@@ -147,6 +152,7 @@ def test_lab18_no_half_cap_storage() -> None:
 
 def test_nanite7_no_half_cap_storage() -> None:
     """Nanity 7 (64M M) przy capie 110,9M M — bez Mag. M 16."""
+    begin_test_settings()
     cost = upgrade(NANITE, 6, 7, robotics=10, nanite=6, speed=1.0)
     acc = _account(
         _planet(
@@ -181,7 +187,8 @@ def test_nanite7_no_half_cap_storage() -> None:
 
 
 def test_over_cap_depends_on_hub_fed() -> None:
-    """Koszt > 100% capa: hub_fed nie wstawia magazynu, bez huba wstawia."""
+    """Koszt > magazyn: nigdy nie wstawiamy magazynu pod drogi budynek."""
+    begin_test_settings()
     cost = upgrade(LAB, 17, 18, robotics=10, nanite=6, speed=1.0)
     body = _planet(
         "over",
@@ -215,12 +222,13 @@ def test_over_cap_depends_on_hub_fed() -> None:
     planet_solo = acc_solo.planet("over")
     assert planet_solo is not None
     orders_solo = plan_orders(planet_solo, time.time(), hub_fed=False)
-    before = _orders_before(orders_solo, LAB, 18)
-    assert _has_upgrade(before, MAG_K, 14) or _has_upgrade(orders_solo, MAG_K, 14), orders_solo[:8]
+    assert not _has_upgrade(orders_solo, MAG_K, 14), orders_solo[:8]
+    assert _has_upgrade(orders_solo, LAB, 18), orders_solo[:8]
 
 
 def test_storage_hours_still_inserts() -> None:
     """Cap < 24 h produkcji nadal wstawia magazyn."""
+    begin_test_settings()
     acc = _account(
         _planet(
             "hours",
@@ -255,6 +263,7 @@ def test_storage_hours_still_inserts() -> None:
 
 def test_hub_fed_lab18_no_fake_wait_tank() -> None:
     """Jak 004: Lab 18 przy hub_fed nie wstawia Zbiornika D 14 przez czekanie na kryształ."""
+    begin_test_settings()
     cost = upgrade(LAB, 17, 18, robotics=10, nanite=6, speed=10.0)
     acc = _account(
         _planet(
@@ -293,7 +302,8 @@ def test_hub_fed_lab18_no_fake_wait_tank() -> None:
 
 
 def test_natural_overflow_still_inserts() -> None:
-    """Własna produkcja dobija 95% w oknie czekania — magazyn nadal wchodzi."""
+    """Cap ≥ 24 h produkcji: przepełnienie w oknie nie wstawia magazynu."""
+    begin_test_settings()
     cost = upgrade(NANITE, 5, 6, robotics=10, nanite=5, speed=1.0)
     cap_m = storage_capacity(13)
     stock_m = int(0.96 * cap_m)
@@ -324,11 +334,8 @@ def test_natural_overflow_still_inserts() -> None:
     planet = acc.planet("over95")
     assert planet is not None
     orders = plan_orders(planet, time.time(), hub_fed=True)
-    before = _orders_before(orders, NANITE, 6)
-    assert _has_upgrade(before, MAG_M, 14) or _has_upgrade(orders, MAG_M, 14), (
-        orders[:8],
-        _storage_ids(orders),
-    )
+    assert not _has_upgrade(orders, MAG_M, 14), (orders[:8], _storage_ids(orders))
+    assert _has_upgrade(orders, NANITE, 6), orders[:8]
 
 
 def _free_port() -> int:
@@ -342,6 +349,7 @@ def _free_port() -> int:
 
 
 def test_web_panel_starts_on_free_port() -> None:
+    begin_test_settings()
     from backend.web.app import create_app
     import uvicorn
 
@@ -396,7 +404,7 @@ def main() -> None:
     test_hub_fed_lab18_no_fake_wait_tank()
     test_natural_overflow_still_inserts()
     test_web_panel_starts_on_free_port()
-    print("OK: magazyny bez 50% cap, hub_fed, 24 h, 95%, panel WWW")
+    print("OK: magazyny tylko przy cap < 24 h, krok > mag zostaje w planie, panel WWW")
 
 
 if __name__ == "__main__":

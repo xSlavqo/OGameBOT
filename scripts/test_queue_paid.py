@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.orchestrator import plan_account
@@ -147,6 +151,7 @@ def _assert_no_second_pack(row: dict, cost: dict[str, int]) -> None:
 
 def test_bar_drop_after_lab_start_blocks_second_pack() -> None:
     """003/004: paczka wylądowała, Lab 17 ruszył, pasek spadł, paid było false."""
+    begin_test_settings()
     seed = _account(queue=[], metal=0, crystal=0, deuterium=0)
     cost = _lab_cost(seed)
     leftover = {"metal": 3544, "crystal": 2100, "deuterium": 1800}
@@ -193,6 +198,7 @@ def test_bar_drop_after_lab_start_blocks_second_pack() -> None:
 
 def test_stale_paid_false_with_timer_is_paid() -> None:
     """Aktywny slot z timerem i paid=false i tak jest opłacony."""
+    begin_test_settings()
     now = time.time()
     seed = _account(queue=[], metal=0, crystal=0, deuterium=0)
     cost = _lab_cost(seed)
@@ -235,6 +241,7 @@ def test_stale_paid_false_with_timer_is_paid() -> None:
 
 def test_catch_up_starts_next_queued_as_paid() -> None:
     """Poprzedni budynek schodzi, następny ma surowce → paid=True i koszt zdjęty."""
+    begin_test_settings()
     now = time.time()
     seed = _account(queue=[], metal=0, crystal=0, deuterium=0)
     cost = _lab_cost(seed)
@@ -278,6 +285,7 @@ def test_catch_up_starts_next_queued_as_paid() -> None:
 
 def test_scan_saves_active_build_as_paid() -> None:
     """Skan Surowce/Stacja: aktywnie budowany slot zawsze paid=True."""
+    begin_test_settings()
     now = time.time()
     account = _account(queue=[], metal=1000, crystal=800, deuterium=400)
     planet = account.planet(COL_ID)
@@ -304,6 +312,7 @@ def test_scan_saves_active_build_as_paid() -> None:
 
 def test_bar_drop_when_previous_still_marked_running() -> None:
     """Kolejka ruszyła w grze, a Account jeszcze trzyma poprzedni timer."""
+    begin_test_settings()
     now = time.time()
     seed = _account(queue=[], metal=0, crystal=0, deuterium=0)
     cost = _lab_cost(seed)

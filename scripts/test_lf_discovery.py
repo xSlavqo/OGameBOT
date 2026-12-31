@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account, copy_lf_discovery_state
 from backend.bot.game.fleet.alarm_fs import reset_alarm_fs_state
@@ -141,6 +145,7 @@ def _set_fleets(rows: list[dict]) -> None:
 
 
 def test_wave_blocks_when_mission_18_flying() -> None:
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=20, expedition_max=4)
@@ -182,6 +187,7 @@ def _pair_rows(
 
 
 def test_mission_18_friendly_pairs_count_as_slots() -> None:
+    begin_test_settings()
     html = """
     <tr class="eventFleet" id="eventRow-11" data-mission-type="18" data-return-flight="false" data-arrival-time="1999999999">
       <td class="missionFleet"><img data-tooltip-title="Przyjazna flota | Wyszukaj formy życia"></td>
@@ -235,6 +241,7 @@ def test_mission_18_friendly_pairs_count_as_slots() -> None:
 
 def test_wave_starts_with_expeditions_and_no_mission_18() -> None:
     """0 misji 18 + 9 ekspo: fala odkryć może ruszyć, bez czekania na spadek slotów."""
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
@@ -272,6 +279,7 @@ def test_wave_starts_with_expeditions_and_no_mission_18() -> None:
 
 
 def test_surplus_scales_reserve_and_caps() -> None:
+    begin_test_settings()
     cfg = _cfg(lf_discovery_max_slots=20)
 
     _use_temp(_account_raw(6))
@@ -324,6 +332,7 @@ def test_surplus_scales_reserve_and_caps() -> None:
 
 
 def test_resolve_origin_auto_and_manual() -> None:
+    begin_test_settings()
     moons = {
         HUB: _moon(HUB, PLANET_A, 5),
         OTHER_MOON: _moon(OTHER_MOON, "12", 40, system=101),
@@ -354,6 +363,7 @@ def test_resolve_origin_auto_and_manual() -> None:
 
 
 def test_cursors_alternate_bounds_and_ttl() -> None:
+    begin_test_settings()
     now = time.time()
     state = init_cursors({}, 3, 100, now)
     assert state["next_dir"] == "right"
@@ -386,6 +396,7 @@ def test_cursors_alternate_bounds_and_ttl() -> None:
 
 
 def test_cursor_stays_until_system_cleared() -> None:
+    begin_test_settings()
     # Fala pełna (sent == to_send), w układzie zostały fioletowe ikony → ten sam układ.
     assert cursor_after_wave(100, "right", 3) == 100
     assert cursor_after_wave(98, "left", 2) == 98
@@ -407,6 +418,7 @@ def test_cursor_stays_until_system_cleared() -> None:
 
 
 def test_stop_on_limit_pathfinders_and_alarm() -> None:
+    begin_test_settings()
     _use_temp(_account_raw(2))
     store.load_account()
     reset_alarm_fs_state()
@@ -425,6 +437,7 @@ def test_stop_on_limit_pathfinders_and_alarm() -> None:
 
 def test_reset_cursors_to_base() -> None:
     """Przycisk / API: kursory wracają na układ huba, cooldown = 0."""
+    begin_test_settings()
     moons = {HUB: _moon(HUB, PLANET_A, 12, system=99)}
     raw = _account_raw(2, moons=moons, hub=HUB)
     raw["planets"][PLANET_A]["system"] = 99
@@ -457,6 +470,7 @@ def test_reset_cursors_to_base() -> None:
 
 
 def test_state_survives_reload() -> None:
+    begin_test_settings()
     path = _use_temp(_account_raw(2))
     store.load_account()
     now = time.time()
@@ -493,6 +507,7 @@ def test_state_survives_reload() -> None:
 
 def test_no_dispatch_20min_reserve_zero_surplus_15() -> None:
     """Brak dosyłu w 20 min: rezerwa 0, przy 25 slotach / 9 ekspo / 1 FS zostaje 15."""
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
@@ -523,6 +538,7 @@ def test_no_dispatch_20min_reserve_zero_surplus_15() -> None:
 
 def test_dispatch_in_10min_keeps_reserve_3() -> None:
     """Dosył za 10 min: rezerwa 50% z 6 planet = 3."""
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=25, expedition_max=9)
@@ -535,6 +551,7 @@ def test_dispatch_in_10min_keeps_reserve_3() -> None:
 
 def test_dispatch_after_25min_reserve_zero() -> None:
     """Dosył za 25 min jest poza oknem 20 min → rezerwa 0."""
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=25, expedition_max=4)
@@ -546,6 +563,7 @@ def test_dispatch_after_25min_reserve_zero() -> None:
 
 def test_active_dispatch_keeps_percent_reserve() -> None:
     """Lecący dosył trzyma rezerwę nawet bez nowego startu w planie."""
+    begin_test_settings()
     _use_temp(_account_raw(6))
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=25, expedition_max=4)
@@ -558,6 +576,7 @@ def test_active_dispatch_keeps_percent_reserve() -> None:
 
 
 def test_discover_system_btn_when_purple_fits() -> None:
+    begin_test_settings()
     live_allowed = live_allowed_sends(15, live_surplus_slots(9, 24))
     assert live_allowed == 15
     assert discover_system_btn_is_active("btn_blue", visible=True) is True
@@ -566,6 +585,7 @@ def test_discover_system_btn_when_purple_fits() -> None:
 
 
 def test_discover_system_btn_fallback_when_too_many() -> None:
+    begin_test_settings()
     live_allowed = live_allowed_sends(5, live_surplus_slots(19, 24))
     assert live_allowed == 5
     assert should_use_discover_system_btn(8, live_allowed, True, False) is False
@@ -575,6 +595,7 @@ def test_discover_system_btn_fallback_when_too_many() -> None:
 
 
 def test_discover_system_btn_fallback_when_disabled() -> None:
+    begin_test_settings()
     assert discover_system_btn_is_active("btn_blue disabled", visible=True) is False
     assert discover_system_btn_is_active("btn_blue off", visible=True) is False
     assert discover_system_btn_is_active("btn_blue", visible=False) is False
@@ -582,6 +603,7 @@ def test_discover_system_btn_fallback_when_disabled() -> None:
 
 
 def test_discover_system_btn_skip_when_mission_18_in_system() -> None:
+    begin_test_settings()
     flying = {"3:101:4"}
     assert system_has_own_mission_18(3, 101, flying) is True
     assert system_has_own_mission_18(3, 102, flying) is False

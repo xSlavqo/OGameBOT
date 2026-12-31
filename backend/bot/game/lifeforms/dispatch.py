@@ -400,7 +400,7 @@ def _lf_only_row(
     out["deuterium"] = int(lack["deuterium"])
     out["pack_kind"] = "lf"
     out["purpose"] = "lf"
-    out["priority"] = "niski"
+    out["priority"] = str(base.get("priority") or "sredni")
     out["next_label"] = str(info.get("label") or "FŻ")
     _fill_lf_fields(out, info)
     send_n = int(lack["metal"]) + int(lack["crystal"]) + int(lack["deuterium"])

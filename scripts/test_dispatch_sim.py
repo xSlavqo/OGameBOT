@@ -15,8 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
-from backend.bot.game.account.dispatch import _building_n, _pack_steps, _work_s
+from backend.bot.game.account.demand import window_steps
+from backend.bot.game.account.dispatch import _building_n, _work_s
 from backend.bot.game.account.hub_queue import (
     apply_queue,
     hub_free_transporters,
@@ -49,48 +54,44 @@ def _order(item_id: int, to_level: int, *, metal: int, crystal: int, deuterium: 
 
 
 def test_pack_horizon_storage_and_max5() -> None:
-    local = {"metal": 0, "crystal": 0, "deuterium": 0}
-    caps = {"metal": 1_000_000, "crystal": 1_000_000, "deuterium": 1_000_000}
-    # 30 min × 8 budynków, lot 10 min → okno 2 h → 4 budynki (120 min).
+    begin_test_settings()
+    # 30 min × 8 budynków → okno 120 min bierze 4 kroki.
     pending = [
         _order(1, 10 + i, metal=1000, crystal=400, deuterium=0, seconds=30 * 60)
         for i in range(8)
     ]
-    packed = _pack_steps(pending, 2 * 3600, local=local, caps=caps, storage_pct=80)
+    packed = window_steps(pending, 120 * 60)
     assert _building_n(packed) == 4, packed
     assert _work_s(packed) >= 2 * 3600, _work_s(packed)
 
-    # 10 min × 12 → 2 h wymaga 12, limit kolejki tnie do 5.
+    # 10 min × 12 → 120 min bierze 12 kroków (bez limitu 5 i bez 80% magu).
     short = [
         _order(1, 10 + i, metal=800, crystal=200, deuterium=0, seconds=10 * 60)
         for i in range(12)
     ]
-    packed5 = _pack_steps(short, 2 * 3600, local=local, caps=caps, storage_pct=80)
-    assert _building_n(packed5) == 5, packed5
+    packed12 = window_steps(short, 120 * 60)
+    assert _building_n(packed12) == 12, packed12
 
-    # Magazyn 10 000, próg 80% = 8000. Każdy budynek +3000 → 1. wchodzi, 2. już 6000, 3. = 9000 stop.
-    tight_caps = {"metal": 10_000, "crystal": 10_000, "deuterium": 10_000}
     cheap = [
         _order(1, 11 + i, metal=3000, crystal=0, deuterium=0, seconds=20 * 60)
         for i in range(6)
     ]
-    packed80 = _pack_steps(cheap, 2 * 3600, local=local, caps=tight_caps, storage_pct=80)
-    assert _building_n(packed80) == 2, packed80
-    cost_m = sum(int(s["metal"]) for s in packed80)
-    assert cost_m <= 8000, cost_m
+    packed6 = window_steps(cheap, 120 * 60)
+    assert _building_n(packed6) == 6, packed6
 
 
 def test_pack_keeps_one_over_storage() -> None:
-    local = {"metal": 100, "crystal": 0, "deuterium": 0}
-    caps = {"metal": 10_000, "crystal": 10_000, "deuterium": 10_000}
+    begin_test_settings()
     pending = [
         _order(4, 9, metal=200, crystal=80, deuterium=0, seconds=0),
         _order(1, 20, metal=50_000, crystal=20_000, deuterium=0, seconds=40 * 60),
         _order(1, 21, metal=1000, crystal=400, deuterium=0, seconds=20 * 60),
+        _order(1, 22, metal=1000, crystal=400, deuterium=0, seconds=50 * 60),
     ]
-    packed = _pack_steps(pending, 2 * 3600, local=local, caps=caps, storage_pct=80)
+    packed = window_steps(pending, 120 * 60)
     ecos = [s for s in packed if s.get("role") == "eco"]
-    assert len(ecos) == 1, packed
+    # 0 + 40 + 20 + 50 ≥ 120 → słońce i trzy budynki, także ponad magazyn.
+    assert len(ecos) == 3, packed
     assert int(ecos[0]["metal"]) == 50_000
     assert packed[0]["item_id"] == 4
 
@@ -142,6 +143,7 @@ def _account_ships(*, dt: int, mt: int = 0, hub_metal: int = 500_000) -> Account
 
 
 def test_expo_reserve_trim_and_malo_statkow() -> None:
+    begin_test_settings()
     modes = resolve_ship_modes(
         expedition_ships={"transporterSmall": "split", "transporterLarge": "split"},
     )
@@ -283,6 +285,11 @@ def _restore_hub() -> None:
 
 
 def test_two_pass_planned_arrivals() -> None:
+    begin_test_settings()
+    from backend.bot.core.state.settings import settings
+
+    settings.autobuild_enabled = True
+    settings.dispatch_enabled = True
     # DT starczy, metalu na hubie tylko na jedną paczkę → druga planeta = pula.
     account = _account_ships(dt=80, mt=20, hub_metal=80_000)
     _use_temp(account)
@@ -334,6 +341,11 @@ def test_two_pass_planned_arrivals() -> None:
 
 def test_future_planned_arrival_on_axis_and_charts() -> None:
     """Dosył za godzinę z pokryciem huba wchodzi na oś 2. przebiegu i na endpoint wykresów."""
+    begin_test_settings()
+    from backend.bot.core.state.settings import settings
+
+    settings.autobuild_enabled = True
+    settings.dispatch_enabled = True
     now = time.time()
     account = _account_ships(dt=40, mt=10, hub_metal=2_000_000)
     raw = account.to_dict()
@@ -453,6 +465,11 @@ def _free_port() -> int:
 
 def test_plan_cache_stable_across_seconds() -> None:
     """1. i 2. przebieg trafiają w cache także przy „wyślij teraz” i stoczni bez end."""
+    begin_test_settings()
+    from backend.bot.core.state.settings import settings
+
+    settings.autobuild_enabled = True
+    settings.dispatch_enabled = True
     now = time.time()
     account = _account_ships(dt=40, mt=10, hub_metal=2_000_000)
     raw = account.to_dict()
@@ -519,6 +536,7 @@ def test_plan_cache_stable_across_seconds() -> None:
 
 def test_hub_has_pack_clamps_reserve_when_stock_below() -> None:
     """Gdy D na hubie < Zapas D, paczka bez deuteru i tak może lecieć."""
+    begin_test_settings()
     from backend.bot.core.state.settings import settings
     from backend.bot.game.fleet.tick import _hub_has_pack
 
@@ -546,6 +564,7 @@ def test_hub_has_pack_clamps_reserve_when_stock_below() -> None:
 
 
 def test_web_dispatch_endpoint() -> None:
+    begin_test_settings()
     account = _account_ships(dt=40, mt=10, hub_metal=400_000)
     _use_temp(account)
     store.load_account()

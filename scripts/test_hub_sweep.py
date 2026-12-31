@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
@@ -158,6 +162,7 @@ def _send_plans(rows: list[dict]) -> list[dict]:
 
 
 def test_expo_return_then_sweep() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -188,6 +193,7 @@ def test_expo_return_then_sweep() -> None:
 
 
 def test_no_sweep_manual_or_disabled() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         _use_temp()
@@ -203,6 +209,7 @@ def test_no_sweep_manual_or_disabled() -> None:
 
 
 def test_no_sweep_when_hub_in_flight() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -222,6 +229,7 @@ def test_no_sweep_when_hub_in_flight() -> None:
 
 
 def test_no_sweep_when_alarm_on_moon() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -265,6 +273,7 @@ def test_no_sweep_when_alarm_on_moon() -> None:
 
 
 def test_no_duplicate_deploy() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -279,6 +288,7 @@ def test_no_duplicate_deploy() -> None:
 
 def test_empty_moon_not_rescanned_every_tick() -> None:
     """Pusty księżyc po pierwszym skanie nie wraca na Flotę co tick."""
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -320,6 +330,7 @@ def test_empty_moon_not_rescanned_every_tick() -> None:
 
 def test_send_uses_send_all_ships() -> None:
     """Zwózka woła send_fleet z całą flotą (#sendall), ładunek DKM bez zmian."""
+    begin_test_settings()
     from unittest.mock import patch
 
     from backend.bot.game.fleet import hub_sweep as sweep_mod
@@ -354,6 +365,7 @@ def test_send_uses_send_all_ships() -> None:
 
 
 def test_keep_one_fleet_slot() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"

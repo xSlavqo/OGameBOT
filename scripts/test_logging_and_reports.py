@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.hub_resolve import (
     _notify_hub_switch,
@@ -160,6 +164,7 @@ def _raw_msg(msg_id: str, coords: str, result: str) -> dict:
 
 
 def test_log_files_split_levels_and_traceback() -> None:
+    begin_test_settings()
     folder = Path(tempfile.mkdtemp(prefix="ogame-logs-"))
     saved, handlers = _swap_log_dir(folder)
     try:
@@ -205,6 +210,7 @@ def test_log_files_split_levels_and_traceback() -> None:
 
 
 def test_hub_notify_dedup_and_quiet_ui() -> None:
+    begin_test_settings()
     folder = Path(tempfile.mkdtemp(prefix="ogame-hub-logs-"))
     saved, handlers = _swap_log_dir(folder)
     reset_hub_notify_state()
@@ -232,6 +238,7 @@ def test_hub_notify_dedup_and_quiet_ui() -> None:
 
 
 def test_lf_reports_ignored_keep_position_16() -> None:
+    begin_test_settings()
     junk = [
         {
             "msg_id": "lf-1",
@@ -291,6 +298,7 @@ def test_lf_reports_ignored_keep_position_16() -> None:
 
 
 def test_wave_started_at_survives_account_roundtrip() -> None:
+    begin_test_settings()
     path = _use_temp_account()
     store.load_account()
     started = time.time() - 90

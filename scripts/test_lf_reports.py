@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.expeditions import lf_reports
 from backend.bot.game.expeditions import messages as expo_msg
 from backend.bot.game.expeditions import reports as expo_reports
@@ -122,6 +126,7 @@ def _expo_raw(msg_id: str) -> dict:
 
 
 def test_parse_four_variants() -> None:
+    begin_test_settings()
     artifacts = parse_raw_item(
         _lf_raw(
             "lf-art",
@@ -179,6 +184,7 @@ def test_parse_four_variants() -> None:
 
 
 def test_scan_splits_41_and_61() -> None:
+    begin_test_settings()
     folder = _use_temp_stores()
     expo_msg.human_delay = lambda *a, **k: None
     page = _FakePage(
@@ -229,6 +235,7 @@ def test_scan_splits_41_and_61() -> None:
 
 
 def test_aggregate_race_and_size() -> None:
+    begin_test_settings()
     now = int(time.time())
     rows = [
         {
@@ -324,6 +331,7 @@ def test_aggregate_race_and_size() -> None:
 
 
 def test_daily_summary_includes_lf_section() -> None:
+    begin_test_settings()
     expo = {
         "reports": 4,
         "resources": {"metal": 1000, "crystal": 0, "deuterium": 0},

@@ -702,9 +702,12 @@ def tick_autobuild(context) -> dict[str, Any]:
     if not bool(settings.autobuild_enabled):
         return {"ok": True, "reason": "disabled"}
     from backend.bot.game.fleet.alarm_fs import alarm_fs_busy
+    from backend.bot.game.fleet.continuous_fs import fs_landing_quiet
 
     if alarm_fs_busy():
         return {"ok": True, "reason": "alarm_fs"}
+    if fs_landing_quiet():
+        return {"ok": True, "reason": "fs_landing"}
 
     page = find_game_page(context)
     if page is None:
@@ -727,26 +730,10 @@ def tick_autobuild(context) -> dict[str, Any]:
     painted_all = plan_account(account)
     chosen = None
     orders: list[dict[str, Any]] = []
-    blocked = ((painted_all.get("research") or {}).get("blocked") or {})
     for planet in account.planets.values():
         if not planet_queue_enabled(planet.id):
             continue
         if planet_needs_onboard(planet):
-            continue
-        from backend.bot.game.account.build_goals import next_item_id
-
-        if blocked.get(str(planet.id)) and next_item_id(planet) != 31:
-            from backend.bot.game.account.dispatch_audit import audit_every, stock_of
-
-            audit_every(
-                f"lab_block_{planet.id}",
-                30.0,
-                "build",
-                reason="lab_czeka_na_badanie",
-                planet=str(planet.id),
-                name=str(planet.name or planet.id),
-                stock=stock_of(planet),
-            )
             continue
         painted = (painted_all.get("planets") or {}).get(str(planet.id)) or {}
         batch = pick_visit_batch(planet, list(painted.get("orders") or []))

@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.dispatch import (
@@ -154,6 +158,7 @@ def _dispatch_row() -> dict:
 
 
 def test_local_at_eta_adds_incoming() -> None:
+    begin_test_settings()
     stock = {"metal": 1_000, "crystal": 200, "deuterium": 50}
     rates = {"metal": 0, "crystal": 0, "deuterium": 0}
     caps = {"metal": 10_000_000, "crystal": 10_000_000, "deuterium": 10_000_000}
@@ -168,6 +173,7 @@ def test_local_at_eta_adds_incoming() -> None:
 
 def test_dispatch_counts_pending_flight() -> None:
     """Lot w pending wchodzi do local — brak maleje, nawet bez flagi eventlisty."""
+    begin_test_settings()
     eta = time.time() + 600
     pending = {
         "transports": {
@@ -205,6 +211,7 @@ def test_dispatch_counts_pending_flight() -> None:
 
 def test_late_bar_after_land_keeps_hold() -> None:
     """002: pasek wyższy od starej bazy, ale bez księgowania paczki — bez dopłaty."""
+    begin_test_settings()
     now = time.time()
     cargo_m = 26_952_301
     cargo_k = 8_463_057
@@ -252,6 +259,7 @@ def test_late_bar_after_land_keeps_hold() -> None:
 
 def test_bar_revert_to_base_does_not_double() -> None:
     """004/005: pasek wraca do starej niskiej kupki — hold trzyma ładunek."""
+    begin_test_settings()
     now = time.time()
     cargo_m = 54_606_561
     cargo_k = 24_596_866
@@ -294,6 +302,7 @@ def test_bar_revert_to_base_does_not_double() -> None:
 
 def test_bar_jump_books_land_and_releases_hold() -> None:
     """Gdy pasek skoczy o wielkość paczki, hold schodzi."""
+    begin_test_settings()
     now = time.time()
     cargo_m = 26_952_301
     cargo_k = 8_463_057
@@ -332,6 +341,7 @@ def test_bar_jump_books_land_and_releases_hold() -> None:
 
 def test_land_hold_scan_once_per_hold() -> None:
     """Po 180 s jeden odczyt paska; ten sam hold nie wraca na listę w każdym ticku."""
+    begin_test_settings()
     now = time.time()
     lands = [
         {
@@ -363,6 +373,7 @@ def test_land_hold_scan_once_per_hold() -> None:
 
 
 def test_large_send_blocked_on_stale_scan() -> None:
+    begin_test_settings()
     now = time.time()
     stale = _account(
         metal=1_770_707,

@@ -400,6 +400,10 @@ def tick_autoresearch(context) -> dict[str, Any]:
     now = time.time()
     if now < _retry_at:
         return {"ok": True, "reason": "retry_wait"}
+    from backend.bot.game.fleet.continuous_fs import fs_landing_quiet
+
+    if fs_landing_quiet():
+        return {"ok": True, "reason": "fs_landing"}
 
     account = load_account()
     if not research_click_on(account):
@@ -411,10 +415,10 @@ def tick_autoresearch(context) -> dict[str, Any]:
             return {"ok": True, "reason": "disabled"}
         return {"ok": True, "reason": "empty_plan"}
 
-    from backend.bot.game.account.orchestrator import plan_account
+    from backend.bot.game.account.research_plan import lab_status
 
-    planned = plan_account(account)
-    research = planned.get("research") or {}
+    # Klik bierze następne badanie z prawdziwego poziomu w grze, nie z osi.
+    research = lab_status(account)
     blocked_until, blocked_why = research_blocked_until(account, now)
     if blocked_until > now + 1e-6:
         _log_research_blocked(blocked_why, blocked_until, now)

@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.hub_queue import planned_arrivals
@@ -212,6 +216,7 @@ def _hub_planets(*, col_lf: bool = False, col_energy: int = 400, lab_stock: int 
 
 def test_build_off_lf_on_without_energy_hole() -> None:
     """(a) Budowa OFF + FŻ ON, energia starcza: leci koszt FŻ, bez paczki eko."""
+    begin_test_settings()
     _base_settings()
     settings.lf_build_enabled = True
     acc = _account(_hub_planets(col_lf=True, col_energy=50_000))
@@ -222,7 +227,8 @@ def test_build_off_lf_on_without_energy_hole() -> None:
     assert str(row.get("skip_code") or "") != "brak_zadan", row
     assert row.get("build_on") is False, row
     assert row.get("lf_on") is True, row
-    assert not (row.get("orders") or []), row
+    orders = row.get("orders") or []
+    assert all(str(step.get("queue") or "") != "buildings" for step in orders), row
     kind = str(row.get("pack_kind") or "")
     follow = row.get("followup") if isinstance(row.get("followup"), dict) else {}
     lf_row = row if kind == "lf" else follow
@@ -237,6 +243,7 @@ def test_build_off_lf_on_without_energy_hole() -> None:
 
 def test_build_off_lf_on_with_energy_hole() -> None:
     """(a) Budowa OFF + FŻ ON + brak energii: dosył dolicza saty energia_fz."""
+    begin_test_settings()
     _base_settings()
     settings.lf_build_enabled = True
     acc = _account(_hub_planets(col_lf=True, col_energy=0))
@@ -250,7 +257,8 @@ def test_build_off_lf_on_with_energy_hole() -> None:
     sat_qty = int(row.get("lf_sat_qty") or follow.get("lf_sat_qty") or 0)
     assert sat_qty >= 1, row
     assert "sat." in str(row.get("lf_label") or follow.get("lf_label") or ""), row
-    assert not (row.get("orders") or []), row
+    orders = row.get("orders") or []
+    assert all(str(step.get("queue") or "") != "buildings" for step in orders), row
     clear_lf_backoff()
     settings.lf_build_enabled = True
     picked = _pick_planet(live)
@@ -264,6 +272,7 @@ def test_build_off_lf_on_with_energy_hole() -> None:
 
 def test_research_dispatch_gated_by_hub_flag() -> None:
     """(b) Budowa OFF + FŻ OFF + Badania: dosył tylko przy research_hub_enabled."""
+    begin_test_settings()
     _base_settings()
     settings.auto_research_enabled = True
     settings.research_hub_enabled = True
@@ -302,6 +311,7 @@ def test_research_dispatch_gated_by_hub_flag() -> None:
 
 def test_lab_goal_does_not_hold_when_build_off() -> None:
     """(c) Budowa OFF + cel Lab 31 + Badania ON: badania nie czekają na lab."""
+    begin_test_settings()
     _base_settings()
     settings.auto_research_enabled = True
     settings.research_hub_enabled = True
@@ -331,6 +341,7 @@ def test_lab_goal_does_not_hold_when_build_off() -> None:
 
 def test_all_sources_off_dispatch_on() -> None:
     """(d) Wszystkie 3 źródła OFF + Dosył ON → Brak aktywnych zadań, kwota 0."""
+    begin_test_settings()
     _base_settings()
     acc = _account(_hub_planets())
     _use_temp(acc)

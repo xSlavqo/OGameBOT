@@ -67,6 +67,12 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                 const recall = tr.querySelector('a.recallFleet');
                 const originFleet = tr.querySelector('.originFleet');
                 const destFleet = tr.querySelector('.destFleet');
+                const moveTip = tr.querySelector(
+                    'td.icon_movement span.tooltip, .icon_movement span.tooltip'
+                );
+                const moveTipHtml = moveTip
+                    ? (moveTip.getAttribute('data-tooltip-title') || '')
+                    : '';
                 const destSpan = destFleet
                     ? destFleet.querySelector('span.tooltip[data-tooltip-title]')
                     : null;
@@ -98,7 +104,7 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                     dest_moon: cellMoon(destFleet),
                     ships_total: (tr.querySelector('.detailsFleet span') || {}).textContent || '',
                     mission_title: missionTitle,
-                    tip_html: tipHtml,
+                    tip_html: moveTipHtml || tipHtml,
                     countdown_class: cd ? (cd.className || '') : '',
                     player_id: mail ? (mail.getAttribute('data-playerid') || '') : '',
                     player_name: mail ? (mail.getAttribute('data-tooltip-title') || '') : '',
@@ -142,12 +148,14 @@ def parse_event_fleets_from_html(html: str) -> list[dict[str, Any]]:
                     "origin_name": _tag_text(chunk, "originFleet"),
                     "dest_name": _tag_text(chunk, "destFleet"),
                     "dest_name_full": "",
+                    "origin_moon": _chunk_cell_moon(chunk, "originFleet"),
+                    "dest_moon": _chunk_cell_moon(chunk, "destFleet"),
                     "mission_title": _mission_title_from_chunk(chunk),
-                    "tip_html": "",
+                    "tip_html": _tip_html_from_chunk(chunk),
                     "countdown_class": _countdown_class_from_chunk(chunk),
                     "player_id": "",
                     "player_name": "",
-                    "fleet_id": "",
+                    "fleet_id": _fleet_id_from_chunk(chunk),
                     "arrival_label": "",
                 }
             )
@@ -162,6 +170,9 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
     tip = str(raw.get("tip_html") or "")
     ships = _parse_ships_from_tip(tip)
     cargo = _parse_cargo_from_tip(tip)
+    delivery = parse_fs_delivery_cargo(tip)
+    if delivery:
+        cargo = delivery
     title = str(raw.get("mission_title") or "")
     relation = _parse_relation(title, str(raw.get("countdown_class") or ""))
     # OGame: własne odkrycia FŻ mają tytuł „Przyjazna flota | Wyszukaj formy życia”.
@@ -315,6 +326,49 @@ def _parse_cargo_from_tip(tip_html: str) -> dict[str, int]:
     return out
 
 
+def parse_fs_delivery_cargo(tip_html: str) -> dict[str, int]:
+    """Ładunek FS z sekcji „Dostawa:” w tooltipie eventlisty. Pusto = brak sekcji."""
+    text = _decode_tip(tip_html)
+    if not text:
+        return {}
+    mark = re.search(r"Dostawa\s*:", text, flags=re.I)
+    if not mark:
+        return {}
+    section = text[mark.end() :]
+    out = {"Metal": 0, "Kryształ": 0, "Deuter": 0}
+    found = False
+    for name, amount in _iter_tip_rows(section):
+        canon = _canon_resource_name(name)
+        if canon not in out:
+            continue
+        out[canon] = amount
+        found = True
+    if found:
+        return {key: int(val) for key, val in out.items() if int(val) > 0}
+    for label, canon in (
+        ("Metal", "Metal"),
+        ("Kryształ", "Kryształ"),
+        ("Krysztal", "Kryształ"),
+        ("Crystal", "Kryształ"),
+        ("Deuter", "Deuter"),
+        ("Deuterium", "Deuter"),
+    ):
+        m = re.search(
+            rf"{label}\s*:?\s*(?:</t[dh]>\s*<t[dh][^>]*>)?\s*([\d.\s]+)",
+            section,
+            flags=re.I,
+        )
+        if not m:
+            continue
+        amount = _to_int(m.group(1), 0)
+        if amount > 0:
+            out[canon] = amount
+            found = True
+    if not found:
+        return {}
+    return {key: int(val) for key, val in out.items() if int(val) > 0}
+
+
 def _decode_tip(tip_html: str) -> str:
     if not tip_html:
         return ""
@@ -368,6 +422,57 @@ def _tag_text(chunk: str, cls: str) -> str:
     if not m:
         return ""
     return re.sub(r"<[^>]+>", "", m.group(1))
+
+
+def _tip_html_from_chunk(chunk: str) -> str:
+    m = re.search(
+        r'<(?:td)[^>]*class="[^"]*icon_movement[^"]*"[^>]*>[\s\S]*?'
+        r'<span[^>]*class="[^"]*tooltip[^"]*"[^>]*data-tooltip-title="([^"]*)"',
+        chunk,
+        flags=re.I,
+    )
+    if m:
+        return m.group(1)
+    m = re.search(
+        r'<span[^>]*class="[^"]*tooltip[^"]*"[^>]*data-tooltip-title="([^"]*)"',
+        chunk,
+        flags=re.I,
+    )
+    return m.group(1) if m else ""
+
+
+def _fleet_id_from_chunk(chunk: str) -> str:
+    m = re.search(
+        r'<a[^>]*class="[^"]*recallFleet[^"]*"[^>]*data-fleet-id="([^"]*)"',
+        chunk,
+        flags=re.I,
+    )
+    if m:
+        return m.group(1).strip()
+    m = re.search(
+        r'data-fleet-id="([^"]*)"[^>]*class="[^"]*recallFleet[^"]*"',
+        chunk,
+        flags=re.I,
+    )
+    return m.group(1).strip() if m else ""
+
+
+def _chunk_cell_moon(chunk: str, cls: str) -> bool:
+    m = re.search(
+        rf'class="[^"]*{cls}[^"]*"[^>]*>([\s\S]*?)</td>',
+        chunk,
+        flags=re.I,
+    )
+    if not m:
+        return False
+    cell = m.group(1)
+    if re.search(r'planetIcon[^"\']*moon|figure[^>]*moon|img[^>]*moon', cell, flags=re.I):
+        return True
+    text = re.sub(r"<[^>]+>", "", cell)
+    if is_moon_label(text):
+        return True
+    compact = text.casefold().replace("ę", "e").replace("ż", "z")
+    return "ksiezyc" in compact or "moon" in compact
 
 
 def _mission_title_from_chunk(chunk: str) -> str:

@@ -27,7 +27,7 @@ from backend.bot.game.account.dispatch_sources import (
 )
 from backend.bot.game.calc.account import flight_params
 from backend.bot.game.calc.costs import unit_cost, upgrade
-from backend.bot.game.calc.data import BUILDINGS
+from backend.bot.game.calc.data import BUILDINGS, RESEARCH, UNITS
 from backend.bot.game.calc.flight import flight
 from backend.bot.game.calc.roi import _wait_to_afford_s
 
@@ -36,6 +36,24 @@ _SOLAR = 4
 _SAT = 212
 # Przylot minutę przed zejściem ostatniego budynku z kolejki.
 _ARRIVE_LEAD_S = 60
+
+
+def _package_send_at(send_at: float, moment: float, hub: HubPlace | None) -> float:
+    send = float(send_at) if float(send_at) > 0 else float(moment)
+    if send < moment:
+        send = float(moment)
+    if hub is not None and bool(getattr(hub, "flying", False)):
+        land_at = float(getattr(hub, "land_at", 0) or 0)
+        if land_at > send:
+            send = land_at
+    return send
+
+
+def _queue_ready_for_arrival(*, idle: bool, remain_s: float, arrive_at: float, moment: float) -> bool:
+    """Kolejka wchodzi do paczki, gdy jest wolna albo kończy się przed dolotem."""
+    if idle or float(remain_s) <= 0:
+        return True
+    return float(moment) + float(remain_s) < float(arrive_at)
 # Duża paczka na starym pasku planety — najpierw odśwież kupkę.
 STALE_SCAN_S = 30 * 60
 LARGE_SEND_MIN = 5_000_000
@@ -52,6 +70,10 @@ class HubPlace:
     position: int
     is_moon: bool
     planet_id: str
+    flying: bool = False
+    land_at: float = 0.0
+    dest_name: str = ""
+    cargo_source: str = ""
 
 
 def _coords(planet: Planet) -> tuple[int, int, int]:
@@ -71,9 +93,29 @@ def _parse_coords(text: str) -> tuple[int, int, int]:
 
 def find_dispatch_origin(account: Account) -> HubPlace | None:
     """Start dosyłu: w ciągłym FS księżyc postoju FS (chwilowy hub), inaczej aktywny hub."""
-    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, dispatch_origin_id
+    from backend.bot.game.fleet.continuous_fs import (
+        continuous_fs_on,
+        cycle_state,
+        dispatch_origin_id,
+        flying_hub_dest_id,
+        resolve_fs_cargo,
+    )
 
     if continuous_fs_on():
+        dest_id = flying_hub_dest_id()
+        if dest_id:
+            moon = account.moon(dest_id) if hasattr(account, "moon") else (account.moons or {}).get(dest_id)
+            if moon is None:
+                return None
+            place = _hub_place_from_moon(account, dest_id, moon)
+            state = cycle_state()
+            cargo = resolve_fs_cargo(state, account=account)
+            place.flying = True
+            place.land_at = float(state.get("eta") or 0)
+            place.dest_name = place.name
+            place.cargo_source = str(cargo.get("source") or "")
+            place.name = f"FS w locie → {place.dest_name}"
+            return place
         oid = dispatch_origin_id()
         if not oid:
             return None
@@ -81,6 +123,27 @@ def find_dispatch_origin(account: Account) -> HubPlace | None:
         if moon is not None:
             return _hub_place_from_moon(account, oid, moon)
         return None
+    return find_hub(account)
+
+
+def _continuous_fs_on() -> bool:
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+    return bool(continuous_fs_on())
+
+
+def _hub_select_label(hub: HubPlace) -> str:
+    if bool(getattr(hub, "flying", False)):
+        return "ruchomy (FS)"
+    return str(hub.name or "")
+
+
+def plan_hub(account: Account) -> HubPlace | None:
+    """Hub do planu i panelu. W ciągłym FS w locie = FS, nie księżyc."""
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+    if continuous_fs_on():
+        return find_dispatch_origin(account)
     return find_hub(account)
 
 
@@ -155,9 +218,32 @@ def _hub_place_from_moon(account: Account, hid: str, moon: Any) -> HubPlace:
 
 
 def _item_name(item_id: int, to_level: int) -> str:
-    row = BUILDINGS.get(item_id)
-    name = str(row[1]) if row else f"Budynek {item_id}"
+    row = BUILDINGS.get(item_id) or RESEARCH.get(item_id) or UNITS.get(item_id)
+    if row:
+        name = str(row[1])
+    elif item_id in UNITS:
+        name = f"Statek {item_id}"
+    else:
+        name = f"Budynek {item_id}"
+    if item_id in UNITS:
+        return name
     return f"{name} {to_level}" if to_level else name
+
+
+def _order_label(step: dict[str, Any]) -> str:
+    """Nazwa kroku na kartę: znane id statku/obrony zawsze z UNITS."""
+    item_id = int(step.get("item_id") or step.get("tech_id") or 0)
+    to_level = int(step.get("to_level") or 0)
+    qty = max(1, int(step.get("quantity") or 1))
+    if item_id in UNITS:
+        name = _item_name(item_id, to_level)
+        if item_id == _SAT:
+            return f"{name} ×{qty}"
+        return name
+    label = str(step.get("label") or step.get("name") or "").strip()
+    if label and not label.startswith("Budynek "):
+        return label
+    return _item_name(item_id, to_level)
 
 
 def _role(step: dict[str, Any]) -> str:
@@ -199,9 +285,7 @@ def _energy_prefix(pending: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
 def _click_label(steps: list[dict[str, Any]]) -> str:
     parts: list[str] = []
     for step in steps:
-        label = str(step.get("label") or "").strip()
-        if not label:
-            label = _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
+        label = _order_label(step)
         if label:
             parts.append(label)
     return " + ".join(parts)
@@ -252,10 +336,7 @@ def _unpaid_after(planet: Planet, levels: dict[int, int] | None = None) -> list[
     steps: list[dict[str, Any]] = []
     for step in planet.unpaid_build_steps():
         row = dict(step)
-        row["label"] = str(row.get("name") or "") or _item_name(
-            int(row.get("item_id") or 0),
-            int(row.get("to_level") or 0),
-        )
+        row["label"] = _order_label(row)
         steps.append(row)
     return steps
 
@@ -283,7 +364,7 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
             row["deuterium"] = int(cost["deuterium"])
         row["seconds"] = 0
         row["quantity"] = qty
-        row["label"] = f"Satelity ×{qty}"
+        row["label"] = f"Satelita słoneczny ×{qty}"
         return row
     to_level = int(row.get("to_level") or 0)
     from_level = int(row.get("from_level") or levels.get(item_id, 0))
@@ -307,7 +388,7 @@ def _normalize_step(step: dict[str, Any], levels: dict[int, int], planet: Planet
         row["seconds"] = 0
         row["label"] = _item_name(item_id, to_level) + " (energia)"
     else:
-        row["label"] = str(row.get("name") or "") or _item_name(item_id, to_level)
+        row["label"] = _order_label(row)
     row["to_level"] = to_level
     return row
 
@@ -515,7 +596,7 @@ def remember_dispatch_pack(planet_id: str, orders: list[dict[str, Any]] | None) 
                 "item_id": iid,
                 "to_level": to_level,
                 "seconds": int(row.get("seconds") or 0),
-                "label": str(row.get("label") or _item_name(iid, to_level)),
+                "label": _order_label(row),
             }
         )
     from backend.bot.game.account.model import copy_dispatch_last
@@ -564,10 +645,7 @@ def _step_preview(step: dict[str, Any] | None) -> dict[str, Any]:
         return {"label": "", "metal": 0, "crystal": 0, "deuterium": 0}
     cost = _cost(step)
     return {
-        "label": str(
-            step.get("label")
-            or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
-        ),
+        "label": _order_label(step),
         "metal": int(cost["metal"]),
         "crystal": int(cost["crystal"]),
         "deuterium": int(cost["deuterium"]),
@@ -778,7 +856,7 @@ def _row_from_planet(
         skip_code = "brak_paczki"
     orders = [
         {
-            "label": str(step.get("label") or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))),
+            "label": _order_label(step),
             "item_id": int(step.get("item_id") or 0),
             "to_level": int(step.get("to_level") or 0),
             "metal": int(step.get("metal") or 0),
@@ -871,12 +949,28 @@ def _send_at(
 
 
 def _queue_sort_key(row: dict[str, Any]) -> tuple:
-    at = float(row.get("send_at") or 0)
+    from backend.bot.game.account.hub_queue import _PRIO
+
     if row.get("is_hub"):
-        return (0, 0.0, str(row.get("name") or ""))
-    if at <= 0:
-        return (2, 9e15, str(row.get("name") or ""))
-    return (1, at, str(row.get("name") or ""))
+        return (0, 0, 0.0, str(row.get("name") or ""))
+    group = int(row.get("group") or 0)
+    skip = str(row.get("skip_code") or row.get("skip") or "")
+    if group <= 0:
+        if row.get("can_send") or skip in ("po_ladowaniu", "hub_w_drodze", "tam_w_locie"):
+            group = 1
+        elif skip == "pula":
+            group = 2
+        elif skip in ("za_wczesnie", "za wcześnie"):
+            group = 3
+        else:
+            group = 4
+    need = float(row.get("need_at") or 0)
+    return (
+        group,
+        _PRIO.get(str(row.get("priority") or "sredni"), 9),
+        need if need > 0 else 9e15,
+        str(row.get("name") or ""),
+    )
 
 
 def _assign_queue_ranks(rows: list[dict[str, Any]]) -> None:
@@ -900,6 +994,19 @@ def _clone_dispatch_row(row: dict[str, Any]) -> dict[str, Any]:
     out["orders"] = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
     out.pop("followup", None)
     return out
+
+
+def _clear_research_from_build(row: dict[str, Any]) -> None:
+    """Budowa w osobnej paczce nie niesie badania z późniejszej kolejki."""
+    row["research_separate"] = True
+    row["research_label"] = ""
+    row["research_metal"] = 0
+    row["research_crystal"] = 0
+    row["research_deuterium"] = 0
+    row["research_remain_s"] = 0.0
+    row["research_end_at"] = 0.0
+    if str(row.get("purpose") or "") == "research":
+        row["purpose"] = ""
 
 
 def _fill_research_fields(
@@ -963,10 +1070,8 @@ def apply_lab_research(
     Lab: dosył na badanie ma własny termin (od razu albo 60 s przed końcem badania).
     Nie czeka na koniec budowy. W tym samym oknie — wspólna paczka; inaczej osobny wiersz.
     """
-    del hub
     from backend.bot.game.account.locks import research_blocked_until
     from backend.bot.game.account.research_plan import (
-        _SAME_FLIGHT_S,
         job_cost,
         lab_id,
         lab_idle,
@@ -1044,9 +1149,18 @@ def apply_lab_research(
     )
     similar = False
     if b_skip not in ("hub", "brak_huba", "wylaczona", "brak_zadan"):
-        if r_send_at > 0 and b_send_at > 0:
-            similar = abs(r_send_at - b_send_at) <= max(eta_s, float(_SAME_FLIGHT_S))
-        elif build_ready and idle:
+        first_at = r_send_at
+        if b_send_at > 0:
+            first_at = min(r_send_at, b_send_at) if r_send_at > 0 else b_send_at
+        arrive_at = _package_send_at(first_at, moment, hub) + eta_s
+        build_idle = not bool(row.get("queue_running"))
+        build_remain = float(row.get("remain_s") or 0)
+        similar = _queue_ready_for_arrival(
+            idle=build_idle, remain_s=build_remain, arrive_at=arrive_at, moment=moment
+        ) and _queue_ready_for_arrival(
+            idle=idle, remain_s=remain_r, arrive_at=arrive_at, moment=moment
+        )
+        if not similar and build_ready and idle and (idle or remain_r <= 0):
             similar = True
     combine = steal or similar
 
@@ -1098,15 +1212,7 @@ def apply_lab_research(
     build_row = _clone_dispatch_row(row)
     build_row["pack_kind"] = "build"
     build_row["purpose"] = ""
-    build_row["research_separate"] = True
-    _fill_research_fields(
-        build_row,
-        r_label=r_label,
-        need_r=need_r,
-        remain_r=remain_r,
-        idle=idle,
-        moment=moment,
-    )
+    _clear_research_from_build(build_row)
 
     research_first = True
     if b_send_at > 0 and r_send_at > b_send_at + 1.0:
@@ -1117,6 +1223,8 @@ def apply_lab_research(
         row.update(research_row)
         row["followup"] = follow
     else:
+        row.clear()
+        row.update(build_row)
         row["followup"] = research_row
         row["pack_kind"] = "build"
 
@@ -1130,7 +1238,7 @@ def preview_all(
 ) -> dict[str, dict[str, Any]]:
     """planet_id → szkic paczki z przekazanego wyniku schedule."""
     if hub is None:
-        hub = find_hub(account)
+        hub = plan_hub(account)
     plans = plans or {}
     rows = []
     for planet in account.planets.values():
@@ -1138,6 +1246,302 @@ def preview_all(
         orders = list(plan.get("orders") or []) if isinstance(plan, dict) else []
         rows.append(_row_from_planet(planet, hub, orders=orders, account=account, now=now))
     return {str(row["planet_id"]): row for row in rows}
+
+
+def _steps_cost(steps: list[dict[str, Any]]) -> dict[str, int]:
+    cost = {key: 0 for key in _RES}
+    for step in steps:
+        for key in _RES:
+            cost[key] += int(step.get(key) or 0)
+    return cost
+
+
+def _lack_of(cost: dict[str, int], stock: dict[str, int]) -> dict[str, int]:
+    return {key: max(0, int(cost.get(key) or 0) - int(stock.get(key) or 0)) for key in _RES}
+
+
+def _send_total(send: dict[str, int]) -> int:
+    return int(send["metal"]) + int(send["crystal"]) + int(send["deuterium"])
+
+
+def _left_after(stock: dict[str, int], cost: dict[str, int], send: dict[str, int]) -> dict[str, int]:
+    return {
+        key: max(0, int(stock[key]) + int(send[key]) - int(cost[key]))
+        for key in _RES
+    }
+
+
+def _stamp_demand_send(
+    row: dict[str, Any],
+    *,
+    send: dict[str, int],
+    cost: dict[str, int],
+    orders: list[dict[str, Any]],
+    send_at: float,
+    moment: float,
+    pack_kind: str,
+    purpose: str,
+) -> None:
+    send_n = _send_total(send)
+    skip = ""
+    if send_n <= 0:
+        skip = "brak_paczki"
+        send_at = 0.0
+    elif send_at > moment + 1.0:
+        skip = "za_wczesnie"
+    row["orders"] = [dict(step) for step in orders]
+    row["n"] = len(orders)
+    row["cost_metal"] = int(cost["metal"])
+    row["cost_crystal"] = int(cost["crystal"])
+    row["cost_deuterium"] = int(cost["deuterium"])
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+    row["pack_kind"] = pack_kind
+    row["purpose"] = purpose
+    row["skip_code"] = skip
+    row["skip"] = skip
+    row["can_send"] = skip == "" and send_n > 0
+    row["send_at"] = float(send_at)
+    if orders:
+        first = orders[0]
+        row["next_label"] = str(first.get("label") or row.get("next_label") or "")
+        row["next_metal"] = int(first.get("metal") or 0)
+        row["next_crystal"] = int(first.get("crystal") or 0)
+        row["next_deuterium"] = int(first.get("deuterium") or 0)
+
+
+def apply_planet_demand_line(
+    account: Account,
+    row: dict[str, Any],
+    planet: Planet,
+    plan: dict[str, Any],
+    now: float | None = None,
+    hub: HubPlace | None = None,
+) -> None:
+    """Jedna linia planety: dosył czyta zapotrzebowanie 120 min, bez dokładania kolejek."""
+    moment = time.time() if now is None else float(now)
+    if row.get("is_hub"):
+        return
+    hard = ("hub", "brak_huba", "wylaczona", "needs_sync", "dolot_hold")
+    if str(row.get("skip_code") or "") in hard:
+        return
+    from backend.bot.game.account.demand import planet_demand_line
+    from backend.bot.game.account.dispatch_sources import planet_dispatch_sources
+
+    flags = planet_dispatch_sources(account, planet)
+    from backend.bot.game.account.locks import labs_hold_research
+
+    # Lab w planie / w budowie: oś może liczyć badania, dosył ich nie wysyła.
+    send_research = bool(flags["research"]) and not labs_hold_research(account)
+    demand = plan.get("demand") if isinstance(plan, dict) else None
+    # Plan liczy eko zawsze; FŻ i badania według osi. Dosył bierze tylko włączone źródła.
+    plan_build = True
+    plan_lf = bool((plan or {}).get("include_lf"))
+    plan_research = bool((plan or {}).get("include_research"))
+    same_sources = (
+        bool(flags["build"]) == plan_build
+        and bool(flags["lf"]) == plan_lf
+        and send_research == plan_research
+    )
+    if not isinstance(demand, dict) or not demand.get("steps") or not same_sources:
+        axis = {
+            "buildings": list((plan or {}).get("buildings") or (plan or {}).get("orders") or []),
+            "shipyard": list((plan or {}).get("shipyard") or []),
+            "lf_buildings": list((plan or {}).get("lf_buildings") or []),
+            "lf_research": list((plan or {}).get("lf_research") or []),
+            "research": list((plan or {}).get("research") or []),
+        }
+        demand = planet_demand_line(
+            planet,
+            axis,
+            moment,
+            include_build=bool(flags["build"]),
+            include_lf=bool(flags["lf"]),
+            include_research=send_research,
+        )
+    steps = [step for step in (demand.get("steps") or []) if isinstance(step, dict)]
+    orders = [
+        {
+            "label": _order_label(step),
+            "item_id": int(step.get("item_id") or step.get("tech_id") or 0),
+            "to_level": int(step.get("to_level") or 0),
+            "metal": int(step.get("metal") or 0),
+            "crystal": int(step.get("crystal") or 0),
+            "deuterium": int(step.get("deuterium") or 0),
+            "seconds": int(step.get("seconds") or 0),
+            "role": _role(step) if int(step.get("item_id") or 0) else str(step.get("kind") or "eco"),
+            "quantity": int(step.get("quantity") or 1),
+            "queue": str(step.get("queue") or ""),
+        }
+        for step in steps
+    ]
+    row["seconds"] = int(demand.get("seconds") or 0)
+    row["demand_label"] = str(demand.get("label") or "")
+    skip = str(row.get("skip_code") or "")
+    if skip in hard:
+        return
+
+    # Local = kupka + produkcja do ETA + lot w drodze. Bez tego dosył dubluje paczkę.
+    stock = {
+        "metal": int(row.get("local_metal") or planet.metal),
+        "crystal": int(row.get("local_crystal") or planet.crystal),
+        "deuterium": int(row.get("local_deuterium") or planet.deuterium),
+    }
+    build_orders = [step for step in orders if str(step.get("queue") or "") != "research"]
+    research_orders = [step for step in orders if str(step.get("queue") or "") == "research"]
+    build_cost = _steps_cost(build_orders)
+    research_cost = _steps_cost(research_orders)
+    build_send = _lack_of(build_cost, stock)
+    research_send = _lack_of(research_cost, stock)
+    build_need = _send_total(build_send) > 0
+    research_need = _send_total(research_send) > 0
+    if not build_need and not research_need:
+        row["orders"] = orders
+        row["n"] = len(orders)
+        row["skip_code"] = "brak_paczki"
+        row["skip"] = "brak_paczki"
+        row["can_send"] = False
+        row["send_at"] = 0.0
+        row.pop("followup", None)
+        return
+
+    eta_s = float(row.get("eta_s") or 0)
+    remain_s = float(row.get("remain_s") or 0)
+    timing_remain = remain_s if bool(row.get("queue_running")) else 0.0
+    lock_remain = float(row.get("lock_remain_s") or 0)
+    if lock_remain > timing_remain:
+        timing_remain = lock_remain
+    build_at = moment
+    if timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
+        # FŻ na wolnym slocie nie czeka na koniec budowy.
+        lf_idle = True
+        if flags["lf"]:
+            from backend.bot.game.lifeforms.planner import lf_queue_idle
+
+            lf_idle = lf_queue_idle(getattr(planet, "lf_building_queue", None), now=moment) or lf_queue_idle(
+                getattr(planet, "lf_research_queue", None), now=moment
+            )
+        if not (flags["lf"] and lf_idle and not flags["build"]):
+            build_at = moment + max(0.0, timing_remain - eta_s - _ARRIVE_LEAD_S)
+
+    research_at = moment
+    remain_r = 0.0
+    lab_free = True
+    if research_orders:
+        from backend.bot.game.account.research_plan import lab_idle, research_remain_s
+
+        remain_r = float(research_remain_s(account, now=moment) or 0)
+        lab_free = bool(lab_idle(account))
+        if not lab_free and remain_r > float(eta_s) + _ARRIVE_LEAD_S:
+            research_at = moment + max(0.0, remain_r - eta_s - _ARRIVE_LEAD_S)
+
+    build_kind = "lf" if flags["lf"] and not flags["build"] else "build"
+    build_purpose = "lf" if build_kind == "lf" else ""
+    if hub is None:
+        hub = plan_hub(account)
+    first_at = min(build_at, research_at) if research_need else build_at
+    arrive_at = _package_send_at(first_at, moment, hub) + eta_s
+    build_idle = not bool(row.get("queue_running"))
+    same_time = _queue_ready_for_arrival(
+        idle=build_idle,
+        remain_s=timing_remain,
+        arrive_at=arrive_at,
+        moment=moment,
+    ) and _queue_ready_for_arrival(
+        idle=lab_free,
+        remain_s=remain_r,
+        arrive_at=arrive_at,
+        moment=moment,
+    )
+    row.pop("followup", None)
+    row["lf_combined"] = bool(flags["lf"])
+
+    # Obie kolejki potrzebują surowców w tym samym oknie — jedna paczka.
+    if build_need and research_need and same_time:
+        both_cost = {key: build_cost[key] + research_cost[key] for key in _RES}
+        both_send = _lack_of(both_cost, stock)
+        send_at = min(build_at, research_at)
+        _stamp_demand_send(
+            row,
+            send=both_send,
+            cost=both_cost,
+            orders=orders,
+            send_at=send_at,
+            moment=moment,
+            pack_kind="both",
+            purpose="research",
+        )
+        return
+
+    # Jedna kolejka potrzebuje surowców — leci sama. Druga czeka na swój termin.
+    if build_need and (not research_need or build_at <= research_at):
+        _stamp_demand_send(
+            row,
+            send=build_send,
+            cost=build_cost,
+            orders=build_orders,
+            send_at=build_at,
+            moment=moment,
+            pack_kind=build_kind,
+            purpose=build_purpose,
+        )
+        _clear_research_from_build(row)
+        if research_need:
+            left = _left_after(stock, build_cost, build_send)
+            follow = _clone_dispatch_row(row)
+            _stamp_demand_send(
+                follow,
+                send=_lack_of(research_cost, left),
+                cost=research_cost,
+                orders=research_orders,
+                send_at=research_at,
+                moment=moment,
+                pack_kind="research",
+                purpose="research",
+            )
+            if research_orders:
+                follow["research_label"] = str(research_orders[0].get("label") or "")
+                follow["research_metal"] = int(research_cost["metal"])
+                follow["research_crystal"] = int(research_cost["crystal"])
+                follow["research_deuterium"] = int(research_cost["deuterium"])
+                follow["research_remain_s"] = float(remain_r)
+                follow["research_end_at"] = moment + float(remain_r) if remain_r > 0 else 0.0
+            row["followup"] = follow
+        return
+
+    _stamp_demand_send(
+        row,
+        send=research_send,
+        cost=research_cost,
+        orders=research_orders,
+        send_at=research_at,
+        moment=moment,
+        pack_kind="research",
+        purpose="research",
+    )
+    if research_orders:
+        row["research_label"] = str(research_orders[0].get("label") or "")
+        row["research_metal"] = int(research_cost["metal"])
+        row["research_crystal"] = int(research_cost["crystal"])
+        row["research_deuterium"] = int(research_cost["deuterium"])
+        row["research_remain_s"] = float(remain_r)
+        row["research_end_at"] = moment + float(remain_r) if remain_r > 0 else 0.0
+    if build_need:
+        left = _left_after(stock, research_cost, research_send)
+        follow = _clone_dispatch_row(row)
+        _stamp_demand_send(
+            follow,
+            send=_lack_of(build_cost, left),
+            cost=build_cost,
+            orders=build_orders,
+            send_at=build_at,
+            moment=moment,
+            pack_kind=build_kind,
+            purpose=build_purpose,
+        )
+        _clear_research_from_build(follow)
+        row["followup"] = follow
 
 
 def plan_dispatch(
@@ -1156,7 +1560,7 @@ def plan_dispatch(
     from backend.bot.game.account.incoming import coords_key, flying_dests_from_pending
 
     if hub is None:
-        hub = find_hub(account)
+        hub = plan_hub(account)
     tickets = preview_all(account, plans, hub=hub, now=now)
     dispatch: dict[str, Any] = {}
     by_id = {str(p.id): p for p in account.planets.values()}
@@ -1169,6 +1573,14 @@ def plan_dispatch(
             from backend.bot.game.lifeforms.dispatch import apply_lf_dispatch
 
             apply_lf_dispatch(account, packed, planet, hub, now=now)
+            apply_planet_demand_line(
+                account,
+                packed,
+                planet,
+                plan if isinstance(plan, dict) else {},
+                now=now,
+                hub=hub,
+            )
             finalize_dispatch_sources(account, packed, planet)
         dispatch[str(pid)] = packed
     flying_all = set(flying or [])
@@ -1195,10 +1607,7 @@ def plan_dispatch(
 
 def _order_card(step: dict[str, Any]) -> dict[str, Any]:
     return {
-        "label": str(
-            step.get("label")
-            or _item_name(int(step.get("item_id") or 0), int(step.get("to_level") or 0))
-        ),
+        "label": _order_label(step),
         "item_id": int(step.get("item_id") or 0),
         "to_level": int(step.get("to_level") or 0),
         "metal": int(step.get("metal") or 0),
@@ -1436,7 +1845,7 @@ def dispatch_board(
     from backend.bot.game.account.hub_queue import hub_pool, hub_stock
     from backend.bot.game.account.incoming import flying_dests_from_pending
 
-    hub = find_hub(account)
+    hub = plan_hub(account)
     preview = (painted or {}).get("dispatch") or {}
     flying = outbound_transport_dests(trips)
     flying |= flying_dests_from_pending(account)
@@ -1478,6 +1887,17 @@ def dispatch_board(
             "pool_metal": int(pool["metal"]),
             "pool_crystal": int(pool["crystal"]),
             "pool_deuterium": int(pool["deuterium"]),
+            "flying": bool(getattr(hub, "flying", False)),
+            "land_at": float(getattr(hub, "land_at", 0) or 0),
+            "dest_name": str(getattr(hub, "dest_name", "") or hub.name),
+            "cargo_source": str(getattr(hub, "cargo_source", "") or ""),
+            "continuous": _continuous_fs_on(),
+            "select_label": _hub_select_label(hub),
+            "pool_label": (
+                f"ładunek FS + kupka {getattr(hub, 'dest_name', '') or hub.name}"
+                if bool(getattr(hub, "flying", False))
+                else ""
+            ),
         },
         "rows": rows,
     }

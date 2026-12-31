@@ -259,6 +259,10 @@ def tick_research_scan(context) -> dict[str, Any]:
     """
     global _last_live_at, _retry_at
     now = time.time()
+    from backend.bot.game.fleet.continuous_fs import fs_landing_quiet
+
+    if fs_landing_quiet():
+        return {"ok": True, "reason": "fs_landing"}
     forced = bool(settings.research_scan_now) or _auto_scan_due(now)
 
     page = find_game_page(context)

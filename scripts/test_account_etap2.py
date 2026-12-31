@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.hub_scan import save_hub_bar
 from backend.bot.game.account.model import Account
@@ -120,6 +124,7 @@ def _file_stamp(path: Path) -> tuple[int, str]:
 
 
 def test_migration_from_legacy_files() -> None:
+    begin_test_settings()
     paths = _use_temp(with_fields=False, migrate=True)
     live = store.load_account()
     assert live.hub_stock.get("id") == HUB_ID
@@ -139,6 +144,7 @@ def test_migration_from_legacy_files() -> None:
 
 
 def test_migration_skips_when_fields_exist() -> None:
+    begin_test_settings()
     paths = _use_temp(with_fields=True, migrate=True)
     live = store.load_account()
     assert int(live.hub_stock.get("metal") or 0) == 1
@@ -148,6 +154,7 @@ def test_migration_skips_when_fields_exist() -> None:
 
 
 def test_send_is_atomic() -> None:
+    begin_test_settings()
     paths = _use_temp(with_fields=False, migrate=True)
     store.load_account()
     hub_before = _file_stamp(paths["hub"])
@@ -179,6 +186,7 @@ def test_send_is_atomic() -> None:
 
 
 def test_land_is_atomic() -> None:
+    begin_test_settings()
     paths = _use_temp(with_fields=False, migrate=True)
     store.load_account()
     hub_before = _file_stamp(paths["hub"])
@@ -221,6 +229,7 @@ def test_land_is_atomic() -> None:
 
 
 def test_no_writes_to_legacy_files() -> None:
+    begin_test_settings()
     paths = _use_temp(with_fields=False, migrate=True)
     store.load_account()
     hub_before = _file_stamp(paths["hub"])
@@ -274,6 +283,7 @@ def _free_port() -> int:
 
 
 def test_web_panel_starts_on_free_port() -> None:
+    begin_test_settings()
     _use_temp(with_fields=False, migrate=True)
     store.load_account()
 

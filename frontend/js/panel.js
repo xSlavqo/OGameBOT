@@ -2102,7 +2102,49 @@ function dispatchHubSelectValue() {
   return String(dispatchHubPlanetId || "");
 }
 
+function continuousFsHubOn() {
+  return Boolean(panelSettings && panelSettings.continuous_fs_enabled);
+}
+
+function dispatchHubUiLabel() {
+  const hub = lastDispatchData && lastDispatchData.hub;
+  if (hub && hub.select_label) return String(hub.select_label);
+  if (hub && hub.flying) return "ruchomy (FS)";
+  if (hub && hub.name) return String(hub.name);
+  return "ruchomy (FS)";
+}
+
+function syncContinuousFsHubUi() {
+  const on = continuousFsHubOn();
+  const hubSel = document.getElementById("dispatch-hub-select");
+  const modeSel = document.getElementById("hub-mode-select");
+  if (hubSel) {
+    hubSel.disabled = on;
+    if (on) {
+      const label = dispatchHubUiLabel();
+      hubSel.innerHTML = `<option value="fs">${esc(label)}</option>`;
+      hubSel.value = "fs";
+    }
+  }
+  if (modeSel) {
+    modeSel.disabled = on;
+    if (on) {
+      const label = dispatchHubUiLabel();
+      modeSel.innerHTML = `<option value="fs">${esc(label)}</option>`;
+      modeSel.value = "fs";
+    } else if (![...modeSel.options].some((o) => o.value === "auto")) {
+      modeSel.innerHTML =
+        '<option value="auto">auto</option><option value="manual">ręczny</option>';
+      modeSel.value = hubModeNow() === "manual" ? "manual" : "auto";
+    }
+  }
+}
+
 function syncDispatchHubSelect() {
+  if (continuousFsHubOn()) {
+    syncContinuousFsHubUi();
+    return;
+  }
   const sel = document.getElementById("dispatch-hub-select");
   if (!sel || document.activeElement === sel) return;
   const want = dispatchHubSelectValue();
@@ -2113,6 +2155,10 @@ function syncDispatchHubSelect() {
 }
 
 function fillDispatchHubSelect(planets) {
+  if (continuousFsHubOn()) {
+    syncContinuousFsHubUi();
+    return;
+  }
   const sel = document.getElementById("dispatch-hub-select");
   if (sel && document.activeElement === sel) return;
   fillPlanetMoonSelect("dispatch-hub-select", dispatchHubSelectValue(), planets);
@@ -2202,6 +2248,10 @@ function fmtSendWhen(row) {
     code === "dolot_hold"
   )
     return "—";
+  if (code === "hub_w_drodze" || code === "po_ladowaniu") {
+    const atHub = Number(row.send_at) || 0;
+    return atHub ? formatClock(atHub) : "po lądowaniu";
+  }
   const at = Number(row.send_at) || 0;
   if (!at) return row.can_send ? "teraz" : "—";
   if (at <= Date.now() / 1000 + 2) return "teraz";
@@ -2225,9 +2275,24 @@ function dispatchLabSplit(row) {
   return `${who} · budowa ${bNeed} · razem ${together}`;
 }
 
+function dispatchOrderName(order) {
+  const id = Number(order && order.item_id) || 0;
+  const named = id ? gameItemName(id) : "";
+  if (named && named !== `#${id}`) {
+    const qty = Math.max(1, Number(order.quantity) || 1);
+    if (id === 212 || String((order && order.role) || "") === "sat") {
+      return `${named} ×${qty}`;
+    }
+    if (id >= 200) return named;
+    const toLevel = Number(order.to_level) || 0;
+    return toLevel ? `${named} ${toLevel}` : named;
+  }
+  return String((order && order.label) || "").trim();
+}
+
 function dispatchPackNames(row) {
   const orders = Array.isArray(row.orders) ? row.orders : [];
-  const names = orders.map((o) => String(o.label || "").trim()).filter(Boolean);
+  const names = orders.map((o) => dispatchOrderName(o)).filter(Boolean);
   if (names.length) return names.join(" → ");
   return String(row.next_label || "").trim();
 }
@@ -2243,13 +2308,13 @@ function fmtDispatchRes(n) {
   const v = Number(n) || 0;
   const abs = Math.abs(v);
   if (abs >= 1e9) {
-    return (v / 1e9).toLocaleString("pl-PL", { maximumFractionDigits: 2 }) + "G";
+    return (v / 1e9).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 2 }) + "G";
   }
   if (abs >= 1e6) {
-    return (v / 1e6).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + "M";
+    return (v / 1e6).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "M";
   }
   if (abs >= 1e3) {
-    return (v / 1e3).toLocaleString("pl-PL", { maximumFractionDigits: 1 }) + "k";
+    return (v / 1e3).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "k";
   }
   return fmtNum(v);
 }
@@ -2298,13 +2363,24 @@ function fmtDispatchWait(ts) {
 }
 
 function dispatchPrioRank(row) {
-  const kind = dispatchPackKind(row);
-  if (kind === "research" || kind === "both") return 0;
-  if (kind === "lf") return 3;
   const p = String(row.priority || "");
   if (p === "pilne") return 0;
   if (p === "wysokie") return 1;
   return 2;
+}
+
+function dispatchNeedAt(row) {
+  const need = Number(row && row.need_at) || 0;
+  if (need > 0) return need;
+  return Number(row && row.send_at) || 0;
+}
+
+function dispatchGroupSort(a, b) {
+  return (
+    dispatchPrioRank(a) - dispatchPrioRank(b) ||
+    dispatchNeedAt(a) - dispatchNeedAt(b) ||
+    String(a.name || "").localeCompare(String(b.name || ""), "pl")
+  );
 }
 
 function dispatchPackKind(row) {
@@ -2342,6 +2418,247 @@ function dispatchPrioPill(row) {
   else if (p === "wysokie") bits.push(`<span class="dispatch-pill is-goni">GONI</span>`);
   else bits.push(`<span class="dispatch-pill is-zwykly">ZWYKŁY</span>`);
   return bits.join("");
+}
+
+function dispatchPrioWord(row) {
+  const kind = dispatchPackKind(row);
+  if (kind === "research" || kind === "both" || String(row.priority || "") === "pilne") return "BADANIA";
+  if (String(row.priority || "") === "wysokie") return "GONI";
+  return "ZWYKŁY";
+}
+
+function dispatchSectionTitle(row) {
+  const sec = dispatchSectionOf(row);
+  if (sec === "fly") return "Lecą";
+  if (sec === "now") return "Wysyłka po lądowaniu";
+  if (sec === "queue") return "Zaplanowane";
+  if (sec === "hold" && String(row.skip_code || row.skip || "") === "pula") return "Brak w hubie";
+  if (sec === "hold") return "Wstrzymane";
+  return "";
+}
+
+function fmtDispatchWords(m, k, d) {
+  return `${fmtDispatchRes(m)} metalu · ${fmtDispatchRes(k)} kryształu · ${fmtDispatchRes(d)} deuteru`;
+}
+
+function fmtDispatchHumanDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 120) return `${s} s`;
+  const h = Math.floor(s / 3600);
+  const m = Math.round((s % 3600) / 60);
+  if (h > 0) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${Math.max(1, Math.round(s / 60))} min`;
+}
+
+function dispatchArriveAt(row) {
+  const sendAt = Number(row && row.send_at) || 0;
+  const eta = Number(row && row.eta_s) || 0;
+  if (sendAt > 0 && eta > 0) return sendAt + eta;
+  if (eta > 0) return Date.now() / 1000 + eta;
+  return 0;
+}
+
+function dispatchLiveResearch() {
+  const acc = planetsAccount || overviewAccount;
+  const rows = (acc && Array.isArray(acc.research_queue) ? acc.research_queue : []) || [];
+  return rows[0] || null;
+}
+
+function dispatchQueueTitle(queue) {
+  if (queue === "lf_buildings") return "Budynki FŻ";
+  if (queue === "lf_research") return "Badania FŻ";
+  if (queue === "research") return "Badania";
+  return "Budowa";
+}
+
+function dispatchStepQueue(order) {
+  const q = String((order && order.queue) || "");
+  if (q === "research" || q === "lf_research" || q === "lf_buildings") return q;
+  return "buildings";
+}
+
+function dispatchSatParentName(orders, index) {
+  for (let i = index + 1; i < orders.length; i += 1) {
+    if (!dispatchIsSat(orders[i])) return dispatchOrderName(orders[i]);
+  }
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (!dispatchIsSat(orders[i])) return dispatchOrderName(orders[i]);
+  }
+  return "";
+}
+
+function dispatchStepStart(row, orders, index, arriveAt) {
+  const now = Date.now() / 1000;
+  const kind = dispatchPackKind(row);
+  let t = arriveAt > 0 ? arriveAt : now;
+  if (kind === "research" || dispatchStepQueue(orders[index]) === "research") {
+    const endAt = Number(row.research_end_at) || 0;
+    if (!row.lab_idle && endAt > t) t = endAt;
+  } else if (row.queue_running && Number(row.remain_s) > 0) {
+    const endAt = now + Number(row.remain_s);
+    if (endAt > t) t = endAt;
+  }
+  for (let i = 0; i < index; i += 1) {
+    if (dispatchIsSat(orders[i])) continue;
+    t += Math.max(0, Number(orders[i].seconds) || 0);
+  }
+  if (dispatchIsSat(orders[index])) {
+    for (let i = index + 1; i < orders.length; i += 1) {
+      if (!dispatchIsSat(orders[i])) break;
+    }
+  }
+  return t;
+}
+
+function dispatchWhyHtml(row) {
+  const orders = Array.isArray(row.orders) ? row.orders.slice() : [];
+  if (!orders.length && String(row.research_label || "").trim()) {
+    orders.push({
+      label: row.research_label,
+      item_id: 0,
+      to_level: 0,
+      metal: row.research_metal || row.cost_metal,
+      crystal: row.research_crystal || row.cost_crystal,
+      deuterium: row.research_deuterium || row.cost_deuterium,
+      seconds: 0,
+      queue: "research",
+    });
+  }
+  if (!orders.length) return "";
+  const arriveAt = dispatchArriveAt(row);
+  const groups = [];
+  const byQueue = {};
+  orders.forEach((order, index) => {
+    const queue = dispatchStepQueue(order);
+    if (!byQueue[queue]) {
+      byQueue[queue] = [];
+      groups.push(queue);
+    }
+    byQueue[queue].push({ order, index });
+  });
+  const blocks = groups.map((queue) => {
+    const items = byQueue[queue]
+      .map(({ order, index }) => {
+        const sat = dispatchIsSat(order);
+        let name = dispatchOrderName(order);
+        if (sat) {
+          const parent = dispatchSatParentName(orders, index);
+          name = parent ? `${name} (pod ${parent})` : name;
+        }
+        const start = formatClockHm(dispatchStepStart(row, orders, index, arriveAt));
+        const dur = fmtDispatchHumanDur(order.seconds);
+        const cost = `${fmtDispatchRes(order.metal)} / ${fmtDispatchRes(order.crystal)} / ${fmtDispatchRes(order.deuterium)}`;
+        const kindWord = queue === "research" || queue === "lf_research" ? "badanie" : sat ? "budowa" : "budowa";
+        return `<li>${esc(name)} · start ${esc(start || "—")} · ${esc(kindWord)} ${esc(dur)} · koszt ${esc(cost)}</li>`;
+      })
+      .join("");
+    return `<div class="dispatch-queue"><div class="dispatch-queue-title">${esc(dispatchQueueTitle(queue))}</div><ol>${items}</ol></div>`;
+  });
+  return `<div class="dispatch-why"><div class="dispatch-why-title">Na co:</div>${blocks.join("")}</div>`;
+}
+
+function dispatchTakenHtml(row) {
+  const orders = Array.isArray(row.orders) ? row.orders : [];
+  let costM = 0;
+  let costK = 0;
+  let costD = 0;
+  for (const order of orders) {
+    costM += Number(order.metal) || 0;
+    costK += Number(order.crystal) || 0;
+    costD += Number(order.deuterium) || 0;
+  }
+  if (!orders.length) {
+    costM = Number(row.cost_metal) || 0;
+    costK = Number(row.cost_crystal) || 0;
+    costD = Number(row.cost_deuterium) || 0;
+  }
+  const subM = Math.max(0, costM - (Number(row.metal) || 0));
+  const subK = Math.max(0, costK - (Number(row.crystal) || 0));
+  const subD = Math.max(0, costD - (Number(row.deuterium) || 0));
+  if (subM + subK + subD <= 0) {
+    return `<div class="dispatch-taken">Odjęte: nic — paczka pokrywa cały koszt.</div>`;
+  }
+  const stockM = Math.min(subM, Math.max(0, Number(row.stock_metal) || 0));
+  const stockK = Math.min(subK, Math.max(0, Number(row.stock_crystal) || 0));
+  const stockD = Math.min(subD, Math.max(0, Number(row.stock_deuterium) || 0));
+  const mineM = Math.max(0, subM - stockM);
+  const mineK = Math.max(0, subK - stockK);
+  const mineD = Math.max(0, subD - stockD);
+  return (
+    `<div class="dispatch-taken">Odjęte: z zapasu na planecie ${esc(fmtDispatchWords(stockM, stockK, stockD))}` +
+    ` · kopalnie dorobią do startu ${esc(fmtDispatchWords(mineM, mineK, mineD))}.</div>`
+  );
+}
+
+function dispatchWaitHtml(row, hub, poolLeft) {
+  const sec = dispatchSectionOf(row);
+  const sendAt = Number(row.send_at) || 0;
+  const arriveAt = dispatchArriveAt(row);
+  if (sec === "queue") {
+    const kind = dispatchPackKind(row);
+    let name = "";
+    let endAt = 0;
+    if (kind === "research" || kind === "both") {
+      const live = dispatchLiveResearch();
+      if (live) {
+        const to = Number(live.to || live.to_level) || 0;
+        name = `${live.name || "badanie"}${to ? ` ${to}` : ""}`;
+        endAt = Number(live.end || live.end_at) || Number(row.research_end_at) || 0;
+      } else if (Number(row.research_end_at) > 0) {
+        name = "obecne badanie";
+        endAt = Number(row.research_end_at);
+      }
+    }
+    if (!name && row.queue_running) {
+      name = String(row.slot1_label || "obecna budowa");
+      endAt = Date.now() / 1000 + (Number(row.remain_s) || 0);
+    }
+    if (!name) name = "poprzedni krok";
+    const endClk = endAt ? formatClockHm(endAt) : "—";
+    const sendClk = sendAt ? formatClockHm(sendAt) : "—";
+    const arrClk = arriveAt ? formatClockHm(arriveAt) : "—";
+    return `<div class="dispatch-wait">Czeka, bo: trwa ${esc(name)} do ${esc(endClk)}. Wysyłka ${esc(sendClk)}, przylot ${esc(arrClk)}.</div>`;
+  }
+  if (sec === "hold" && String(row.skip_code || row.skip || "") === "pula") {
+    const left = poolLeft || {
+      metal: Number(hub && hub.pool_metal) || 0,
+      crystal: Number(hub && hub.pool_crystal) || 0,
+      deuterium: Number(hub && hub.pool_deuterium) || 0,
+    };
+    const missM = Math.max(0, (Number(row.metal) || 0) - (Number(left.metal) || 0));
+    const missK = Math.max(0, (Number(row.crystal) || 0) - (Number(left.crystal) || 0));
+    const missD = Math.max(0, (Number(row.deuterium) || 0) - (Number(left.deuterium) || 0));
+    if (missM + missK + missD <= 0) {
+      return `<div class="dispatch-wait">Czeka, bo: w hubie brakuje surowców po wcześniejszych paczkach.</div>`;
+    }
+    return `<div class="dispatch-wait">Czeka, bo: w hubie brakuje ${esc(fmtDispatchWords(missM, missK, missD))}.</div>`;
+  }
+  return "";
+}
+
+function dispatchFlightHuman(row) {
+  const sec = dispatchSectionOf(row);
+  if (sec === "queue" || sec === "hold") return "";
+  const sendAt = Number(row.send_at) || Date.now() / 1000;
+  const eta = Number(row.eta_s) || 0;
+  const arriveAt = dispatchArriveAt(row);
+  if (!arriveAt && !eta) return "";
+  const mins = Math.max(1, Math.round(eta / 60));
+  if (sec === "fly") {
+    const arr = dispatchFlyingArrive(row) || arriveAt;
+    return `<div class="dispatch-flight">W locie → przylot ${esc(formatClockHm(arr) || "—")} (lot ${mins} min)</div>`;
+  }
+  return `<div class="dispatch-flight">Wylot ${esc(formatClockHm(sendAt))} → przylot ${esc(formatClockHm(arriveAt))} (lot ${mins} min)</div>`;
+}
+
+function dispatchCardTip(row) {
+  const bits = [
+    `id ${row.planet_id || ""}`,
+    `need_at ${row.need_at || 0}`,
+    `skip ${row.skip_code || row.skip || ""}`,
+    `pack ${row.pack_kind || ""}`,
+  ];
+  return bits.join(" · ");
 }
 
 function dispatchShortBuild(order) {
@@ -2436,7 +2753,7 @@ function dispatchLfLine(row) {
 function dispatchPackLine(row) {
   const kind = dispatchPackKind(row);
   const parts = [];
-  if (kind === "research" || kind === "both" || (String(row.research_label || "").trim() && !row.research_separate)) {
+  if (kind === "research" || kind === "both") {
     const line = dispatchResearchLine(row);
     if (line) parts.push(line);
   }
@@ -2486,6 +2803,9 @@ function dispatchIdleWhy(row) {
     const lab = next || String(row.self_paid_label || "").trim();
     return lab ? `Sama opłaci (${lab})` : "Sama opłaci";
   }
+  if (code === "brak_paczki" || code === "brak paczki") {
+    return "Zapas i kopalnie pokryją plan (120 min)";
+  }
   return "Po locie starczy z kopalń";
 }
 
@@ -2493,6 +2813,10 @@ function dispatchHoldLabel(code, row) {
   const c = String(code || "");
   const sat = Number((row && row.lf_sat_qty) || 0);
   if (c === "pula") return "Brak w hubie";
+  if (c === "hub_w_drodze" || c === "po_ladowaniu") {
+    const at = Number((row && row.send_at) || 0);
+    return at ? `Wysyłka po lądowaniu · ${formatClockHm(at)}` : "Wysyłka po lądowaniu";
+  }
   if (c === "malo_statkow") return "Mało DT/MT";
   if (c === "limit_fz" || c === "lf_hold") return "Limit FŻ %";
   if (c === "wylaczona") return "Pauza dosyłu";
@@ -2531,20 +2855,22 @@ function dispatchStatus(row, hub) {
   }
   if (row.can_send) {
     const hint = dispatchSourceHint(row);
-    const clk = sendAt ? formatClockHm(sendAt) : "";
     return {
-      text: hint
-        ? `${hint} · teraz`
-        : clk
-          ? `Dosył start ${clk}${step ? ` → ${step}` : ""}`
-          : "Do wysłania teraz",
+      text: hint ? `${hint} · Wysyłka po lądowaniu` : "Wysyłka po lądowaniu",
       kind: "sched",
     };
   }
   if (code === "za_wczesnie" || code === "za wcześnie") {
     const clk = sendAt ? formatClockHm(sendAt) : "";
     return {
-      text: clk ? `Dosył start ${clk}${step ? ` → ${step}` : ""}` : "Zaplanowany dosył",
+      text: clk ? `Zaplanowane ${clk}${step ? ` → ${step}` : ""}` : "Zaplanowane",
+      kind: "sched",
+    };
+  }
+  if (code === "hub_w_drodze" || code === "po_ladowaniu") {
+    const clk = sendAt ? formatClockHm(sendAt) : "";
+    return {
+      text: clk ? `Wysyłka po lądowaniu · ${clk}` : "Wysyłka po lądowaniu",
       kind: "sched",
     };
   }
@@ -2610,23 +2936,27 @@ function dispatchTickHtml(row) {
   return `<label class="on"><input type="checkbox" data-planet-dispatch="${esc(String(row.planet_id || ""))}"${on ? " checked" : ""} /></label>`;
 }
 
-function dispatchCardHtml(row, hub) {
+function dispatchCardHtml(row, hub, poolLeft) {
   const on = planetDispatchOn(row.planet_id);
   const coords = `[${row.galaxy}:${row.system}:${row.position}]`;
-  const st = dispatchStatus(row, hub);
-  const cargo = fmtDispatchCargo(row.metal, row.crystal, row.deuterium);
-  const full = fmtMKD(row.metal, row.crystal, row.deuterium);
+  const prio = dispatchPrioWord(row);
+  const section = dispatchSectionTitle(row);
+  const pack = fmtDispatchWords(row.metal, row.crystal, row.deuterium);
   return (
-    `<article class="dispatch-card${on ? "" : " is-off"}">` +
+    `<article class="dispatch-card${on ? "" : " is-off"}" title="${esc(dispatchCardTip(row))}">` +
     `<div class="dispatch-card-main">` +
     dispatchTickHtml(row) +
-    dispatchPrioPill(row) +
-    `<span class="dispatch-name">${esc(row.name || "?")} <span class="muted">${esc(coords)}</span></span>` +
-    `<span class="dispatch-pill is-${esc(st.kind)}">${esc(st.text)}</span>` +
-    `<span class="dispatch-cargo" title="${esc(full)}">${esc(cargo)}</span>` +
+    `<span class="dispatch-name">${esc(row.name || "?")} ${esc(coords)}</span>` +
+    `<span class="dispatch-head-sep">·</span>` +
+    `<span class="dispatch-pill ${prio === "BADANIA" ? "is-badania" : prio === "GONI" ? "is-goni" : "is-zwykly"}">${esc(prio)}</span>` +
+    `<span class="dispatch-head-sep">·</span>` +
+    `<span class="dispatch-section">${esc(section)}</span>` +
     `</div>` +
-    dispatchPackLine(row) +
-    dispatchFlightLine(row) +
+    `<div class="dispatch-pack-sum"><strong>Paczka: ${esc(pack)}</strong></div>` +
+    dispatchWaitHtml(row, hub, poolLeft) +
+    dispatchFlightHuman(row) +
+    dispatchWhyHtml(row) +
+    dispatchTakenHtml(row) +
     `</article>`
   );
 }
@@ -2646,8 +2976,11 @@ function dispatchSectionOf(row) {
   if (!row || row.is_hub) return "";
   const code = String(row.skip_code || row.skip || "");
   if (dispatchIncoming(row)) return "now";
-  if (code === "tam_w_locie" || code === "TAM w locie" || row.can_send) return "now";
-  if (code === "za_wczesnie" || code === "za wcześnie") return "queue";
+  if (code === "tam_w_locie" || code === "TAM w locie") return "fly";
+  const group = Number(row.group) || 0;
+  if (group === 1 || row.can_send || code === "hub_w_drodze" || code === "po_ladowaniu") return "now";
+  if (group === 2 || code === "pula") return "hold";
+  if (group === 3 || code === "za_wczesnie" || code === "za wcześnie") return "queue";
   if (String((row && row.lf_hold) || "") === "limit_fz") return "hold";
   if (code === "brak_paczki" || code === "brak paczki" || code === "brak_zadan") return "idle";
   return "hold";
@@ -2656,18 +2989,48 @@ function dispatchSectionOf(row) {
 function fillDispatchHubStock(hub) {
   const stockEl = document.getElementById("dispatch-hub-stock");
   const poolEl = document.getElementById("dispatch-hub-pool");
+  const poolK = document.getElementById("dispatch-hub-pool-k");
+  const waitWrap = document.getElementById("dispatch-hub-wait-wrap");
+  const waitEl = document.getElementById("dispatch-hub-wait");
   if (!stockEl || !poolEl) return;
   if (!hub) {
     stockEl.textContent = "—";
     poolEl.textContent = "—";
     stockEl.removeAttribute("title");
     poolEl.removeAttribute("title");
+    if (poolK) poolK.textContent = "Dostępna pula";
+    if (waitWrap) waitWrap.hidden = true;
     return;
   }
   stockEl.textContent = fmtDispatchMkd(hub.metal, hub.crystal, hub.deuterium);
   poolEl.textContent = fmtDispatchMkd(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
   stockEl.title = fmtMKD(hub.metal, hub.crystal, hub.deuterium);
   poolEl.title = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
+  const flying = !!hub.flying;
+  const landAt = Number(hub.land_at) || 0;
+  const dest = String(hub.dest_name || hub.name || "").trim();
+  if (waitWrap && waitEl) {
+    if (flying && landAt > 0) {
+      const left = Math.max(0, landAt - Date.now() / 1000);
+      waitEl.textContent = `HUB dostępny za: ${fmtDuration(left)} (lądowanie ${formatClockHm(landAt)}, ${dest})`;
+      waitWrap.hidden = false;
+    } else if (flying) {
+      waitEl.textContent = dest ? `HUB dostępny za: — (lądowanie —, ${dest})` : "HUB dostępny za: —";
+      waitWrap.hidden = false;
+    } else {
+      waitWrap.hidden = true;
+    }
+  }
+  syncContinuousFsHubUi();
+  if (poolK) {
+    if (flying) {
+      const src = String(hub.cargo_source || "").trim();
+      const srcBit = src ? ` · ${src}` : "";
+      poolK.textContent = `${hub.pool_label || `ładunek FS + kupka ${dest}`}${srcBit}`;
+    } else {
+      poolK.textContent = "Dostępna pula";
+    }
+  }
 }
 
 function dispatchConfigBusy() {
@@ -2705,33 +3068,46 @@ function renderDispatchBoard(data) {
     box.innerHTML = '<p class="hint">Brak planet na koncie.</p>';
     return;
   }
+  const flyRows = rows.filter((row) => dispatchSectionOf(row) === "fly");
   const nowRows = rows.filter((row) => dispatchSectionOf(row) === "now");
   const queueRows = rows.filter((row) => dispatchSectionOf(row) === "queue");
-  const holdRows = rows.filter((row) => dispatchSectionOf(row) === "hold");
-  const idleRows = rows.filter((row) => dispatchSectionOf(row) === "idle");
-  nowRows.sort((a, b) => dispatchPrioRank(a) - dispatchPrioRank(b) || String(a.name || "").localeCompare(String(b.name || ""), "pl"));
-  queueRows.sort(
-    (a, b) =>
-      (Number(a.send_at) || 0) - (Number(b.send_at) || 0) ||
-      dispatchPrioRank(a) - dispatchPrioRank(b) ||
-      String(a.name || "").localeCompare(String(b.name || ""), "pl")
+  const holdRows = rows.filter((row) => dispatchSectionOf(row) === "hold" && String(row.skip_code || row.skip || "") === "pula");
+  const otherHold = rows.filter(
+    (row) => dispatchSectionOf(row) === "hold" && String(row.skip_code || row.skip || "") !== "pula"
   );
-  holdRows.sort((a, b) => dispatchPrioRank(a) - dispatchPrioRank(b) || String(a.name || "").localeCompare(String(b.name || ""), "pl"));
+  const idleRows = rows.filter((row) => dispatchSectionOf(row) === "idle");
+  flyRows.sort(dispatchGroupSort);
+  nowRows.sort(dispatchGroupSort);
+  queueRows.sort(dispatchGroupSort);
+  holdRows.sort(dispatchGroupSort);
+  otherHold.sort(dispatchGroupSort);
   idleRows.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pl"));
 
   const parts = [];
   if (!hub) parts.push(`<p class="hint">Brak huba — wybierz planetę albo księżyc.</p>`);
   else if (!data.enabled) parts.push(`<p class="hint">Dosył wyłączony — kolejka tylko podgląd.</p>`);
 
+  const poolLeft = {
+    metal: Number(hub && hub.pool_metal) || 0,
+    crystal: Number(hub && hub.pool_crystal) || 0,
+    deuterium: Number(hub && hub.pool_deuterium) || 0,
+  };
+  for (const row of nowRows) {
+    poolLeft.metal = Math.max(0, poolLeft.metal - (Number(row.metal) || 0));
+    poolLeft.crystal = Math.max(0, poolLeft.crystal - (Number(row.crystal) || 0));
+    poolLeft.deuterium = Math.max(0, poolLeft.deuterium - (Number(row.deuterium) || 0));
+  }
   const section = (title, list, idle) => {
     if (!list.length) return;
     parts.push(`<section class="dispatch-sec"><h3 class="dispatch-sec-title">${esc(title)}</h3>`);
-    for (const row of list) parts.push(idle ? dispatchIdleHtml(row) : dispatchCardHtml(row, hub));
+    for (const row of list) parts.push(idle ? dispatchIdleHtml(row) : dispatchCardHtml(row, hub, poolLeft));
     parts.push(`</section>`);
   };
-  section("Lecą / Do wysłania teraz", nowRows, false);
-  section("Zaplanowane (kolejka startu)", queueRows, false);
-  section("Wstrzymane / Brak w hubie", holdRows, false);
+  section("Lecą", flyRows, false);
+  section("Wysyłka po lądowaniu", nowRows, false);
+  section("Brak w hubie", holdRows, false);
+  section("Zaplanowane", queueRows, false);
+  if (otherHold.length) section("Wstrzymane", otherHold, false);
   section("Bez lotu (samodzielne)", idleRows, true);
   box.innerHTML = parts.join("") || '<p class="hint">Brak paczek.</p>';
 }
@@ -2746,17 +3122,17 @@ async function refreshDispatch() {
     const flying =
       Array.isArray(data && data.rows) &&
       data.rows.some((row) => String((row && row.skip_code) || "") === "tam_w_locie");
-    if (flying || !planetsAccount) {
-      try {
-        const extra = await Promise.all([
-          fetch("/api/fleets", { cache: "no-store" }).then((r) => r.json()),
-          planetsAccount ? Promise.resolve(planetsAccount) : fetch("/api/account", { cache: "no-store" }).then((r) => r.json()),
-        ]);
-        lastFleetsData = extra[0];
-        if (!planetsAccount && extra[1]) planetsAccount = extra[1];
-      } catch (_) {
-        /* dolot weźmiemy z ostatniej listy flot */
-      }
+    try {
+      const extra = await Promise.all([
+        flying || !lastFleetsData
+          ? fetch("/api/fleets", { cache: "no-store" }).then((r) => r.json())
+          : Promise.resolve(lastFleetsData),
+        fetch("/api/account", { cache: "no-store" }).then((r) => r.json()),
+      ]);
+      lastFleetsData = extra[0];
+      if (extra[1]) planetsAccount = extra[1];
+    } catch (_) {
+      /* nazwy kolejek weźmiemy z ostatniego konta */
     }
     renderDispatchBoard(data);
     restoreDispatchScroll(scroll);
@@ -3079,16 +3455,22 @@ function fillSettingsForm(values) {
   if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
   const hubSel = document.getElementById("dispatch-hub-select");
   const shownHub = dispatchHubSelectValue();
-  if (hubSel && shownHub && document.activeElement !== hubSel) hubSel.value = shownHub;
+  if (!continuousFsHubOn() && hubSel && shownHub && document.activeElement !== hubSel) {
+    hubSel.value = shownHub;
+  }
   const hubModeSel = document.getElementById("hub-mode-select");
   if (hubModeSel && document.activeElement === hubModeSel) {
     /* zostaw wybór użytkownika w trakcie edycji */
   }
   syncHubSweepUi();
   syncContinuousFsUi();
+  syncContinuousFsHubUi();
 }
 
 function hubModeNow() {
+  if (continuousFsHubOn()) {
+    return hubModeIsAuto(panelSettings && panelSettings.hub_mode) ? "auto" : "manual";
+  }
   const sel = document.getElementById("hub-mode-select");
   if (sel && sel.value) return String(sel.value);
   const side = document.getElementById("hub-mode-side");
@@ -3187,6 +3569,9 @@ function scheduleSettingSave(el) {
   const parsed = readSettingValue(el);
   if (!parsed) return;
   const { key, value } = parsed;
+  if (continuousFsHubOn() && (key === "dispatch_hub_id" || key === "hub_mode") && String(value) === "fs") {
+    return;
+  }
   const prev = settingsDebounce.get(key);
   if (prev) clearTimeout(prev);
   setSettingUi(key, value);
@@ -3282,7 +3667,10 @@ function openSettings() {
     if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
     const hubSel = document.getElementById("dispatch-hub-select");
     const shownHub = dispatchHubSelectValue();
-    if (hubSel && shownHub && document.activeElement !== hubSel) hubSel.value = shownHub;
+    if (!continuousFsHubOn() && hubSel && shownHub && document.activeElement !== hubSel) {
+      hubSel.value = shownHub;
+    }
+    syncContinuousFsHubUi();
   }
 }
 
@@ -4597,12 +4985,66 @@ function disposePlanetsChart() {
   planetsCapSig = "";
 }
 
+function orderWaitsDispatch(order) {
+  return (
+    !!order &&
+    (order.start_at == null ||
+      order.complete_at == null ||
+      order.wait_for === "czeka na dosył")
+  );
+}
+
 function orderFitsChart(order, xMin) {
+  if (orderWaitsDispatch(order)) return false;
   const start = Number(order && order.start_at) * 1000;
   const end = Number(order && order.complete_at) * 1000;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return false;
   const cap = (Number(xMin) || Date.now()) + TIMELINE_MAX_MS + 24 * 3600 * 1000;
   return start < cap && end < cap;
+}
+
+function orderOutsideChart(order, xMin) {
+  if (!order) return false;
+  const cap = (Number(xMin) || Date.now()) + TIMELINE_MAX_MS + 24 * 3600 * 1000;
+  if (order.start_at == null || order.wait_for === "czeka na dosył") return true;
+  const start = Number(order.start_at) * 1000;
+  if (!Number.isFinite(start)) return true;
+  return start >= cap;
+}
+
+function planLackText(order) {
+  if (!orderWaitsDispatch(order)) return "";
+  const m = Number(order.lack_metal);
+  const k = Number(order.lack_crystal);
+  const d = Number(order.lack_deuterium);
+  if (![m, k, d].some((n) => Number.isFinite(n))) return "";
+  return `brakuje ${fmtNum(Number.isFinite(m) ? m : 0)} / ${fmtNum(Number.isFinite(k) ? k : 0)} / ${fmtNum(Number.isFinite(d) ? d : 0)}`;
+}
+
+function chartEdgeLabel(order) {
+  const name = String((order && (order.label || order.name)) || "krok");
+  if (!order || orderWaitsDispatch(order)) {
+    const lack = planLackText(order);
+    return lack ? `${name} · czeka na dosył · ${lack}` : `${name} · czeka na dosył`;
+  }
+  const start = Number(order.start_at) * 1000;
+  const when = Number.isFinite(start) && start > 0 ? new Date(start).toLocaleString("pl-PL") : "";
+  return when ? `${name} · ${when}` : name;
+}
+
+function edgeMarkerData(orders, xMin, xMax, yVal) {
+  const edge = edgeOrdersForChart(orders, xMin);
+  const n = edge.length;
+  return edge.map((order, i) => ({
+    value: [xMax, yVal, i],
+    order,
+    label: chartEdgeLabel(order),
+    labelOffset: [0, (i - (n - 1) / 2) * 14],
+  }));
+}
+
+function edgeOrdersForChart(orders, xMin) {
+  return (orders || []).filter((order) => orderOutsideChart(order, xMin));
 }
 
 function timelineAxisRange(series, points) {
@@ -4945,10 +5387,34 @@ function lfOrdersForChart(series) {
   }));
 }
 
+function lfResearchOrdersForChart(series) {
+  const rows = Array.isArray(series && series.lf_research) ? series.lf_research : [];
+  return rows.map((row) => ({
+    ...row,
+    kind: "lf_research",
+    queue: "lf_research",
+  }));
+}
+
+function researchOrdersForChart(series) {
+  const rows = Array.isArray(series && series.research) ? series.research : [];
+  return rows.map((row) => ({
+    ...row,
+    kind: "research",
+    queue: "research",
+  }));
+}
+
 function mergedPlanOrders(series) {
   const eco = buildOrdersForChart(series || {});
   const lf = lfOrdersForChart(series);
-  return eco.concat(lf).sort((a, b) => Number(a.start_at) - Number(b.start_at));
+  const lfRes = lfResearchOrdersForChart(series);
+  const research = researchOrdersForChart(series);
+  return eco.concat(lf, lfRes, research).sort((a, b) => {
+    const ta = a.start_at == null ? Number.POSITIVE_INFINITY : Number(a.start_at);
+    const tb = b.start_at == null ? Number.POSITIVE_INFINITY : Number(b.start_at);
+    return ta - tb;
+  });
 }
 
 function buildOrdersForChart(series) {
@@ -5003,6 +5469,8 @@ function orderKind(order) {
   if (!order) return "building";
   if (order.kind === "gap") return "gap";
   if (order.kind === "lf_building" || order.queue === "lf_buildings") return "lf";
+  if (order.kind === "lf_research" || order.queue === "lf_research") return "lf";
+  if (order.kind === "research" || order.queue === "research") return "building";
   if (order.kind === "ship" || Number(order.item_id) === 212) return "ship";
   return "building";
 }
@@ -5050,8 +5518,8 @@ function buildTooltipHtml(orderOrGroup) {
   const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
   const parts = list.map((order, i) => {
     const kind = orderKind(order);
-    const start = new Date(Number(order.start_at) * 1000).toLocaleString("pl-PL");
-    const end = new Date(Number(order.complete_at) * 1000).toLocaleString("pl-PL");
+    const start = orderWaitsDispatch(order) ? "czeka na dosył" : planClock(order.start_at);
+    const end = orderWaitsDispatch(order) ? "czeka na dosył" : planClock(order.complete_at);
     if (kind === "gap") {
       const reason = order.why || order.label || "brak surowców";
       return (
@@ -5086,7 +5554,10 @@ function buildTooltipHtml(orderOrGroup) {
         ? `<div style="margin-top:6px;color:#9ec4e8">dlaczego: <b>${escText(order.why)}</b></div>`
         : "") +
       `<div style="margin-top:4px">koszt M/K/D:</div>` +
-      `<div><b>${fmtNum(order.metal)}</b> / <b>${fmtNum(order.crystal)}</b> / <b>${fmtNum(order.deuterium)}</b></div>`
+      `<div><b>${fmtNum(order.metal)}</b> / <b>${fmtNum(order.crystal)}</b> / <b>${fmtNum(order.deuterium)}</b></div>` +
+      (planLackText(order)
+        ? `<div style="margin-top:4px">${escText(planLackText(order))}</div>`
+        : "")
     );
   });
   return parts.join("");
@@ -5094,6 +5565,7 @@ function buildTooltipHtml(orderOrGroup) {
 
 function markAreaForOrders(orders, style) {
   const list = (orders || []).filter((order) => {
+    if (orderWaitsDispatch(order)) return false;
     const end = Number(order && order.complete_at);
     return Number.isFinite(end) && end > 0 && end < Date.now() / 1000 + 8 * 24 * 3600;
   });
@@ -5129,12 +5601,13 @@ function setBuildHighlight(orderOrGroup) {
   if (!orderOrGroup) return;
   const list = Array.isArray(orderOrGroup) ? orderOrGroup : [orderOrGroup];
   if (!list.length) return;
+  const timed = list.filter((o) => !orderWaitsDispatch(o) && Number(o.start_at) > 0);
   const gaps = list.filter((o) => orderKind(o) === "gap");
   const buildings = list.filter((o) => orderKind(o) === "building");
   const ships = list.filter((o) => orderKind(o) === "ship");
   const lfs = list.filter((o) => orderKind(o) === "lf");
-  const startMs = Math.min(...list.map((o) => Number(o.start_at) * 1000));
-  const endMs = Math.max(...list.map((o) => Number(o.complete_at) * 1000));
+  const startMs = timed.length ? Math.min(...timed.map((o) => Number(o.start_at) * 1000)) : 0;
+  const endMs = timed.length ? Math.max(...timed.map((o) => Number(o.complete_at) * 1000)) : 0;
   const style = gaps.length
     ? BUILD_KIND_STYLE.gap
     : lfs.length && !buildings.length && !ships.length
@@ -5142,7 +5615,7 @@ function setBuildHighlight(orderOrGroup) {
       : ships.length && !buildings.length
         ? BUILD_KIND_STYLE.ship
         : BUILD_KIND_STYLE.building;
-  const lines = highlightMarkLines(startMs, endMs, style);
+  const lines = startMs > 0 ? highlightMarkLines(startMs, endMs, style) : { silent: true, symbol: "none", data: [] };
   const gapArea = markAreaForOrders(gaps, BUILD_KIND_STYLE.gap);
   const buildArea = gaps.length
     ? gapArea
@@ -5273,10 +5746,14 @@ function hideUnifiedTimelineTip() {
 
 function tipTimeForOrders(list) {
   if (!list || !list.length) return null;
-  const starts = list.map((o) => Number(o.start_at)).filter((n) => Number.isFinite(n));
+  const starts = list
+    .filter((o) => !orderWaitsDispatch(o))
+    .map((o) => Number(o.start_at))
+    .filter((n) => Number.isFinite(n) && n > 0);
   const ends = list
+    .filter((o) => !orderWaitsDispatch(o))
     .map((o) => Number(o.complete_at))
-    .filter((n) => Number.isFinite(n));
+    .filter((n) => Number.isFinite(n) && n > 0);
   if (!starts.length) return null;
   const a = Math.min(...starts);
   const b = ends.length ? Math.max(...ends) : a;
@@ -5330,7 +5807,10 @@ function clearBuildHighlight() {
 }
 
 function planClock(sec) {
-  return new Date(Number(sec) * 1000).toLocaleString("pl-PL", {
+  if (sec == null || sec === "") return "czeka na dosył";
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return "czeka na dosył";
+  return new Date(n * 1000).toLocaleString("pl-PL", {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -5632,10 +6112,11 @@ function renderBuildPlanList(orders, stop) {
   for (let i = 0; i < (orders || []).length; i++) {
     const order = orders[i];
     const kind = orderKind(order);
-    const start = Number(order.start_at);
+    const waits = orderWaitsDispatch(order);
+    const start = waits ? Number.POSITIVE_INFINITY : Number(order.start_at);
     // Już w kolejce gry (opłacone albo slot bez timera) — zostają na osi, nie na liście planu.
     const inGameQueue = isGameQueueOrder(order);
-    const sameWave = lastWaveStart != null && Math.abs(start - lastWaveStart) <= 2;
+    const sameWave = !waits && lastWaveStart != null && Math.abs(start - lastWaveStart) <= 2;
     if (!inGameQueue && !sameWave) {
       // Przed krokiem: sloty już pokazane albo brak surowców.
       // Start zaraz po schowanej kolejce to nie przerwa surowcowa.
@@ -5656,8 +6137,10 @@ function renderBuildPlanList(orders, stop) {
     }
     if (!inGameQueue) {
       const title = order.label || order.name || shortBuildTag(order);
-      const endAt = Number(order.complete_at);
-      const dur = fmtDuration(order.seconds || endAt - start);
+      const endAt = waits ? null : Number(order.complete_at);
+      const dur = fmtDuration(order.seconds || (waits ? 0 : endAt - start));
+      const lack = planLackText(order);
+      const lackHtml = lack ? ` · ${escText(lack)}` : "";
       const batch = Number(order.batch || 0);
       const fromLvl = Number(order.from_level);
       const lfBits =
@@ -5672,16 +6155,16 @@ function renderBuildPlanList(orders, stop) {
           : escText(title);
       parts.push(
         `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
-          `<span class="bp-name">${nameHtml}</span>` +
-          `<span class="bp-start">${escText(planClock(start))}</span>` +
-          `<span class="bp-end">${escText(planClock(endAt))}</span>` +
+          `<span class="bp-name">${nameHtml}${lackHtml}</span>` +
+          `<span class="bp-start">${escText(waits ? "czeka na dosył" : planClock(start))}</span>` +
+          `<span class="bp-end">${escText(waits ? "czeka na dosył" : planClock(endAt))}</span>` +
           `<span class="bp-dur">${escText(dur)}</span>` +
           `<span class="bp-cost">${fmtNum(order.metal)} / ${fmtNum(order.crystal)} / ${fmtNum(order.deuterium)}</span>` +
           `</button>`
       );
-      lastWaveStart = start;
+      lastWaveStart = waits ? lastWaveStart : start;
       shownHead = true;
-      waitFrom = Number(order.complete_at);
+      waitFrom = waits ? waitFrom : Number(order.complete_at);
     }
   }
   if (stop && stop.message) {
@@ -5742,6 +6225,7 @@ function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
     order,
     orders: [order],
   }));
+  const edgeData = edgeMarkerData(orders, xMin, xMax, 0.5);
   return {
     animation: false,
     backgroundColor: "transparent",
@@ -5809,6 +6293,31 @@ function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
         markLine: { silent: true, symbol: "none", data: [] },
         markArea: { silent: true, data: [] },
       },
+      {
+        name: `${title} poza oknem`,
+        type: "scatter",
+        symbol: "triangle",
+        symbolSize: 12,
+        symbolRotate: 90,
+        data: edgeData,
+        itemStyle: { color: color },
+        label: {
+          show: true,
+          formatter(params) {
+            return (params.data && params.data.label) || "";
+          },
+          position: "left",
+          color: "#d7deea",
+          fontSize: 10,
+          offset: [0, 0],
+        },
+        labelLayout(params) {
+          const off = params && params.data && params.data.labelOffset;
+          return off ? { dy: off[1] } : {};
+        },
+        clip: false,
+        z: 8,
+      },
     ],
   };
 }
@@ -5854,9 +6363,11 @@ function renderPlanetTimelineChart(series, opts = {}) {
   const deuterium = points.map((p) => [p.t * 1000, p.deuterium]);
 
   const ecoOrders = buildOrdersForChart(series);
-  const lfOrders = lfOrdersForChart(series);
+  const lfOrders = lfOrdersForChart(series).concat(lfResearchOrdersForChart(series));
   const orders = mergedPlanOrders(series);
-  const buildingOrders = ecoOrders.filter((o) => orderKind(o) === "building");
+  const buildingOrders = ecoOrders
+    .filter((o) => orderKind(o) === "building")
+    .concat(researchOrdersForChart(series));
   const shipOrders = ecoOrders.filter((o) => orderKind(o) === "ship");
   let { xMin, xMax } = timelineAxisRange(series, points);
   let softExpandX = false;
@@ -6096,6 +6607,30 @@ function renderPlanetTimelineChart(series, opts = {}) {
       capStepSeries("mag. M", "#c9a35a", capMetalData),
       capStepSeries("mag. K", "#5aa6d6", capCrystalData),
       capStepSeries("mag. D", "#5dca8f", capDeutData),
+      {
+        name: "Poza oknem",
+        type: "scatter",
+        symbol: "triangle",
+        symbolSize: 11,
+        symbolRotate: 90,
+        data: edgeMarkerData(orders, xMin, xMax, 0),
+        itemStyle: { color: "#e8c36a" },
+        label: {
+          show: true,
+          formatter(params) {
+            return (params.data && params.data.label) || "";
+          },
+          position: "left",
+          color: "#e8c36a",
+          fontSize: 10,
+        },
+        labelLayout(params) {
+          const off = params && params.data && params.data.labelOffset;
+          return off ? { dy: off[1] } : {};
+        },
+        clip: false,
+        z: 9,
+      },
     ],
   };
 
@@ -6158,19 +6693,28 @@ function renderPlanetTimelineChart(series, opts = {}) {
         planetsChart.setOption(patch, { lazyUpdate: true, silent: true });
         const needX = softExpandX || !!opts.drift;
         const lanePatch = needX
-          ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneBuildOpt.series[0].data }] }
-          : { series: [{ data: laneBuildOpt.series[0].data }] };
+          ? {
+              xAxis: { min: xMin, max: xMax },
+              series: [{ data: laneBuildOpt.series[0].data }, { data: laneBuildOpt.series[1].data }],
+            }
+          : { series: [{ data: laneBuildOpt.series[0].data }, { data: laneBuildOpt.series[1].data }] };
         planetsLaneBuildings.setOption(lanePatch, { lazyUpdate: true, silent: true });
         planetsLaneShips.setOption(
           needX
-            ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneShipOpt.series[0].data }] }
-            : { series: [{ data: laneShipOpt.series[0].data }] },
+            ? {
+                xAxis: { min: xMin, max: xMax },
+                series: [{ data: laneShipOpt.series[0].data }, { data: laneShipOpt.series[1].data }],
+              }
+            : { series: [{ data: laneShipOpt.series[0].data }, { data: laneShipOpt.series[1].data }] },
           { lazyUpdate: true, silent: true }
         );
         planetsLaneLf.setOption(
           needX
-            ? { xAxis: { min: xMin, max: xMax }, series: [{ data: laneLfOpt.series[0].data }] }
-            : { series: [{ data: laneLfOpt.series[0].data }] },
+            ? {
+                xAxis: { min: xMin, max: xMax },
+                series: [{ data: laneLfOpt.series[0].data }, { data: laneLfOpt.series[1].data }],
+              }
+            : { series: [{ data: laneLfOpt.series[0].data }, { data: laneLfOpt.series[1].data }] },
           { lazyUpdate: true, silent: true }
         );
         if (needX && planetsChartZoom) {
@@ -6802,6 +7346,16 @@ const GAME_ITEM_NAMES = {
   217: "Pełzacz",
   218: "Rozpruwacz",
   219: "Pionier",
+  401: "Wyrzutnia rakiet",
+  402: "Lekkie działo laserowe",
+  403: "Ciężkie działo laserowe",
+  404: "Działo Gaussa",
+  405: "Działo jonowe",
+  406: "Wyrzutnia plazmy",
+  407: "Mała powłoka ochronna",
+  408: "Duża powłoka ochronna",
+  502: "Przeciwrakieta",
+  503: "Rakieta międzyplanetarna",
 };
 
 function gameItemName(id) {
@@ -8174,13 +8728,19 @@ function researchPad2(n) {
 }
 
 function researchDayClock(ts) {
-  const d = new Date(Number(ts) * 1000);
+  if (ts == null || ts === "") return "—";
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const d = new Date(n * 1000);
   if (!Number.isFinite(d.getTime())) return "—";
   return `${researchPad2(d.getDate())}.${researchPad2(d.getMonth() + 1)}, ${researchPad2(d.getHours())}:${researchPad2(d.getMinutes())}`;
 }
 
 function researchDayClockShort(ts) {
-  const d = new Date(Number(ts) * 1000);
+  if (ts == null || ts === "") return "—";
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const d = new Date(n * 1000);
   if (!Number.isFinite(d.getTime())) return "—";
   return `${researchPad2(d.getDate())}.${researchPad2(d.getMonth() + 1)} ${researchPad2(d.getHours())}:${researchPad2(d.getMinutes())}`;
 }
@@ -9127,6 +9687,11 @@ function queueDispatchWaitStatus(row, step, incoming) {
     const left = queueLeft(arr);
     const label = step ? `Dolot w drodze · ${left || "w locie"} → ${step}` : `Dolot w drodze · ${left || "w locie"}`;
     return queueStatusObj("fly", label, label, { end: arr, prefix: "Dolot w drodze", step: step || "" });
+  }
+  if (code === "hub_w_drodze" || code === "po_ladowaniu") {
+    const clk = sendAt ? formatClockHm(sendAt) : "";
+    const label = clk ? `Wysyłka po lądowaniu · ${clk}` : "Wysyłka po lądowaniu";
+    return queueStatusObj("sched", label, `${label}. Dosył ruszy po lądowaniu FS.`, { end: sendAt });
   }
   if (row.can_send || code === "za_wczesnie" || code === "za wcześnie") {
     const clk = sendAt ? formatClockHm(sendAt) : "";

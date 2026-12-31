@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.hub_resolve import (
@@ -107,6 +111,7 @@ def _patch_moons() -> None:
 
 
 def test_migrate_hub_stock_to_moon_stocks() -> None:
+    begin_test_settings()
     path = _use_temp()
     live = store.load_account()
     assert MOON_A in (live.moon_stocks or {}), live.moon_stocks
@@ -119,6 +124,7 @@ def test_migrate_hub_stock_to_moon_stocks() -> None:
 
 
 def test_save_two_moon_stocks() -> None:
+    begin_test_settings()
     _use_temp()
     store.load_account()
     assert save_hub_bar(MOON_A, 2_000_000, 1_000_000, 400_000)
@@ -133,6 +139,7 @@ def test_save_two_moon_stocks() -> None:
 
 
 def test_alarm_fs_in_flight_then_switch() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -183,6 +190,7 @@ def test_alarm_fs_in_flight_then_switch() -> None:
 
 
 def test_manual_deploy_from_eventlist() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -217,6 +225,7 @@ def test_manual_deploy_from_eventlist() -> None:
 
 
 def test_fallback_321_hysteresis() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"
@@ -295,6 +304,7 @@ def test_fallback_321_hysteresis() -> None:
 
 
 def test_manual_mode_does_not_switch() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "manual"
@@ -330,6 +340,7 @@ def test_manual_mode_does_not_switch() -> None:
 
 
 def test_getter_does_not_write_reconcile_writes_on_change() -> None:
+    begin_test_settings()
     snap = _save_settings()
     try:
         settings.hub_mode = "auto"

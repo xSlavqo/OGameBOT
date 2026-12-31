@@ -15,5 +15,16 @@ def simulate(
     limit: int | None = None,
     hub_fed: bool = False,
 ) -> list[dict[str, Any]]:
-    """Źródło zleceń na oś — to samo co plan_orders."""
-    return plan_orders(planet, moment, limit=limit, hub_fed=hub_fed)
+    """Źródło zleceń na oś — żywy plan eko z jednej osi."""
+    del limit
+    from backend.bot.game.account.axis import simulate_planet_axis
+
+    axis = simulate_planet_axis(
+        planet,
+        moment,
+        eco_orders=None,
+        include_lf=False,
+        hub_fed=hub_fed,
+        include_research=False,
+    )
+    return list(axis.get("orders") or [])

@@ -151,6 +151,12 @@ def _plan_account_body(
     now: float | None = None,
     include_lf: bool = True,
 ) -> dict[str, Any]:
+    # Klik i autobudowa czytają `real`. Oś, dosył i FŻ liczą na kopii.
+    real = account
+    if hasattr(account, "to_dict"):
+        from backend.bot.game.account.model import Account
+
+        account = Account.from_dict(account.to_dict())
     inputs = collect_inputs(account, trips=trips, now=now)
     incoming = list(inputs.get("incoming") or [])
     moment = inputs.get("now")
@@ -162,7 +168,7 @@ def _plan_account_body(
             limit=limit,
             include_lf=include_lf,
         )
-        research = lab_status(account)
+        research = lab_status(real)
         blocked = research.get("blocked") or {}
         from backend.bot.game.lifeforms.planner import plan_lf_planet
 

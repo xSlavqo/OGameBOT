@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.locks import research_blocked_until
@@ -162,6 +166,7 @@ def _only_levels(**caps: int) -> dict[str, int]:
 
 def test_sort_by_321_beats_faster_deuterium() -> None:
     """Szpieg jest tańszy w 3:2:1, komputer szybszy (czas ignoruje deuter)."""
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.auto_research_max_hours = 24.0
     settings.auto_research_max_levels = _only_levels(**{"106": 16, "108": 99})
@@ -185,6 +190,7 @@ def test_sort_by_321_beats_faster_deuterium() -> None:
 
 
 def test_default_caps_drives_laser_ion_energy_graviton() -> None:
+    begin_test_settings()
     caps = default_auto_levels()
     assert caps["115"] == 0 and caps["117"] == 0 and caps["118"] == 0, caps
     assert caps["120"] == 12, caps
@@ -215,6 +221,7 @@ def test_default_caps_drives_laser_ion_energy_graviton() -> None:
 
 
 def test_msbn_cap_is_planets_minus_one() -> None:
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.auto_research_max_hours = 0
     settings.auto_research_max_levels = _only_levels(**{"123": 99})
@@ -243,6 +250,7 @@ def test_msbn_cap_is_planets_minus_one() -> None:
 
 
 def test_max_hours_ceiling() -> None:
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.auto_research_max_levels = _only_levels(**{"111": 18})
     acc = _account(
@@ -282,6 +290,7 @@ def _research_send_held(row: dict) -> bool:
 
 
 def test_lab_priority_holds_research_and_dispatch() -> None:
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.autoresearch_enabled = False
     settings.auto_research_max_hours = 24.0
@@ -389,6 +398,7 @@ def test_lab_priority_holds_research_and_dispatch() -> None:
 
 def test_auto_job_skips_running_queue() -> None:
     """Gdy badanie już leci, automat bierze następny klik — nie to samo +1."""
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.autoresearch_enabled = False
     settings.auto_research_max_hours = 0
@@ -417,6 +427,7 @@ def test_auto_job_skips_running_queue() -> None:
 
 def test_lab_research_dispatch_before_build() -> None:
     """Lab z budową i badaniem: dosył na badania nie czeka na koniec budowy."""
+    begin_test_settings()
     settings.auto_research_enabled = False
     settings.autoresearch_enabled = True
     settings.dispatch_enabled = True
@@ -515,6 +526,7 @@ def test_lab_research_dispatch_before_build() -> None:
 
 def test_preview_blocking_labs_and_candidates() -> None:
     """Podgląd: Laby, labs_done_at, Top 5 i łańcuch czasów — także przy blokadzie."""
+    begin_test_settings()
     settings.auto_research_enabled = True
     settings.autoresearch_enabled = False
     settings.auto_research_max_hours = 24.0
@@ -735,6 +747,7 @@ def _free_port() -> int:
 
 
 def test_web_panel_starts_on_free_port() -> None:
+    begin_test_settings()
     from backend.web.app import create_app
     import uvicorn
 
@@ -770,6 +783,7 @@ def test_web_panel_starts_on_free_port() -> None:
 
 
 def test_research_queue_drops_duplicate_scan() -> None:
+    begin_test_settings()
     from backend.bot.game.account.research import apply_research_scan
 
     now = time.time()
@@ -800,6 +814,196 @@ def test_research_queue_drops_duplicate_scan() -> None:
     assert int(acc.research_queue[0]["to"]) == 11
 
 
+def test_click_starts_tk16_not_tk17() -> None:
+    """Lab wolny, TK=15, surowce na 16: następny klik to 16, nie 17."""
+    begin_test_settings()
+    settings.autoresearch_enabled = True
+    settings.auto_research_enabled = False
+    settings.research_lab_planet_id = LAB_PID
+    settings.autobuild_enabled = True
+    acc = _account(
+        {
+            LAB_PID: _planet(
+                LAB_PID,
+                name="Lab",
+                lab=18,
+                metal=64_900_000,
+                crystal=34_900_000,
+                deuterium=20_300_000,
+            )
+        },
+        researches={"108": 15},
+        research_plan=[
+            {"id": 108, "kind": "one", "to": 16, "from": 15, "name": "Technologia komputerowa"},
+            {"id": 108, "kind": "one", "to": 17, "from": 16, "name": "Technologia komputerowa"},
+        ],
+    )
+    _use_temp(acc)
+    live = store.load_account()
+    before_plan = [dict(row) for row in live.research_plan]
+    planned = plan_account(live)
+    job = (planned.get("research") or {}).get("job") or {}
+    assert int(job.get("to") or 0) == 16, planned.get("research")
+    assert int(live.research(108)) == 15
+    assert [int(row.get("to") or 0) for row in live.research_plan] == [16, 17]
+    assert before_plan[0]["to"] == 16
+    from backend.bot.game.account.research_plan import job_cost, lab_status
+
+    status = lab_status(live)
+    assert int((status.get("job") or {}).get("to") or 0) == 16, status
+    cost = job_cost(live, status["job"])
+    planet = live.planet(LAB_PID)
+    assert int(planet.crystal) >= int(cost["crystal"])
+    assert int(planet.deuterium) >= int(cost["deuterium"])
+    out = tick_autoresearch(None)
+    assert out.get("reason") != "wait_stock", out
+    assert int(store.load_account().research(108)) == 15
+
+
+def test_idle_build_dispatch_does_not_wait_for_lab() -> None:
+    """Pusta budowa na labie dostaje paczkę od razu, badanie czeka na swój termin."""
+    begin_test_settings()
+    settings.auto_research_enabled = False
+    settings.autoresearch_enabled = True
+    settings.dispatch_enabled = True
+    settings.dispatch_hub_id = HUB_ID
+    settings.research_lab_planet_id = LAB_PID
+    settings.research_hub_enabled = True
+    settings.autobuild_enabled = True
+    settings.autobuild_paused_planets = []
+    settings.dispatch_paused_planets = []
+
+    now = time.time()
+    planets = {
+        HUB_ID: _planet(
+            HUB_ID,
+            name="Hub",
+            lab=8,
+            position=7,
+            metal=500_000_000,
+            crystal=500_000_000,
+            deuterium=200_000_000,
+        ),
+        LAB_PID: _planet(
+            LAB_PID,
+            name="004",
+            lab=10,
+            position=8,
+            metal=1_000,
+            crystal=1_000,
+            deuterium=0,
+        ),
+    }
+    planets[HUB_ID]["ships"] = {"203": 4000, "212": 10}
+    acc = _account(
+        planets,
+        researches={"113": 10},
+        research_plan=[{"id": 113, "kind": "one", "to": 12}],
+        research_queue=[
+            {
+                "id": 113,
+                "name": "Technologia energetyczna",
+                "to": 11,
+                "start": now,
+                "end": now + 20000,
+                "paid": True,
+            }
+        ],
+    )
+    _use_temp(acc)
+    live = store.load_account()
+    painted = plan_account(live, now=now)
+    row = dict((painted.get("dispatch") or {}).get(LAB_PID) or {})
+    follow = row.get("followup") if isinstance(row.get("followup"), dict) else {}
+    kind = str(row.get("pack_kind") or "")
+    build_row = row if kind == "build" else follow
+    research_row = row if kind in ("research", "both") else follow
+    assert str(build_row.get("pack_kind") or "") == "build", (row, follow)
+    assert float(build_row.get("send_at") or 0) <= now + 5, build_row
+    assert str(build_row.get("skip_code") or "") != "za_wczesnie", build_row
+    assert int(build_row.get("metal") or 0) + int(build_row.get("crystal") or 0) > 0, build_row
+    assert str(research_row.get("pack_kind") or "") == "research", (row, follow)
+    research_at = float(research_row.get("send_at") or 0)
+    assert research_at > now + 3600, (research_at, research_row)
+    assert str(row.get("pack_kind") or "") != "both", row
+
+
+def test_build_does_not_wait_for_research() -> None:
+    """Budowa na labie nie stoi, gdy badanie czeka albo już trwa."""
+    begin_test_settings()
+    settings.autoresearch_enabled = True
+    settings.research_lab_planet_id = LAB_PID
+    settings.autobuild_enabled = True
+    from backend.bot.game.account.locks import building_blocked_until
+    from backend.bot.game.account.research_plan import lab_blocks_build, lab_status
+
+    waiting = _account(
+        {LAB_PID: _planet(LAB_PID, name="Lab", lab=18, crystal=40_000_000, deuterium=20_300_000)},
+        researches={"108": 15},
+        research_plan=[{"id": 108, "kind": "one", "to": 16, "from": 15}],
+    )
+    assert lab_blocks_build(waiting, LAB_PID) is False
+    assert lab_status(waiting).get("blocked", {}).get(LAB_PID) is False
+    until, why = building_blocked_until(waiting, waiting.planet(LAB_PID), 3, time.time())
+    assert why == "", (until, why)
+
+    now = time.time()
+    busy = _account(
+        {LAB_PID: _planet(LAB_PID, name="Lab", lab=18)},
+        researches={"108": 15},
+        research_plan=[{"id": 108, "kind": "one", "to": 16, "from": 15}],
+        research_queue=[
+            {"id": 108, "name": "Technologia komputerowa", "to": 16, "start": now, "end": now + 600, "paid": True}
+        ],
+    )
+    until_mine, why_mine = building_blocked_until(busy, busy.planet(LAB_PID), 3, now)
+    assert why_mine == "", (until_mine, why_mine)
+    until_lab, why_lab = building_blocked_until(busy, busy.planet(LAB_PID), LAB, now)
+    assert why_lab == "trwa badanie", (until_lab, why_lab)
+
+
+def test_plan_does_not_mutate_account() -> None:
+    """Oś i plan konta nie zmieniają poziomów ani kolejek stanu."""
+    begin_test_settings()
+    settings.autoresearch_enabled = True
+    settings.research_lab_planet_id = LAB_PID
+    acc = _account(
+        {
+            LAB_PID: _planet(
+                LAB_PID,
+                name="Lab",
+                lab=18,
+                crystal=34_900_000,
+                deuterium=20_300_000,
+                goals=[{"id": 3, "to": 32}],
+            )
+        },
+        researches={"108": 15, "113": 17},
+        research_plan=[
+            {"id": 108, "kind": "one", "to": 16, "from": 15},
+            {"id": 108, "kind": "one", "to": 17, "from": 16},
+        ],
+    )
+    planet = acc.planet(LAB_PID)
+    planet.lf_race = "kaelesh"
+    planet.lf_buildings = {"14101": 10}
+    before = {
+        "researches": dict(acc.researches),
+        "plan": [dict(row) for row in acc.research_plan],
+        "queue": [dict(row) for row in acc.research_queue],
+        "buildings": dict(planet.buildings),
+        "goals": [dict(row) for row in planet.build_goals],
+        "lf": dict(planet.lf_buildings),
+    }
+    plan_account(acc)
+    assert dict(acc.researches) == before["researches"]
+    assert [dict(row) for row in acc.research_plan] == before["plan"]
+    assert [dict(row) for row in acc.research_queue] == before["queue"]
+    assert dict(planet.buildings) == before["buildings"]
+    assert [dict(row) for row in planet.build_goals] == before["goals"]
+    assert dict(planet.lf_buildings) == before["lf"]
+
+
 def main() -> None:
     snap = _save_settings()
     try:
@@ -810,8 +1014,12 @@ def main() -> None:
         test_lab_priority_holds_research_and_dispatch()
         test_auto_job_skips_running_queue()
         test_lab_research_dispatch_before_build()
+        test_idle_build_dispatch_does_not_wait_for_lab()
         test_preview_blocking_labs_and_candidates()
         test_research_queue_drops_duplicate_scan()
+        test_click_starts_tk16_not_tk17()
+        test_build_does_not_wait_for_research()
+        test_plan_does_not_mutate_account()
         test_web_panel_starts_on_free_port()
         print("OK: autobadanie 3:2:1, limity, MSBN, sufit czasu, Laby w planie, dosył badań przed budową, podgląd kolejki, panel WWW")
     finally:

@@ -208,6 +208,12 @@ def _loop_until_stop(context) -> None:
                 context = _safe_tick(context, "hub_sweep", tick_hub_sweep)
             except Exception as exc:
                 logger.debug("zwózka hub — %s", exc)
+        try:
+            from backend.bot.game.fleet.continuous_fs import tick_fs_before_actions
+
+            context = _safe_tick(context, "fs_confirm", tick_fs_before_actions)
+        except Exception as exc:
+            logger.debug("confirm FS — %s", exc)
         context = _safe_tick(context, "expeditions", tick_expeditions)
         try:
             from backend.bot.game.account.demand import tick_planet_demand

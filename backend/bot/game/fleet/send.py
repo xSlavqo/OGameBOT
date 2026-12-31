@@ -18,6 +18,8 @@ _RES = ("metal", "crystal", "deuterium")
 _MT = 202
 _DT = 203
 
+_LAST_FORM_CARGO: dict[str, int] | None = None
+
 _SCAN_EMPTY: dict[str, Any] = {
     "shipsOnPlanet": [],
     "shipsData": {},
@@ -316,6 +318,7 @@ def send_fleet(
         except Exception:
             pass
     _raise_if_no_deuterium(page, wave_count=wave_count)
+    remember_form_cargo(read_form_cargo(page))
     click_send_fleet(page)
     _wait_fleet1(page)
 
@@ -688,6 +691,55 @@ def _fill_cargo(page, cargo: dict[str, int]) -> None:
         if not cargo_field_needs_fill(amount, _input_value(page, sel)):
             continue
         _fill_input(page, sel, str(amount))
+
+
+def parse_form_amount(text: Any) -> int:
+    """Pole formularza Floty: `1.254.293.186` → 1254293186."""
+    raw = str(text or "").replace("\u00a0", "").replace(" ", "").replace(".", "")
+    if not raw:
+        return 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
+def read_form_cargo(page) -> dict[str, int] | None:
+    """M/K/D z formularza Floty po załadowaniu, przed Wyślij. None = pól nie ma."""
+    selectors = {"metal": "#metal", "crystal": "#crystal", "deuterium": "#deuterium"}
+    found = False
+    out = {"metal": 0, "crystal": 0, "deuterium": 0}
+    for key, sel in selectors.items():
+        loc = page.locator(sel)
+        try:
+            n = int(loc.count() or 0)
+        except Exception:
+            n = 0
+        if n <= 0:
+            continue
+        found = True
+        out[key] = parse_form_amount(_input_value(page, sel))
+    if not found:
+        return None
+    return out
+
+
+def remember_form_cargo(cargo: dict[str, int] | None) -> None:
+    global _LAST_FORM_CARGO
+    if cargo is None:
+        _LAST_FORM_CARGO = None
+        return
+    _LAST_FORM_CARGO = {
+        "metal": max(0, int(cargo.get("metal") or 0)),
+        "crystal": max(0, int(cargo.get("crystal") or 0)),
+        "deuterium": max(0, int(cargo.get("deuterium") or 0)),
+    }
+
+
+def last_form_cargo() -> dict[str, int] | None:
+    if _LAST_FORM_CARGO is None:
+        return None
+    return dict(_LAST_FORM_CARGO)
 
 
 def cargo_field_needs_fill(amount: int, current: str) -> bool:

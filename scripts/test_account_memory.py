@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
 
@@ -54,6 +58,7 @@ def _use_temp_account() -> Path:
 
 
 def test_snapshot_does_not_mutate_live() -> None:
+    begin_test_settings()
     _use_temp_account()
     snap = store.load_account()
     snap.player_name = "HACK"
@@ -67,6 +72,7 @@ def test_snapshot_does_not_mutate_live() -> None:
 
 
 def test_concurrent_goals_and_scan() -> None:
+    begin_test_settings()
     path = _use_temp_account()
     errors: list[str] = []
 
@@ -118,6 +124,7 @@ def test_concurrent_goals_and_scan() -> None:
 
 
 def test_tick_does_not_rewrite_file() -> None:
+    begin_test_settings()
     path = _use_temp_account()
     store.load_account()
     before = path.stat().st_mtime_ns

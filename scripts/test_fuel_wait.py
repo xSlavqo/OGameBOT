@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
 from backend.bot.game.fleet.alarm_fs import alarm_fs_busy, reset_alarm_fs_state, sync_alarm_plans
@@ -74,6 +78,7 @@ def _use_temp_account() -> Path:
 
 def test_parse_consumption_overmark() -> None:
     """(a) 38.934 → 38934 oraz #consumption .overmark."""
+    begin_test_settings()
     assert parse_consumption_text("38.934") == 38934
     assert parse_consumption_text(" 38.934 ") == 38934
     html = '<span id="consumption" class="overmark">38.934</span>'
@@ -87,6 +92,7 @@ def test_parse_consumption_overmark() -> None:
 
 def test_wave_aborts_when_deut_not_enough_for_n() -> None:
     """(b) Deuter starczy na 1–2 ekspo, nie na całą falę N."""
+    begin_test_settings()
     consumption = 40_000
     have = 90_000
     wave_n = 9
@@ -104,6 +110,7 @@ def test_wave_aborts_when_deut_not_enough_for_n() -> None:
 
 def test_wait_from_eventlist_and_unlock() -> None:
     """(c) Czekanie do dolotu + 5 s i odblokowanie gdy deuter >= need."""
+    begin_test_settings()
     _use_temp_account()
     reset_fuel_wait_state()
     now = 1_000_000.0
@@ -156,6 +163,7 @@ def test_wait_from_eventlist_and_unlock() -> None:
 
 def test_fuel_wait_does_not_block_alarm_fs() -> None:
     """(d) fuel_wait nie blokuje alarm_fs."""
+    begin_test_settings()
     _use_temp_account()
     reset_fuel_wait_state()
     reset_alarm_fs_state()

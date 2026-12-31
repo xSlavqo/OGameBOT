@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
@@ -179,6 +183,7 @@ def _save_plan(plan: dict) -> None:
 
 
 def test_ignore_spy_and_returns() -> None:
+    begin_test_settings()
     spy = _fleet(event_id="spy", mission_type=6)
     ret = _fleet(event_id="ret", mission_type=1, return_flight=True)
     own = _fleet(event_id="own", relation="own", is_own=True)
@@ -194,6 +199,7 @@ def test_ignore_spy_and_returns() -> None:
 
 
 def test_pick_target_and_speed() -> None:
+    begin_test_settings()
     objects = [PLANET_A, MOON_A, PLANET_B, PLANET_C, MOON_C]
     rng = random.Random(1)
     drives = {"combustion": 10, "impulse": 8, "hyperspace": 6}
@@ -282,6 +288,7 @@ def test_pick_target_and_speed() -> None:
 
 
 def test_cargo_priority_dkm() -> None:
+    begin_test_settings()
     stock = {
         "metal": 50_000,
         "crystal": 40_000,
@@ -315,6 +322,7 @@ def test_cargo_priority_dkm() -> None:
 
 def test_skip_zero_cargo_fields() -> None:
     """Zero nie ruszamy, gdy pole jest puste albo już 0. Niezerowe zeroujemy."""
+    begin_test_settings()
     assert cargo_field_needs_fill(0, "") is False
     assert cargo_field_needs_fill(0, "0") is False
     assert cargo_field_needs_fill(0, " 0 ") is False
@@ -325,6 +333,7 @@ def test_skip_zero_cargo_fields() -> None:
 
 
 def test_plan_survives_account_reload() -> None:
+    begin_test_settings()
     path = _use_temp_account()
     reset_alarm_fs_state()
     objects = [PLANET_A, MOON_A]
@@ -365,6 +374,7 @@ def test_plan_survives_account_reload() -> None:
 
 
 def test_cancel_when_attack_gone() -> None:
+    begin_test_settings()
     _use_temp_account()
     reset_alarm_fs_state()
     objects = [PLANET_A, MOON_A]
@@ -389,6 +399,7 @@ def test_cancel_when_attack_gone() -> None:
 
 
 def test_pause_expo_and_dispatch() -> None:
+    begin_test_settings()
     _use_temp_account()
     reset_alarm_fs_state()
     old_home = str(settings.expedition_home_planet_id or "")
@@ -428,6 +439,7 @@ def test_pause_expo_and_dispatch() -> None:
 
 
 def test_no_second_moon_alert() -> None:
+    begin_test_settings()
     reset_alarm_fs_state()
     lonely_moon = dict(MOON_A)
     objects = [PLANET_A, lonely_moon]
@@ -470,6 +482,7 @@ class _FakePage:
 
 def test_fleet_not_ready_on_movement() -> None:
     """Ruch floty: przycisk Flota selected, ale to nie jest zakładka Flota."""
+    begin_test_settings()
     page = _FakePage(
         "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=movement",
         fleet_selected=True,
@@ -495,6 +508,7 @@ def test_fleet_not_ready_on_movement() -> None:
 
 def test_send_uses_send_all_ships() -> None:
     """Alarm FS woła send_fleet z całą flotą (#sendall)."""
+    begin_test_settings()
     from unittest.mock import patch
 
     from backend.bot.game.fleet import alarm_fs as alarm_mod
@@ -590,6 +604,7 @@ def _base_started_plan(now: int, arrival: int) -> dict:
 
 def test_second_wave_after_expo_return() -> None:
     """(a) Po 1. FS wraca ekspo → 2. fala na ten sam cel, max ładunek."""
+    begin_test_settings()
     from unittest.mock import patch
 
     from backend.bot.game.fleet import alarm_fs as alarm_mod
@@ -652,6 +667,7 @@ def test_second_wave_after_expo_return() -> None:
 
 def test_fs_after_no_ships_when_expo_returns() -> None:
     """(b) Najpierw no_ships, potem ekspo wraca przed atakiem → FS po powrocie."""
+    begin_test_settings()
     from unittest.mock import patch
 
     from backend.bot.game.fleet import alarm_fs as alarm_mod
@@ -724,6 +740,7 @@ def test_fs_after_no_ships_when_expo_returns() -> None:
 
 def test_no_ships_no_returns_no_loop() -> None:
     """(c) Brak statków i brak powrotów → plan zamknięty, bez ponownego due."""
+    begin_test_settings()
     from backend.bot.game.fleet import alarm_fs as alarm_mod
 
     _use_temp_account()
@@ -747,6 +764,7 @@ def test_no_ships_no_returns_no_loop() -> None:
 
 
 def test_fs_deuterium_reserve_formula() -> None:
+    begin_test_settings()
     assert fs_deuterium_reserve(0) == 0
     assert fs_deuterium_reserve(1) == 200_000
     assert fs_deuterium_reserve(2) == 200_000
@@ -757,6 +775,7 @@ def test_fs_deuterium_reserve_formula() -> None:
 
 def test_multiwave_fs_keeps_deuterium_reserve() -> None:
     """Gdy ekspo jeszcze wraca, fala FS zostawia reserve_d; ostatnia fala bierze D do 0."""
+    begin_test_settings()
     from unittest.mock import patch
 
     from backend.bot.game.fleet import alarm_fs as alarm_mod
@@ -883,6 +902,7 @@ def test_multiwave_fs_keeps_deuterium_reserve() -> None:
 
 
 def test_group_returns_in_short_window() -> None:
+    begin_test_settings()
     now = 1_000_000.0
     wave = next_return_wave_at(
         [now + 10, now + 25],
@@ -894,6 +914,7 @@ def test_group_returns_in_short_window() -> None:
 
 
 def test_flee_now_when_late() -> None:
+    begin_test_settings()
     now = 1_000_000
     flee_at, lead_s = roll_flee_at(
         now + 60,
@@ -917,6 +938,7 @@ def _free_port() -> int:
 
 
 def test_web_panel_free_port() -> None:
+    begin_test_settings()
     from backend.web.app import create_app
     import uvicorn
 

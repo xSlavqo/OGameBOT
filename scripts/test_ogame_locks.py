@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account.locks import (
     any_lab_building_until,
     building_blocked_until,
@@ -143,6 +147,7 @@ def _ids(orders: list) -> list[int]:
 
 
 def test_locks_leaf_functions() -> None:
+    begin_test_settings()
     now = time.time()
     acc = _account(
         {
@@ -196,6 +201,7 @@ def test_locks_leaf_functions() -> None:
 
 
 def test_research_skips_lab_then_lab_returns() -> None:
+    begin_test_settings()
     now = time.time()
     research_end = now + 4 * 3600
     acc = _account(
@@ -256,6 +262,7 @@ def test_research_skips_lab_then_lab_returns() -> None:
 
 
 def test_lab_goal_holds_research_only_when_build_on() -> None:
+    begin_test_settings()
     from backend.bot.core.state.settings import settings
     from backend.bot.game.account.locks import labs_hold_research
 
@@ -289,6 +296,7 @@ def test_lab_goal_holds_research_only_when_build_on() -> None:
 
 
 def test_lab_building_holds_research() -> None:
+    begin_test_settings()
     now = time.time()
     lab_end = now + 2 * 3600
     acc = _account(
@@ -333,18 +341,26 @@ def test_lab_building_holds_research() -> None:
 
 
 def test_shipyard_queue_delays_nanite_and_yard() -> None:
+    begin_test_settings()
+    from backend.bot.core.state.settings import settings
+
+    settings.hub_mode = "manual"
+    settings.dispatch_hub_id = "hub"
+    settings.dispatch_enabled = True
+    settings.autobuild_enabled = True
     now = time.time()
     yard_free = now + 3 * 3600
     for goal_id in (NANITE, YARD):
         acc = _account(
             {
+                "hub": _planet("hub", name="Hub"),
                 "p1": _planet(
                     "p1",
                     name="Stocznia",
                     goals=[{"id": goal_id, "to": 8 if goal_id == YARD else 3}],
                     nanite=2,
                     yard=6,
-                )
+                ),
             }
         )
         planet = acc.planet("p1")
@@ -383,6 +399,7 @@ def test_shipyard_queue_delays_nanite_and_yard() -> None:
 
 
 def test_nanite_or_yard_delays_sats() -> None:
+    begin_test_settings()
     now = time.time()
     build_end = now + 2 * 3600
     for lock_id in (NANITE, YARD):
@@ -420,6 +437,7 @@ def test_nanite_or_yard_delays_sats() -> None:
 
 
 def test_robot_factory_independent_of_shipyard() -> None:
+    begin_test_settings()
     now = time.time()
     yard_free = now + 3 * 3600
     acc = _account(
@@ -465,6 +483,7 @@ def test_robot_factory_independent_of_shipyard() -> None:
 
 
 def test_dispatch_packs_mine_while_lab_skipped() -> None:
+    begin_test_settings()
     now = time.time()
     acc = _account(
         {
@@ -500,6 +519,7 @@ def _free_port() -> int:
 
 def test_idle_busy_until_keeps_plan_fingerprint() -> None:
     """Wolny lab i stocznia: busy_until=0, odcisk planu stoi między sekundami."""
+    begin_test_settings()
     now = time.time()
     acc = _account({"p1": _planet("p1", name="Idle", goals=[{"id": LAB, "to": 9}])})
     planet = acc.planet("p1")
@@ -516,6 +536,7 @@ def test_idle_busy_until_keeps_plan_fingerprint() -> None:
 
 def test_stale_ship_queue_does_not_send_nanites_to_year_33658() -> None:
     """003: satelity start=0 end=0 to stary skan, nie blokada na 10**12."""
+    begin_test_settings()
     now = time.time()
     acc = _account({"p1": _planet("p1", name="003", nanite=6, yard=1)})
     planet = acc.planet("p1")
@@ -536,6 +557,7 @@ def test_stale_ship_queue_does_not_send_nanites_to_year_33658() -> None:
 
 def test_shipyard_without_end_keeps_plan_fingerprint() -> None:
     """Wpis stoczni bez end: stała zajętość, odcisk nie tyka co sekundę."""
+    begin_test_settings()
     now = time.time()
     acc = _account({"p1": _planet("p1", name="Yard", goals=[{"id": LAB, "to": 9}])})
     planet = acc.planet("p1")
@@ -552,6 +574,7 @@ def test_shipyard_without_end_keeps_plan_fingerprint() -> None:
 
 def test_ready_lab_does_not_escape_start_delay() -> None:
     """Pusta kolejka + pełna kupka (jak kielbaskowo / Lab 17): po 2 tickach da się kliknąć."""
+    begin_test_settings()
     now = time.time()
     acc = _account(
         {
@@ -587,6 +610,7 @@ def test_ready_lab_does_not_escape_start_delay() -> None:
 
 
 def test_web_panel_starts_on_free_port() -> None:
+    begin_test_settings()
     from backend.web.app import create_app
     import uvicorn
 

@@ -26,6 +26,7 @@ __all__ = [
     "ensure_mission_expedition",
     "fill_ships",
     "open_fleet_page",
+    "refresh_fleet_page",
     "scan_fleetdispatch",
     "send_one_expedition",
     "set_expedition_hours",
@@ -40,6 +41,27 @@ def open_fleet_page(page) -> None:
     if not go_to_fleet(page):
         logger.debug("ekspo: nie otwarto zakładki Flota")
     page.wait_for_selector("#fleet1, #fleet2, #fleetdispatchcomponent", timeout=15000)
+
+
+def _already_on_fleet(page) -> bool:
+    """True gdy karta gry jest już na fleetdispatch."""
+    try:
+        url = str(page.url or "")
+    except Exception:
+        return False
+    return "component=fleetdispatch" in url
+
+
+def refresh_fleet_page(page) -> None:
+    """Na Flocie wejdź od nowa. Z innej zakładki zwykłe otwarcie już ładuje świeże statki."""
+    from backend.bot.game.nav.left import go_to_overview
+
+    logger.info("odświeżam Flotę")
+    if _already_on_fleet(page):
+        if not go_to_overview(page):
+            logger.debug("flota: nie otwarto Przeglądu przed odświeżeniem")
+        human_delay(0.5, 0.2)
+    open_fleet_page(page)
 
 
 def switch_home_planet(page, planet_id: str) -> None:
@@ -109,7 +131,18 @@ def read_resource_bar(page) -> dict | None:
                     const el = document.querySelector('head meta[name=\"' + name + '\"]');
                     return el ? String(el.getAttribute('content') || '').trim() : '';
                 };
-                let id = meta('ogame-planet-id');
+                const cpFrom = (el) => {
+                    if (!el) return '';
+                    const href = el.getAttribute('href') || el.getAttribute('data-link') || '';
+                    const cp = href.match(/[?&]cp=(\\d+)/);
+                    return cp ? cp[1] : '';
+                };
+                // Księżyc ma pierwszeństwo: planeta i księżyc mają tę samą nazwę (np. 002).
+                const moonLink = document.querySelector(
+                    '#planetList a.moonlink.active, #planetList .moonlink.active'
+                );
+                let id = cpFrom(moonLink);
+                if (!id) id = meta('ogame-planet-id');
                 if (!id) {
                     const link = document.querySelector(
                         '#planetList a.planetlink.active, #planetList .smallplanet a.planetlink.active'
@@ -118,11 +151,7 @@ def read_resource_bar(page) -> dict | None:
                     const domId = box && box.id ? String(box.id) : '';
                     const m = domId.match(/planet-(\\d+)/);
                     if (m) id = m[1];
-                    if (!id && link) {
-                        const href = link.getAttribute('href') || link.getAttribute('data-link') || '';
-                        const cp = href.match(/[?&]cp=(\\d+)/);
-                        if (cp) id = cp[1];
-                    }
+                    if (!id) id = cpFrom(link);
                 }
                 let metal = null;
                 let crystal = null;
@@ -183,7 +212,7 @@ def apply_resource_bar_correction(
     page=None,
     next_gap_s: float | None = None,
 ) -> bool:
-    """Zapis kupki z paska na obiekt planety. True gdy zapisano."""
+    """Zapis kupki z paska na planetę albo księżyc. True gdy zapisano."""
     if not data:
         return False
     pid = str(data.get("id") or "").strip() or str(fallback_planet_id or "").strip()

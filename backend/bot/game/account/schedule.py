@@ -48,7 +48,7 @@ from backend.bot.game.account.timeline import (
     planned_drop_sig,
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
-from backend.bot.game.calc.data import BUILDINGS, UNITS
+from backend.bot.game.calc.data import BUILDINGS, RESEARCH, UNITS
 from backend.bot.game.account.planner import _nanite_eco_min_m, blocker_for, plan_orders, roi_next_pack
 from backend.bot.game.calc.production import energy_production_factor, satellite_energy, storage_upgrade_caps
 from backend.bot.core.state.json_io import load_file, save_file_atomic
@@ -226,6 +226,9 @@ def _materialize_template(
     """Absolutne start_at = anchor + rel_start (godzina stoi)."""
     orders: list[dict[str, Any]] = []
     for row in template:
+        if row.get("rel_start") is None:
+            orders.append(dict(row))
+            continue
         start_at = float(anchor) + float(row["rel_start"])
         duration = float(row["duration"])
         order = {
@@ -554,15 +557,20 @@ def _first_gap_index(orders: list[dict[str, Any]], moment: float) -> int | None:
     if not orders:
         return None
     for i, order in enumerate(orders):
+        if order.get("start_at") is None:
+            continue
         start = float(order["start_at"])
         if i == 0:
             wait = start - moment
         else:
             prev = orders[i - 1]
-            # luka względem końca poprzedniej albo jej startu (równoległa kolejka)
-            wait = start - max(float(prev["complete_at"]), float(prev["start_at"]))
-            if wait < 0:
-                wait = start - float(prev["start_at"])
+            if prev.get("start_at") is None or prev.get("complete_at") is None:
+                wait = start - moment
+            else:
+                # luka względem końca poprzedniej albo jej startu (równoległa kolejka)
+                wait = start - max(float(prev["complete_at"]), float(prev["start_at"]))
+                if wait < 0:
+                    wait = start - float(prev["start_at"])
         if wait >= _GAP_SEC:
             return i
     return None
@@ -572,6 +580,9 @@ def _stamp_relative(orders: list[dict[str, Any]], moment: float) -> list[dict[st
     out = []
     for order in orders:
         row = dict(order)
+        if row.get("start_at") is None or row.get("complete_at") is None:
+            out.append(row)
+            continue
         row["start_h"] = round((float(row["start_at"]) - moment) / 3600.0, 6)
         row["complete_h"] = round((float(row["complete_at"]) - moment) / 3600.0, 6)
         out.append(row)
@@ -582,6 +593,8 @@ def _template_from_fresh(fresh: list[dict[str, Any]], anchor: float) -> list[dic
     """Zapisz odstępy względem chwili pierwszego wyliczenia (bez kupki przy odświeżeniu)."""
     out = []
     for order in fresh:
+        if order.get("start_at") is None or order.get("complete_at") is None:
+            continue
         start = float(order["start_at"])
         complete = float(order["complete_at"])
         row = dict(order)
@@ -772,6 +785,7 @@ def _simulate_orders(
         item = dict(row)
         item["_lf_paint"] = True
         paint.append(item)
+    paint = [row for row in paint if row.get("start_at") is not None]
     pending = sorted(paint, key=lambda o: float(o["start_at"]))
     idx = 0
     while idx < len(pending):
@@ -889,7 +903,11 @@ def _simulate_orders(
         )
         cursor = start_at
 
-    end_src = list(orders) + list(lf_buildings or [])
+    end_src = [
+        o
+        for o in list(orders) + list(lf_buildings or [])
+        if o.get("complete_at") is not None
+    ]
     if end_src:
         end_t = max(float(o["complete_at"]) for o in end_src)
         if end_t > cursor + 1e-9:
@@ -932,6 +950,9 @@ def _simulate_orders(
     out_orders = []
     for order in orders:
         row = _enrich_order(order)
+        if row.get("start_at") is None:
+            out_orders.append(row)
+            continue
         row["start_h"] = round((float(row["start_at"]) - moment) / 3600.0, 6)
         row["complete_h"] = round((float(row["complete_at"]) - moment) / 3600.0, 6)
         out_orders.append(row)
@@ -1489,7 +1510,7 @@ def _delay_new_starts(orders: list[dict[str, Any]], moment: float) -> list[dict[
             or item.get("queued")
             or item.get("why") in ("in_game", "queue_plan")
         )
-        if not queued:
+        if not queued and item.get("start_at") is not None:
             for key in ("start_at", "complete_at", "idle_from", "idle_to"):
                 if item.get(key) is None:
                     continue
@@ -1656,30 +1677,44 @@ def schedule_scheme(
     axis = simulate_planet_axis(
         planet,
         moment,
-        eco_orders=orders,
+        eco_orders=None,
         include_lf=include_lf,
         hub_fed=_hub_fed_flag(planet, hub_fed),
     )
     orders = list(axis.get("orders") or orders)
     lf_raw = list(axis.get("lf_buildings") or [])
-    painted = _simulate_orders(planet, moment, orders, lf_buildings=lf_raw)
+    lf_res_raw = list(axis.get("lf_research") or [])
+    research_raw = list(axis.get("research") or [])
+    paint_extra = lf_raw + lf_res_raw + research_raw
+    painted = _simulate_orders(planet, moment, orders, lf_buildings=paint_extra)
     # Paid z gry poza dryfem — sztywne czasy z DOM.
     # Nowe kroki: start 5 s po realnym czasie surowców.
     planned = _delay_new_starts(list(painted["orders"]), moment)
     planned = _snap_ready_first_start(planet, planned, moment)
+    # _simulate_orders już zwraca kroki z start_at=None — bez drugiego doklejania.
     lf_rows = _delay_new_starts(lf_raw, moment)
+    lf_res_rows = _delay_new_starts(lf_res_raw, moment)
+    research_rows = _delay_new_starts(research_raw, moment)
     all_orders = _paid_as_orders(planet, moment) + planned
-    build_n = 0
-    for row in all_orders:
-        if str(row.get("kind") or "building") == "ship":
-            continue
-        if int(row.get("item_id") or 0) == 212:
-            continue
-        build_n += 1
-    if stop is None and build_n < 5:
-        stop = {
-            "message": f"oś: {build_n}/5 budynków — dalej nie da się kliknąć (kupka / mag / 0/h)",
-        }
+    # Oś zawsze trzyma plan — bez STOP „kupka / mag / 0/h”.
+    stop = None
+
+    from backend.bot.game.account.demand import planet_demand_line
+    from backend.bot.game.account.dispatch_sources import planet_dispatch_sources
+
+    flags = planet_dispatch_sources(planet.account, planet) if planet.account is not None else {
+        "build": True,
+        "lf": bool(include_lf),
+        "research": bool(axis.get("include_research")),
+    }
+    demand = planet_demand_line(
+        planet,
+        axis,
+        moment,
+        include_build=True,
+        include_lf=bool(include_lf),
+        include_research=bool(axis.get("include_research")),
+    )
 
     return {
         "planet_id": planet.id,
@@ -1691,7 +1726,12 @@ def schedule_scheme(
         "buildings": list(axis.get("buildings") or []),
         "shipyard": list(axis.get("shipyard") or []),
         "lf_buildings": lf_rows if include_lf else [],
+        "lf_research": lf_res_rows if include_lf else [],
+        "research": research_rows,
         "include_lf": bool(include_lf),
+        "include_research": bool(axis.get("include_research")),
+        "demand": demand,
+        "dispatch_sources": flags,
         "stop": stop,
         "points": painted["points"],
         "events": painted["events"],
@@ -1711,7 +1751,7 @@ def _item_name(item_id: int, kind: str = "building") -> str:
     if kind == "ship" or item_id in UNITS:
         row = UNITS.get(item_id)
         return str(row[1]) if row else f"Statek {item_id}"
-    row = BUILDINGS.get(item_id)
+    row = BUILDINGS.get(item_id) or RESEARCH.get(item_id)
     return str(row[1]) if row else f"Budynek {item_id}"
 
 

@@ -99,6 +99,13 @@ def blank_cycle_state() -> dict[str, Any]:
         "sent_dest_id": "",
         "ships_confirmed": False,
         "sent_ships": {},
+        "cargo_metal": 0,
+        "cargo_crystal": 0,
+        "cargo_deuterium": 0,
+        "cargo_source": "",
+        "cargo_fleet_id": "",
+        "cargo_at": 0.0,
+        "cargo_ver": 0,
         "at": 0.0,
         "ver": 0,
     }
@@ -120,6 +127,13 @@ def copy_cycle_state(raw: Any) -> dict[str, Any]:
     data["sent_dest_id"] = str(raw.get("sent_dest_id") or "")
     data["ships_confirmed"] = bool(raw.get("ships_confirmed"))
     data["sent_ships"] = copy_sent_ships(raw.get("sent_ships"))
+    data["cargo_metal"] = max(0, int(raw.get("cargo_metal") or 0))
+    data["cargo_crystal"] = max(0, int(raw.get("cargo_crystal") or 0))
+    data["cargo_deuterium"] = max(0, int(raw.get("cargo_deuterium") or 0))
+    data["cargo_source"] = str(raw.get("cargo_source") or "")
+    data["cargo_fleet_id"] = str(raw.get("cargo_fleet_id") or "")
+    data["cargo_at"] = float(raw.get("cargo_at") or 0)
+    data["cargo_ver"] = max(0, int(raw.get("cargo_ver") or 0))
     data["at"] = float(raw.get("at") or 0)
     data["ver"] = max(0, int(raw.get("ver") or 0))
     return data
@@ -877,6 +891,7 @@ def refresh_cycle_from_world(account: Any | None = None, fleets: list | None = N
         restored["sent_dest_id"] = str(restored.get("dest_id") or dest_hint)
         live_sent = sent_ships_from_flight(live, moons, expo)
         restored["sent_ships"] = live_sent or copy_sent_ships(prev.get("sent_ships"))
+        _keep_or_fill_fs_cargo(restored, prev, live, acc)
         _save_state(restored)
         return restored
 
@@ -927,6 +942,164 @@ def dispatch_origin_id() -> str:
     if str(state.get("phase") or "") != "landed":
         return ""
     return str(state.get("standing_id") or "")
+
+
+def cargo_mkd(raw: Any) -> dict[str, int]:
+    """Ładunek M/K/D z zapisu FS albo z cargo eventlisty."""
+    row = raw if isinstance(raw, dict) else {}
+    metal = row.get("metal", row.get("Metal", row.get("cargo_metal", 0)))
+    crystal = row.get(
+        "crystal",
+        row.get("Kryształ", row.get("Krysztal", row.get("cargo_crystal", 0))),
+    )
+    deuterium = row.get(
+        "deuterium",
+        row.get("Deuter", row.get("cargo_deuterium", 0)),
+    )
+    return {
+        "metal": max(0, int(metal or 0)),
+        "crystal": max(0, int(crystal or 0)),
+        "deuterium": max(0, int(deuterium or 0)),
+    }
+
+
+def cargo_from_state(state: dict[str, Any] | None) -> dict[str, int]:
+    row = state if isinstance(state, dict) else {}
+    return {
+        "metal": max(0, int(row.get("cargo_metal") or 0)),
+        "crystal": max(0, int(row.get("cargo_crystal") or 0)),
+        "deuterium": max(0, int(row.get("cargo_deuterium") or 0)),
+    }
+
+
+def stamp_fs_cargo(
+    state: dict[str, Any],
+    cargo: dict[str, int] | None,
+    *,
+    source: str,
+    fleet_id: str = "",
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Zapisz ładunek lotu FS z godziną i numerem."""
+    from backend.bot.game.account.freshness import stamp_at_ver
+
+    body = cargo_mkd(cargo)
+    state["cargo_metal"] = body["metal"]
+    state["cargo_crystal"] = body["crystal"]
+    state["cargo_deuterium"] = body["deuterium"]
+    state["cargo_source"] = str(source or "")
+    if fleet_id:
+        state["cargo_fleet_id"] = str(fleet_id)
+    stamp = {"at": 0.0, "ver": int(state.get("cargo_ver") or 0)}
+    stamp_at_ver(stamp, prev_ver=stamp["ver"], now=now)
+    state["cargo_at"] = float(stamp["at"])
+    state["cargo_ver"] = int(stamp["ver"])
+    return state
+
+
+def fs_cargo_from_eventlist(
+    fleets: list | None = None,
+    account: Any | None = None,
+) -> dict[str, Any]:
+    """Ładunek bieżącego lotu FS z eventlisty. Pusty source = nie znaleziono."""
+    empty = {"cargo": cargo_mkd({}), "fleet_id": "", "source": ""}
+    try:
+        from backend.bot.game.account.store import load_account
+
+        acc = account if account is not None else load_account()
+        live = fleets if fleets is not None else _live_fleets()
+        expo = expo_moon_id(settings, acc)
+        moons = _moon_index(acc)
+        flight = find_continuous_fs_flight(live, moons, expo)
+        if flight is None:
+            flight = find_continuous_fs_flight(live, moons, expo, returning=True)
+        if not isinstance(flight, dict):
+            return empty
+        row = flight.get("fleet") if isinstance(flight.get("fleet"), dict) else {}
+        cargo = cargo_mkd(row.get("cargo"))
+        if cargo["metal"] + cargo["crystal"] + cargo["deuterium"] <= 0:
+            return empty
+        return {
+            "cargo": cargo,
+            "fleet_id": str(row.get("fleet_id") or ""),
+            "source": "eventlista",
+        }
+    except Exception:
+        return empty
+
+
+def resolve_fs_cargo(
+    state: dict[str, Any] | None = None,
+    *,
+    fleets: list | None = None,
+    account: Any | None = None,
+) -> dict[str, Any]:
+    """Formularz ma pierwszeństwo. Eventlista tylko gdy ładunek lotu nieznany."""
+    st = state if isinstance(state, dict) else _load_state()
+    if str(st.get("cargo_source") or "") == "formularz":
+        return {
+            "cargo": cargo_from_state(st),
+            "fleet_id": str(st.get("cargo_fleet_id") or ""),
+            "source": "formularz",
+        }
+    live = fs_cargo_from_eventlist(fleets, account)
+    if live.get("source") == "eventlista":
+        return live
+    if str(st.get("cargo_source") or "") == "eventlista":
+        return {
+            "cargo": cargo_from_state(st),
+            "fleet_id": str(st.get("cargo_fleet_id") or ""),
+            "source": "eventlista",
+        }
+    return {"cargo": cargo_mkd({}), "fleet_id": "", "source": ""}
+
+
+def _keep_or_fill_fs_cargo(
+    restored: dict[str, Any],
+    prev: dict[str, Any],
+    fleets: list | None,
+    account: Any | None,
+) -> None:
+    """W locie: zostaw ładunek z formularza, inaczej weź eventlistę."""
+    if str(prev.get("cargo_source") or "") == "formularz":
+        restored["cargo_metal"] = int(prev.get("cargo_metal") or 0)
+        restored["cargo_crystal"] = int(prev.get("cargo_crystal") or 0)
+        restored["cargo_deuterium"] = int(prev.get("cargo_deuterium") or 0)
+        restored["cargo_source"] = "formularz"
+        restored["cargo_fleet_id"] = str(prev.get("cargo_fleet_id") or "")
+        restored["cargo_at"] = float(prev.get("cargo_at") or 0)
+        restored["cargo_ver"] = int(prev.get("cargo_ver") or 0)
+        live = fs_cargo_from_eventlist(fleets, account)
+        if live.get("fleet_id") and not restored["cargo_fleet_id"]:
+            restored["cargo_fleet_id"] = str(live.get("fleet_id") or "")
+        return
+    live = fs_cargo_from_eventlist(fleets, account)
+    if live.get("source") == "eventlista":
+        stamp_fs_cargo(
+            restored,
+            live.get("cargo") or {},
+            source="eventlista",
+            fleet_id=str(live.get("fleet_id") or ""),
+        )
+        return
+    if str(prev.get("cargo_source") or "") == "eventlista":
+        restored["cargo_metal"] = int(prev.get("cargo_metal") or 0)
+        restored["cargo_crystal"] = int(prev.get("cargo_crystal") or 0)
+        restored["cargo_deuterium"] = int(prev.get("cargo_deuterium") or 0)
+        restored["cargo_source"] = "eventlista"
+        restored["cargo_fleet_id"] = str(prev.get("cargo_fleet_id") or "")
+        restored["cargo_at"] = float(prev.get("cargo_at") or 0)
+        restored["cargo_ver"] = int(prev.get("cargo_ver") or 0)
+
+
+def flying_hub_dest_id(state: dict[str, Any] | None = None) -> str:
+    """Księżyc, na który leci FS. Pusto = FS nie jest w drodze."""
+    if not continuous_fs_on():
+        return ""
+    st = state if isinstance(state, dict) else _load_state()
+    if str(st.get("phase") or "") != "flying":
+        return ""
+    return str(st.get("dest_id") or st.get("sent_dest_id") or "")
 
 
 def peek_cycle(account: Any | None = None, fleets: list | None = None) -> dict[str, Any]:
@@ -1499,6 +1672,35 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     state["eta"] = eta
     state["ships_confirmed"] = False
     state["sent_ships"] = copy_sent_ships(ships)
+    from backend.bot.game.fleet.send import last_form_cargo
+
+    form_cargo = last_form_cargo()
+    if form_cargo is not None:
+        stamp_fs_cargo(state, form_cargo, source="formularz")
+    else:
+        state["cargo_source"] = ""
+        state["cargo_metal"] = 0
+        state["cargo_crystal"] = 0
+        state["cargo_deuterium"] = 0
+        state["cargo_fleet_id"] = ""
+    try:
+        from backend.bot.game.account.store import load_account as _load_cargo_acc
+
+        flight = find_continuous_fs_flight(
+            _live_fleets(),
+            _moon_index(_load_cargo_acc()),
+            expo_id,
+        )
+        fleet_row = flight.get("fleet") if isinstance(flight, dict) else {}
+        fleet_id = str((fleet_row or {}).get("fleet_id") or "")
+        if fleet_id:
+            state["cargo_fleet_id"] = fleet_id
+        if str(state.get("cargo_source") or "") != "formularz":
+            live_cargo = cargo_mkd((fleet_row or {}).get("cargo"))
+            if live_cargo["metal"] + live_cargo["crystal"] + live_cargo["deuterium"] > 0:
+                stamp_fs_cargo(state, live_cargo, source="eventlista", fleet_id=fleet_id)
+    except Exception:
+        pass
     _save_state(state)
     logger.notify(
         "Ciągły FS: %s → %s (Stacjonuj 10%%)",

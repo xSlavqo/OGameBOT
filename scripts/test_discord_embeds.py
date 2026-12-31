@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.integrations.discord.embeds import (
     KIND_META,
     build_embed_spec,
@@ -31,6 +35,7 @@ EXPECTED = {
 
 
 def test_each_kind_maps_to_embed() -> None:
+    begin_test_settings()
     for kind, (title, color) in EXPECTED.items():
         spec = build_embed_spec(
             kind,
@@ -57,6 +62,7 @@ def test_each_kind_maps_to_embed() -> None:
 
 
 def test_unknown_kind_fallback_no_raw_user() -> None:
+    begin_test_settings()
     spec = build_embed_spec("nieznany", "[USER] coś poszło")
     assert spec["kind"] == "system", spec
     assert "System" in spec["title"]
@@ -69,6 +75,7 @@ def test_unknown_kind_fallback_no_raw_user() -> None:
 
 
 def test_filters_and_alert_always_on() -> None:
+    begin_test_settings()
     flags_off = {
         "discord_notify_expeditions": False,
         "discord_notify_discovery": False,

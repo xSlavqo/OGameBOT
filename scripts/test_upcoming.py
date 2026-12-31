@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account.model import Account
 from backend.web.status_view import build_upcoming, clean_notice, notice_kind_of
 
@@ -89,6 +93,7 @@ def _cfg(**kwargs) -> SimpleNamespace:
 
 
 def test_clean_notice_strips_user_prefix() -> None:
+    begin_test_settings()
     assert clean_notice("[USER] Dosył: wysłano 1 paczek") == "Dosył: wysłano 1 paczek"
     assert notice_kind_of("[USER] Dosył: wysłano 1 paczek") == "ok"
     assert notice_kind_of("Dosył: wysłano 1 paczek", "ok") == "ok"
@@ -97,6 +102,7 @@ def test_clean_notice_strips_user_prefix() -> None:
 
 
 def test_upcoming_sorts_and_caps() -> None:
+    begin_test_settings()
     now = 1_700_000_000.0
     acc = _account(research_end=now + 400, build_end=now + 90, lf_cool=now + 50)
     rows = build_upcoming(
@@ -141,6 +147,7 @@ def test_upcoming_sorts_and_caps() -> None:
 
 
 def test_upcoming_skips_disabled_sources() -> None:
+    begin_test_settings()
     now = time.time()
     acc = _account(research_end=now + 120, build_end=now + 80, lf_cool=now + 40)
     rows = build_upcoming(
@@ -157,6 +164,7 @@ def test_upcoming_skips_disabled_sources() -> None:
 
 
 def test_upcoming_limit_five() -> None:
+    begin_test_settings()
     now = time.time()
     acc = _account(research_end=now + 500, build_end=now + 100, lf_cool=now + 70)
     rows = build_upcoming(

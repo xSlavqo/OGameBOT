@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.data.lifeforms import (
     BUILDINGS,
     TECHNOLOGIES,
@@ -31,11 +35,13 @@ from backend.bot.game.account.model import Account, Moon, Planet
 
 
 def test_catalog_counts() -> None:
+    begin_test_settings()
     assert len(BUILDINGS) == 48
     assert len(TECHNOLOGIES) == 72
 
 
 def test_kaelesh_population_and_food() -> None:
+    begin_test_settings()
     assert population_capacity(14101, 34) == 5_710_980
     assert food_capacity(14102, 38) == 94_790
     # Wzór kosztowy dałby złą populację — pilnujemy właściwego wzoru.
@@ -43,6 +49,7 @@ def test_kaelesh_population_and_food() -> None:
 
 
 def test_costs_and_energy_all_races() -> None:
+    begin_test_settings()
     # Ludzie: Sektor Mieszkaniowy 10, Farma Biosfery energia 1 i 10
     assert building_cost(11101, 1) == {"metal": 7, "crystal": 2, "deuterium": 0}
     assert building_cost(11101, 10) == {"metal": 361, "crystal": 103, "deuterium": 0}
@@ -74,12 +81,14 @@ def test_costs_and_energy_all_races() -> None:
 
 
 def test_energy_level_zero_and_no_energy() -> None:
+    begin_test_settings()
     assert building_energy(11101, 0) == 0
     assert building_energy(11101, 5) == 0
     assert building_energy(11102, 0) == 0
 
 
 def test_old_account_gets_lf_defaults() -> None:
+    begin_test_settings()
     account = Account.from_dict(
         {
             "planets": {
@@ -122,6 +131,7 @@ def test_old_account_gets_lf_defaults() -> None:
 
 
 def test_account_roundtrip_keeps_lf_fields() -> None:
+    begin_test_settings()
     account = Account.from_dict(
         {
             "planets": {
@@ -162,6 +172,7 @@ def test_account_roundtrip_keeps_lf_fields() -> None:
 
 
 def test_apply_scan_reads_foreign_race_tech_by_id() -> None:
+    begin_test_settings()
     account = Account()
     planet = Planet({"id": "11", "name": "004"}, account)
     apply_lf_buildings_scan(
@@ -197,6 +208,7 @@ def test_apply_scan_reads_foreign_race_tech_by_id() -> None:
 
 
 def test_apply_no_race_clears_lf_and_marks_scan() -> None:
+    begin_test_settings()
     account = Account()
     planet = Planet(
         {
@@ -249,6 +261,7 @@ def _lf_scan_account() -> tuple[Account, Planet]:
 
 
 def test_scan_lfsettings_url_alone_does_not_wipe_race() -> None:
+    begin_test_settings()
     from unittest.mock import patch
 
     account, planet = _lf_scan_account()
@@ -285,6 +298,7 @@ def test_scan_lfsettings_url_alone_does_not_wipe_race() -> None:
 
 
 def test_scan_wrong_cp_does_not_wipe_race() -> None:
+    begin_test_settings()
     from unittest.mock import patch
 
     account, planet = _lf_scan_account()
@@ -318,6 +332,7 @@ def test_scan_wrong_cp_does_not_wipe_race() -> None:
 
 
 def test_scan_confirmed_no_race_on_correct_cp_clears() -> None:
+    begin_test_settings()
     from unittest.mock import patch
 
     account, planet = _lf_scan_account()
@@ -460,6 +475,7 @@ _LFSETTINGS_HAS_RACE_HTML = """
 
 
 def test_parser_reads_data_technology_not_names() -> None:
+    begin_test_settings()
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -500,6 +516,7 @@ def test_parser_reads_data_technology_not_names() -> None:
 
 
 def test_parser_detects_planet_without_lifeform() -> None:
+    begin_test_settings()
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -577,6 +594,7 @@ _LFRESEARCH_DAWN_HTML = """
 
 
 def test_parser_reads_dawn_lfresearch_slots_and_artifacts() -> None:
+    begin_test_settings()
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -653,6 +671,7 @@ def test_parser_reads_dawn_lfresearch_slots_and_artifacts() -> None:
 
 
 def test_expire_writes_level_without_verify_flag() -> None:
+    begin_test_settings()
     from backend.bot.game.lifeforms.planner import expire_lf_queues
 
     account = Account()
@@ -684,6 +703,7 @@ def test_expire_writes_level_without_verify_flag() -> None:
 
 def test_tick_lf_scan_rules() -> None:
     """Skan FŻ: tylko przycisk albo nieznane dane przy włączonej budowie; nigdy księżyc."""
+    begin_test_settings()
     import time
     from unittest.mock import patch
 

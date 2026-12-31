@@ -1075,19 +1075,19 @@ def plan_orders(
     limit: int | None = None,
     hub_fed: bool = False,
 ) -> list[dict[str, Any]]:
-    """Zlecenia: 24 h sufit gdy jest min. 5 budynków; inaczej dłużej."""
+    """Zlecenia eko z jednej osi planety (magazyn tylko przy cap < 24 h)."""
     del limit
-    sim = _seed_sim(planet, moment, unlimited=False, hub_fed=hub_fed)
-    _ensure_storage_hours(sim)
-    packs = 0
-    while packs < _PACK_GUARD and not _past_ceiling(sim):
-        pack = _next_pack(planet, sim)
-        if not pack:
-            break
-        if not _plan_pack(sim, pack):
-            break
-        packs += 1
-    return sim.orders
+    from backend.bot.game.account.axis import simulate_planet_axis
+
+    axis = simulate_planet_axis(
+        planet,
+        moment,
+        eco_orders=None,
+        include_lf=False,
+        hub_fed=hub_fed,
+        include_research=False,
+    )
+    return list(axis.get("orders") or [])
 
 
 def plan_build_window(

@@ -206,6 +206,77 @@ def next_open_job(account: Any) -> dict[str, Any] | None:
     return None
 
 
+def _level_at(account: Any, levels: dict[int, int] | None, item_id: int) -> int:
+    if levels is not None and int(item_id) in levels:
+        return int(levels.get(int(item_id)) or 0)
+    return int(account.research(int(item_id)) or 0)
+
+
+def next_job_at_levels(account: Any, levels: dict[int, int]) -> dict[str, Any] | None:
+    """
+    Następne badanie przy podanych poziomach.
+    Nie rusza konta: bez prune_done i bez zapisu researches.
+    """
+    from backend.bot.core.state.settings import settings
+
+    plan = list(getattr(account, "research_plan", None) or [])
+    for job in plan:
+        item_id = _int(job.get("id"))
+        to_level = _int(job.get("to"))
+        have = _level_at(account, levels, item_id)
+        if have >= to_level:
+            continue
+        if queue_covers(account, job):
+            continue
+        row = dict(job)
+        row["from"] = have
+        return row
+    if plan:
+        # Ręczny plan jeszcze nie domknięty na tych poziomach — bez automatu.
+        still_open = False
+        for job in plan:
+            if _level_at(account, levels, _int(job.get("id"))) < _int(job.get("to")):
+                still_open = True
+                break
+        if still_open:
+            return None
+    if not bool(getattr(settings, "auto_research_enabled", False)):
+        return None
+    caps = auto_max_levels()
+    hours_cap = auto_max_hours()
+    msbn_cap = msbn_auto_cap(account)
+    best: tuple[float, int, int, dict[str, Any]] | None = None
+    for item_id in RESEARCH:
+        cap = int(caps.get(int(item_id), 0) or 0)
+        if cap <= 0:
+            continue
+        current = _level_at(account, levels, int(item_id))
+        if current >= cap:
+            continue
+        if int(item_id) == _IRN and current >= msbn_cap:
+            continue
+        if not research_reqs_ok(account, int(item_id), levels=levels):
+            continue
+        job = {
+            "id": int(item_id),
+            "kind": "one",
+            "from": current,
+            "to": current + 1,
+            "name": str(RESEARCH[item_id][1]),
+            "auto": True,
+        }
+        cost = job_cost(account, job)
+        seconds = int(cost.get("seconds") or 0)
+        if hours_cap > 0 and seconds > hours_cap * 3600 + 1e-6:
+            continue
+        key = (cost_321(cost), seconds, int(item_id), job)
+        if best is None or key[:3] < best[:3]:
+            best = key
+    if best is None:
+        return None
+    return dict(best[3])
+
+
 def cost_321(cost: dict[str, Any]) -> float:
     """Koszt w metalu przy kursie 3:2:1 (M + 1.5 K + 3 D)."""
     metal = float(cost.get("metal") or 0)
@@ -452,16 +523,10 @@ def need_now(account: Any, *, eta_s: float = 0) -> dict[str, Any] | None:
 
 def lab_blocks_build(account: Any, planet_id: str) -> bool:
     """
-    Na labie autobudowa czeka, gdy lab wolny i kolejny krok planu jeszcze nie wszedł w grę.
-    Gdy badanie już leci w boxie — autobudowa może brać resztę kupki.
+    Budowa i badania są osobnymi kolejkami.
+    Lab wstrzymuje tylko własne blokady z gry (locks), nie całą autobudowę.
     """
-    if not research_click_on(account):
-        return False
-    if str(planet_id) != lab_id(account):
-        return False
-    if not lab_idle(account):
-        return False
-    return next_job(account) is not None
+    return False
 
 
 def lab_status(account: Any) -> dict[str, Any]:

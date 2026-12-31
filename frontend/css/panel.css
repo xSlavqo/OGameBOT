@@ -3181,6 +3181,10 @@ dd.alert {
   padding: 0.32rem 0.55rem;
 }
 
+.dispatch-hub-wait {
+  flex: 1 1 100%;
+}
+
 .dispatch-check {
   display: inline-flex;
   align-items: center;
@@ -3418,6 +3422,44 @@ dd.alert {
   font-size: 0.7rem;
   color: var(--muted);
   line-height: 1.3;
+}
+
+.dispatch-head-sep,
+.dispatch-section {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.dispatch-pack-sum {
+  margin-top: 0.28rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.dispatch-wait,
+.dispatch-taken,
+.dispatch-why {
+  margin-top: 0.22rem;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.dispatch-why-title,
+.dispatch-queue-title {
+  font-weight: 650;
+}
+
+.dispatch-queue {
+  margin-top: 0.12rem;
+}
+
+.dispatch-queue ol {
+  margin: 0.08rem 0 0 1.15rem;
+  padding: 0;
+}
+
+.dispatch-queue li {
+  margin: 0.06rem 0;
 }
 
 .dispatch-idle {

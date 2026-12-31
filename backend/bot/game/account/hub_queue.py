@@ -15,7 +15,7 @@ from backend.bot.game.expeditions.compose import (
 )
 
 _RES = ("metal", "crystal", "deuterium")
-_PRIO = {"pilne": 0, "wysokie": 1, "sredni": 2, "niski": 3}
+_PRIO = {"pilne": 0, "wysokie": 1, "sredni": 2}
 _MT = 202
 _DT = 203
 
@@ -73,25 +73,79 @@ def priority_for(planet_id: str, catching: set[str], *, research: bool = False) 
     return "sredni"
 
 
+def row_need_at(row: dict[str, Any], *, now: float | None = None) -> float:
+    """Kiedy linia potrzebuje surowców. Pusta kolejka = teraz."""
+    moment = time.time() if now is None else float(now)
+    stamped = float(row.get("need_at") or 0)
+    if stamped > 0:
+        return stamped
+    kind = str(row.get("pack_kind") or "")
+    if kind in ("research", "both"):
+        end_at = float(row.get("research_end_at") or 0)
+        if end_at > 0:
+            return end_at
+    remain = float(row.get("remain_s") or 0)
+    if bool(row.get("queue_running")) and remain > 0:
+        return moment + remain
+    send_at = float(row.get("send_at") or 0)
+    eta_s = float(row.get("eta_s") or 0)
+    if send_at > moment + 1.0:
+        return send_at + max(0.0, eta_s) + 60.0
+    return moment
+
+
+def _row_is_research(row: dict[str, Any], lab: str) -> bool:
+    pid = str(row.get("planet_id") or "")
+    kind = str(row.get("pack_kind") or "")
+    if kind in ("research", "both"):
+        return True
+    return bool(lab) and pid == lab and str(row.get("purpose") or "") == "research"
+
+
+def _queue_rank_key(row: dict[str, Any], *, group3: bool = False) -> tuple:
+    del group3
+    need = float(row.get("need_at") or 0)
+    return (
+        _PRIO.get(str(row.get("priority") or "sredni"), 9),
+        need if need > 0 else 9e15,
+        str(row.get("name") or ""),
+    )
+
+
+def _moon_stock_now(account: Account, hid: str) -> dict[str, int]:
+    empty = {key: 0 for key in _RES}
+    moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
+    if moon is None:
+        return empty
+    from backend.bot.game.account.freshness import entry_at, hub_entry_fresh
+
+    at = entry_at(moon.to_stock_dict(), "scanned_at")
+    if not hub_entry_fresh(hid, at, what="kupka"):
+        return empty
+    return {
+        "metal": int(moon.metal),
+        "crystal": int(moon.crystal),
+        "deuterium": int(moon.deuterium),
+    }
+
+
 def hub_stock(account: Account, hub: Any | None) -> dict[str, int]:
     empty = {key: 0 for key in _RES}
     if hub is None:
         return empty
     hid = str(getattr(hub, "id", "") or "")
-    if bool(getattr(hub, "is_moon", False)):
-        moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
-        if moon is None:
-            return empty
-        from backend.bot.game.account.freshness import entry_at, hub_entry_fresh
+    if bool(getattr(hub, "flying", False)):
+        dest = _moon_stock_now(account, hid)
+        from backend.bot.game.fleet.continuous_fs import resolve_fs_cargo
 
-        at = entry_at(moon.to_stock_dict(), "scanned_at")
-        if not hub_entry_fresh(hid, at, what="kupka"):
-            return empty
+        cargo = (resolve_fs_cargo(account=account) or {}).get("cargo") or {}
         return {
-            "metal": int(moon.metal),
-            "crystal": int(moon.crystal),
-            "deuterium": int(moon.deuterium),
+            "metal": int(dest["metal"]) + int(cargo.get("metal") or 0),
+            "crystal": int(dest["crystal"]) + int(cargo.get("crystal") or 0),
+            "deuterium": int(dest["deuterium"]) + int(cargo.get("deuterium") or 0),
         }
+    if bool(getattr(hub, "is_moon", False)):
+        return _moon_stock_now(account, hid)
     planet = account.planet(hid)
     if planet is None:
         return empty
@@ -129,6 +183,13 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
     if hub is None:
         return empty, False
     hid = str(getattr(hub, "id", "") or "")
+    if bool(getattr(hub, "flying", False)):
+        from backend.bot.game.fleet.continuous_fs import copy_sent_ships, cycle_state
+
+        sent = copy_sent_ships(cycle_state().get("sent_ships"))
+        if not sent:
+            return empty, False
+        return {_MT: _ship_count(sent, _MT), _DT: _ship_count(sent, _DT)}, True
     if bool(getattr(hub, "is_moon", False)):
         moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
         ships = getattr(moon, "ships", None) if moon is not None else None
@@ -455,11 +516,7 @@ def _later_with_coverage(
         _take_coverage(pool, ships, row)
     ranked = sorted(
         later_rows,
-        key=lambda item: (
-            float(item[1].get("send_at") or 0),
-            _PRIO.get(str(item[1].get("priority") or "niski"), 9),
-            str(item[1].get("name") or ""),
-        ),
+        key=lambda item: _queue_rank_key(item[1], group3=True),
     )
     kept: list[tuple[str, dict[str, Any]]] = []
     for pid, row in ranked:
@@ -493,6 +550,8 @@ def planned_arrivals(
         "brak_huba",
         "brak_zadan",
         "brak_paczki",
+        "hub_w_drodze",
+        "po_ladowaniu",
     }
     ready_rows: list[tuple[str, dict[str, Any]]] = []
     later_rows: list[tuple[str, dict[str, Any]]] = []
@@ -516,7 +575,7 @@ def planned_arrivals(
         if row.get("can_send"):
             ready_rows.append((str(pid), row))
             continue
-        if skip == "za_wczesnie" or send_at > moment + 1.0:
+        if skip in ("za_wczesnie", "hub_w_drodze", "po_ladowaniu") or send_at > moment + 1.0:
             later_rows.append((str(pid), row))
     if account is not None and later_rows:
         later_rows = _later_with_coverage(later_rows, ready_rows, account, hub)
@@ -559,6 +618,7 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
         account
     )
     lab = lab_planet_id(account) if research_on else ""
+    moment = time.time()
     for row in rows:
         if row.get("is_hub"):
             row["priority"] = ""
@@ -566,32 +626,54 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             continue
         pid = str(row.get("planet_id") or "")
         kind = str(row.get("pack_kind") or "")
-        is_research = kind in ("research", "both") or (
-            bool(lab) and pid == lab and str(row.get("purpose") or "") == "research"
-        )
-        if is_research:
+        if _row_is_research(row, lab):
             row["purpose"] = "research"
-            row["priority"] = priority_for(pid, catching, research=True)
-        elif kind == "lf" or str(row.get("purpose") or "") == "lf":
-            row["purpose"] = "lf"
-            row["priority"] = "niski"
+            row_prio = priority_for(pid, catching, research=True)
         else:
             if str(row.get("purpose") or "") == "research" and kind == "build":
                 row["purpose"] = ""
-            row["priority"] = priority_for(pid, catching, research=False)
+            if kind == "lf" or str(row.get("purpose") or "") == "lf":
+                row["purpose"] = "lf"
+            row_prio = priority_for(pid, catching, research=False)
+        row["need_at"] = row_need_at(row, now=moment)
+        row["priority"] = row_prio
     pool = hub_pool(account, hub)
     ships = hub_free_transporters(account, hub)
-    ranked = sorted(
-        [row for row in rows if not row.get("is_hub")],
-        key=lambda row: (
-            _PRIO.get(str(row.get("priority") or "niski"), 9),
-            float(row.get("send_at") or 0),
-            str(row.get("name") or ""),
-        ),
-    )
-    for row in ranked:
-        if not row.get("can_send"):
+    flying = bool(getattr(hub, "flying", False))
+    land_at = float(getattr(hub, "land_at", 0) or 0)
+    hold_skip = {
+        "hub",
+        "brak_huba",
+        "wylaczona",
+        "needs_sync",
+        "dolot_hold",
+        "brak_zadan",
+        "brak_paczki",
+        "autobudowa",
+        "paused",
+    }
+    now_rows: list[dict[str, Any]] = []
+    later_keep: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("is_hub"):
             continue
+        skip = _row_skip(row)
+        ready = bool(row.get("can_send"))
+        later = skip in ("za_wczesnie", "za wcześnie")
+        send_at = float(row.get("send_at") or 0)
+        if skip in hold_skip:
+            continue
+        if flying and land_at > 0 and (ready or (later and (send_at <= 0 or send_at < land_at))):
+            now_rows.append(row)
+            continue
+        if ready:
+            now_rows.append(row)
+            continue
+        if later:
+            later_keep.append(row)
+    now_rows.sort(key=_queue_rank_key)
+    later_keep.sort(key=lambda row: _queue_rank_key(row, group3=True))
+    for row in now_rows:
         if ships.get("known"):
             # Linia planety idzie w całości — bez przycinania paczki.
             need_ships = transports_needed(_row_cargo_total(row), ships)
@@ -618,3 +700,18 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             ships["mt"] = max(0, int(ships["mt"]) - int(used["mt"]))
             row["need_dt"] = int(used["dt"])
             row["need_mt"] = int(used["mt"])
+        if flying and land_at > 0:
+            row["skip_code"] = "po_ladowaniu"
+            row["skip"] = "po_ladowaniu"
+            row["can_send"] = False
+            row["send_at"] = land_at
+        else:
+            row["skip_code"] = ""
+            row["skip"] = ""
+            row["can_send"] = True
+        row["group"] = 1
+    for row in now_rows:
+        if _row_skip(row) == "pula":
+            row["group"] = 2
+    for row in later_keep:
+        row["group"] = 3

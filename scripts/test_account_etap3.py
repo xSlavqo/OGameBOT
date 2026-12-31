@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.dispatch import _restore_build_dispatch, dispatch_from_plan, find_hub
@@ -134,6 +138,7 @@ def _imports_of(path: Path) -> set[str]:
 
 
 def test_no_import_cycles() -> None:
+    begin_test_settings()
     graph = {name: _imports_of(ACCOUNT_DIR / f"{name}.py") for name in PLAN_MODS}
     assert "dispatch" not in graph["schedule"], graph["schedule"]
     assert "autobuild" not in graph["schedule"], graph["schedule"]
@@ -163,6 +168,9 @@ def test_no_import_cycles() -> None:
 
 
 def test_pending_enters_timeline_and_blocks_duplicate() -> None:
+    begin_test_settings()
+    settings.autobuild_enabled = True
+    settings.dispatch_enabled = True
     eta = time.time() + 600
     pending = {
         "transports": {
@@ -196,10 +204,12 @@ def test_pending_enters_timeline_and_blocks_duplicate() -> None:
 
     row = (planned.get("dispatch") or {}).get(COLONY_ID) or {}
     assert row.get("can_send") is False, row
-    assert str(row.get("skip_code") or "") == "tam_w_locie", row
+    # Linia może zejść do zera, gdy dolot + produkcja pokryją start; i tak nie dublujemy lotu.
+    assert str(row.get("skip_code") or "") in ("tam_w_locie", "brak_paczki"), row
 
 
 def test_restore_respects_needs_sync() -> None:
+    begin_test_settings()
     _use_temp(
         {
             "transports": {},
@@ -256,6 +266,7 @@ def test_restore_respects_needs_sync() -> None:
 
 
 def test_hub_choice_goes_through_helper() -> None:
+    begin_test_settings()
     class Fake:
         dispatch_hub_id = "abc-hub"
         hub_mode = "manual"
@@ -305,6 +316,7 @@ def _free_port() -> int:
 
 
 def test_web_panel_account_and_dispatch() -> None:
+    begin_test_settings()
     _use_temp()
     store.load_account()
 
@@ -340,6 +352,7 @@ def test_web_panel_account_and_dispatch() -> None:
 
 def test_grow_last_unit_fills_storage() -> None:
     """Ostatnia jednostka magazynu musi dobić cap — inaczej oś staje w miejscu."""
+    begin_test_settings()
     from backend.bot.game.account.timeline import _effective, _grow, _next_fill_at
 
     stock = {"metal": 110924999, "crystal": 1000, "deuterium": 1000}

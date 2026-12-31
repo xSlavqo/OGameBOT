@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.model import Account
 from backend.bot.game.expeditions import tick as expo_tick
@@ -63,6 +67,7 @@ def _use_temp(raw: dict | None = None) -> Path:
 
 
 def test_wave_state_survives_reload() -> None:
+    begin_test_settings()
     path = _use_temp()
     store.load_account()
     ready = time.time() + 180
@@ -95,6 +100,7 @@ def test_wave_state_survives_reload() -> None:
 
 
 def test_fleet_slots_public_api() -> None:
+    begin_test_settings()
     _use_temp()
     store.load_account()
     fleet_store.save_fleet_slots(fleet_max=10, expedition_max=4)

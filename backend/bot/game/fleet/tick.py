@@ -270,8 +270,9 @@ def _run_dispatch(context) -> None:
     ]
     todo.sort(
         key=lambda r: (
-            _PRIO.get(str(r.get("priority") or "niski"), 9),
-            float(r.get("send_at") or 0),
+            _PRIO.get(str(r.get("priority") or "sredni"), 9),
+            float(r.get("need_at") or 0) or 9e15,
+            str(r.get("name") or ""),
         )
     )
     seen_dest: set[str] = set()

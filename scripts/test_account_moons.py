@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.bot.core.state.settings import begin_test_settings
+
+begin_test_settings()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.dispatch import find_hub
@@ -122,6 +126,7 @@ def _moons_ready_raw() -> dict:
 
 
 def test_migrate_moon_stocks_to_moons() -> None:
+    begin_test_settings()
     path = _use_temp(_old_moon_stocks_raw())
     live = store.load_account()
     moon = live.moon(MOON_A)
@@ -139,6 +144,7 @@ def test_migrate_moon_stocks_to_moons() -> None:
 
 
 def test_api_view_hub_and_moon_stocks() -> None:
+    begin_test_settings()
     _use_temp(_old_moon_stocks_raw())
     live = store.load_account()
     dumped = live.to_dict()
@@ -156,6 +162,7 @@ def test_api_view_hub_and_moon_stocks() -> None:
 
 
 def test_hub_after_restart_empty_watch() -> None:
+    begin_test_settings()
     path = _use_temp(_moons_ready_raw())
     store.load_account()
     store.reset_account_memory()
@@ -220,6 +227,7 @@ def _moon_needs_sync_raw() -> dict:
 
 def test_moon_bar_clears_needs_sync_once() -> None:
     """Jeden udany pasek księżyca zdejmuje needs_sync i nie woła Discorda."""
+    begin_test_settings()
     from unittest.mock import patch
 
     _use_temp(_moon_needs_sync_raw())
@@ -263,6 +271,7 @@ def test_moon_bar_clears_needs_sync_once() -> None:
 
 def test_moon_sync_tick_clears_and_backs_off() -> None:
     """Tick sync: udany pasek zdejmuje księżyc; nieudany czeka, bez spamu Discord."""
+    begin_test_settings()
     from unittest.mock import patch
 
     _use_temp(_moon_needs_sync_raw())

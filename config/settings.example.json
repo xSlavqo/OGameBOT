@@ -35,6 +35,7 @@
     "199": 0
   },
   "roi_nanite_eco_min_m": 300,
+  "axis_wait_dosyl_h": 48,
   "autobuild_paused_planets": [],
   "expedition_slots_limit": 1,
   "expedition_resend_min_m": 1.0,

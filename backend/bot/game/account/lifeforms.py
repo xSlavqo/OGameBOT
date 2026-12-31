@@ -912,6 +912,10 @@ def tick_lf_scan(context) -> dict[str, Any]:
 
     if alarm_fs_busy():
         return {"ok": True, "reason": "alarm_fs"}
+    from backend.bot.game.fleet.continuous_fs import fs_landing_quiet
+
+    if fs_landing_quiet():
+        return {"ok": True, "reason": "fs_landing"}
     now = time.time()
     www = bool(settings.lf_scan_now)
     unknown_id = ""
