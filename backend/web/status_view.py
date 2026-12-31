@@ -58,9 +58,9 @@ def _dispatch_rows(account: Any, trips: list | None, now: float) -> list[dict[st
     if cached_rows is not None and (now - cached_at) < _PLAN_CACHE_S:
         return list(cached_rows)
 
-    from backend.bot.game.account.orchestrator import plan_account
+    from backend.bot.game.account.orchestrator import plan_for_readers
 
-    painted = plan_account(account, trips=trips, now=now)
+    painted = plan_for_readers(account, who="panel", trips=trips, now=now)
     rows: list[dict[str, Any]] = []
     dispatch = painted.get("dispatch") or {}
     if isinstance(dispatch, dict):

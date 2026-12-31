@@ -152,13 +152,14 @@ def remember_hub_ships(
     ships_on_planet: list | None,
     *,
     scan_at: float | None = None,
+    source: str = "flota",
 ) -> None:
     """Skan Floty huba → statki w Account (planter czyta DT/MT stąd)."""
     if hub is None:
         return
     import time
 
-    moment = time.time() if scan_at is None else float(scan_at or 0) or time.time()
+    moment = time.time() if scan_at is None else float(scan_at or 0)
     stock = {_MT: 0, _DT: 0}
     all_ships: dict[str, int] = {}
     for row in ships_on_planet or []:
@@ -181,23 +182,9 @@ def remember_hub_ships(
     def _apply(account: Account) -> bool:
         hid = str(getattr(hub, "id", "") or "").strip()
         if bool(getattr(hub, "is_moon", False)):
-            from backend.bot.game.account.model import Moon, refresh_moon_views
+            from backend.bot.game.account.hub_scan import save_moon_ships_on
 
-            moon = account.moons.get(hid) if hid else None
-            if moon is None and hid:
-                moon = Moon({"planet_id": hid})
-                account.moons[hid] = moon
-            if moon is None:
-                return False
-            from backend.bot.game.account.freshness import hub_entry_fresh, next_ver
-
-            if not hub_entry_fresh(hid, moment, what="statki"):
-                return False
-            moon.ships = dict(all_ships)
-            moon.ships_at = moment
-            moon.ships_ver = next_ver(getattr(moon, "ships_ver", 0))
-            refresh_moon_views(account)
-            return True
+            return save_moon_ships_on(account, hid, all_ships, at=moment, source=source)
         planet = account.planet(hid)
         if planet is None:
             return False

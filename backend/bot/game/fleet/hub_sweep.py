@@ -22,7 +22,7 @@ from backend.bot.game.account.hub_resolve import (
     moon_id_at_coords,
     own_moon_index,
 )
-from backend.bot.game.account.model import moon_stock_row, write_moon_stock
+from backend.bot.game.account.model import moon_stock_row
 from backend.bot.game.fleet.alarm_fs import (
     alarm_fs_plans,
     attacked_object_ids,
@@ -372,11 +372,12 @@ def _scan_moon(page, moon_id: str) -> bool:
     switch_home_planet(page, moon_id)
     human_delay(0.6, 0.2)
     apply_resource_bar_correction(read_resource_bar(page), fallback_planet_id=moon_id, page=page)
-    save_from_bar(read_resource_bar(page))
+    save_from_bar(read_resource_bar(page), source="zwózka")
     open_fleet_page(page)
     human_delay(0.5, 0.15)
     scan = scan_fleetdispatch(page)
-    save_from_fleet_scan(scan, moon_id)
+    scan["scanned_at"] = time.time()
+    save_from_fleet_scan(scan, moon_id, source="zwózka")
     remember_hub_ships(
         HubPlace(
             id=moon_id,
@@ -388,7 +389,8 @@ def _scan_moon(page, moon_id: str) -> bool:
             planet_id="",
         ),
         scan.get("shipsOnPlanet"),
-        scan_at=time.time(),
+        scan_at=float(scan.get("scanned_at") or 0) or time.time(),
+        source="zwózka",
     )
     _stamp_moon_scanned(moon_id)
     mark_moon_scanned(moon_id)
@@ -404,17 +406,14 @@ def _stamp_moon_scanned(moon_id: str) -> None:
         return
 
     def _apply(account: Any) -> bool:
+        from backend.bot.game.account.hub_scan import commit_moon_row, save_moon_ships_on
+
         row = moon_stock_row(account, pid) or {"id": pid}
         now = time.time()
-        if float(row.get("scanned_at") or 0) <= 0:
-            row["scanned_at"] = now
-            row["at"] = now
-            row["ver"] = int(row.get("ver") or 0) + 1
+        if float(row.get("scanned_at") or row.get("at") or 0) <= 0:
+            commit_moon_row(account, pid, row, at=now, source="zwózka", what="kupka")
         if not isinstance(row.get("ships"), dict):
-            row["ships"] = {}
-            row["ships_at"] = now
-            row["ships_ver"] = int(row.get("ships_ver") or 0) + 1
-        write_moon_stock(account, pid, row)
+            save_moon_ships_on(account, pid, {}, at=now, source="zwózka")
         return True
 
     mutate_account(_apply, save=True)
@@ -424,6 +423,8 @@ def _zero_moon_after_send(moon_id: str, ships: dict[int, int]) -> None:
     from backend.bot.game.account.store import mutate_account
 
     def _apply(account: Any) -> bool:
+        from backend.bot.game.account.hub_scan import commit_moon_row, save_moon_ships_on
+
         row = moon_stock_row(account, moon_id) or {"id": moon_id}
         old = dict(row.get("ships") or {}) if isinstance(row.get("ships"), dict) else {}
         for sid, n in (ships or {}).items():
@@ -431,16 +432,11 @@ def _zero_moon_after_send(moon_id: str, ships: dict[int, int]) -> None:
             have = int(old.get(key) or old.get(int(sid)) or 0)
             old[key] = max(0, have - int(n or 0))
         now = time.time()
-        row["ships"] = old
-        row["ships_at"] = now
-        row["ships_ver"] = int(row.get("ships_ver") or 0) + 1
         row["metal"] = 0
         row["crystal"] = 0
         row["deuterium"] = 0
-        row["at"] = now
-        row["scanned_at"] = now
-        row["ver"] = int(row.get("ver") or 0) + 1
-        write_moon_stock(account, moon_id, row)
+        commit_moon_row(account, moon_id, row, at=now, source="zwózka", what="kupka")
+        save_moon_ships_on(account, moon_id, old, at=now, source="zwózka")
         return True
 
     mutate_account(_apply, save=True)

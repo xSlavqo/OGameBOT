@@ -211,6 +211,13 @@ def apply_settings_patch(body: dict[str, Any]) -> dict[str, Any]:
 
     if not changed:
         return {"ok": False, "message": "brak znanych kluczy"}
+    if any(str(key).startswith("expedition_") or key == "continuous_fs_expo_moon_id" for key in changed):
+        try:
+            from backend.bot.game.expeditions.need import refresh_expo_need
+
+            refresh_expo_need()
+        except Exception:
+            pass
     return {"ok": True, "message": "zapisano", "changed": changed}
 
 

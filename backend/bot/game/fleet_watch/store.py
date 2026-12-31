@@ -238,10 +238,10 @@ def _planned_dispatch_starts(account, now: float | None = None) -> list[float] |
 
         if not bool(getattr(live_settings, "dispatch_enabled", False)):
             return []
-        from backend.bot.game.account.orchestrator import plan_account
+        from backend.bot.game.account.orchestrator import plan_for_readers
 
         moment = time.time() if now is None else float(now)
-        painted = plan_account(account, now=moment)
+        painted = plan_for_readers(account, who="dosył", now=moment)
         dispatch = painted.get("dispatch") or {}
         starts: list[float] = []
         for row in dispatch.values():

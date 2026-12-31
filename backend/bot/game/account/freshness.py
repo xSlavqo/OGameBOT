@@ -85,3 +85,40 @@ def hub_entry_fresh(moon_id: str, at: float, *, what: str) -> bool:
         )
         return False
     return True
+
+
+def moon_write_allowed(
+    moon_id: str,
+    at: float,
+    *,
+    prev_at: float,
+    source: str,
+    what: str,
+) -> bool:
+    """
+    Zapis kupki/statków księżyca.
+    Odrzut: brak godziny, starsze niż lądowanie FS, starsze niż obecny wpis.
+    """
+    mid = str(moon_id or "").strip()
+    moment = _float(at)
+    who = str(source or "?").strip() or "?"
+    if not mid:
+        return False
+    if moment <= 0:
+        logger.info("Odrzucono %s huba %s (%s): zapis bez godziny", what, mid, who)
+        return False
+    if not hub_entry_fresh(mid, moment, what=what):
+        logger.info("Odrzucono %s huba %s: próbował moduł %s", what, mid, who)
+        return False
+    prev = _float(prev_at)
+    if prev > 0 and moment + 0.001 < prev:
+        logger.info(
+            "Odrzucono %s huba %s (%s): at %.3f starsze niż obecny wpis %.3f",
+            what,
+            mid,
+            who,
+            moment,
+            prev,
+        )
+        return False
+    return True

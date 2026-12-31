@@ -193,7 +193,7 @@ def apply_resource_bar_correction(
     from backend.bot.game.account.hub_scan import save_from_bar
     from backend.bot.game.account.store import correct_planet_stocks
 
-    hub_ok = save_from_bar(data)
+    hub_ok = save_from_bar(data, source="pasek")
 
     energy = data.get("energy")
     try:

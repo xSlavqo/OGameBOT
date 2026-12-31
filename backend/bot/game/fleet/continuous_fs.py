@@ -1245,6 +1245,7 @@ def _remember_moon_ships(standing_id: str, scan: dict[str, Any] | None) -> None:
         SimpleNamespace(id=str(standing_id or ""), is_moon=True),
         list((scan or {}).get("shipsOnPlanet") or []),
         scan_at=float((scan or {}).get("scanned_at") or 0) or None,
+        source="FS",
     )
 
 
@@ -1254,7 +1255,7 @@ def _apply_confirm_scan(standing_id: str, scan: dict[str, Any] | None) -> None:
 
     body = dict(scan or {})
     body["scanned_at"] = time.time()
-    save_from_fleet_scan(body, standing_id, force=True)
+    save_from_fleet_scan(body, standing_id, force=True, source="FS")
     _remember_moon_ships(standing_id, body)
 
 
@@ -1413,19 +1414,25 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
         return False
     _remember_moon_ships(standing, scan)
     stock = _stock_from_scan(scan)
-    keep = keep_ships_for_fs_origin(
+    from backend.bot.game.expeditions.need import fs_need_from_file_or_fallback
+
+    wave_deut, wave_src, wave_ships = fs_need_from_file_or_fallback(
+        load_account(),
+        expo_id,
+        _expo_slots_max(),
         stock,
-        origin_id=standing,
-        expo_id=expo_id,
-        expo_slots=_expo_slots_max(),
-        account=load_account(),
     )
+    if str(standing or "") != str(expo_id or ""):
+        keep = {}
+    elif expeditions_in_flight() and not _expo_wave_still_sending():
+        keep = {}
+    else:
+        keep = wave_ships
     ships = fs_ships_to_send(stock, origin_id=standing, expo_id=expo_id, keep_ships=keep)
     if not ships:
         logger.info("Ciągły FS: brak statków do lotu z %s", standing)
         return False
 
-    wave_deut, wave_src = estimate_wave_deut_info(load_account(), expo_id, _expo_slots_max())
     keep_d = deut_keep_for_origin(standing, expo_id, wave_deut=wave_deut)
     if str(standing or "") == str(expo_id or ""):
         logger.info(

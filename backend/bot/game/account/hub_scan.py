@@ -35,6 +35,103 @@ def _moon_row(account: Account, pid: str) -> dict[str, Any]:
     return moon_stock_row(account, pid)
 
 
+def commit_moon_row(
+    account: Account,
+    moon_id: str,
+    row: dict[str, Any],
+    *,
+    at: float,
+    source: str,
+    what: str = "kupka",
+    prev_at: float | None = None,
+    touch_scanned: bool = True,
+) -> bool:
+    """Jedyny zapis wiersza księżyca: bramka świeżości, potem at/ver."""
+    from backend.bot.game.account.freshness import moon_write_allowed, next_ver
+
+    mid = str(moon_id or "").strip()
+    moment = float(at or 0)
+    prev = _moon_row(account, mid)
+    have = float(prev_at) if prev_at is not None else float(prev.get("at") or prev.get("scanned_at") or 0)
+    if not moon_write_allowed(mid, moment, prev_at=have, source=source, what=what):
+        return False
+    body = dict(row or {})
+    body["id"] = mid
+    body["at"] = moment
+    if touch_scanned:
+        body["scanned_at"] = moment
+    else:
+        body["scanned_at"] = float(prev.get("scanned_at") or 0) or moment
+    body["ver"] = next_ver(prev.get("ver"))
+    if "ships" not in body:
+        body["ships"] = dict(prev.get("ships") or {}) if isinstance(prev.get("ships"), dict) else {}
+        body["ships_at"] = float(prev.get("ships_at") or 0)
+        body["ships_ver"] = int(prev.get("ships_ver") or 0)
+    write_moon_stock(account, mid, body)
+    return True
+
+
+def save_moon_ships_on(
+    account: Account,
+    moon_id: str,
+    ships: dict[str, int] | None,
+    *,
+    at: float,
+    source: str,
+) -> bool:
+    """Jedyny zapis statków księżyca."""
+    from backend.bot.game.account.freshness import moon_write_allowed, next_ver
+    from backend.bot.game.account.model import Moon, refresh_moon_views
+
+    mid = str(moon_id or "").strip()
+    moment = float(at or 0)
+    moon = account.moon(mid) if hasattr(account, "moon") else (account.moons or {}).get(mid)
+    if moon is None and mid:
+        moon = Moon({"planet_id": mid})
+        account.moons[mid] = moon
+    if moon is None:
+        return False
+    prev_at = float(getattr(moon, "ships_at", 0) or 0)
+    if not moon_write_allowed(mid, moment, prev_at=prev_at, source=source, what="statki"):
+        return False
+    moon.ships = {str(key): int(value or 0) for key, value in (ships or {}).items()}
+    moon.ships_at = moment
+    moon.ships_ver = next_ver(getattr(moon, "ships_ver", 0))
+    refresh_moon_views(account)
+    return True
+
+
+def subtract_moon_cargo_on(
+    account: Account,
+    moon_id: str,
+    cargo: dict[str, int] | None,
+    *,
+    at: float,
+    source: str,
+) -> bool:
+    """Odejmij ładunek z kupki księżyca — godzina wysyłki, nie skanu."""
+    mid = str(moon_id or "").strip()
+    prev = _moon_row(account, mid) or {"id": mid, "metal": 0, "crystal": 0, "deuterium": 0}
+    add = cargo or {}
+    row = dict(prev)
+    row["metal"] = max(0, int(prev.get("metal") or 0) - max(0, int(add.get("metal") or 0)))
+    row["crystal"] = max(0, int(prev.get("crystal") or 0) - max(0, int(add.get("crystal") or 0)))
+    row["deuterium"] = max(0, int(prev.get("deuterium") or 0) - max(0, int(add.get("deuterium") or 0)))
+    row["prev_metal"] = int(prev.get("metal") or 0)
+    row["prev_crystal"] = int(prev.get("crystal") or 0)
+    row["prev_deuterium"] = int(prev.get("deuterium") or 0)
+    row["prev_scanned_at"] = float(prev.get("at") or prev.get("scanned_at") or 0)
+    return commit_moon_row(
+        account,
+        mid,
+        row,
+        at=at,
+        source=source,
+        what="kupka",
+        touch_scanned=False,
+    )
+
+
 def save_hub_bar(
     pid: str,
     metal: int,
@@ -44,11 +141,15 @@ def save_hub_bar(
     storage_metal: int | None = None,
     storage_crystal: int | None = None,
     storage_deuterium: int | None = None,
+    at: float | None = None,
+    source: str = "pasek",
 ) -> bool:
     moon_id = str(pid or "").strip()
     if not moon_id:
         return False
     from backend.bot.game.account.store import mutate_account
+
+    moment = time.time() if at is None else float(at or 0)
 
     def _apply(account: Account) -> bool:
         prev = _moon_row(account, moon_id)
@@ -56,15 +157,11 @@ def save_hub_bar(
         held = _hold_hub_pending(prev, metal_i, crystal_i, deuterium_i)
         if held is not None:
             metal_i, crystal_i, deuterium_i = held
-        now = time.time()
         row: dict[str, Any] = {
             "id": moon_id,
             "metal": metal_i,
             "crystal": crystal_i,
             "deuterium": deuterium_i,
-            "scanned_at": now,
-            "at": now,
-            "ver": int(prev.get("ver") or 0) + 1,
             "prev_metal": int(prev.get("metal") or 0),
             "prev_crystal": int(prev.get("crystal") or 0),
             "prev_deuterium": int(prev.get("deuterium") or 0),
@@ -84,13 +181,12 @@ def save_hub_bar(
             row["storage_crystal"] = int(storage_crystal)
         if storage_deuterium:
             row["storage_deuterium"] = int(storage_deuterium)
-        write_moon_stock(account, moon_id, row)
-        return True
+        return commit_moon_row(account, moon_id, row, at=moment, source=source, what="kupka")
 
     return bool(mutate_account(_apply, save=True))
 
 
-def save_from_bar(data: dict[str, Any] | None) -> bool:
+def save_from_bar(data: dict[str, Any] | None, *, source: str = "pasek") -> bool:
     if not data:
         return False
     pid = str(data.get("id") or "").strip()
@@ -118,6 +214,7 @@ def save_from_bar(data: dict[str, Any] | None) -> bool:
         storage_metal=_cap("storage_metal"),
         storage_crystal=_cap("storage_crystal"),
         storage_deuterium=_cap("storage_deuterium"),
+        source=source,
     )
     try:
         from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
@@ -181,7 +278,12 @@ def fleet_scan_may_update_hub(moon_id: str, scan_at: float, *, force: bool = Fal
 
         account = load_account()
         moon = account.moon(mid) if hasattr(account, "moon") else None
-        prev_at = float(getattr(moon, "scanned_at", 0) or 0) if moon is not None else 0.0
+        prev_at = 0.0
+        if moon is not None:
+            prev_at = max(
+                float(getattr(moon, "at", 0) or 0),
+                float(getattr(moon, "scanned_at", 0) or 0),
+            )
         if prev_at > 0 and moment + 0.001 < prev_at:
             logger.debug("hub skan: starszy niż poprzedni — nie nadpisuję %s", mid)
             return False
@@ -190,7 +292,13 @@ def fleet_scan_may_update_hub(moon_id: str, scan_at: float, *, force: bool = Fal
     return True
 
 
-def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str, *, force: bool = False) -> bool:
+def save_from_fleet_scan(
+    scan: dict[str, Any] | None,
+    pid: str,
+    *,
+    force: bool = False,
+    source: str = "flota",
+) -> bool:
     if not scan:
         return False
     origin = str(scan.get("originPlanetId") or "").strip() or str(pid or "").strip()
@@ -198,6 +306,7 @@ def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str, *, force: bool =
         return False
     scan_at = float(scan.get("scanned_at") or 0) or time.time()
     if not fleet_scan_may_update_hub(origin, scan_at, force=force):
+        logger.info("Odrzucono kupkę huba %s: próbował moduł %s", origin, source)
         return False
     deut = int(scan.get("deuteriumOnPlanet") or 0)
     ok = save_hub_bar(
@@ -205,6 +314,8 @@ def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str, *, force: bool =
         int(scan.get("metalOnPlanet") or 0),
         int(scan.get("crystalOnPlanet") or 0),
         deut,
+        at=scan_at,
+        source=source,
     )
     try:
         from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
@@ -399,10 +510,16 @@ def apply_moon_landed_on(account: Account, moon_id: str, coords: str) -> bool:
     row["deuterium"] = max(0, deuterium)
     row["landed_keys"] = keys[-30:]
     row["pending_lands"] = pending[-12:]
-    row["at"] = now
-    row["scanned_at"] = float(row.get("scanned_at") or 0) or now
-    row["ver"] = int(row.get("ver") or 0) + 1
-    write_moon_stock(account, hid, row)
+    if not commit_moon_row(
+        account,
+        hid,
+        row,
+        at=now,
+        source="dolot",
+        what="kupka",
+        touch_scanned=False,
+    ):
+        return False
     try:
         from backend.bot.game.account.dispatch_audit import audit
 

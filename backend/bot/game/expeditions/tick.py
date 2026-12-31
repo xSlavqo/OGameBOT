@@ -717,7 +717,7 @@ def _run_wave(page) -> tuple[int, int]:
 
         origin = str(scan.get("originPlanetId") or home_id or "").strip()
         if origin:
-            save_from_fleet_scan(scan, origin)
+            save_from_fleet_scan(scan, origin, source="ekspedycje")
             if pid_is_own_moon(origin) and fleet_scan_may_update_hub(
                 origin, float(scan.get("scanned_at") or 0)
             ):
@@ -733,9 +733,17 @@ def _run_wave(page) -> tuple[int, int]:
                     ),
                     scan.get("shipsOnPlanet"),
                     scan_at=float(scan.get("scanned_at") or 0) or None,
+                    source="ekspedycje",
                 )
     except Exception as exc:
         logger.error("ekspo: zapis skanu Floty — %s", exc)
+
+    try:
+        from backend.bot.game.expeditions.need import tick_expo_need
+
+        tick_expo_need()
+    except Exception as exc:
+        logger.debug("ekspo need po skanie — %s", exc)
 
     if not _check_slots_vs_eventlist(page, scan):
         return 0, 0
@@ -1020,6 +1028,12 @@ def _run_wave(page) -> tuple[int, int]:
             _return_window_text(),
             kind="wave",
         )
+        try:
+            from backend.bot.game.expeditions.need import refresh_expo_need
+
+            refresh_expo_need()
+        except Exception as exc:
+            logger.debug("ekspo need po fali — %s", exc)
     return sent, planned
 
 

@@ -221,6 +221,28 @@ def _plan_account_body(
         set_axis_pass(1)
 
 
+def plan_for_readers(
+    account: Any,
+    *,
+    who: str,
+    limit: int = _SCHEME_LIMIT,
+    trips: list | None = None,
+    now: float | None = None,
+    include_lf: bool = True,
+) -> dict[str, Any]:
+    """Dosył i panel: plik planet_demand.json, przy starości plan_account()."""
+    from backend.bot.game.account.demand import painted_from_file_or_plan
+
+    return painted_from_file_or_plan(
+        account,
+        who=who,
+        limit=limit,
+        trips=trips,
+        now=now,
+        include_lf=include_lf,
+    )
+
+
 def plan_with_hub(
     account: Any,
     *,
@@ -229,12 +251,18 @@ def plan_with_hub(
     include_lf: bool = True,
 ) -> dict[str, Any]:
     """Cienki wrapper — ten sam kształt co dawniej plan_with_hub."""
-    return plan_account(account, limit=limit, trips=trips, include_lf=include_lf)
+    return plan_for_readers(
+        account,
+        who="panel",
+        limit=limit,
+        trips=trips,
+        include_lf=include_lf,
+    )
 
 
 def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:
-    """Karta WWW Dosył: najpierw orkiestrator, potem kształt tablicy."""
-    painted = plan_account(account, trips=trips)
+    """Karta WWW Dosył: najpierw plik planet, potem kształt tablicy."""
+    painted = plan_for_readers(account, who="panel", trips=trips)
     return dispatch_board(account, trips, painted)
 
 
@@ -247,8 +275,8 @@ def timeline_view(
     """Oś surowców z 2. przebiegu: prawdziwe floty + planned_arrivals."""
     from backend.bot.game.account.timeline import project_account
 
+    painted = plan_for_readers(account, who="panel", trips=trips, now=now)
     with _plan_account_lock:
-        painted = _plan_account_body(account, trips=trips, now=now)
         incoming = list(painted.get("incoming") or [])
         planned = painted.get("planned_arrivals") or {}
         set_plan_drops(incoming)

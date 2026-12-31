@@ -1,0 +1,668 @@
+"""
+Linia zapotrzebowania planety dla dosyłu.
+
+Każda kolejka wystawia kroki na co najmniej 120 minut, jeden za drugim.
+Suma kosztów minus zapas (raz) minus produkcja do startu kroków.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.game.account.model import Planet
+from backend.bot.game.account.timeline import _RES, _planet_drops, _potential
+from backend.bot.game.calc.sim import Clock
+from backend.bot.log import logger
+
+_WINDOW_S = 120 * 60
+_FILL_GUARD = 24
+_REFRESH_S = 180.0
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _cost_of(row: dict[str, Any] | None) -> dict[str, int]:
+    src = row or {}
+    return {key: max(0, _int(src.get(key))) for key in _RES}
+
+
+def _add(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
+    return {key: int(a.get(key) or 0) + int(b.get(key) or 0) for key in _RES}
+
+
+def _work_s(steps: list[dict[str, Any]]) -> int:
+    total = 0
+    for row in steps or []:
+        total += max(1, _int(row.get("seconds"), 1))
+    return total
+
+
+def window_steps(steps: list[dict[str, Any]], window_s: int = _WINDOW_S) -> list[dict[str, Any]]:
+    """Kolejne kroki kolejki, aż suma czasów ≥ okno. Jeden długi krok wystarczy."""
+    out: list[dict[str, Any]] = []
+    total = 0
+    need = max(1, int(window_s))
+    for raw in steps or []:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("paid"):
+            continue
+        row = dict(raw)
+        out.append(row)
+        total += max(1, _int(row.get("seconds"), 1))
+        if total >= need:
+            break
+    return out
+
+
+def _queue_lists(axis: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    buildings = [
+        row
+        for row in (axis.get("buildings") or [])
+        if isinstance(row, dict) and str(row.get("kind") or "building") != "ship"
+    ]
+    ships = [row for row in (axis.get("shipyard") or []) if isinstance(row, dict)]
+    eco = buildings + ships
+    eco.sort(
+        key=lambda row: (
+            float(row["start_at"]) if row.get("start_at") is not None else 1e18,
+            0 if str(row.get("kind") or "") != "ship" else 1,
+        )
+    )
+    return {
+        "eco": eco,
+        "lf_buildings": [row for row in (axis.get("lf_buildings") or []) if isinstance(row, dict)],
+        "lf_research": [row for row in (axis.get("lf_research") or []) if isinstance(row, dict)],
+        "research": [row for row in (axis.get("research") or []) if isinstance(row, dict)],
+    }
+
+
+def _needs_fill(steps: list[dict[str, Any]], window_s: int) -> bool:
+    """Dokładamy kolejne poziomy, gdy okno jeszcze nie jest pełne."""
+    if _work_s(steps) >= max(1, int(window_s)):
+        return False
+    if not steps:
+        return True
+    first = steps[0]
+    waiting = first.get("start_at") is None or str(first.get("wait_for") or "") == "czeka na dosył"
+    # Pierwszy czeka i trwa < 120 min → dobierz następne z tej samej kolejki.
+    if waiting and max(1, _int(first.get("seconds"), 1)) < int(window_s):
+        return True
+    return _work_s(steps) < int(window_s)
+
+
+def _fill_eco(planet: Planet, picked: list[dict[str, Any]], window_s: int, moment: float) -> list[dict[str, Any]]:
+    from backend.bot.game.account.axis import _levels_of, _live_eco_candidate
+
+    out = [dict(row) for row in picked]
+    if not _needs_fill(out, window_s):
+        return out
+    levels = _levels_of(planet)
+    for row in out:
+        item_id = _int(row.get("item_id"))
+        to_level = _int(row.get("to_level"))
+        if item_id and to_level:
+            levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+    sats = int(planet.ships.get("212") or 0)
+    pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
+    caps = {
+        "metal": int(planet.storage.get("metal") or 0),
+        "crystal": int(planet.storage.get("crystal") or 0),
+        "deuterium": int(planet.storage.get("deuterium") or 0),
+    }
+    rates = _potential(planet)
+    speed = float(planet.account.economy_speed) if planet.account else 1.0
+    seen = {
+        (_int(row.get("item_id")), _int(row.get("to_level")), str(row.get("kind") or "building"))
+        for row in out
+    }
+    for _ in range(_FILL_GUARD):
+        if _work_s(out) >= window_s:
+            break
+        cand, sats_rows = _live_eco_candidate(
+            planet,
+            levels,
+            sats,
+            pending_sats,
+            caps,
+            rates,
+            [],
+            0,
+            speed,
+            moment,
+        )
+        if cand is None:
+            break
+        key = (_int(cand.get("item_id")), _int(cand.get("to_level")), str(cand.get("kind") or "building"))
+        if key in seen:
+            break
+        seen.add(key)
+        row = dict(cand)
+        row["start_at"] = None
+        row["queue"] = "buildings" if str(row.get("kind") or "") != "ship" else "shipyard"
+        out.append(row)
+        item_id = _int(row.get("item_id"))
+        to_level = _int(row.get("to_level"))
+        if item_id and to_level:
+            levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+        for sat in sats_rows:
+            if _work_s(out) >= window_s:
+                break
+            sat_row = dict(sat)
+            sat_row["start_at"] = None
+            sat_row["queue"] = "shipyard"
+            out.append(sat_row)
+    return out
+
+
+def _fill_lf(
+    planet: Planet,
+    picked: list[dict[str, Any]],
+    window_s: int,
+    *,
+    research: bool,
+) -> list[dict[str, Any]]:
+    from backend.bot.game.account.axis import _LfView
+    from backend.bot.game.lifeforms.planner import next_lf_build, next_lf_research, pick_lf_batch
+
+    out = [dict(row) for row in picked]
+    if not _needs_fill(out, window_s):
+        return out
+    view = _LfView(planet)
+    for row in out:
+        tech_id = _int(row.get("tech_id") or row.get("item_id"))
+        to_level = _int(row.get("to_level"))
+        if research:
+            for slot in view.lf_technologies.values():
+                if isinstance(slot, dict) and _int(slot.get("tech_id")) == tech_id:
+                    slot["level"] = to_level
+        elif tech_id and to_level:
+            view.lf_buildings[str(tech_id)] = to_level
+    stock = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+    seen = {(_int(row.get("tech_id") or row.get("item_id")), _int(row.get("to_level"))) for row in out}
+    for _ in range(_FILL_GUARD):
+        if _work_s(out) >= window_s:
+            break
+        step = next_lf_research(view) if research else next_lf_build(view, check_energy=False)
+        if step is None:
+            break
+        batch = pick_lf_batch(step, view, stock=stock, has_multi=True)
+        if not batch:
+            break
+        tech_id = _int(batch.get("tech_id"))
+        to_level = _int(batch.get("to_level"))
+        if (tech_id, to_level) in seen:
+            break
+        seen.add((tech_id, to_level))
+        row = dict(batch)
+        row["item_id"] = tech_id
+        row["kind"] = "lf_research" if research else "lf_building"
+        row["queue"] = "lf_research" if research else "lf_buildings"
+        row["start_at"] = None
+        out.append(row)
+        if research:
+            for slot in view.lf_technologies.values():
+                if isinstance(slot, dict) and _int(slot.get("tech_id")) == tech_id:
+                    slot["level"] = to_level
+        elif tech_id and to_level:
+            view.lf_buildings[str(tech_id)] = to_level
+    return out
+
+
+def _fill_research(
+    planet: Planet,
+    picked: list[dict[str, Any]],
+    window_s: int,
+) -> list[dict[str, Any]]:
+    from backend.bot.game.account.axis import _is_research_planet, _next_research_job
+
+    out = [dict(row) for row in picked]
+    if not _needs_fill(out, window_s):
+        return out
+    account = planet.account
+    if account is None or not _is_research_planet(planet):
+        return out
+    levels: dict[int, int] = {}
+    for key, value in (account.researches or {}).items():
+        try:
+            levels[int(key)] = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    for row in out:
+        item_id = _int(row.get("item_id"))
+        to_level = _int(row.get("to_level"))
+        if item_id and to_level:
+            levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+    seen = {(_int(row.get("item_id")), _int(row.get("to_level"))) for row in out}
+    for _ in range(_FILL_GUARD):
+        if _work_s(out) >= window_s:
+            break
+        job = _next_research_job(account, levels)
+        if job is None:
+            break
+        key = (_int(job.get("item_id")), _int(job.get("to_level")))
+        if key in seen:
+            break
+        seen.add(key)
+        row = dict(job)
+        row["start_at"] = None
+        row["queue"] = "research"
+        out.append(row)
+        if key[0] and key[1]:
+            levels[key[0]] = key[1]
+    return out
+
+
+def planet_demand_line(
+    planet: Planet,
+    axis: dict[str, Any],
+    moment: float,
+    *,
+    include_build: bool = True,
+    include_lf: bool = True,
+    include_research: bool = False,
+    window_s: int = _WINDOW_S,
+) -> dict[str, Any]:
+    """Jedna linia planety: koszty okna 120 min ze wszystkich włączonych kolejek."""
+    queues = _queue_lists(axis)
+    picked: list[dict[str, Any]] = []
+    if include_build:
+        eco = window_steps(queues["eco"], window_s)
+        picked.extend(_fill_eco(planet, eco, window_s, moment))
+    if include_lf:
+        lf_b = window_steps(queues["lf_buildings"], window_s)
+        picked.extend(_fill_lf(planet, lf_b, window_s, research=False))
+        lf_r = window_steps(queues["lf_research"], window_s)
+        picked.extend(_fill_lf(planet, lf_r, window_s, research=True))
+    if include_research:
+        res = window_steps(queues["research"], window_s)
+        picked.extend(_fill_research(planet, res, window_s))
+
+    cost = {key: 0 for key in _RES}
+    for row in picked:
+        cost = _add(cost, _cost_of(row))
+
+    stock = {
+        "metal": int(planet.metal),
+        "crystal": int(planet.crystal),
+        "deuterium": int(planet.deuterium),
+    }
+    caps = {
+        "metal": int(planet.storage.get("metal") or 0),
+        "crystal": int(planet.storage.get("crystal") or 0),
+        "deuterium": int(planet.storage.get("deuterium") or 0),
+    }
+    if not any(caps.values()) and hasattr(planet, "storage_caps"):
+        caps = planet.storage_caps()
+        if not any(int(caps.get(key) or 0) for key in _RES):
+            from backend.bot.game.account.planner import _levels, _rates
+
+            _, caps = _rates(
+                planet,
+                _levels(planet),
+                int(planet.ships.get("212") or 0),
+            )
+    clock = Clock(stock, _potential(planet), caps, _planet_drops(planet, moment), t=moment)
+
+    # Zapas liczony raz: idziemy zegarem, płacimy kroki w kolejności startu.
+    ordered = sorted(
+        picked,
+        key=lambda row: float(row["start_at"]) if row.get("start_at") is not None else moment,
+    )
+    send = {key: 0 for key in _RES}
+    for row in ordered:
+        start = row.get("start_at")
+        target = float(start) if start is not None else clock.t
+        if target > clock.t + 1e-9:
+            clock.advance_to(target)
+        need = _cost_of(row)
+        lack = {key: max(0, int(need[key]) - int(clock.stock[key])) for key in _RES}
+        send = _add(send, lack)
+        # Dosył pokrywa brak; reszta schodzi z kupki. Nad capem wolno na ten krok.
+        for key in _RES:
+            have = int(clock.stock[key]) + int(lack[key])
+            clock.stock[key] = max(0, have - int(need[key]))
+
+    labels = []
+    for row in picked:
+        label = str(row.get("label") or row.get("name") or "").strip()
+        if label:
+            labels.append(label)
+    work = _work_s(picked)
+    return {
+        "steps": picked,
+        "cost": cost,
+        "send": send,
+        "stock": stock,
+        "seconds": work,
+        "n": len(picked),
+        "label": " + ".join(labels[:6]),
+        "window_s": int(window_s),
+    }
+
+
+def demand_path() -> Path:
+    """runtime/planet_demand.json — obok account.json (testy mają własny katalog)."""
+    from backend.bot.game.account.store import ACCOUNT_PATH
+
+    return Path(ACCOUNT_PATH).resolve().parent / "planet_demand.json"
+
+
+def _json_safe(value: Any) -> Any:
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _queue_sig(rows: list | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        out.append(
+            {
+                "id": row.get("id") or row.get("item_id") or row.get("tech_id"),
+                "to": row.get("to") or row.get("to_level"),
+                "end": row.get("end") or row.get("complete_at") or row.get("end_at"),
+            }
+        )
+    return out
+
+
+def demand_inputs(account: Any) -> dict[str, Any]:
+    """Godziny i stan wejścia, z którego liczono plan."""
+    planets: dict[str, Any] = {}
+    for pid, planet in (getattr(account, "planets", None) or {}).items():
+        planets[str(pid)] = {
+            "resources_at": float(getattr(planet, "resources_at", 0) or 0),
+            "bar_at": float(getattr(planet, "bar_at", 0) or 0),
+            "supplies_at": float(getattr(planet, "supplies_at", 0) or 0),
+            "lf_scanned_at": float(getattr(planet, "lf_scanned_at", 0) or 0),
+            "metal": int(getattr(planet, "metal", 0) or 0),
+            "crystal": int(getattr(planet, "crystal", 0) or 0),
+            "deuterium": int(getattr(planet, "deuterium", 0) or 0),
+            "buildings": {
+                str(key): int(value or 0)
+                for key, value in (getattr(planet, "buildings", None) or {}).items()
+            },
+            "build_queue": _queue_sig(getattr(planet, "build_queue", None)),
+            "ship_queue": _queue_sig(getattr(planet, "ship_queue", None)),
+            "lf_building_queue": _queue_sig(getattr(planet, "lf_building_queue", None)),
+            "lf_research_queue": _queue_sig(getattr(planet, "lf_research_queue", None)),
+            "landed_keys": [str(key) for key in (getattr(planet, "landed_keys", None) or [])],
+        }
+    pending = getattr(account, "pending_transports", None) or {}
+    transports = pending.get("transports") if isinstance(pending, dict) else {}
+    if not isinstance(transports, dict):
+        transports = {}
+    research_queue = []
+    for row in getattr(account, "research_queue", None) or []:
+        if isinstance(row, dict):
+            research_queue.append(
+                {
+                    "id": row.get("id") or row.get("item_id"),
+                    "to": row.get("to") or row.get("to_level"),
+                    "end": row.get("end") or row.get("complete_at"),
+                }
+            )
+    return {
+        "research_scanned_at": float(getattr(account, "research_scanned_at", 0) or 0),
+        "researches": {
+            str(key): int(value or 0)
+            for key, value in (getattr(account, "researches", None) or {}).items()
+        },
+        "research_queue": research_queue,
+        "planets": planets,
+        "pending_keys": sorted(str(key) for key in transports),
+        "needs_sync": [str(pid) for pid in (pending.get("needs_sync") or [])]
+        if isinstance(pending, dict)
+        else [],
+    }
+
+
+def _step_status(row: dict[str, Any]) -> str:
+    wait = str(row.get("wait_for") or "").strip()
+    status = str(row.get("status") or "").strip()
+    if wait == "czeka na dosył" or status == "czeka na dosył":
+        return "czeka na dosył"
+    if wait in ("metal", "crystal", "deuterium", "energy"):
+        return "czeka na " + wait
+    if row.get("paid"):
+        return "w budowie"
+    if row.get("start_at") is None:
+        return "czeka"
+    return "w planie"
+
+
+def _step_row(row: dict[str, Any]) -> dict[str, Any]:
+    name = str(row.get("label") or row.get("name") or "").strip()
+    level = row.get("to_level")
+    if level is None:
+        level = row.get("to")
+    end_at = row.get("complete_at")
+    if end_at is None:
+        end_at = row.get("end_at")
+    return {
+        "queue": str(row.get("queue") or ""),
+        "name": name,
+        "level": _int(level),
+        "start_at": row.get("start_at"),
+        "end_at": end_at,
+        "cost": {
+            "metal": max(0, _int(row.get("metal"))),
+            "crystal": max(0, _int(row.get("crystal"))),
+            "deuterium": max(0, _int(row.get("deuterium"))),
+        },
+        "status": _step_status(row),
+    }
+
+
+def _need_at(dispatch_row: dict[str, Any], steps: list[dict[str, Any]]) -> float:
+    send_at = float(dispatch_row.get("send_at") or 0)
+    eta_s = float(dispatch_row.get("eta_s") or 0)
+    if send_at > 0:
+        return send_at + max(0.0, eta_s)
+    for row in steps:
+        start = row.get("start_at")
+        if start is not None:
+            try:
+                return float(start)
+            except (TypeError, ValueError):
+                continue
+    return 0.0
+
+
+def _planet_file_row(
+    pid: str,
+    plan: dict[str, Any],
+    dispatch_row: dict[str, Any],
+    *,
+    computed_at: float,
+    ver: int,
+) -> dict[str, Any]:
+    demand = plan.get("demand") if isinstance(plan.get("demand"), dict) else {}
+    raw_steps = list(demand.get("steps") or plan.get("orders") or [])
+    steps = [_step_row(row) for row in raw_steps if isinstance(row, dict)]
+    send = demand.get("send") if isinstance(demand.get("send"), dict) else {}
+    queues: list[str] = []
+    for row in steps:
+        queue = str(row.get("queue") or "").strip()
+        if queue and queue not in queues:
+            queues.append(queue)
+    return {
+        "planet_id": pid,
+        "name": str(plan.get("name") or dispatch_row.get("name") or pid),
+        "steps": steps,
+        "line": {
+            "metal": max(0, _int(send["metal"] if "metal" in send else dispatch_row.get("metal"))),
+            "crystal": max(0, _int(send["crystal"] if "crystal" in send else dispatch_row.get("crystal"))),
+            "deuterium": max(
+                0, _int(send["deuterium"] if "deuterium" in send else dispatch_row.get("deuterium"))
+            ),
+        },
+        "need_at": _need_at(dispatch_row, steps),
+        "queues": queues,
+        "computed_at": computed_at,
+        "ver": ver,
+    }
+
+
+def build_demand_file(
+    account: Any,
+    painted: dict[str, Any],
+    *,
+    now: float,
+    prev_ver: Any = 0,
+    limit: int = 10,
+    include_lf: bool = True,
+) -> dict[str, Any]:
+    """Złóż planet_demand.json z wyniku plan_account()."""
+    from backend.bot.game.account.freshness import next_ver
+
+    ver = next_ver(prev_ver)
+    planets_out: dict[str, Any] = {}
+    plans = painted.get("planets") or {}
+    dispatch = painted.get("dispatch") or {}
+    for pid, plan in plans.items():
+        if not isinstance(plan, dict):
+            continue
+        row = dispatch.get(str(pid)) if isinstance(dispatch, dict) else {}
+        if not isinstance(row, dict):
+            row = {}
+        planets_out[str(pid)] = _planet_file_row(
+            str(pid),
+            plan,
+            row,
+            computed_at=now,
+            ver=ver,
+        )
+    return {
+        "computed_at": now,
+        "ver": ver,
+        "limit": int(limit),
+        "include_lf": bool(include_lf),
+        "inputs": demand_inputs(account),
+        "planets": planets_out,
+        "painted": _json_safe(painted),
+    }
+
+
+def load_planet_demand() -> dict[str, Any]:
+    return load_file(demand_path())
+
+
+def save_planet_demand(data: dict[str, Any]) -> None:
+    """Jedyny zapis pliku — atomowo (tmp + rename)."""
+    save_file_atomic(demand_path(), data)
+
+
+def demand_stale_reason(
+    data: dict[str, Any] | None,
+    account: Any,
+    *,
+    limit: int = 10,
+    include_lf: bool = True,
+) -> str:
+    """Pusty napis = plik świeży. Inaczej powód fallbacku."""
+    if not isinstance(data, dict) or not data:
+        return "brak pliku"
+    computed_at = float(data.get("computed_at") or 0)
+    if computed_at <= 0 or int(data.get("ver") or 0) <= 0:
+        return "brak computed_at/ver"
+    if int(data.get("limit") or 0) != int(limit) or bool(data.get("include_lf")) != bool(include_lf):
+        return "inny zakres planu"
+    painted = data.get("painted")
+    if not isinstance(painted, dict) or "dispatch" not in painted:
+        return "brak planu w pliku"
+    stored = data.get("inputs")
+    current = demand_inputs(account)
+    if stored != current:
+        return "wejście nowsze niż plik"
+    return ""
+
+
+def refresh_planet_demand(
+    account: Any,
+    *,
+    trips: list | None = None,
+    now: float | None = None,
+    limit: int = 10,
+    include_lf: bool = True,
+) -> dict[str, Any]:
+    """Przelicz oś i zapisz plik. Woła tylko moduł planet."""
+    from backend.bot.game.account.orchestrator import plan_account
+
+    moment = time.time() if now is None else float(now)
+    painted = plan_account(
+        account,
+        limit=limit,
+        trips=trips,
+        now=moment,
+        include_lf=include_lf,
+    )
+    prev = load_planet_demand()
+    data = build_demand_file(
+        account,
+        painted,
+        now=moment,
+        prev_ver=prev.get("ver"),
+        limit=limit,
+        include_lf=include_lf,
+    )
+    save_planet_demand(data)
+    return data
+
+
+def tick_planet_demand(account: Any | None = None, *, now: float | None = None) -> bool:
+    """Przelicz gdy zmieniło się wejście albo minęło kilka minut."""
+    from backend.bot.game.account.store import load_account
+
+    moment = time.time() if now is None else float(now)
+    live = account if account is not None else load_account()
+    data = load_planet_demand()
+    reason = demand_stale_reason(data, live)
+    age = moment - float((data or {}).get("computed_at") or 0)
+    if not reason and age < _REFRESH_S:
+        return False
+    refresh_planet_demand(live, now=moment)
+    return True
+
+
+def painted_from_file_or_plan(
+    account: Any,
+    *,
+    who: str,
+    limit: int = 10,
+    trips: list | None = None,
+    now: float | None = None,
+    include_lf: bool = True,
+) -> dict[str, Any]:
+    """Dosył i panel: najpierw plik, przy braku/starości stary plan_account()."""
+    from backend.bot.game.account.orchestrator import plan_account
+
+    data = load_planet_demand()
+    reason = demand_stale_reason(data, account, limit=limit, include_lf=include_lf)
+    if not reason:
+        painted = data.get("painted")
+        if isinstance(painted, dict):
+            return painted
+        reason = "brak planu w pliku"
+    logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
+    return plan_account(
+        account,
+        limit=limit,
+        trips=trips,
+        now=now,
+        include_lf=include_lf,
+    )

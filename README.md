@@ -56,6 +56,8 @@ python scripts/install_startup.py
 | `runtime/lf_discovery_reports.json` | raporty odkryć Form Życia (statystyki) |
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
 | `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety) |
+| `runtime/planet_demand.json` | plan osi i linia dosyłu planet (właściciel: demand) |
+| `runtime/expo_need.json` | zapotrzebowanie fali ekspo: D i statki (właściciel: ekspedycje) |
 
 ## Ciągły FS
 

@@ -897,12 +897,15 @@ def record_sent_delivery(
                 moon = Moon({"planet_id": hid, "id": hid})
                 account.moons[hid] = moon
             if moon is not None:
-                moon.metal = max(0, int(moon.metal) - int(add["metal"]))
-                moon.crystal = max(0, int(moon.crystal) - int(add["crystal"]))
-                moon.deuterium = max(0, int(moon.deuterium) - int(add["deuterium"]))
-                moon.at = time.time()
-                moon.ver = int(getattr(moon, "ver", 0) or 0) + 1
-                refresh_moon_views(account)
+                from backend.bot.game.account.hub_scan import subtract_moon_cargo_on
+
+                subtract_moon_cargo_on(
+                    account,
+                    hid,
+                    add,
+                    at=time.time(),
+                    source="dosył",
+                )
         else:
             planet = account.planet(hid) if hid else None
             if planet is not None:

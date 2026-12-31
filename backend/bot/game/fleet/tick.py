@@ -203,7 +203,7 @@ def _run_dispatch(context) -> None:
         # Pasek księżyca tylko gdy już tu jesteśmy — bez ściągania widoku na hub.
         bar = read_resource_bar(page)
         if str((bar or {}).get("id") or "") == str(hub.id):
-            save_from_bar(bar)
+            save_from_bar(bar, source="dosył")
             account = apply_landed_cargo()
 
     snap = get_live_snapshot()
@@ -211,9 +211,9 @@ def _run_dispatch(context) -> None:
     from backend.bot.game.account.incoming import flying_dests_from_pending
 
     flying |= flying_dests_from_pending(account)
-    from backend.bot.game.account.orchestrator import plan_account
+    from backend.bot.game.account.orchestrator import plan_for_readers
 
-    preview = (plan_account(account) or {}).get("dispatch") or {}
+    preview = (plan_for_readers(account, who="dosył") or {}).get("dispatch") or {}
     todo = []
     flat_rows = []
     for row in preview.values():
@@ -392,12 +392,12 @@ def _refresh_hub_after_send(page, origin_id: str) -> None:
     except Exception as exc:
         logger.debug("dosył eventlist: %s", exc)
     bar = read_resource_bar(page)
-    if not save_from_bar(bar):
+    if not save_from_bar(bar, source="dosył"):
         try:
             refresh_fleet_page(page)
             scan_after = scan_fleetdispatch(page)
             scan_after["scanned_at"] = time.time()
-            save_from_fleet_scan(scan_after, origin_id)
+            save_from_fleet_scan(scan_after, origin_id, source="dosył")
         except Exception as exc:
             logger.debug("dosył skan huba: %s", exc)
     try:
@@ -439,12 +439,13 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
 
         origin_scan = str(scan.get("originPlanetId") or origin_id or "").strip()
         if origin_scan:
-            save_from_fleet_scan(scan, origin_scan)
+            save_from_fleet_scan(scan, origin_scan, source="dosył")
         if fleet_scan_may_update_hub(origin_id, float(scan.get("scanned_at") or 0)):
             remember_hub_ships(
                 hub,
                 scan.get("shipsOnPlanet"),
                 scan_at=float(scan.get("scanned_at") or 0) or None,
+                source="dosył",
             )
         used = int(scan.get("fleetCount") or 0)
         maximum = int(scan.get("maxFleetCount") or 0)
