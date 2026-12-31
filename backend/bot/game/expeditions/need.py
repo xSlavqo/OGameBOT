@@ -94,6 +94,60 @@ def _moon_stock(account: Any, moon_id: str) -> dict[int, int]:
     return _ships_int(getattr(moon, "ships", None) if moon is not None else {})
 
 
+def _all_ships(raw: Any) -> dict[int, int]:
+    """Jak _ships_int, ale bez gubienia typów — FS wozi też Pionierów."""
+    out: dict[int, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            sid = int(key)
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid > 0 and n > 0:
+            out[sid] = n
+    return out
+
+
+def fs_incoming_ships(account: Any, moon_id: str) -> dict[int, int]:
+    """
+    Statki FS, które będą na księżycu ekspo po lądowaniu.
+    Gdy skan księżyca jest już po lądowaniu — pusto (są już w stanie księżyca).
+    """
+    state = getattr(account, "continuous_fs_state", None)
+    if not isinstance(state, dict):
+        state = {}
+    moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
+    moon_at = float(getattr(moon, "ships_at", 0) or 0) if moon is not None else 0.0
+    phase = str(state.get("phase") or "")
+    standing_id = str(state.get("standing_id") or "")
+    landed_at = float(state.get("landed_at") or 0)
+    if standing_id == str(moon_id or "") and phase == "landed" and landed_at > 0 and moon_at >= landed_at:
+        return {}
+
+    incoming = _all_ships(state.get("sent_ships"))
+    partner_id = str(state.get("partner_id") or "").strip()
+    origin_id = ""
+    if standing_id and standing_id != str(moon_id or ""):
+        origin_id = standing_id
+    elif partner_id and partner_id != str(moon_id or ""):
+        origin_id = partner_id
+    origin_ships = _moon_stock(account, origin_id) if origin_id else {}
+    for sid, n in origin_ships.items():
+        if int(incoming.get(sid) or 0) <= 0 and n > 0:
+            incoming[sid] = n
+    return incoming
+
+
+def ships_available_after_fs(account: Any, moon_id: str, returning: dict[int, int] | None = None) -> dict[int, int]:
+    """Księżyc ekspo + ładunek FS + wracające ekspedycje."""
+    standing = _moon_stock(account, moon_id)
+    incoming = fs_incoming_ships(account, moon_id)
+    back = returning if returning is not None else returning_expo_ships(account, moon_id)
+    return _add_stock(_add_stock(standing, incoming), back)
+
+
 def returning_expo_ships(
     account: Any,
     moon_id: str,
@@ -246,11 +300,15 @@ def need_inputs(account: Any) -> dict[str, Any]:
     ships = _int_ships(getattr(moon, "ships", None) if moon is not None else {})
     top1 = effective_top1()
     returning = returning_expo_ships(account, moon_id)
+    incoming = fs_incoming_ships(account, moon_id)
+    available = ships_available_after_fs(account, moon_id, returning)
     return {
         "moon_id": moon_id,
         "slots": _slots_now(),
         "ships": ships,
         "returning": {str(k): int(v) for k, v in returning.items()},
+        "fs_incoming": {str(k): int(v) for k, v in incoming.items()},
+        "available_pathfinders": int(available.get(_PF) or 0),
         "consumption": int(last_expo_consumption(moon_id) or 0) if moon_id else 0,
         "top1_points": int(top1.get("points") or 0),
         "settings": {
@@ -287,9 +345,10 @@ def build_expo_need(
     kw = _plan_kwargs(account)
     standing = _moon_stock(account, moon_id)
     returning = returning_expo_ships(account, moon_id, trips=trips)
+    available = ships_available_after_fs(account, moon_id, returning)
     plan = wave_target_plan(
         expo_slots=slots,
-        stock=_add_stock(standing, returning),
+        stock=available,
         ship_modes=kw["ship_modes"],
         hyperspace_tech=kw["hyperspace_tech"],
         player_class=kw["player_class"],
@@ -353,6 +412,8 @@ def build_expo_need(
         },
         "standing": {str(k): int(v) for k, v in standing.items()},
         "returning": {str(k): int(v) for k, v in returning.items()},
+        "available_pathfinders": int(available.get(_PF) or 0),
+        "fs_incoming": {str(k): int(v) for k, v in fs_incoming_ships(account, moon_id).items()},
         "found_ships": dict(found.get("ships") or {}),
         "found_labels": ships_with_labels(found.get("ships") or {}),
         "found_prev": dict((found.get("prev") or {}).get("ships") or {}),
@@ -365,6 +426,7 @@ def build_expo_need(
         "fs_eta": float(fs_state.get("eta") or 0),
         "fs_landed_at": float(fs_state.get("landed_at") or 0),
         "fs_dest_id": str(fs_state.get("dest_id") or fs_state.get("sent_dest_id") or ""),
+        "fs_standing_id": str(fs_state.get("standing_id") or ""),
         "hyperspace_tech": int(kw["hyperspace_tech"]),
         "player_class": str(kw["player_class"]),
         "economy_speed": float(kw["economy_speed"]),
@@ -396,6 +458,8 @@ def refresh_expo_need(
     prev_cargo = int(prev.get("last_wave_cargo") or 0)
     if prev_cargo > 0:
         data["last_wave_cargo"] = prev_cargo
+    else:
+        data["last_wave_cargo"] = last_wave_cargo_from_flights(live)
     save_expo_need(data)
     return data
 
@@ -461,6 +525,47 @@ def fs_need_from_file_or_fallback(
     )
     keep = {int(sid): int(n) for sid, n in (gap.get("keep") or {}).items() if int(n) > 0}
     return wave_d, str(source or ""), keep
+
+
+def flights_path() -> Path:
+    from backend.bot.game.account.store import ACCOUNT_PATH
+
+    return Path(ACCOUNT_PATH).resolve().parent / "expo_flights.json"
+
+
+def last_wave_cargo_from_flights(account: Any) -> int:
+    """Ładowność ostatniej fali z expo_flights.json, gdy od restartu nie było wysyłki."""
+    from backend.bot.game.expeditions.compose import composition_cargo
+    from backend.bot.game.expeditions.flights import _coerce_to_ids
+
+    raw = load_file(flights_path())
+    rows = raw.get("flights") if isinstance(raw, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return 0
+    newest = 0
+    for row in rows:
+        if isinstance(row, dict):
+            newest = max(newest, int(row.get("sent_at") or 0))
+    if newest <= 0:
+        return 0
+    hs = int(account.research(114)) if hasattr(account, "research") else 0
+    pclass = str(getattr(account, "player_class", "none") or "none")
+    total = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        sent_at = int(row.get("sent_at") or 0)
+        if abs(sent_at - newest) > 400:
+            continue
+        ships = _coerce_to_ids(row.get("ships_sent") or {})
+        if not ships:
+            ships = _all_ships(row.get("ships_sent"))
+        total += composition_cargo(
+            ships,
+            hyperspace_tech=hs,
+            player_class=pclass,
+        )
+    return max(0, int(total))
 
 
 def save_last_wave_cargo(cargo: int) -> None:

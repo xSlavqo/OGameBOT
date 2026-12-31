@@ -202,7 +202,7 @@ def test_expo_need_is_wave_target_not_last_flight() -> None:
     need = {int(k): int(v) for k, v in (data.get("ships_need") or {}).items()}
     # mały zapas DT nie zmniejsza celu fali
     assert int(need.get(203) or 0) > 50, need
-    assert int(need.get(219) or 0) == 4, need
+    assert int(need.get(219) or 0) == 2, need
     last_flight = {"203": 12, "202": 1}
     assert need != last_flight
 
@@ -287,6 +287,70 @@ def test_top1_from_ranking_html() -> None:
     assert "Raymond" in str(got.get("name") or ""), got
 
 
+def test_pathfinders_from_fs_make_full_wave_target() -> None:
+    """8 Pionierów na księżycu + 11453 w FS → 16 flot po 150 mln i ok. 64 000 DT."""
+    path = _use_temp(
+        ships={"202": 761, "203": 32759, "219": 8, "210": 9228, "207": 12},
+        expedition_max=16,
+    )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["continuous_fs_state"] = {
+        "phase": "flying",
+        "standing_id": "moon-partner",
+        "partner_id": "moon-partner",
+        "dest_id": EXPO,
+        "sent_dest_id": EXPO,
+        "sent_ships": {"219": 11453, "203": 96504, "202": 101079},
+        "landed_at": 0.0,
+    }
+    path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    store.reset_account_memory()
+    live = store.load_account()
+    data = refresh_expo_need(live, now=time.time())
+    assert int(data.get("available_pathfinders") or 0) == 8 + 11453
+    assert int(data.get("fleets_with_pathfinder") or 0) == 16
+    assert int(data.get("cargo_target_wave") or 0) == 16 * 150_000_000
+    keep = {int(k): int(v) for k, v in (data.get("fs_keep") or {}).items()}
+    assert int(keep.get(219) or 0) == 16, keep
+    dt = int(keep.get(203) or 0)
+    assert 63_000 <= dt <= 65_000, dt
+    assert path.is_file()
+
+
+def test_last_wave_cargo_from_saved_flights() -> None:
+    path = _use_temp(ships={"203": 100, "219": 8}, expedition_max=16)
+    flights = {
+        "flights": [
+            {
+                "flight_id": "E-1",
+                "status": "returned",
+                "sent_at": 1_000_000,
+                "ships_sent": {"203": 4000, "219": 1, "207": 1},
+            },
+            {
+                "flight_id": "E-2",
+                "status": "returned",
+                "sent_at": 1_000_010,
+                "ships_sent": {"203": 2000},
+            },
+            {
+                "flight_id": "E-OLD",
+                "status": "returned",
+                "sent_at": 900_000,
+                "ships_sent": {"203": 10},
+            },
+        ]
+    }
+    (path.parent / "expo_flights.json").write_text(json.dumps(flights), encoding="utf-8")
+    live = store.load_account()
+    data = refresh_expo_need(live, now=time.time())
+    lad_dt = _lad_dt()
+    lad_pf = unit_transporter_cargo(None, 219, hyperspace_tech=HS, player_class=CLASS)
+    lad_ow = unit_transporter_cargo(None, 207, hyperspace_tech=HS, player_class=CLASS)
+    want = 4000 * lad_dt + lad_pf + lad_ow + 2000 * lad_dt
+    assert int(data.get("last_wave_cargo") or 0) == want, (data.get("last_wave_cargo"), want)
+
+
 def test_found_counter_sums_and_resets_only_on_expo_moon() -> None:
     _use_temp()
     add_found_ships({203: 124, 202: 10}, seen_id="E-1", now=1000.0)
@@ -323,6 +387,8 @@ def main() -> None:
     test_found_dt_return_reduces_missing()
     test_top1_from_ranking_html()
     test_found_counter_sums_and_resets_only_on_expo_moon()
+    test_pathfinders_from_fs_make_full_wave_target()
+    test_last_wave_cargo_from_saved_flights()
     print("OK: cel ładowni, N slotów, brak FS, TOP1, licznik znalezionych")
 
 

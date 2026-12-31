@@ -141,7 +141,7 @@ def copy_cycle_state(raw: Any) -> dict[str, Any]:
 
 
 def copy_sent_ships(raw: Any) -> dict[str, int]:
-    """Skład FS: tylko MT/DT, które poleciały."""
+    """Skład FS: wszystkie typy, które poleciały (MT/DT i reszta floty)."""
     out: dict[str, int] = {}
     if not isinstance(raw, dict):
         return out
@@ -151,7 +151,7 @@ def copy_sent_ships(raw: Any) -> dict[str, int]:
             n = int(value or 0)
         except (TypeError, ValueError):
             continue
-        if sid in (_MT, _DT) and n > 0:
+        if sid > 0 and n > 0:
             out[str(sid)] = n
     return out
 

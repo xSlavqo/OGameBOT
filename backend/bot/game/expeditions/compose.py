@@ -649,7 +649,12 @@ def wave_target_plan(
 
     ideal_stock = dict(stock or {})
     for sid in _one_ship_ids(modes):
-        ideal_stock[sid] = max(int(ideal_stock.get(sid) or 0), slots)
+        have = int(ideal_stock.get(sid) or 0)
+        # Pionier: tylko tyle flot, ile Pionierów naprawdę będzie po lądowaniu FS.
+        if sid == 219:
+            ideal_stock[sid] = min(slots, have) if pf_on else 0
+        else:
+            ideal_stock[sid] = max(have, slots)
     ideal_stock[203] = max(int(ideal_stock.get(203) or 0), slots * 20_000)
     ideal_stock[202] = max(int(ideal_stock.get(202) or 0), slots * 20_000)
     fleets, _leftover = plan_expo_wave(

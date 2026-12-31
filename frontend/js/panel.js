@@ -3387,10 +3387,11 @@ function renderExpoNeed(need) {
   const foundNow = shipBits(data.found_labels || data.found_ships);
   const foundPrev = shipBits(data.found_prev_labels || data.found_prev);
   const took = shipBits(data.last_fs_took_labels || data.last_fs_took);
-  const fsLand =
-    String(data.fs_dest_id || "") === String(data.moon_id || "")
-      ? data.fs_landed_at || data.fs_eta
-      : data.fs_eta;
+  const fsHere =
+    String(data.fs_dest_id || "") === String(data.moon_id || "") ||
+    (String(data.fs_phase || "") === "landed" &&
+      String(data.fs_standing_id || "") === String(data.moon_id || ""));
+  const fsLand = fsHere ? data.fs_landed_at || data.fs_eta : data.fs_eta;
   box.innerHTML = `
     <section class="expo-need-card panel-card">
       <h3>Następny FS ma zostawić na ${esc(moon)}</h3>
