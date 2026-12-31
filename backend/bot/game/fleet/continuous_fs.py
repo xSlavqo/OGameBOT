@@ -32,10 +32,15 @@ NEAREST_POOL = 3
 DEPART_DELAY_MIN_S = 4.0
 DEPART_DELAY_MAX_S = 15.0
 LANDING_QUIET_S = 60.0
+RECALL_SCAN_GAP_S = 20.0
+FS_FLEET_RATIO = 0.9
+_MT = 202
+_DT = 203
 
 _busy = False
 _ram_state: dict[str, Any] = {}
 _need_fresh_ships = False
+_recall_scan_at = 0.0
 
 
 def continuous_fs_on(settings_obj: Any | None = None) -> bool:
@@ -93,6 +98,9 @@ def blank_cycle_state() -> dict[str, Any]:
         "landed_at": 0.0,
         "sent_dest_id": "",
         "ships_confirmed": False,
+        "sent_ships": {},
+        "at": 0.0,
+        "ver": 0,
     }
 
 
@@ -111,7 +119,34 @@ def copy_cycle_state(raw: Any) -> dict[str, Any]:
     data["landed_at"] = float(raw.get("landed_at") or 0)
     data["sent_dest_id"] = str(raw.get("sent_dest_id") or "")
     data["ships_confirmed"] = bool(raw.get("ships_confirmed"))
+    data["sent_ships"] = copy_sent_ships(raw.get("sent_ships"))
+    data["at"] = float(raw.get("at") or 0)
+    data["ver"] = max(0, int(raw.get("ver") or 0))
     return data
+
+
+def copy_sent_ships(raw: Any) -> dict[str, int]:
+    """Skład FS: tylko MT/DT, które poleciały."""
+    out: dict[str, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            sid = int(key)
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid in (_MT, _DT) and n > 0:
+            out[str(sid)] = n
+    return out
+
+
+def _ship_n(ships: Any, sid: int) -> int:
+    if not isinstance(ships, dict):
+        return 0
+    if sid in ships:
+        return max(0, int(ships.get(sid) or 0))
+    return max(0, int(ships.get(str(sid)) or 0))
 
 
 def _moon_coords(moon: dict[str, Any]) -> tuple[int, int, int]:
@@ -352,6 +387,8 @@ def find_continuous_fs_flight(
     fleets: list[dict[str, Any]] | None,
     moons: dict[str, dict[str, Any]],
     expo_id: str,
+    *,
+    returning: bool = False,
 ) -> dict[str, Any] | None:
     """Własny Stacjonuj księżyc→księżyc z udziałem księżyca ekspo."""
     expo = str(expo_id or "").strip()
@@ -365,7 +402,7 @@ def find_continuous_fs_flight(
             continue
         if int(fleet.get("mission_type") or 0) != FS_MISSION:
             continue
-        if fleet.get("return_flight"):
+        if bool(fleet.get("return_flight")) != bool(returning):
             continue
         if not fleet.get("origin_moon") or not fleet.get("dest_moon"):
             continue
@@ -387,11 +424,15 @@ def find_continuous_fs_flight(
         eta = float(fleet.get("arrival_time") or 0)
         if eta >= best_eta:
             best_eta = eta
+            # Zawrócony FS wraca na księżyc startu.
+            land_id = origin_id if returning else dest_id
             best = {
                 "origin_id": origin_id,
-                "dest_id": dest_id,
+                "dest_id": land_id,
+                "away_id": dest_id if returning else origin_id,
                 "eta": eta,
                 "fleet": fleet,
+                "returning": bool(returning),
             }
     return best
 
@@ -453,6 +494,23 @@ def restore_cycle(
         state["ships_confirmed"] = False
         return state
 
+    back = find_continuous_fs_flight(fleets, moons, expo, returning=True)
+    if back and float(back.get("eta") or 0) > moment - 2:
+        home_id = str(back.get("dest_id") or back.get("origin_id") or "")
+        away_id = str(back.get("away_id") or "")
+        partner = home_id if home_id != expo else away_id
+        if home_id == expo:
+            partner = away_id
+        state["phase"] = "flying"
+        state["standing_id"] = home_id
+        state["partner_id"] = partner or str(partner_hint or "")
+        state["dest_id"] = home_id
+        state["sent_dest_id"] = home_id
+        state["eta"] = float(back.get("eta") or 0)
+        state["window_open"] = False
+        state["ships_confirmed"] = False
+        return state
+
     hint = str(dest_hint or "").strip()
     if hint and hint in (moons or {}):
         standing = hint
@@ -505,6 +563,174 @@ def fleet_stands_on_moon(scan: dict[str, Any] | None, standing_id: str) -> bool:
     return _movable_count(stock) > 0
 
 
+def _scan_mt_dt(scan: dict[str, Any] | None) -> tuple[int, int]:
+    stock = _stock_from_scan(scan)
+    return _ship_n(stock, _MT), _ship_n(stock, _DT)
+
+
+def sent_ships_from_flight(fleets: list | None, moons: dict[str, dict[str, Any]], expo_id: str) -> dict[str, int]:
+    """MT/DT z żywego lotu FS, gdy tooltip eventlisty je pokazał."""
+    flight = find_continuous_fs_flight(fleets, moons, expo_id)
+    if flight is None:
+        flight = find_continuous_fs_flight(fleets, moons, expo_id, returning=True)
+    raw = {}
+    if isinstance(flight, dict):
+        row = flight.get("fleet") if isinstance(flight.get("fleet"), dict) else {}
+        raw = row.get("ships") if isinstance(row.get("ships"), dict) else {}
+    return copy_sent_ships(raw)
+
+
+def expected_fs_ships(state: dict[str, Any] | None = None) -> dict[str, int]:
+    st = state if isinstance(state, dict) else _load_state()
+    sent = copy_sent_ships(st.get("sent_ships"))
+    if sent:
+        return sent
+    try:
+        from backend.bot.game.account.store import load_account
+
+        acc = load_account()
+        return sent_ships_from_flight(_live_fleets(), _moon_index(acc), expo_moon_id(settings, acc))
+    except Exception:
+        return {}
+
+
+def fs_fleet_on_moon(
+    scan: dict[str, Any] | None,
+    standing_id: str,
+    sent_ships: dict[str, Any] | None = None,
+) -> bool:
+    """Flota FS stoi, gdy DT i MT są co najmniej ~90% tego, co FS wysłał."""
+    if not fleet_stands_on_moon(scan, standing_id):
+        return False
+    sent = copy_sent_ships(sent_ships if sent_ships is not None else expected_fs_ships())
+    have_mt, have_dt = _scan_mt_dt(scan)
+    need_mt = int(sent.get(str(_MT)) or 0)
+    need_dt = int(sent.get(str(_DT)) or 0)
+    if need_mt <= 0 and need_dt <= 0:
+        # Po restarcie bez zapamiętanego składu: flota FS jest na księżycu z większą kupką DT/MT.
+        other_mt, other_dt = _partner_mt_dt(standing_id)
+        return (have_mt + have_dt) > 0 and (have_mt + have_dt) >= (other_mt + other_dt)
+    if need_mt > 0 and have_mt < int(need_mt * FS_FLEET_RATIO):
+        return False
+    if need_dt > 0 and have_dt < int(need_dt * FS_FLEET_RATIO):
+        return False
+    return True
+
+
+def _partner_mt_dt(standing_id: str) -> tuple[int, int]:
+    try:
+        from backend.bot.game.account.store import load_account
+
+        acc = load_account()
+        expo = expo_moon_id(settings, acc)
+        state = _load_state()
+        partner = str(state.get("partner_id") or "")
+        standing = str(standing_id or "")
+        other = partner if partner and partner != standing else ""
+        if not other:
+            other = expo if standing != expo else str(state.get("partner_id") or "")
+        moon = acc.moon(other) if other and hasattr(acc, "moon") else None
+        ships = getattr(moon, "ships", None) if moon is not None else {}
+        return _ship_n(ships, _MT), _ship_n(ships, _DT)
+    except Exception:
+        return 0, 0
+
+
+def fs_flight_from_trips(
+    trips: dict[str, Any] | list | None,
+    moons: dict[str, dict[str, Any]],
+    expo_id: str,
+    *,
+    now: float | None = None,
+) -> dict[str, Any] | None:
+    """Gdy eventlista zgubi FS, trzymaj lot z pamięci tras aż minie ETA."""
+    moment = time.time() if now is None else float(now)
+    rows = []
+    if isinstance(trips, dict):
+        rows = list(trips.values())
+    elif isinstance(trips, list):
+        rows = trips
+    expo = str(expo_id or "").strip()
+    best = None
+    best_eta = 0.0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if int(row.get("mission_type") or 0) != FS_MISSION:
+            continue
+        origin_c = _norm_coords(row.get("origin_coords"))
+        dest_c = _norm_coords(row.get("dest_coords"))
+        origin_id = ""
+        dest_id = ""
+        for mid, moon in (moons or {}).items():
+            coords = _norm_coords(moon.get("coords"))
+            if coords and coords == origin_c:
+                origin_id = str(mid)
+            if coords and coords == dest_c:
+                dest_id = str(mid)
+        if not origin_id or not dest_id or origin_id == dest_id:
+            continue
+        if expo and expo not in {origin_id, dest_id}:
+            continue
+        eta = float(row.get("out_at") or 0)
+        if eta <= moment:
+            continue
+        if eta >= best_eta:
+            best_eta = eta
+            best = {
+                "origin_id": origin_id,
+                "dest_id": dest_id,
+                "eta": eta,
+            }
+    return best
+
+
+def _trip_rows() -> dict[str, Any]:
+    try:
+        from backend.bot.core.state.settings import test_settings_active
+
+        if test_settings_active():
+            return {}
+    except Exception:
+        pass
+    try:
+        from backend.bot.game.fleet_watch.trip_memory import _cache, _ensure_loaded, _lock
+
+        with _lock:
+            _ensure_loaded()
+            return {k: dict(v) for k, v in _cache.items()}
+    except Exception:
+        return {}
+
+
+def expeditions_must_wait_fs_confirm(*, now: float | None = None) -> bool:
+    """
+    Ekspo czekają tylko gdy FS ląduje albo stoi na księżycu ekspo
+    i flota FS jeszcze nie jest potwierdzona.
+    """
+    if not continuous_fs_on():
+        return False
+    state = refresh_cycle_from_world()
+    expo = expo_moon_id(settings)
+    if not expo:
+        return False
+    phase = str(state.get("phase") or "")
+    moment = time.time() if now is None else float(now)
+    if phase == "flying":
+        dest = str(state.get("sent_dest_id") or state.get("dest_id") or "")
+        if dest != expo:
+            return False
+        eta = float(state.get("eta") or 0)
+        if eta <= 0:
+            return False
+        return moment >= eta - LANDING_QUIET_S
+    if phase == "landed":
+        if str(state.get("standing_id") or "") != expo:
+            return False
+        return not bool(state.get("ships_confirmed"))
+    return False
+
+
 def fs_landing_quiet(*, now: float | None = None) -> bool:
     """Od ~1 min przed lądowaniem FS do kolejnego odlotu."""
     if not continuous_fs_on():
@@ -540,7 +766,10 @@ def _load_state() -> dict[str, Any]:
 
 def _save_state(state: dict[str, Any]) -> None:
     global _ram_state
+    from backend.bot.game.account.freshness import stamp_at_ver
+
     body = copy_cycle_state(state)
+    stamp_at_ver(body, prev_ver=body.get("ver"))
     _ram_state = dict(body)
     try:
         from backend.bot.game.account.store import mutate_account
@@ -555,9 +784,10 @@ def _save_state(state: dict[str, Any]) -> None:
 
 
 def reset_continuous_fs_state() -> None:
-    global _busy, _ram_state, _need_fresh_ships
+    global _busy, _ram_state, _need_fresh_ships, _recall_scan_at
     _busy = False
     _need_fresh_ships = False
+    _recall_scan_at = 0.0
     _ram_state = blank_cycle_state()
     try:
         _save_state(_ram_state)
@@ -624,20 +854,46 @@ def refresh_cycle_from_world(account: Any | None = None, fleets: list | None = N
         partner_hint=str(prev.get("partner_id") or ""),
         dest_hint=dest_hint,
     )
+    if restored.get("phase") != "flying":
+        trip = fs_flight_from_trips(_trip_rows(), moons, expo)
+        already_home = str(prev.get("phase") or "") == "landed" and bool(prev.get("ships_confirmed"))
+        if trip and not already_home:
+            restored["phase"] = "flying"
+            restored["standing_id"] = str(trip.get("origin_id") or "")
+            restored["dest_id"] = str(trip.get("dest_id") or "")
+            restored["sent_dest_id"] = str(trip.get("dest_id") or "")
+            restored["eta"] = float(trip.get("eta") or 0)
+            restored["partner_id"] = (
+                str(trip.get("origin_id") or "")
+                if str(trip.get("dest_id") or "") == expo
+                else str(trip.get("dest_id") or "")
+            )
+
     if restored.get("phase") == "flying":
         restored["dispatch_idle"] = False
         restored["depart_at"] = 0.0
         restored["window_open"] = False
         restored["ships_confirmed"] = False
         restored["sent_dest_id"] = str(restored.get("dest_id") or dest_hint)
+        live_sent = sent_ships_from_flight(live, moons, expo)
+        restored["sent_ships"] = live_sent or copy_sent_ships(prev.get("sent_ships"))
         _save_state(restored)
         return restored
+
+    # Lot zapisany, a eventlista jeszcze bez FS albo ETA jeszcze nie minęło → nie ląduj.
+    if str(prev.get("phase") or "") == "flying":
+        prev_eta = float(prev.get("eta") or 0)
+        if prev_eta <= 0 or prev_eta > time.time() - 2:
+            kept = _keep_prev_until_eventlist(prev)
+            _save_state(kept)
+            return kept
 
     same_stand = str(prev.get("standing_id") or "") == str(restored.get("standing_id") or "")
     was_flying = str(prev.get("phase") or "") == "flying"
     confirmed = bool(prev.get("ships_confirmed")) and not was_flying and not _need_fresh_ships
     restored["ships_confirmed"] = confirmed
     restored["sent_dest_id"] = dest_hint or str(restored.get("standing_id") or "")
+    restored["sent_ships"] = copy_sent_ships(prev.get("sent_ships"))
     if restored.get("phase") == "landed" and same_stand and not was_flying and prev.get("window_open") and confirmed:
         restored["dispatch_idle"] = bool(prev.get("dispatch_idle"))
         restored["depart_at"] = float(prev.get("depart_at") or 0)
@@ -647,6 +903,9 @@ def refresh_cycle_from_world(account: Any | None = None, fleets: list | None = N
         restored["dispatch_idle"] = not bool(settings.dispatch_enabled)
         restored["depart_at"] = 0.0
         restored["window_open"] = bool(confirmed)
+        if was_flying:
+            restored["landed_at"] = time.time()
+            logger.info("Ciągły FS: landed na %s", restored.get("standing_id") or "")
     _save_state(restored)
     return restored
 
@@ -777,6 +1036,12 @@ def expeditions_ready_now() -> bool:
 def _moon_ship_stock(account: Any, origin_id: str) -> dict[int, int]:
     moon = account.moon(origin_id) if hasattr(account, "moon") else None
     raw = getattr(moon, "ships", None) if moon is not None else None
+    if moon is not None:
+        from backend.bot.game.account.freshness import hub_entry_fresh
+
+        ships_at = float(getattr(moon, "ships_at", 0) or 0)
+        if not hub_entry_fresh(origin_id, ships_at, what="statki"):
+            return {}
     if not isinstance(raw, dict):
         return {}
     out: dict[int, int] = {}
@@ -979,24 +1244,45 @@ def _remember_moon_ships(standing_id: str, scan: dict[str, Any] | None) -> None:
     remember_hub_ships(
         SimpleNamespace(id=str(standing_id or ""), is_moon=True),
         list((scan or {}).get("shipsOnPlanet") or []),
+        scan_at=float((scan or {}).get("scanned_at") or 0) or None,
     )
 
 
+def _apply_confirm_scan(standing_id: str, scan: dict[str, Any] | None) -> None:
+    """Po confirm pula huba idzie ze świeżego skanu: surowce i DT/MT."""
+    from backend.bot.game.account.hub_scan import save_from_fleet_scan
+
+    body = dict(scan or {})
+    body["scanned_at"] = time.time()
+    save_from_fleet_scan(body, standing_id, force=True)
+    _remember_moon_ships(standing_id, body)
+
+
 def confirm_standing_on_moon(page, standing_id: str) -> bool:
-    """Świeży odczyt Floty na księżycu postoju. Bez tego FS nie startuje."""
-    from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
+    """Świeży odczyt Floty na księżycu postoju. Bez floty FS (~90% DT/MT) nie ma confirm."""
+    from backend.bot.game.expeditions.ui import refresh_fleet_page, switch_home_planet
 
     want = str(standing_id or "").strip()
     if not want or page is None:
         return False
     switch_home_planet(page, want)
     human_delay(0.6, 0.2)
-    open_fleet_page(page)
+    refresh_fleet_page(page)
     scan = scan_fleetdispatch(page)
-    if not fleet_stands_on_moon(scan, want):
-        logger.info("Ciągły FS: flota nie stoi na %s — czekam", want)
+    sent = expected_fs_ships()
+    have_mt, have_dt = _scan_mt_dt(scan)
+    if not fs_fleet_on_moon(scan, want, sent):
+        logger.info(
+            "Ciągły FS: flota nie stoi na %s — czekam (DT/MT %s/%s, FS DT/MT %s/%s)",
+            want,
+            have_dt,
+            have_mt,
+            int(sent.get(str(_DT)) or 0),
+            int(sent.get(str(_MT)) or 0),
+        )
         return False
-    _remember_moon_ships(want, scan)
+    _apply_confirm_scan(want, scan)
+    logger.info("Ciągły FS: flota FS potwierdzona (DT/MT %s/%s)", have_dt, have_mt)
     return True
 
 
@@ -1006,12 +1292,85 @@ def _mark_ships_confirmed(state: dict[str, Any]) -> dict[str, Any]:
     state["window_open"] = True
     _need_fresh_ships = False
     _save_state(state)
+    logger.info("Ciągły FS: okno otwarte")
     return state
+
+
+def _land_recalled_fs(state: dict[str, Any], home_id: str, expo_id: str) -> dict[str, Any]:
+    """Zawrócony FS wrócił na księżyc startu — otwórz okno jak po zwykłym lądowaniu."""
+    home = str(home_id or "").strip()
+    state["phase"] = "landed"
+    state["standing_id"] = home
+    state["sent_dest_id"] = home
+    state["dest_id"] = next_fs_dest_id(home, expo_id, str(state.get("partner_id") or ""))
+    state["eta"] = 0.0
+    state["depart_at"] = 0.0
+    state["landed_at"] = time.time()
+    state["dispatch_idle"] = not bool(settings.dispatch_enabled)
+    logger.info("Ciągły FS: zawrócony — flota z powrotem na %s", home)
+    return _mark_ships_confirmed(state)
+
+
+def _land_missing_fs_on_dest(state: dict[str, Any], dest_id: str, expo_id: str) -> dict[str, Any]:
+    """Lot zniknął z listy, a flota FS stoi już na celu."""
+    dest = str(dest_id or "").strip()
+    state["phase"] = "landed"
+    state["standing_id"] = dest
+    state["sent_dest_id"] = dest
+    if dest and dest != str(expo_id or ""):
+        state["partner_id"] = dest
+    state["dest_id"] = next_fs_dest_id(dest, expo_id, str(state.get("partner_id") or ""))
+    state["eta"] = 0.0
+    state["depart_at"] = 0.0
+    state["landed_at"] = time.time()
+    state["dispatch_idle"] = not bool(settings.dispatch_enabled)
+    logger.info("Ciągły FS: landed na %s", dest)
+    return _mark_ships_confirmed(state)
+
+
+def _check_recalled_fs(context, state: dict[str, Any], expo_id: str) -> None:
+    """Gdy zapisany lot zniknął z listy: skan startu, potem celu."""
+    global _recall_scan_at
+
+    if not eventlist_read_ok():
+        return
+    live = _live_fleets()
+    moons = _moon_index()
+    if find_continuous_fs_flight(live, moons, expo_id):
+        return
+    if find_continuous_fs_flight(live, moons, expo_id, returning=True):
+        return
+    home_id = str(state.get("standing_id") or "").strip()
+    dest_id = str(state.get("sent_dest_id") or state.get("dest_id") or "").strip()
+    if not home_id:
+        return
+    now = time.time()
+    if now - float(_recall_scan_at or 0) < RECALL_SCAN_GAP_S:
+        return
+    page = find_game_page(context)
+    if page is None:
+        return
+    try:
+        url = str(page.url or "")
+    except Exception:
+        return
+    if not is_game_url(url):
+        return
+    _recall_scan_at = now
+    logger.info("Ciągły FS: lot zniknął z listy — sprawdzam księżyc startu %s", home_id)
+    if confirm_standing_on_moon(page, home_id):
+        _land_recalled_fs(state, home_id, expo_id)
+        return
+    if not dest_id or dest_id == home_id:
+        return
+    logger.info("Ciągły FS: flota nie wróciła na start — sprawdzam cel %s", dest_id)
+    if confirm_standing_on_moon(page, dest_id):
+        _land_missing_fs_on_dest(state, dest_id, expo_id)
 
 
 def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     from backend.bot.game.account.store import load_account
-    from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
+    from backend.bot.game.expeditions.ui import refresh_fleet_page, switch_home_planet
     from backend.bot.game.fleet.fuel_wait import (
         copy_fuel_wait,
         fuel_wait_blocks,
@@ -1043,7 +1402,7 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
 
     switch_home_planet(page, standing)
     human_delay(0.6, 0.2)
-    open_fleet_page(page)
+    refresh_fleet_page(page)
     scan = scan_fleetdispatch(page)
     save_fleet_slots(
         fleet_max=int(scan.get("maxFleetCount") or 0),
@@ -1132,6 +1491,7 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     state["sent_dest_id"] = dest_id
     state["eta"] = eta
     state["ships_confirmed"] = False
+    state["sent_ships"] = copy_sent_ships(ships)
     _save_state(state)
     logger.notify(
         "Ciągły FS: %s → %s (Stacjonuj 10%%)",
@@ -1141,6 +1501,50 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
         fields={"Z": str(origin.get("name") or standing), "Na": str(dest.get("name") or dest_id)},
     )
     return True
+
+
+def _try_confirm_landed(context, state: dict[str, Any]) -> bool:
+    """Confirm floty FS. True = już potwierdzone albo właśnie potwierdzone."""
+    if str(state.get("phase") or "") != "landed":
+        return False
+    if bool(state.get("ships_confirmed")):
+        return True
+    page = find_game_page(context)
+    if page is None:
+        return False
+    try:
+        url = str(page.url or "")
+    except Exception:
+        return False
+    if not is_game_url(url):
+        return False
+    if confirm_standing_on_moon(page, str(state.get("standing_id") or "")):
+        _mark_ships_confirmed(state)
+        return True
+    return False
+
+
+def tick_fs_before_actions(context) -> None:
+    """W obiegu lądowania: confirm przed ekspo i dosyłem."""
+    if not continuous_fs_on():
+        return
+    if _busy:
+        return
+    from backend.bot.game.account.store import load_account
+
+    account = load_account()
+    expo = expo_moon_id(settings, account)
+    if not expo:
+        return
+    moons = _objects_moons()
+    if not _obj_by_id(moons, expo):
+        return
+    state = refresh_cycle_from_world(account)
+    state = _ensure_partner(state, moons, expo)
+    if str(state.get("phase") or "") == "flying":
+        _check_recalled_fs(context, state, expo)
+        return
+    _try_confirm_landed(context, state)
 
 
 def tick_continuous_fs(context) -> None:
@@ -1173,20 +1577,11 @@ def tick_continuous_fs(context) -> None:
         _save_state(state)
 
     if str(state.get("phase") or "") == "flying":
+        _check_recalled_fs(context, state, expo)
         return
 
     if str(state.get("phase") or "") == "landed" and not bool(state.get("ships_confirmed")):
-        page = find_game_page(context)
-        if page is None:
-            return
-        try:
-            url = str(page.url or "")
-        except Exception:
-            return
-        if not is_game_url(url):
-            return
-        if confirm_standing_on_moon(page, str(state.get("standing_id") or "")):
-            _mark_ships_confirmed(state)
+        _try_confirm_landed(context, state)
         return
 
     ok, _why = _can_depart(state, expo)

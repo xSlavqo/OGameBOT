@@ -39,9 +39,13 @@ from backend.bot.game.fleet.continuous_fs import (
     eventlist_read_ok,
     expeditions_ready_now,
     expo_wave_keep_ships,
+    expeditions_must_wait_fs_confirm,
     fleet_stands_on_moon,
+    fs_fleet_on_moon,
+    fs_flight_from_trips,
     fs_landing_quiet,
     fs_ships_to_send,
+    find_continuous_fs_flight,
     keep_ships_for_fs_origin,
     nearest_partner_candidates,
     next_fs_dest_id,
@@ -225,6 +229,21 @@ def test_expo_independent_of_fs() -> None:
         assert flying["phase"] == "flying"
         # ekspo i tak mogą ruszyć: stan FS nie blokuje gotowości fali w domu
         assert flying["window_open"] is False
+        cont_fs._save_state(flying)
+        _set_fleets(
+            [
+                {
+                    "is_own": True,
+                    "mission_type": 4,
+                    "origin_moon": True,
+                    "dest_moon": True,
+                    "origin_coords": "1:10:8",
+                    "dest_coords": "1:12:4",
+                    "arrival_time": time.time() + 600,
+                }
+            ]
+        )
+        assert expeditions_must_wait_fs_confirm() is False
     finally:
         _restore_settings(snap)
 
@@ -618,7 +637,12 @@ def test_restart_empty_ram_keeps_expo_deut() -> None:
         reset_fuel_wait_state()
         remember_expo_consumption(EXPO, 28_000)
         saved = json.loads(path.read_text(encoding="utf-8"))
-        assert int((saved.get("last_expo_consumption") or {}).get(EXPO) or 0) == 28_000
+        row = (saved.get("last_expo_consumption") or {}).get(EXPO)
+        n = int(row.get("n") or 0) if isinstance(row, dict) else int(row or 0)
+        assert n == 28_000
+        if isinstance(row, dict):
+            assert float(row.get("at") or 0) > 0
+            assert int(row.get("ver") or 0) >= 1
 
         forget_expo_consumption_ram()
         store.reset_account_memory()
@@ -666,6 +690,702 @@ def test_restart_empty_ram_keeps_expo_deut() -> None:
         _restore_settings(snap)
 
 
+def test_quiet_window_before_landing() -> None:
+    """Od ~1 min przed lądowaniem do odlotu: cisza na budowę / badania / FŻ."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["eta"] = now + 30
+        cont_fs._save_state(state)
+        assert fs_landing_quiet(now=now) is True
+        state["eta"] = now + 180
+        cont_fs._save_state(state)
+        assert fs_landing_quiet(now=now) is False
+        state["phase"] = "landed"
+        state["eta"] = 0
+        cont_fs._save_state(state)
+        assert fs_landing_quiet(now=now) is True
+        state["phase"] = "flying"
+        state["eta"] = now + 400
+        cont_fs._save_state(state)
+        assert fs_landing_quiet(now=now) is False
+    finally:
+        _restore_settings(snap)
+
+
+def test_restart_uses_saved_dest_as_standing() -> None:
+    """Po restarcie cel wysłanego FS = księżyc postoju, nawet gdy statki są gdzie indziej."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        path = _use_temp()
+        _enable_continuous()
+        _set_fleets([])
+        landed_hint = restore_cycle(
+            expo_id=EXPO,
+            moons=MOONS,
+            fleets=[],
+            moon_ships={EXPO: {"203": 80}, NEAR: {"203": 4}},
+            dest_hint=NEAR,
+        )
+        assert landed_hint["standing_id"] == NEAR
+        assert landed_hint["sent_dest_id"] == NEAR
+
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = time.time() - 10
+        cont_fs._save_state(state)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert str((saved.get("continuous_fs_state") or {}).get("sent_dest_id") or "") == NEAR
+
+        cont_fs._ram_state = {}
+        store.reset_account_memory()
+        restored = refresh_cycle_from_world()
+        assert restored["phase"] == "landed", restored
+        assert restored["standing_id"] == NEAR, restored
+        assert restored["ships_confirmed"] is False
+        assert restored["window_open"] is False
+        assert dispatch_window_open() is False
+    finally:
+        _restore_settings(snap)
+
+
+def test_failed_eventlist_is_not_landing() -> None:
+    """Nieudany odczyt eventlisty nie przestawia FS na lądowanie."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = time.time() + 200
+        cont_fs._save_state(state)
+        with fleet_store._lock:
+            fleet_store._snapshot["fleets"] = []
+            fleet_store._snapshot["source"] = "memory"
+            fleet_store._snapshot["updated_at"] = time.time()
+        assert eventlist_read_ok() is False
+        kept = refresh_cycle_from_world()
+        assert kept["phase"] == "flying", kept
+        assert kept["dest_id"] == NEAR
+        assert kept["window_open"] is False
+
+        with fleet_store._lock:
+            fleet_store._snapshot["source"] = "empty"
+        kept_empty = refresh_cycle_from_world()
+        assert kept_empty["phase"] == "flying", kept_empty
+
+        with fleet_store._lock:
+            fleet_store._snapshot["fleets"] = []
+            fleet_store._snapshot["source"] = "live"
+            fleet_store._snapshot["updated_at"] = time.time()
+        still_flying = refresh_cycle_from_world()
+        assert still_flying["phase"] == "flying", still_flying
+        assert still_flying["window_open"] is False
+    finally:
+        _restore_settings(snap)
+
+
+def test_recalled_fs_return_flight_goes_home() -> None:
+    """Zawrócony Stacjonuj wraca na księżyc startu, nie na stary cel."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        back_row = {
+            "is_own": True,
+            "mission_type": 4,
+            "return_flight": True,
+            "origin_moon": True,
+            "dest_moon": True,
+            "origin_coords": "1:12:4",
+            "dest_coords": "1:10:8",
+            "arrival_time": now + 180,
+        }
+        found = find_continuous_fs_flight([back_row], MOONS, EXPO, returning=True)
+        assert found is not None
+        assert found["dest_id"] == NEAR
+        assert found["away_id"] == EXPO
+        assert find_continuous_fs_flight([back_row], MOONS, EXPO) is None
+
+        flying_back = restore_cycle(
+            expo_id=EXPO,
+            moons=MOONS,
+            fleets=[back_row],
+            moon_ships={EXPO: {"203": 8}, NEAR: {}},
+            partner_hint=NEAR,
+            now=now,
+        )
+        assert flying_back["phase"] == "flying"
+        assert flying_back["standing_id"] == NEAR
+        assert flying_back["dest_id"] == NEAR
+        assert flying_back["partner_id"] == NEAR
+        assert flying_back["window_open"] is False
+
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = NEAR
+        state["partner_id"] = NEAR
+        state["dest_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["eta"] = now + 800
+        cont_fs._save_state(state)
+        _set_fleets([back_row])
+        refreshed = refresh_cycle_from_world()
+        assert refreshed["phase"] == "flying", refreshed
+        assert refreshed["dest_id"] == NEAR, refreshed
+        assert refreshed["standing_id"] == NEAR, refreshed
+        assert abs(float(refreshed["eta"]) - (now + 180)) < 2
+
+        landed = cont_fs._land_recalled_fs(refreshed, NEAR, EXPO)
+        assert landed["phase"] == "landed"
+        assert landed["standing_id"] == NEAR
+        assert landed["sent_dest_id"] == NEAR
+        assert landed["dest_id"] == EXPO
+        assert landed["ships_confirmed"] is True
+        assert landed["window_open"] is True
+    finally:
+        _restore_settings(snap)
+
+
+def test_fs_refreshes_fleet_before_scan() -> None:
+    """Po lądowaniu Flota musi wejść od nowa, inaczej shipsOnPlanet zostaje stare."""
+    from unittest.mock import MagicMock, patch
+
+    page = MagicMock()
+    scan = {
+        "originPlanetId": EXPO,
+        "shipsOnPlanet": [{"id": 203, "number": 10}],
+    }
+    state = blank_cycle_state()
+    state["sent_ships"] = {"203": 10}
+    cont_fs._ram_state = dict(state)
+    with (
+        patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+        patch("backend.bot.game.expeditions.ui.refresh_fleet_page") as refresh,
+        patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=scan),
+        patch("backend.bot.game.fleet.continuous_fs._apply_confirm_scan"),
+        patch("backend.bot.game.fleet.continuous_fs.human_delay"),
+    ):
+        assert cont_fs.confirm_standing_on_moon(page, EXPO) is True
+        refresh.assert_called_once_with(page)
+
+
+def test_refresh_fleet_only_when_already_there() -> None:
+    """Z innej zakładki wystarczy wejść na Flotę. Odświeżenie tylko gdy już tam stoimy."""
+    from unittest.mock import MagicMock, patch
+
+    from backend.bot.game.expeditions.ui import refresh_fleet_page
+
+    away = MagicMock()
+    away.url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=overview"
+    with (
+        patch("backend.bot.game.nav.left.go_to_overview") as overview,
+        patch("backend.bot.game.expeditions.ui.open_fleet_page") as open_fleet,
+        patch("backend.bot.game.expeditions.ui.human_delay"),
+    ):
+        refresh_fleet_page(away)
+        overview.assert_not_called()
+        open_fleet.assert_called_once_with(away)
+
+    on_fleet = MagicMock()
+    on_fleet.url = (
+        "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
+    )
+    with (
+        patch("backend.bot.game.nav.left.go_to_overview", return_value=True) as overview,
+        patch("backend.bot.game.expeditions.ui.open_fleet_page") as open_fleet,
+        patch("backend.bot.game.expeditions.ui.human_delay"),
+    ):
+        refresh_fleet_page(on_fleet)
+        overview.assert_called_once_with(on_fleet)
+        open_fleet.assert_called_once_with(on_fleet)
+
+
+def test_send_requires_fleet_on_standing_moon() -> None:
+    """Przed nowym FS skan musi pokazać flotę na księżycu postoju."""
+    begin_test_settings()
+    ok_scan = {
+        "originPlanetId": NEAR,
+        "shipsOnPlanet": [{"id": 203, "number": 40}, {"id": 212, "number": 8}],
+    }
+    assert fleet_stands_on_moon(ok_scan, NEAR) is True
+    wrong_moon = dict(ok_scan)
+    wrong_moon["originPlanetId"] = EXPO
+    assert fleet_stands_on_moon(wrong_moon, NEAR) is False
+    empty = {"originPlanetId": NEAR, "shipsOnPlanet": [{"id": 212, "number": 8}]}
+    assert fleet_stands_on_moon(empty, NEAR) is False
+    assert fleet_stands_on_moon(None, NEAR) is False
+
+
+def test_confirm_rejects_expo_leftovers_until_fs_fleet() -> None:
+    """Na 002 resztki fali nie przechodzą confirm. Po flocie FS pula idzie ze skanu."""
+    from unittest.mock import MagicMock, patch
+
+    from backend.bot.game.account.store import load_account
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        leftover = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 202, "number": 296}, {"id": 203, "number": 2433}],
+            "metalOnPlanet": 238_125_000,
+            "crystalOnPlanet": 73_125_000,
+            "deuteriumOnPlanet": 61_927,
+        }
+        fs_scan = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 202, "number": 93609}, {"id": 203, "number": 58003}],
+            "metalOnPlanet": 1_199_504_932,
+            "crystalOnPlanet": 958_972_863,
+            "deuteriumOnPlanet": 483_093_112,
+        }
+        sent = {"202": 93000, "203": 55000}
+        assert fs_fleet_on_moon(leftover, EXPO, sent) is False
+        assert fs_fleet_on_moon(fs_scan, EXPO, sent) is True
+
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = time.time()
+        state["ships_confirmed"] = False
+        state["sent_ships"] = sent
+        cont_fs._save_state(state)
+
+        page = MagicMock()
+        with (
+            patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+            patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
+            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=leftover),
+            patch("backend.bot.game.fleet.continuous_fs.human_delay"),
+        ):
+            assert cont_fs.confirm_standing_on_moon(page, EXPO) is False
+
+        with (
+            patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+            patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
+            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=fs_scan),
+            patch("backend.bot.game.fleet.continuous_fs.human_delay"),
+        ):
+            assert cont_fs.confirm_standing_on_moon(page, EXPO) is True
+
+        account = load_account()
+        moon = account.moon(EXPO)
+        assert moon is not None
+        assert int(moon.metal) == 1_199_504_932
+        assert int(moon.deuterium) == 483_093_112
+        ships = moon.ships or {}
+        assert int(ships.get("203") or ships.get(203) or 0) == 58003
+        assert int(ships.get("202") or ships.get(202) or 0) == 93609
+    finally:
+        _restore_settings(snap)
+
+
+def test_expo_wait_only_when_fs_lands_on_expo_moon() -> None:
+    """Ekspo z 002 startują, gdy FS leci na drugi księżyc. Czekają przy lądowaniu na 002."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        flying_near = blank_cycle_state()
+        flying_near["phase"] = "flying"
+        flying_near["standing_id"] = EXPO
+        flying_near["partner_id"] = NEAR
+        flying_near["dest_id"] = NEAR
+        flying_near["sent_dest_id"] = NEAR
+        flying_near["eta"] = now + 30
+        cont_fs._save_state(flying_near)
+        _set_fleets(
+            [
+                {
+                    "is_own": True,
+                    "mission_type": 4,
+                    "origin_moon": True,
+                    "dest_moon": True,
+                    "origin_coords": "1:10:8",
+                    "dest_coords": "1:12:4",
+                    "arrival_time": now + 30,
+                }
+            ]
+        )
+        assert expeditions_must_wait_fs_confirm(now=now) is False
+
+        flying_expo = dict(flying_near)
+        flying_expo["standing_id"] = NEAR
+        flying_expo["dest_id"] = EXPO
+        flying_expo["sent_dest_id"] = EXPO
+        flying_expo["eta"] = now + 30
+        cont_fs._save_state(flying_expo)
+        _set_fleets(
+            [
+                {
+                    "is_own": True,
+                    "mission_type": 4,
+                    "origin_moon": True,
+                    "dest_moon": True,
+                    "origin_coords": "1:12:4",
+                    "dest_coords": "1:10:8",
+                    "arrival_time": now + 30,
+                }
+            ]
+        )
+        assert expeditions_must_wait_fs_confirm(now=now) is True
+
+        landed = blank_cycle_state()
+        landed["phase"] = "landed"
+        landed["standing_id"] = EXPO
+        landed["sent_dest_id"] = EXPO
+        landed["landed_at"] = now
+        landed["ships_confirmed"] = False
+        landed["sent_ships"] = {"203": 50000}
+        cont_fs._save_state(landed)
+        cont_fs._need_fresh_ships = False
+        _set_fleets([])
+        assert expeditions_must_wait_fs_confirm(now=now) is True
+
+        landed["standing_id"] = NEAR
+        landed["sent_dest_id"] = NEAR
+        cont_fs._save_state(landed)
+        assert expeditions_must_wait_fs_confirm(now=now) is False
+    finally:
+        _restore_settings(snap)
+
+
+def test_old_scan_does_not_overwrite_hub_after_landing() -> None:
+    """Skan starszy niż lądowanie nie cofa kupki, statków ani paliwa huba."""
+    from backend.bot.game.account.hub_queue import hub_cargo_ships, remember_hub_ships
+    from backend.bot.game.account.hub_scan import moon_hub_stock, save_from_fleet_scan, save_hub_bar
+    from backend.bot.game.account.store import load_account, mutate_account
+    from backend.bot.game.fleet.fuel_wait import last_expo_consumption, remember_expo_consumption
+    from backend.bot.game.fleet_watch.store import get_slots, save_fleet_slots
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        save_hub_bar(EXPO, 1_199_504_932, 958_972_863, 483_093_112)
+        remember_hub_ships(
+            type("Hub", (), {"id": EXPO, "is_moon": True})(),
+            [{"id": 202, "number": 12}, {"id": 203, "number": 40}],
+        )
+        remember_expo_consumption(EXPO, 28_000)
+        save_fleet_slots(fleet_max=10, expedition_max=4)
+        landed_at = time.time()
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = landed_at
+        state["ships_confirmed"] = True
+        state["window_open"] = True
+        cont_fs._save_state(state)
+        old = {
+            "originPlanetId": EXPO,
+            "metalOnPlanet": 238_125_000,
+            "crystalOnPlanet": 73_125_000,
+            "deuteriumOnPlanet": 61_927,
+            "scanned_at": landed_at - 20,
+        }
+        assert save_from_fleet_scan(old, EXPO) is False
+        moon = load_account().moon(EXPO)
+        assert moon is not None
+        assert int(moon.deuterium) == 483_093_112
+        assert int(moon.metal) == 1_199_504_932
+        assert float(moon.at or 0) > 0
+        assert int(moon.ver or 0) >= 1
+
+        # Stary skan statków nie nadpisuje; czytnik odrzuca wpis sprzed lądowania.
+        remember_hub_ships(
+            type("Hub", (), {"id": EXPO, "is_moon": True})(),
+            [{"id": 202, "number": 1}, {"id": 203, "number": 1}],
+            scan_at=landed_at - 15,
+        )
+        moon = load_account().moon(EXPO)
+        assert moon is not None
+        assert int(moon.ships.get("203") or 0) == 40
+        assert float(moon.ships_at or 0) > 0
+        assert int(moon.ships_ver or 0) >= 1
+
+        def _age_hub(account) -> None:
+            live = account.moon(EXPO)
+            if live is None:
+                return
+            live.at = landed_at - 30
+            live.scanned_at = landed_at - 30
+            live.ships_at = landed_at - 30
+            rows = dict(account.last_expo_consumption or {})
+            fuel = dict(rows.get(EXPO) or {})
+            fuel["n"] = 28_000
+            fuel["at"] = landed_at - 30
+            fuel["ver"] = int(fuel.get("ver") or 1)
+            rows[EXPO] = fuel
+            account.last_expo_consumption = rows
+
+        mutate_account(_age_hub, save=True)
+        stale = moon_hub_stock(type("Hub", (), {"id": EXPO, "is_moon": True})())
+        assert stale == {"metal": 0, "crystal": 0, "deuterium": 0}
+        ships, known = hub_cargo_ships(
+            load_account(),
+            type("Hub", (), {"id": EXPO, "is_moon": True})(),
+        )
+        assert known is False
+        assert int(ships.get(203) or 0) == 0
+        assert last_expo_consumption(EXPO) == 0
+
+        # Świeży zapis po lądowaniu znowu wchodzi.
+        save_hub_bar(EXPO, 1_199_504_932, 958_972_863, 483_093_112)
+        remember_hub_ships(
+            type("Hub", (), {"id": EXPO, "is_moon": True})(),
+            [{"id": 202, "number": 12}, {"id": 203, "number": 40}],
+        )
+        remember_expo_consumption(EXPO, 28_000)
+        moon = load_account().moon(EXPO)
+        assert moon is not None
+        assert int(moon.deuterium) == 483_093_112
+        assert last_expo_consumption(EXPO) == 28_000
+        ships, known = hub_cargo_ships(
+            load_account(),
+            type("Hub", (), {"id": EXPO, "is_moon": True})(),
+        )
+        assert known is True
+        assert int(ships.get(203) or 0) == 40
+
+        slots = get_slots()
+        assert int(slots.get("fleet_max") or 0) == 10
+        assert float(slots.get("at") or 0) > 0
+        assert int(slots.get("ver") or 0) >= 1
+        fs_state = load_account().continuous_fs_state or {}
+        assert float(fs_state.get("at") or 0) > 0
+        assert int(fs_state.get("ver") or 0) >= 1
+    finally:
+        _restore_settings(snap)
+
+
+def patch_trip_rows(rows: dict):
+    from unittest.mock import patch
+
+    return patch("backend.bot.game.fleet.continuous_fs._trip_rows", return_value=rows)
+
+
+def test_trip_memory_keeps_fs_flying_when_eventlist_misses() -> None:
+    """Gdy eventlista zgubi FS, pamięć trasy trzyma lot do ETA."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        trip = fs_flight_from_trips(
+            {
+                "4|1:12:4|1:10:8|1": {
+                    "mission_type": 4,
+                    "origin_coords": "1:12:4",
+                    "dest_coords": "1:10:8",
+                    "out_at": now + 400,
+                }
+            },
+            MOONS,
+            EXPO,
+            now=now,
+        )
+        assert trip is not None
+        assert trip["dest_id"] == EXPO
+        assert trip["origin_id"] == NEAR
+
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = NEAR
+        state["dest_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["eta"] = now + 400
+        cont_fs._save_state(state)
+        _set_fleets([])
+        with patch_trip_rows(
+            {
+                "fs": {
+                    "mission_type": 4,
+                    "origin_coords": "1:12:4",
+                    "dest_coords": "1:10:8",
+                    "out_at": now + 400,
+                }
+            }
+        ):
+            kept = refresh_cycle_from_world()
+        assert kept["phase"] == "flying", kept
+        assert kept["dest_id"] == EXPO, kept
+        assert kept["window_open"] is False
+
+        landed = blank_cycle_state()
+        landed["phase"] = "landed"
+        landed["standing_id"] = EXPO
+        landed["partner_id"] = NEAR
+        landed["dest_id"] = NEAR
+        landed["sent_dest_id"] = EXPO
+        landed["ships_confirmed"] = True
+        landed["window_open"] = True
+        cont_fs._save_state(landed)
+        with patch_trip_rows(
+            {
+                "fs": {
+                    "mission_type": 4,
+                    "origin_coords": "1:12:4",
+                    "dest_coords": "1:10:8",
+                    "out_at": now + 400,
+                }
+            }
+        ):
+            stayed = refresh_cycle_from_world()
+        assert stayed["phase"] == "landed", stayed
+        assert stayed["standing_id"] == EXPO, stayed
+        assert stayed["ships_confirmed"] is True
+    finally:
+        _restore_settings(snap)
+
+
+def test_missing_flight_scans_home_then_dest() -> None:
+    """Gdy lot zniknie z listy, skan startu i celu działa mimo pamięci trasy."""
+    from unittest.mock import MagicMock, patch
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        trip = {
+            "fs": {
+                "mission_type": 4,
+                "origin_coords": "1:12:4",
+                "dest_coords": "1:10:8",
+                "out_at": now + 400,
+            }
+        }
+        page = MagicMock()
+        page.url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame"
+
+        def _flying_state() -> dict:
+            state = blank_cycle_state()
+            state["phase"] = "flying"
+            state["standing_id"] = NEAR
+            state["partner_id"] = NEAR
+            state["dest_id"] = EXPO
+            state["sent_dest_id"] = EXPO
+            state["eta"] = now + 400
+            state["sent_ships"] = {"202": 90000, "203": 55000}
+            cont_fs._save_state(state)
+            cont_fs._recall_scan_at = 0.0
+            return state
+
+        _set_fleets([])
+        state = _flying_state()
+        with (
+            patch_trip_rows(trip),
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
+                side_effect=lambda _page, moon_id: moon_id == NEAR,
+            ),
+        ):
+            cont_fs._check_recalled_fs(None, state, EXPO)
+        recalled = cont_fs.cycle_state()
+        assert recalled["phase"] == "landed", recalled
+        assert recalled["standing_id"] == NEAR, recalled
+        assert recalled["ships_confirmed"] is True
+
+        state = _flying_state()
+        with (
+            patch_trip_rows(trip),
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
+                side_effect=lambda _page, moon_id: moon_id == EXPO,
+            ),
+        ):
+            cont_fs._check_recalled_fs(None, state, EXPO)
+        arrived = cont_fs.cycle_state()
+        assert arrived["phase"] == "landed", arrived
+        assert arrived["standing_id"] == EXPO, arrived
+        assert arrived["ships_confirmed"] is True
+        with patch_trip_rows(trip):
+            stayed = refresh_cycle_from_world()
+        assert stayed["phase"] == "landed", stayed
+        assert stayed["standing_id"] == EXPO, stayed
+
+        state = _flying_state()
+        with (
+            patch_trip_rows(trip),
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
+                return_value=False,
+            ),
+        ):
+            cont_fs._check_recalled_fs(None, state, EXPO)
+        still = cont_fs.cycle_state()
+        assert still["phase"] == "flying", still
+        assert still["dest_id"] == EXPO, still
+    finally:
+        _restore_settings(snap)
+
+
+def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
+    """Bez składu z odlotu resztki na 002 nie przechodzą, gdy drugi księżyc ma flotę FS."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        path = _use_temp()
+        _enable_continuous()
+        body = json.loads(path.read_text(encoding="utf-8"))
+        body["moons"][NEAR]["ships"] = {"202": 0, "203": 50000}
+        path.write_text(json.dumps(body, indent=2), encoding="utf-8")
+        store.reset_account_memory()
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["sent_ships"] = {}
+        cont_fs._save_state(state)
+        leftover = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 202, "number": 296}, {"id": 203, "number": 2433}],
+        }
+        assert fs_fleet_on_moon(leftover, EXPO, {}) is False
+        big = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 202, "number": 90000}, {"id": 203, "number": 55000}],
+        }
+        body["moons"][NEAR]["ships"] = {"203": 4}
+        path.write_text(json.dumps(body, indent=2), encoding="utf-8")
+        store.reset_account_memory()
+        cont_fs._save_state(state)
+        assert fs_fleet_on_moon(big, EXPO, {}) is True
+    finally:
+        _restore_settings(snap)
+
+
 if __name__ == "__main__":
     test_default_continuous_off()
     test_expo_independent_of_fs()
@@ -681,4 +1401,17 @@ if __name__ == "__main__":
     test_alarm_off_in_continuous_mode()
     test_restart_restores_from_fleets_and_moons()
     test_restart_empty_ram_keeps_expo_deut()
+    test_quiet_window_before_landing()
+    test_restart_uses_saved_dest_as_standing()
+    test_failed_eventlist_is_not_landing()
+    test_recalled_fs_return_flight_goes_home()
+    test_fs_refreshes_fleet_before_scan()
+    test_refresh_fleet_only_when_already_there()
+    test_send_requires_fleet_on_standing_moon()
+    test_confirm_rejects_expo_leftovers_until_fs_fleet()
+    test_expo_wait_only_when_fs_lands_on_expo_moon()
+    test_old_scan_does_not_overwrite_hub_after_landing()
+    test_trip_memory_keeps_fs_flying_when_eventlist_misses()
+    test_missing_flight_scans_home_then_dest()
+    test_empty_sent_ships_need_bigger_fleet_than_partner()
     print("test_continuous_fs: ok")

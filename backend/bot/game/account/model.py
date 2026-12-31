@@ -927,6 +927,10 @@ class Moon:
             else {}
         )
         self.scanned_at = _float(data.get("scanned_at"))
+        self.at = _float(data.get("at") or data.get("scanned_at"))
+        self.ver = max(0, _int(data.get("ver")))
+        self.ships_at = _float(data.get("ships_at"))
+        self.ships_ver = max(0, _int(data.get("ships_ver")))
         # Pola dolotu — ten sam kształt co dawny moon_stocks (widok API).
         self.prev_metal = _int(data.get("prev_metal"))
         self.prev_crystal = _int(data.get("prev_crystal"))
@@ -969,6 +973,16 @@ class Moon:
             self.ships = {str(key): _int(value) for key, value in ships.items()}
         if "scanned_at" in data:
             self.scanned_at = _float(data.get("scanned_at"))
+        if "at" in data:
+            self.at = _float(data.get("at"))
+        elif "scanned_at" in data:
+            self.at = _float(data.get("scanned_at"))
+        if "ver" in data:
+            self.ver = max(0, _int(data.get("ver")))
+        if "ships_at" in data:
+            self.ships_at = _float(data.get("ships_at"))
+        if "ships_ver" in data:
+            self.ships_ver = max(0, _int(data.get("ships_ver")))
         if "prev_metal" in data:
             self.prev_metal = _int(data.get("prev_metal"))
         if "prev_crystal" in data:
@@ -1019,6 +1033,10 @@ class Moon:
             "storage_deuterium": int(self.storage_deuterium),
             "ships": dict(self.ships),
             "scanned_at": float(self.scanned_at or 0),
+            "at": float(self.at or self.scanned_at or 0),
+            "ver": int(self.ver or 0),
+            "ships_at": float(self.ships_at or 0),
+            "ships_ver": int(self.ships_ver or 0),
             "prev_metal": int(self.prev_metal),
             "prev_crystal": int(self.prev_crystal),
             "prev_deuterium": int(self.prev_deuterium),
@@ -1098,7 +1116,7 @@ class Account:
         # Plany Alarmowego FS: event_id → okno ucieczki (przeżywa restart).
         self.alarm_fs_plans: dict[str, dict[str, Any]] = {}
         # Limity slotów z Floty (dawniej runtime/fleet_slots.json).
-        self.fleet_slots: dict[str, int] = blank_fleet_slots()
+        self.fleet_slots: dict[str, Any] = blank_fleet_slots()
         # Ostatnie paczki dosyłu (dawniej runtime/dispatch_last.json).
         self.dispatch_last: dict[str, Any] = {}
         # Stan fali ekspo — restart nie gubi przerwy / fill_remaining.
@@ -1106,7 +1124,7 @@ class Account:
         # Czekanie na deuter: origin_id → need_deut + fuel_wait_until.
         self.fuel_wait: dict[str, dict[str, Any]] = {}
         # Ostatnie #consumption jednej floty ekspo — przeżywa restart.
-        self.last_expo_consumption: dict[str, int] = {}
+        self.last_expo_consumption: dict[str, Any] = {}
         # Ciągły FS: postój / partner / okno dosyłu (odtwarzane z flot i księżyców).
         self.continuous_fs_state: dict[str, Any] = {}
         # Odkrycia FŻ: kursory układów i liczniki — restart nic nie gubi.
@@ -1325,8 +1343,8 @@ def blank_pending_transports() -> dict[str, Any]:
     return {"transports": {}, "needs_sync": []}
 
 
-def blank_fleet_slots() -> dict[str, int]:
-    return {"fleet_max": 0, "expedition_max": 0}
+def blank_fleet_slots() -> dict[str, Any]:
+    return {"fleet_max": 0, "expedition_max": 0, "at": 0.0, "ver": 0}
 
 
 def blank_expedition_state() -> dict[str, Any]:
@@ -1511,6 +1529,11 @@ def write_moon_stock(account: Account, moon_id: str, row: dict[str, Any]) -> Non
     else:
         moon.apply_stock_dict(stock)
         moon.planet_id = pid
+    # Kupka bez at: weź scanned_at albo teraz. ver rośnie przy nowym zapisie kupki.
+    if float(moon.at or 0) <= 0:
+        moon.at = float(moon.scanned_at or 0) or time.time()
+    if int(moon.ver or 0) <= 0:
+        moon.ver = 1
     refresh_moon_views(account)
 
 
@@ -1559,11 +1582,13 @@ def copy_alarm_fs_plans(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
-def copy_fleet_slots(raw: Any) -> dict[str, int]:
+def copy_fleet_slots(raw: Any) -> dict[str, Any]:
     data = raw if isinstance(raw, dict) else {}
     return {
         "fleet_max": max(0, _int(data.get("fleet_max"))),
         "expedition_max": max(0, _int(data.get("expedition_max"))),
+        "at": _float(data.get("at")),
+        "ver": max(0, _int(data.get("ver"))),
     }
 
 
@@ -1630,7 +1655,7 @@ def copy_fuel_wait(raw: Any) -> dict[str, dict[str, Any]]:
     return _copy(raw)
 
 
-def copy_last_expo_consumption(raw: Any) -> dict[str, int]:
+def copy_last_expo_consumption(raw: Any) -> dict[str, Any]:
     from backend.bot.game.fleet.fuel_wait import copy_last_expo_consumption as _copy
 
     return _copy(raw)

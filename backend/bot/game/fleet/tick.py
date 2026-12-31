@@ -26,7 +26,7 @@ from backend.bot.game.account.hub_resolve import (
     get_active_hub_id,
     hub_in_flight,
 )
-from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
+from backend.bot.game.expeditions.ui import open_fleet_page, refresh_fleet_page, switch_home_planet
 from backend.bot.game.fleet.send import NoDeuteriumError, pack_transports, scan_fleetdispatch, send_fleet
 from backend.bot.game.fleet_watch import (
     get_live_snapshot,
@@ -361,7 +361,7 @@ def _refresh_dest_if_stale(page, hub, row: dict[str, Any], cargo: dict[str, int]
     origin_id = str(getattr(hub, "id", "") or "")
     if origin_id:
         switch_home_planet(page, origin_id)
-        open_fleet_page(page)
+        refresh_fleet_page(page)
     planet = load_account().planet(pid)
     if not large_send_allowed(planet, cargo, refreshed=True):
         from backend.bot.game.account.dispatch_audit import audit
@@ -394,7 +394,10 @@ def _refresh_hub_after_send(page, origin_id: str) -> None:
     bar = read_resource_bar(page)
     if not save_from_bar(bar):
         try:
-            save_from_fleet_scan(scan_fleetdispatch(page), origin_id)
+            refresh_fleet_page(page)
+            scan_after = scan_fleetdispatch(page)
+            scan_after["scanned_at"] = time.time()
+            save_from_fleet_scan(scan_after, origin_id)
         except Exception as exc:
             logger.debug("dosył skan huba: %s", exc)
     try:
@@ -407,7 +410,7 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
     origin_id = str(getattr(hub, "id", "") or "")
     switch_home_planet(page, origin_id)
     human_delay(0.7, 0.25)
-    open_fleet_page(page)
+    refresh_fleet_page(page)
     sent = 0
     reserve = 1
 
@@ -424,14 +427,25 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             tick_alarm_fs_on_page(page)
             break
 
+        refresh_fleet_page(page)
         scan = scan_fleetdispatch(page)
+        scan["scanned_at"] = time.time()
         save_fleet_slots(
             fleet_max=int(scan.get("maxFleetCount") or 0),
             expedition_max=int(scan.get("maxExpeditionCount") or 0),
         )
         from backend.bot.game.account.hub_queue import remember_hub_ships
+        from backend.bot.game.account.hub_scan import fleet_scan_may_update_hub, save_from_fleet_scan
 
-        remember_hub_ships(hub, scan.get("shipsOnPlanet"))
+        origin_scan = str(scan.get("originPlanetId") or origin_id or "").strip()
+        if origin_scan:
+            save_from_fleet_scan(scan, origin_scan)
+        if fleet_scan_may_update_hub(origin_id, float(scan.get("scanned_at") or 0)):
+            remember_hub_ships(
+                hub,
+                scan.get("shipsOnPlanet"),
+                scan_at=float(scan.get("scanned_at") or 0) or None,
+            )
         used = int(scan.get("fleetCount") or 0)
         maximum = int(scan.get("maxFleetCount") or 0)
         if maximum > 0:

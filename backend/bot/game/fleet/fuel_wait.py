@@ -15,21 +15,39 @@ _PROD_RECHECK_MAX_S = 10.0 * 60.0
 _MOON_BACKOFF_MIN_S = 3.0 * 60.0
 _MOON_BACKOFF_MAX_S = 5.0 * 60.0
 _LAND_EXTRA_S = 5.0
-_last_expo_consumption: dict[str, int] = {}
+_last_expo_consumption: dict[str, dict[str, Any]] = {}
 
 
-def copy_last_expo_consumption(raw: Any) -> dict[str, int]:
+def _consumption_n(value: Any) -> int:
+    if isinstance(value, dict):
+        try:
+            return max(0, int(value.get("n") or value.get("consumption") or 0))
+        except (TypeError, ValueError):
+            return 0
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def copy_last_expo_consumption(raw: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, dict) or not raw:
         return {}
-    out: dict[str, int] = {}
+    out: dict[str, dict[str, Any]] = {}
     for key, value in raw.items():
         oid = str(key or "").strip()
-        try:
-            n = max(0, int(value or 0))
-        except (TypeError, ValueError):
-            n = 0
-        if oid and n > 0:
-            out[oid] = n
+        n = _consumption_n(value)
+        if not oid or n <= 0:
+            continue
+        if isinstance(value, dict):
+            out[oid] = {
+                "n": n,
+                "at": float(value.get("at") or 0),
+                "ver": max(0, int(value.get("ver") or 0)),
+            }
+        else:
+            # Stary zapis: sama liczba, bez godziny.
+            out[oid] = {"n": n, "at": 0.0, "ver": 0}
     return out
 
 
@@ -43,38 +61,53 @@ def remember_expo_consumption(origin_id: str, consumption: int) -> None:
     n = max(0, int(consumption or 0))
     if not oid or n <= 0:
         return
-    _last_expo_consumption[oid] = n
+    now = time.time()
     try:
+        from backend.bot.game.account.freshness import hub_entry_fresh, next_ver
         from backend.bot.game.account.store import mutate_account
+
+        if not hub_entry_fresh(oid, now, what="paliwo ekspo"):
+            return
 
         def _apply(account: Any) -> bool:
             rows = copy_last_expo_consumption(getattr(account, "last_expo_consumption", None))
-            rows[oid] = n
+            prev = rows.get(oid) or {}
+            rows[oid] = {"n": n, "at": now, "ver": next_ver(prev.get("ver"))}
             account.last_expo_consumption = rows
+            _last_expo_consumption[oid] = dict(rows[oid])
             return True
 
         mutate_account(_apply, save=True)
     except Exception:
-        pass
+        _last_expo_consumption[oid] = {"n": n, "at": now, "ver": 1}
 
 
 def last_expo_consumption(origin_id: str) -> int:
     oid = str(origin_id or "").strip()
     if not oid:
         return 0
-    remembered = int(_last_expo_consumption.get(oid) or 0)
-    if remembered > 0:
-        return remembered
     try:
+        from backend.bot.game.account.freshness import hub_entry_fresh
         from backend.bot.game.account.store import load_account
 
+        ram = _last_expo_consumption.get(oid) or {}
         rows = copy_last_expo_consumption(getattr(load_account(), "last_expo_consumption", None))
-        n = int(rows.get(oid) or 0)
-        if n > 0:
-            _last_expo_consumption[oid] = n
+        row = rows.get(oid) or ram
+        n = _consumption_n(row)
+        at = float((row or {}).get("at") or 0) if isinstance(row, dict) else 0.0
+        if n <= 0:
+            return 0
+        if not hub_entry_fresh(oid, at, what="paliwo ekspo"):
+            return 0
+        _last_expo_consumption[oid] = {
+            "n": n,
+            "at": at,
+            "ver": int((row or {}).get("ver") or 0) if isinstance(row, dict) else 0,
+        }
         return n
     except Exception:
-        return 0
+        ram = _last_expo_consumption.get(oid) or {}
+        return _consumption_n(ram)
 
 
 def reset_fuel_wait_state() -> None:
@@ -141,6 +174,11 @@ def origin_deuterium(origin_id: str, account: Any | None = None) -> int:
         account = load_account()
     moon = account.moon(oid) if hasattr(account, "moon") else None
     if moon is not None:
+        from backend.bot.game.account.freshness import entry_at, hub_entry_fresh
+
+        at = entry_at(moon.to_stock_dict() if hasattr(moon, "to_stock_dict") else {}, "scanned_at")
+        if not hub_entry_fresh(oid, at, what="kupka"):
+            return 0
         return max(0, int(getattr(moon, "deuterium", 0) or 0))
     planet = account.planet(oid) if hasattr(account, "planet") else None
     if planet is not None:

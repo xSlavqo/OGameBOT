@@ -388,6 +388,7 @@ def _scan_moon(page, moon_id: str) -> bool:
             planet_id="",
         ),
         scan.get("shipsOnPlanet"),
+        scan_at=time.time(),
     )
     _stamp_moon_scanned(moon_id)
     mark_moon_scanned(moon_id)
@@ -404,10 +405,15 @@ def _stamp_moon_scanned(moon_id: str) -> None:
 
     def _apply(account: Any) -> bool:
         row = moon_stock_row(account, pid) or {"id": pid}
+        now = time.time()
         if float(row.get("scanned_at") or 0) <= 0:
-            row["scanned_at"] = time.time()
+            row["scanned_at"] = now
+            row["at"] = now
+            row["ver"] = int(row.get("ver") or 0) + 1
         if not isinstance(row.get("ships"), dict):
             row["ships"] = {}
+            row["ships_at"] = now
+            row["ships_ver"] = int(row.get("ships_ver") or 0) + 1
         write_moon_stock(account, pid, row)
         return True
 
@@ -424,10 +430,16 @@ def _zero_moon_after_send(moon_id: str, ships: dict[int, int]) -> None:
             key = str(int(sid))
             have = int(old.get(key) or old.get(int(sid)) or 0)
             old[key] = max(0, have - int(n or 0))
+        now = time.time()
         row["ships"] = old
+        row["ships_at"] = now
+        row["ships_ver"] = int(row.get("ships_ver") or 0) + 1
         row["metal"] = 0
         row["crystal"] = 0
         row["deuterium"] = 0
+        row["at"] = now
+        row["scanned_at"] = now
+        row["ver"] = int(row.get("ver") or 0) + 1
         write_moon_stock(account, moon_id, row)
         return True
 

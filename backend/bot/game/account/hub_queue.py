@@ -82,6 +82,11 @@ def hub_stock(account: Account, hub: Any | None) -> dict[str, int]:
         moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
         if moon is None:
             return empty
+        from backend.bot.game.account.freshness import entry_at, hub_entry_fresh
+
+        at = entry_at(moon.to_stock_dict(), "scanned_at")
+        if not hub_entry_fresh(hid, at, what="kupka"):
+            return empty
         return {
             "metal": int(moon.metal),
             "crystal": int(moon.crystal),
@@ -127,6 +132,12 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
     if bool(getattr(hub, "is_moon", False)):
         moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
         ships = getattr(moon, "ships", None) if moon is not None else None
+        if moon is not None:
+            from backend.bot.game.account.freshness import hub_entry_fresh
+
+            ships_at = float(getattr(moon, "ships_at", 0) or 0)
+            if not hub_entry_fresh(hid, ships_at, what="statki"):
+                return empty, False
     else:
         planet = account.planet(hid)
         ships = getattr(planet, "ships", None) if planet is not None else None
@@ -136,10 +147,18 @@ def hub_cargo_ships(account: Account, hub: Any | None) -> tuple[dict[int, int], 
     return {_MT: _ship_count(ships, _MT), _DT: _ship_count(ships, _DT)}, known
 
 
-def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
+def remember_hub_ships(
+    hub: Any | None,
+    ships_on_planet: list | None,
+    *,
+    scan_at: float | None = None,
+) -> None:
     """Skan Floty huba → statki w Account (planter czyta DT/MT stąd)."""
     if hub is None:
         return
+    import time
+
+    moment = time.time() if scan_at is None else float(scan_at or 0) or time.time()
     stock = {_MT: 0, _DT: 0}
     all_ships: dict[str, int] = {}
     for row in ships_on_planet or []:
@@ -170,7 +189,13 @@ def remember_hub_ships(hub: Any | None, ships_on_planet: list | None) -> None:
                 account.moons[hid] = moon
             if moon is None:
                 return False
+            from backend.bot.game.account.freshness import hub_entry_fresh, next_ver
+
+            if not hub_entry_fresh(hid, moment, what="statki"):
+                return False
             moon.ships = dict(all_ships)
+            moon.ships_at = moment
+            moon.ships_ver = next_ver(getattr(moon, "ships_ver", 0))
             refresh_moon_views(account)
             return True
         planet = account.planet(hid)
@@ -581,12 +606,7 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
         if not row.get("can_send"):
             continue
         if ships.get("known"):
-            if not _trim_pack_to_ships(row, ships):
-                row["skip_code"] = "malo_statkow"
-                row["skip"] = "malo_statkow"
-                row["can_send"] = False
-                row["send_at"] = 0.0
-                continue
+            # Linia planety idzie w całości — bez przycinania paczki.
             need_ships = transports_needed(_row_cargo_total(row), ships)
             if need_ships is None:
                 row["skip_code"] = "malo_statkow"

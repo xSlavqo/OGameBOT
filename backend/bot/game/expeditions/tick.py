@@ -23,6 +23,7 @@ from backend.bot.game.expeditions.compose import (
 )
 from backend.bot.game.expeditions.ui import (
     open_fleet_page,
+    refresh_fleet_page,
     scan_fleetdispatch,
     send_one_expedition,
     switch_home_planet,
@@ -367,6 +368,16 @@ def _tick_expeditions_body(context) -> None:
         logger.debug("ekspo: pauza — aktywny atak na obiekt startu")
         return
 
+    try:
+        from backend.bot.game.fleet.continuous_fs import expeditions_must_wait_fs_confirm
+
+        if expeditions_must_wait_fs_confirm():
+            logger.debug("ekspo: czekam na flotę FS na księżycu ekspo")
+            return
+    except Exception as exc:
+        logger.error("ekspo: stan FS — %s", exc)
+        return
+
     from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
     from backend.bot.game.account.store import load_account
     from backend.bot.game.fleet.fuel_wait import fuel_wait_blocks, origin_deuterium
@@ -691,22 +702,25 @@ def _run_wave(page) -> tuple[int, int]:
         switch_home_planet(page, home_id)
         human_delay(0.8, 0.3)
 
-    open_fleet_page(page)
+    refresh_fleet_page(page)
     scan = scan_fleetdispatch(page)
+    scan["scanned_at"] = time.time()
     save_fleet_slots(
         fleet_max=int(scan.get("maxFleetCount") or 0),
         expedition_max=int(scan.get("maxExpeditionCount") or 0),
     )
     try:
         from backend.bot.game.account.hub_resolve import pid_is_own_moon
-        from backend.bot.game.account.hub_scan import save_from_fleet_scan
+        from backend.bot.game.account.hub_scan import fleet_scan_may_update_hub, save_from_fleet_scan
         from backend.bot.game.account.hub_queue import remember_hub_ships
         from backend.bot.game.account.dispatch import HubPlace
 
         origin = str(scan.get("originPlanetId") or home_id or "").strip()
         if origin:
             save_from_fleet_scan(scan, origin)
-            if pid_is_own_moon(origin):
+            if pid_is_own_moon(origin) and fleet_scan_may_update_hub(
+                origin, float(scan.get("scanned_at") or 0)
+            ):
                 remember_hub_ships(
                     HubPlace(
                         id=origin,
@@ -718,9 +732,10 @@ def _run_wave(page) -> tuple[int, int]:
                         planet_id="",
                     ),
                     scan.get("shipsOnPlanet"),
+                    scan_at=float(scan.get("scanned_at") or 0) or None,
                 )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.error("ekspo: zapis skanu Floty — %s", exc)
 
     if not _check_slots_vs_eventlist(page, scan):
         return 0, 0

@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.hub_resolve import get_active_hub_id, own_moon_index, pid_is_own_moon
+from backend.bot.log import logger
 from backend.bot.game.account.model import (
     Account,
     copy_hub_stock,
@@ -55,22 +56,27 @@ def save_hub_bar(
         held = _hold_hub_pending(prev, metal_i, crystal_i, deuterium_i)
         if held is not None:
             metal_i, crystal_i, deuterium_i = held
+        now = time.time()
         row: dict[str, Any] = {
             "id": moon_id,
             "metal": metal_i,
             "crystal": crystal_i,
             "deuterium": deuterium_i,
-            "scanned_at": time.time(),
+            "scanned_at": now,
+            "at": now,
+            "ver": int(prev.get("ver") or 0) + 1,
             "prev_metal": int(prev.get("metal") or 0),
             "prev_crystal": int(prev.get("crystal") or 0),
             "prev_deuterium": int(prev.get("deuterium") or 0),
-            "prev_scanned_at": float(prev.get("scanned_at") or 0),
+            "prev_scanned_at": float(prev.get("scanned_at") or prev.get("at") or 0),
             "storage_metal": int(prev.get("storage_metal") or 0),
             "storage_crystal": int(prev.get("storage_crystal") or 0),
             "storage_deuterium": int(prev.get("storage_deuterium") or 0),
             "landed_keys": list(prev.get("landed_keys") or [])[-30:],
             "pending_lands": list(prev.get("pending_lands") or [])[-12:],
             "ships": dict(prev.get("ships") or {}) if isinstance(prev.get("ships"), dict) else {},
+            "ships_at": float(prev.get("ships_at") or 0),
+            "ships_ver": int(prev.get("ships_ver") or 0),
         }
         if storage_metal:
             row["storage_metal"] = int(storage_metal)
@@ -138,11 +144,60 @@ def _clear_needs_sync_after_bar(pid: str) -> None:
         pass
 
 
-def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str) -> bool:
+def fleet_scan_may_update_hub(moon_id: str, scan_at: float, *, force: bool = False) -> bool:
+    """Skan starszy niż lądowanie albo sprzed confirm nie nadpisuje kupki huba."""
+    mid = str(moon_id or "").strip()
+    moment = float(scan_at or 0)
+    if not mid or moment <= 0:
+        return False
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
+
+        if continuous_fs_on():
+            state = cycle_state()
+            standing = str(state.get("standing_id") or "")
+            landed_at = float(state.get("landed_at") or 0)
+            phase = str(state.get("phase") or "")
+            if standing == mid and landed_at > 0 and moment < landed_at:
+                logger.info(
+                    "Odrzucono kupkę huba %s: skan %.3f starszy niż lądowanie FS %.3f",
+                    mid,
+                    moment,
+                    landed_at,
+                )
+                return False
+            if (
+                not force
+                and standing == mid
+                and phase == "landed"
+                and not bool(state.get("ships_confirmed"))
+            ):
+                logger.debug("hub skan: czekam na confirm FS — nie nadpisuję %s", mid)
+                return False
+    except Exception as exc:
+        logger.debug("hub skan czas: %s", exc)
+    try:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+        moon = account.moon(mid) if hasattr(account, "moon") else None
+        prev_at = float(getattr(moon, "scanned_at", 0) or 0) if moon is not None else 0.0
+        if prev_at > 0 and moment + 0.001 < prev_at:
+            logger.debug("hub skan: starszy niż poprzedni — nie nadpisuję %s", mid)
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def save_from_fleet_scan(scan: dict[str, Any] | None, pid: str, *, force: bool = False) -> bool:
     if not scan:
         return False
     origin = str(scan.get("originPlanetId") or "").strip() or str(pid or "").strip()
     if not origin or not pid_is_own_moon(origin):
+        return False
+    scan_at = float(scan.get("scanned_at") or 0) or time.time()
+    if not fleet_scan_may_update_hub(origin, scan_at, force=force):
         return False
     deut = int(scan.get("deuteriumOnPlanet") or 0)
     ok = save_hub_bar(
@@ -338,11 +393,15 @@ def apply_moon_landed_on(account: Account, moon_id: str, coords: str) -> bool:
         deuterium += cargo["deuterium"]
     if not changed:
         return False
+    now = time.time()
     row["metal"] = max(0, metal)
     row["crystal"] = max(0, crystal)
     row["deuterium"] = max(0, deuterium)
     row["landed_keys"] = keys[-30:]
     row["pending_lands"] = pending[-12:]
+    row["at"] = now
+    row["scanned_at"] = float(row.get("scanned_at") or 0) or now
+    row["ver"] = int(row.get("ver") or 0) + 1
     write_moon_stock(account, hid, row)
     try:
         from backend.bot.game.account.dispatch_audit import audit
@@ -406,6 +465,11 @@ def moon_hub_stock(hub: Any, account: Account | None = None) -> dict[str, int] |
         account = load_account()
     moon = account.moon(hid) if hasattr(account, "moon") else (account.moons or {}).get(hid)
     if moon is None:
+        return {key: 0 for key in _RES}
+    from backend.bot.game.account.freshness import entry_at, hub_entry_fresh
+
+    at = entry_at(moon.to_stock_dict(), "scanned_at")
+    if not hub_entry_fresh(hid, at, what="kupka"):
         return {key: 0 for key in _RES}
     return {
         "metal": int(moon.metal),

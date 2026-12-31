@@ -900,6 +900,8 @@ def record_sent_delivery(
                 moon.metal = max(0, int(moon.metal) - int(add["metal"]))
                 moon.crystal = max(0, int(moon.crystal) - int(add["crystal"]))
                 moon.deuterium = max(0, int(moon.deuterium) - int(add["deuterium"]))
+                moon.at = time.time()
+                moon.ver = int(getattr(moon, "ver", 0) or 0) + 1
                 refresh_moon_views(account)
         else:
             planet = account.planet(hid) if hid else None

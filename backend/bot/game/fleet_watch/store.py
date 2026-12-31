@@ -35,7 +35,7 @@ def get_snapshot() -> dict[str, Any]:
         }
 
 
-def get_slots() -> dict[str, int]:
+def get_slots() -> dict[str, Any]:
     """Limity floty / ekspo z Account.fleet_slots."""
     from backend.bot.game.account.model import copy_fleet_slots
     from backend.bot.game.account.store import load_account
@@ -271,6 +271,8 @@ def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
     em = int(expedition_max or 0)
 
     def _apply(account) -> bool:
+        from backend.bot.game.account.freshness import stamp_at_ver
+
         slots = copy_fleet_slots(account.fleet_slots)
         changed = False
         if fm > 0 and slots["fleet_max"] != fm:
@@ -280,6 +282,7 @@ def save_fleet_slots(*, fleet_max: int, expedition_max: int) -> None:
             slots["expedition_max"] = em
             changed = True
         if changed:
+            stamp_at_ver(slots, prev_ver=slots.get("ver"))
             account.fleet_slots = slots
         return changed
 
