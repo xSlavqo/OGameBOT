@@ -1850,8 +1850,25 @@ def _dispatch_holds_stock(planet: Planet) -> bool:
         line = row.get("line") if isinstance(row, dict) else {}
         if isinstance(line, dict) and any(int(line.get(key) or 0) > 0 for key in _RES):
             return True
+        for step in (row.get("steps") or []) if isinstance(row, dict) else []:
+            if not isinstance(step, dict):
+                continue
+            status = str(step.get("status") or "")
+            if status.startswith("czeka"):
+                return True
     except Exception:
         return False
+    return False
+
+
+def _next_unpaid_is_mine(orders: list[dict[str, Any]]) -> bool:
+    """Kopalnia czeka na start — satelity idą z nią, nie wcześniej z kupki."""
+    for row in orders or []:
+        if not isinstance(row, dict) or row.get("paid"):
+            continue
+        if str(row.get("kind") or "building") == "ship":
+            continue
+        return int(row.get("item_id") or 0) in _MINE_IDS
     return False
 
 
@@ -2055,7 +2072,7 @@ def pick_visit_batch(
     }
 
     def _patch_batch(stock: dict[str, int]) -> dict[str, Any] | None:
-        if _dispatch_holds_stock(planet):
+        if _dispatch_holds_stock(planet) or _next_unpaid_is_mine(orders):
             return None
         yard_until, _yard_why = shipyard_blocked_until(planet, moment)
         if yard_until > moment + 1e-6:
@@ -2218,7 +2235,7 @@ def pick_visit_batch(
         return empty
 
     sat_qty = sat_qty_for(kept)
-    if not _dispatch_holds_stock(planet):
+    if not _dispatch_holds_stock(planet) and not _next_unpaid_is_mine(kept):
         patch = _energy_patch_sat_qty(planet, free_stock)
         if patch > sat_qty:
             sat_qty = patch

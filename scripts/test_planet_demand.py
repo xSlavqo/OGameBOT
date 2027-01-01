@@ -422,6 +422,42 @@ def test_energy_patch_waits_when_pack_flies() -> None:
     assert int(batch.get("sat_qty") or 0) == 0, batch
 
 
+def test_energy_patch_waits_when_mine_not_ready() -> None:
+    begin_test_settings()
+    now = time.time()
+    body = _mine_planet("p-wait", metal=2_000_000, crystal=2_000_000, deuterium=2_000_000, crystal_lvl=20)
+    body["resources"]["energy"] = -40
+    acc = Account.from_dict(
+        {
+            "player_name": "Wait",
+            "economy_speed": 1,
+            "planets": {"p-wait": body},
+            "pending_transports": {"transports": {}, "needs_sync": []},
+        }
+    )
+    planet = acc.planet("p-wait")
+    assert planet is not None
+    planet.energy_left = -40
+    planet.temperature_max = 64
+    orders = [
+        {
+            "item_id": 2,
+            "kind": "building",
+            "to_level": 21,
+            "metal": 50_000_000,
+            "crystal": 50_000_000,
+            "deuterium": 0,
+            "seconds": 8000,
+            "start_at": now + 600,
+            "complete_at": now + 8600,
+        }
+    ]
+    batch = pick_visit_batch(planet, orders, now=now)
+    assert str(batch.get("reason") or "") != "energy_patch", batch
+    assert int(batch.get("sat_qty") or 0) == 0, batch
+    assert not (batch.get("buildings") or []), batch
+
+
 def test_autobuild_sats_with_building_same_visit() -> None:
     begin_test_settings()
     now = time.time()
@@ -486,6 +522,7 @@ def main() -> None:
     test_kielbaskowo_topup_not_storage_clip()
     test_005_topup_crystal_not_second_pack()
     test_energy_patch_waits_when_pack_flies()
+    test_energy_patch_waits_when_mine_not_ready()
     test_autobuild_sats_with_building_same_visit()
     print("OK: planet_demand.json atomowo, dosył z pliku, fallback, zgodność z plan_account")
 
