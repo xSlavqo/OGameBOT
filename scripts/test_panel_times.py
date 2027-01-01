@@ -154,7 +154,8 @@ def _use_temp() -> Path:
         },
         "pending_transports": {
             "transports": {
-                PLANET_B: {
+                "e:99": {
+                    "planet_id": PLANET_B,
                     "metal": 100,
                     "crystal": 50,
                     "deuterium": 10,
@@ -271,6 +272,8 @@ def test_events_order_and_upcoming() -> None:
         assert "budowa" in kinds, rows
         assert "badanie" in kinds, rows
         assert "dosył" in kinds, rows
+        for row in rows:
+            assert not str(row.get("place") or "").startswith("e:"), row
         assert "ekspedycja" in kinds, rows
         for row in rows:
             assert set(row) >= {"at", "kind", "place", "what", "goal"}, row

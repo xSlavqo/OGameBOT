@@ -207,19 +207,22 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
     """Paczki planowane i lecące z pending + demand. Bez nowego planu."""
     packs: list[dict[str, Any]] = []
     pending = ((getattr(account, "pending_transports", None) or {}).get("transports") or {})
-    for pid, row in pending.items():
+    for key, row in pending.items():
         if not isinstance(row, dict):
             continue
-        planet = account.planet(str(pid)) if hasattr(account, "planet") else None
+        pid = str(row.get("planet_id") or key)
+        planet = account.planet(pid) if hasattr(account, "planet") else None
         place = ""
         if planet is not None:
             try:
                 place = f"{int(getattr(planet, 'position', 0) or 0):03d}"
             except (TypeError, ValueError):
                 place = str(getattr(planet, "name", "") or pid)
+        elif row.get("coords"):
+            place = str(row.get("coords") or pid)
         packs.append(
             {
-                "planet_id": str(pid),
+                "planet_id": pid,
                 "place": place or str(pid),
                 "metal": int(row.get("metal") or 0),
                 "crystal": int(row.get("crystal") or 0),
