@@ -4,8 +4,6 @@
   "chrome_profile_dir": "chrome-ogame-profil",
   "cdp_url": "http://127.0.0.1:9223",
   "cdp_port": 9223,
-  "account_user": "",
-  "account_password": "",
   "universe_name": "",
   "preferred_player": "",
   "universe_host": "",

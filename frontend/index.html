@@ -4,15 +4,51 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs121" />
+  <link rel="stylesheet" href="/css/panel.css?v=fund3" />
 </head>
 <body>
   <div class="layout">
-    <aside class="panel control-panel" aria-label="Sterowanie">
-      <header class="side-brand">
-        <h1>OGameBOT</h1>
+    <header class="top-bar" aria-label="Zakładki">
+      <div class="top-brand">
+        <b>OGameBOT</b>
         <span id="app-version" class="app-version" title="Wersja">—</span>
-      </header>
+      </div>
+      <div class="chrome-tabs" role="tablist" aria-label="Karty">
+        <button type="button" class="chrome-tab is-active" role="tab" id="tab-pulpit" data-tab="pulpit" aria-selected="true" aria-controls="pane-overview">Pulpit</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">
+          <span class="tab-dot is-off" data-mod-dot="autobuild_enabled" title="Autobudowa"></span>
+          Planety
+        </button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-research" data-tab="research" aria-selected="false" aria-controls="pane-research">
+          <span class="tab-dot is-off" data-mod-dot="autoresearch_enabled" title="Badania"></span>
+          Badania
+        </button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-fs" data-tab="fs" aria-selected="false" aria-controls="pane-fs">
+          <span class="tab-dot is-off" data-mod-dot="continuous_fs_enabled" title="Ciągły FS"></span>
+          FS i floty
+        </button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-expo" data-tab="expo" aria-selected="false" aria-controls="pane-expo">
+          <span class="tab-dot is-off" data-mod-dot="expedition_enabled" title="Ekspedycje"></span>
+          Ekspedycje
+        </button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-dispatch" data-tab="dispatch" aria-selected="false" aria-controls="pane-dispatch">
+          <span class="tab-dot is-off" data-mod-dot="dispatch_enabled" title="Dosył"></span>
+          Dosył
+        </button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-stats" data-tab="stats" aria-selected="false" aria-controls="pane-stats">Statystyki</button>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btn-logs" class="top-icon-btn" title="Logi" aria-controls="logs-drawer" aria-expanded="false">
+          <span data-icon="log" data-icon-size="18"></span>
+          <span id="logs-error-count" class="logs-error-count" hidden>0</span>
+        </button>
+        <button type="button" id="btn-settings" class="top-icon-btn" data-tab="settings" title="Ustawienia" aria-controls="pane-settings">
+          <span data-icon="gear" data-icon-size="18"></span>
+        </button>
+      </div>
+    </header>
+
+    <aside class="panel control-panel" aria-label="Sterowanie">
       <p id="update-hint" class="hint update-hint" hidden></p>
 
       <div class="row">
@@ -28,75 +64,57 @@
         <p id="fleet-line" class="side-fleet">—</p>
       </div>
 
+      <section class="side-mods" aria-label="Moduły">
+        <h2 class="side-tasks-title">Moduły</h2>
+        <label class="mod-toggle is-off" data-mod="expo" data-tip="Włączone: bot wysyła fale ekspedycji. Wyłączone: nowe fale nie startują, loty w drodze wracają same.">
+          <span class="mod-toggle-ico" data-icon="expo"></span>
+          <span class="mod-toggle-label">Ekspedycje</span>
+          <input type="checkbox" data-setting="expedition_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="fs" data-tip="Włączone: FS lata bez przerwy Stacjonuj między księżycem ekspo a partnerem.">
+          <span class="mod-toggle-ico" data-icon="fs"></span>
+          <span class="mod-toggle-label">Ciągły FS</span>
+          <input type="checkbox" data-setting="continuous_fs_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="dosyl" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują.">
+          <span class="mod-toggle-ico" data-icon="dosyl"></span>
+          <span class="mod-toggle-label">Dosył</span>
+          <input type="checkbox" data-setting="dispatch_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="build" data-tip="Włączone: bot buduje według planu ROI i klika zielone strzałki.">
+          <span class="mod-toggle-ico" data-icon="build"></span>
+          <span class="mod-toggle-label">Autobudowa</span>
+          <input type="checkbox" data-setting="autobuild_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="lf" data-tip="Włączone: bot buduje bazę FŻ i wybrane technologie na planetach z Autobudową FŻ.">
+          <span class="mod-toggle-ico" data-icon="lf"></span>
+          <span class="mod-toggle-label">Formy Życia</span>
+          <input type="checkbox" data-setting="lf_build_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="lfdisc" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia.">
+          <span class="mod-toggle-ico" data-icon="eye"></span>
+          <span class="mod-toggle-label">Odkrycia FŻ</span>
+          <input type="checkbox" data-setting="lf_discovery_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+        <label class="mod-toggle is-off" data-mod="res" data-tip="Włączone: przy wolnym labie bot startuje badania z ręcznej kolejki.">
+          <span class="mod-toggle-ico" data-icon="res"></span>
+          <span class="mod-toggle-label">Badania</span>
+          <input type="checkbox" data-setting="autoresearch_enabled" />
+          <span class="mod-toggle-switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
       <section class="side-upcoming" aria-label="Nadchodzące">
         <h2 class="side-tasks-title">Nadchodzące</h2>
         <ul id="upcoming-list" class="upcoming-list">
           <li class="upcoming-empty">Brak zaplanowanych akcji</li>
         </ul>
-      </section>
-
-      <section class="side-tasks" aria-label="Zadania">
-        <h2 class="side-tasks-title">Zadania</h2>
-
-        <div class="side-task-group">
-          <h3 class="side-task-group-title">Flota i FS</h3>
-          <label class="side-task" data-tip="Włączone: bot wysyła fale ekspedycji z wybranej planety. Wyłączone: nowe fale nie startują, loty w drodze wracają same.">
-            <span class="side-task-label">Ekspedycje</span>
-            <input type="checkbox" data-setting="expedition_enabled" checked />
-          </label>
-          <button type="button" class="side-task side-fs-link" data-goto-tab="fs" data-tip="Ciągły FS, księżyc wypraw, prędkość i rezerwy deuteru są na karcie FS.">
-            <span class="side-task-label">Ciągły FS</span>
-            <span class="side-fs-link-go">karta FS</span>
-          </button>
-          <label class="side-task" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
-            <span class="side-task-label">Alarmowy FS</span>
-            <input type="checkbox" data-setting="alarm_fs_enabled" checked />
-          </label>
-          <label class="side-task" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
-            <span class="side-task-label">Odkrycia FŻ</span>
-            <input type="checkbox" data-setting="lf_discovery_enabled" />
-          </label>
-        </div>
-
-        <div class="side-task-group">
-          <h3 class="side-task-group-title">Hub i dosył</h3>
-          <label class="side-task" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują. Wyłączone: paczki nie lecą, kolejka zostaje tylko do podglądu.">
-            <span class="side-task-label">Dosył</span>
-            <input type="checkbox" data-setting="dispatch_enabled" />
-          </label>
-        </div>
-
-        <div class="side-task-group">
-          <h3 class="side-task-group-title">Rozwój</h3>
-          <label class="side-task" data-tip="Włączone: bot buduje według planu ROI i klika zielone strzałki. Wyłączone: kolejka budów nie jest dokładana ani klikana.">
-            <span class="side-task-label">Autobudowa</span>
-            <input type="checkbox" data-setting="autobuild_enabled" />
-          </label>
-          <label class="side-task" data-tip="Włączone: bot buduje bazę FŻ i wybrane technologie na planetach z Autobudową FŻ. Wyłączone: kolejka FŻ nie jest klikana.">
-            <span class="side-task-label">Formy Życia (budowa)</span>
-            <input type="checkbox" data-setting="lf_build_enabled" />
-          </label>
-          <label class="side-task" data-tip="Włączone: przy wolnym labie bot startuje badania z ręcznej kolejki. Wyłączone: kolejka czeka, bot nic nie klika w labie.">
-            <span class="side-task-label">Badania (kolejka)</span>
-            <input type="checkbox" data-setting="autoresearch_enabled" />
-          </label>
-          <label class="side-task" data-tip="Włączone: gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1. Wyłączone: pusta kolejka oznacza, że lab stoi.">
-            <span class="side-task-label">Dobór 3:2:1</span>
-            <input type="checkbox" data-setting="auto_research_enabled" />
-          </label>
-          <label class="side-task" data-tip="Włączone: hub dosyła surowce na badania planety labu. Wyłączone: badania nie generują dosyłu, nawet gdy klik badań jest włączony.">
-            <span class="side-task-label">Dosył badań</span>
-            <input type="checkbox" data-setting="research_hub_enabled" />
-          </label>
-        </div>
-
-        <div class="side-task-group">
-          <h3 class="side-task-group-title">System</h3>
-          <label class="side-task" data-tip="Włączone: bot startuje sam po otwarciu panelu. Wyłączone: trzeba kliknąć Start.">
-            <span class="side-task-label">Autostart</span>
-            <input type="checkbox" data-setting="bot_autostart_on_gui_launch" checked />
-          </label>
-        </div>
       </section>
 
       <div class="side-reset-row">
@@ -106,155 +124,16 @@
     </aside>
 
     <main class="main-stage" aria-label="Panel">
-      <div class="chrome-tabs" role="tablist" aria-label="Karty">
-        <button type="button" class="chrome-tab is-active" role="tab" id="tab-overview" data-tab="overview" aria-selected="true" aria-controls="pane-overview">Overview</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="false" aria-controls="pane-fleets">Floty</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-fs" data-tab="fs" aria-selected="false" aria-controls="pane-fs">FS</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-charts" data-tab="charts" aria-selected="false" aria-controls="pane-charts">Wykresy</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">Planety</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-research" data-tab="research" aria-selected="false" aria-controls="pane-research">Badania</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-expo" data-tab="expo" aria-selected="false" aria-controls="pane-expo">Ekspedycje</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-dispatch" data-tab="dispatch" aria-selected="false" aria-controls="pane-dispatch">Dosył</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-calc" data-tab="calc" aria-selected="false" aria-controls="pane-calc">Kalkulator</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-stats" data-tab="stats" aria-selected="false" aria-controls="pane-stats">Statystyki</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-logs" data-tab="logs" aria-selected="false" aria-controls="pane-logs">Logi</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-quick" data-tab="quick" aria-selected="false" aria-controls="pane-quick">Szybkie</button>
-        <button type="button" class="chrome-tab" role="tab" id="tab-settings" data-tab="settings" aria-selected="false" aria-controls="pane-settings">Ustawienia</button>
-      </div>
-
       <div class="tab-panes">
-        <section id="pane-overview" class="tab-pane overview-panel is-active" role="tabpanel" aria-labelledby="tab-overview" data-tab="overview">
+        <section id="pane-overview" class="tab-pane overview-panel is-active" role="tabpanel" aria-labelledby="tab-pulpit" data-tab="pulpit">
           <header class="settings-head pane-head">
-            <h2>Overview</h2>
+            <h2>Pulpit</h2>
           </header>
           <div id="overview-empire-bar" class="overview-empire-bar" aria-label="Pasek imperium">
             <p class="muted">Ładuję imperium…</p>
           </div>
           <div id="overview-grid" class="overview-grid">
             <p class="fleets-empty">Ładuję planety…</p>
-          </div>
-        </section>
-
-        <section id="pane-fleets" class="tab-pane fleets-panel" role="tabpanel" aria-labelledby="tab-fleets" data-tab="fleets" hidden>
-          <header class="fleets-head">
-            <div class="fleets-title-row">
-              <h2>Ruch floty</h2>
-              <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
-            </div>
-            <div class="fleets-meta">
-              <label class="fleets-sort">
-                Sortuj
-                <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
-                  <option value="action">czas akcji</option>
-                  <option value="return">czas powrotu</option>
-                  <option value="kind">rodzaj misji</option>
-                </select>
-              </label>
-              <span id="fleets-source" class="pill">—</span>
-              <span id="fleets-slots" class="fleets-slots">—</span>
-              <span id="fleets-counts" class="muted">0 flot</span>
-            </div>
-          </header>
-          <div id="fleets-hub" class="fleets-hub" hidden></div>
-          <section id="lf-discovery-card" class="lf-discovery-card" aria-label="Odkrycia Form Życia">
-            <div class="lf-discovery-head">
-              <h3>Odkrycia Form Życia</h3>
-              <div class="lf-discovery-head-actions">
-                <button type="button" id="lf-discovery-reset-cursors" class="btn lf-discovery-reset-btn" title="Cofnij kursory na układ aktywnej bazy">Resetuj kursory</button>
-                <span id="lf-discovery-status" class="pill">—</span>
-              </div>
-            </div>
-            <div class="lf-discovery-row">
-              <label class="lf-discovery-field lf-discovery-origin">
-                Źródło
-                <select id="lf-discovery-origin-select" data-setting="lf_discovery_origin_id">
-                  <option value="auto">Auto — szukaj Pionierów</option>
-                </select>
-              </label>
-              <label class="lf-discovery-field">
-                Max lotów
-                <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" title="Przy 25 slotach 15 = cały układ w 1 fali" />
-              </label>
-              <label class="lf-discovery-field">
-                Rezerwa dosyłu %
-                <input type="number" min="0" max="100" step="1" data-setting="lf_discovery_dispatch_reserve_pct" />
-              </label>
-            </div>
-            <p class="hint lf-discovery-hint">Przy 25 slotach 15 = cały układ w 1 fali. Bez dosyłu w 20 min rezerwa spada do 0 (zostaje 1 slot FS i niewysłane ekspo).</p>
-            <div id="lf-discovery-live" class="lf-discovery-live">Odkrycia: —</div>
-          </section>
-          <div id="fleets-list" class="fleets-list">
-            <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
-          </div>
-        </section>
-
-        <section id="pane-fs" class="tab-pane expo-panel fs-panel" role="tabpanel" aria-labelledby="tab-fs" data-tab="fs" hidden>
-          <header class="settings-head pane-head">
-            <h2>FS</h2>
-            <span id="fs-card-status" class="pill">—</span>
-          </header>
-          <div id="fs-lead-card" class="panel-card fs-card" aria-label="Wiodący FS">
-            <p class="fleets-empty">Ładuję wiodący FS…</p>
-          </div>
-          <div id="fs-plan-card" class="panel-card fs-card" aria-label="Plan wokół wiodącego">
-            <p class="fleets-empty">Ładuję plan FS…</p>
-          </div>
-          <div id="fs-flights-card" class="panel-card fs-card" aria-label="Loty FS">
-            <p class="fleets-empty">Ładuję rejestr lotów…</p>
-          </div>
-          <div id="fs-scan-card" class="panel-card fs-card" aria-label="Skan flot">
-            <p class="fleets-empty">Ładuję skan flot…</p>
-          </div>
-          <div id="fs-gather-card" class="panel-card fs-card" aria-label="Plan zbiórki">
-            <p class="fleets-empty">Ładuję plan zbiórki…</p>
-          </div>
-          <div id="fs-places-card" class="panel-card fs-card" aria-label="Miejsca zbiórki">
-            <p class="fleets-empty">Ładuję miejsca…</p>
-          </div>
-          <section class="panel-card fs-card fs-settings-card" aria-label="Ustawienia FS">
-            <h3>Ustawienia FS</h3>
-            <div class="fs-settings-grid">
-              <label class="dispatch-check" data-tip="Włączone: FS lata bez przerwy Stacjonuj między księżycem ekspo a partnerem. Alarmowy FS wtedy nie działa.">
-                <input type="checkbox" data-setting="continuous_fs_enabled" />
-                ciągły FS
-              </label>
-              <label>
-                Księżyc wypraw
-                <select id="continuous-fs-moon-card" data-setting="continuous_fs_expo_moon_id">
-                  <option value="">— wybierz —</option>
-                </select>
-              </label>
-              <label>
-                Prędkość %
-                <input type="number" data-setting="continuous_fs_speed_percent" min="10" max="100" step="10" />
-              </label>
-              <label title="Ile fal deuteru FS zostawia na księżycu wypraw">
-                Rezerwa D (fale)
-                <input type="number" data-setting="continuous_fs_expo_waves" min="1" max="20" step="1" />
-              </label>
-              <label title="Deuter zostawiany na księżycu-partnerze">
-                Rezerwa D partner
-                <input type="number" data-setting="continuous_fs_partner_deut" min="0" step="1" />
-              </label>
-            </div>
-          </section>
-        </section>
-
-        <section id="pane-charts" class="tab-pane planets-panel" role="tabpanel" aria-labelledby="tab-charts" data-tab="charts" hidden>
-          <header class="settings-head pane-head">
-            <h2 id="planets-title">Wykresy</h2>
-            <button type="button" id="charts-all-btn" class="charts-all-btn" data-planets-id="__all__" title="Suma wszystkich planet">
-              Razem (suma planet)
-            </button>
-            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
-              Nanity gdy eko &gt;
-              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-              min
-            </label>
-          </header>
-          <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce z paska aktywnej planety (co 5 s).</p>
-          <div id="planets-body" class="stats-body planets-body">
-            <p class="fleets-empty">Brak planet — uruchom bota.</p>
           </div>
         </section>
 
@@ -265,6 +144,11 @@
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
             </div>
+            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
+              Nanity gdy eko &gt;
+              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+              min
+            </label>
           </header>
           <p class="hint">Szczegóły wybranej planety albo księżyca z prawego paska.</p>
           <div class="planets-objects-layout">
@@ -275,6 +159,18 @@
               <p class="fleets-empty">Wybierz planetę</p>
             </div>
           </div>
+          <section class="planets-charts-section planets-panel" aria-label="Wykresy">
+            <header class="settings-head pane-head">
+              <h2 id="planets-title">Wykresy</h2>
+              <button type="button" id="charts-all-btn" class="charts-all-btn" data-planets-id="__all__" title="Suma wszystkich planet">
+                Razem (suma planet)
+              </button>
+            </header>
+            <p id="planets-note" class="hint">Oś surowców i plan budów. Surowce z paska aktywnej planety (co 5 s).</p>
+            <div id="planets-body" class="stats-body planets-body">
+              <p class="fleets-empty">Brak planet — uruchom bota.</p>
+            </div>
+          </section>
         </section>
 
         <section id="pane-research" class="tab-pane research-panel" role="tabpanel" aria-labelledby="tab-research" data-tab="research" hidden>
@@ -333,19 +229,264 @@
           </div>
         </section>
 
+        <section id="pane-fs" class="tab-pane expo-panel fs-panel fleets-panel" role="tabpanel" aria-labelledby="tab-fs" data-tab="fs" hidden>
+          <header class="settings-head pane-head">
+            <h2>FS i floty</h2>
+            <span id="fs-card-status" class="pill">—</span>
+          </header>
+          <div id="fs-lead-card" class="panel-card fs-card card" aria-label="Wiodący FS">
+            <p class="fleets-empty">Ładuję wiodący FS…</p>
+          </div>
+          <div id="fs-plan-card" class="panel-card fs-card" aria-label="Plan wokół wiodącego">
+            <p class="fleets-empty">Ładuję plan FS…</p>
+          </div>
+          <div id="fs-flights-card" class="panel-card fs-card" aria-label="Loty FS">
+            <p class="fleets-empty">Ładuję rejestr lotów…</p>
+          </div>
+          <div id="fs-scan-card" class="panel-card fs-card" aria-label="Skan flot">
+            <p class="fleets-empty">Ładuję skan flot…</p>
+          </div>
+          <div id="fs-gather-card" class="panel-card fs-card" aria-label="Plan zbiórki">
+            <p class="fleets-empty">Ładuję plan zbiórki…</p>
+          </div>
+          <div id="fs-places-card" class="panel-card fs-card" aria-label="Miejsca zbiórki">
+            <p class="fleets-empty">Ładuję miejsca…</p>
+          </div>
+          <section class="panel-card fs-card fs-settings-card" aria-label="Ustawienia FS">
+            <h3>Ustawienia FS</h3>
+            <div class="fs-settings-grid">
+              <label>
+                Księżyc wypraw
+                <select id="continuous-fs-moon-card" data-setting="continuous_fs_expo_moon_id">
+                  <option value="">— wybierz —</option>
+                </select>
+              </label>
+              <label>
+                Prędkość %
+                <input type="number" data-setting="continuous_fs_speed_percent" min="10" max="100" step="10" />
+              </label>
+              <label title="Ile fal deuteru FS zostawia na księżycu wypraw">
+                Rezerwa D (fale)
+                <input type="number" data-setting="continuous_fs_expo_waves" min="1" max="20" step="1" />
+              </label>
+              <label title="Deuter zostawiany na księżycu-partnerze">
+                Rezerwa D partner
+                <input type="number" data-setting="continuous_fs_partner_deut" min="0" step="1" />
+              </label>
+            </div>
+          </section>
+
+          <section class="fleets-block" aria-label="Ruch floty">
+            <header class="fleets-head">
+              <div class="fleets-title-row">
+                <h2>Ruch floty</h2>
+                <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
+              </div>
+              <div class="fleets-meta">
+                <label class="fleets-sort">
+                  Sortuj
+                  <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
+                    <option value="action">czas akcji</option>
+                    <option value="return">czas powrotu</option>
+                    <option value="kind">rodzaj misji</option>
+                  </select>
+                </label>
+                <span id="fleets-source" class="pill">—</span>
+                <span id="fleets-slots" class="fleets-slots">—</span>
+                <span id="fleets-counts" class="muted">0 flot</span>
+              </div>
+            </header>
+            <div id="fleets-hub" class="fleets-hub" hidden></div>
+            <section id="lf-discovery-card" class="lf-discovery-card" aria-label="Odkrycia Form Życia">
+              <div class="lf-discovery-head">
+                <h3>Odkrycia Form Życia</h3>
+                <div class="lf-discovery-head-actions">
+                  <button type="button" id="lf-discovery-reset-cursors" class="btn lf-discovery-reset-btn" title="Cofnij kursory na układ aktywnej bazy">Resetuj kursory</button>
+                  <span id="lf-discovery-status" class="pill">—</span>
+                </div>
+              </div>
+              <div class="lf-discovery-row">
+                <label class="lf-discovery-field lf-discovery-origin">
+                  Źródło
+                  <select id="lf-discovery-origin-select" data-setting="lf_discovery_origin_id">
+                    <option value="auto">Auto — szukaj Pionierów</option>
+                  </select>
+                </label>
+                <label class="lf-discovery-field">
+                  Max lotów
+                  <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" title="Przy 25 slotach 15 = cały układ w 1 fali" />
+                </label>
+                <label class="lf-discovery-field">
+                  Rezerwa dosyłu %
+                  <input type="number" min="0" max="100" step="1" data-setting="lf_discovery_dispatch_reserve_pct" />
+                </label>
+              </div>
+              <p class="hint lf-discovery-hint">Przy 25 slotach 15 = cały układ w 1 fali. Bez dosyłu w 20 min rezerwa spada do 0 (zostaje 1 slot FS i niewysłane ekspo).</p>
+              <div id="lf-discovery-live" class="lf-discovery-live">Odkrycia: —</div>
+            </section>
+            <div id="fleets-list" class="fleets-list">
+              <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
+            </div>
+          </section>
+
+          <details class="more" id="fs-more-watch">
+            <summary>▸ Więcej…</summary>
+            <section class="settings-group" data-group="eventbox">
+              <h3>Eventbox / lista lotów</h3>
+              <p class="hint">Co ile minut bot sprawdza eventbox. Bez ataku rzadziej, przy ataku częściej. Domyślnie 10–15 i 1–3.</p>
+              <div class="settings-grid">
+                <label>Bez ataku min (min)
+                  <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
+                </label>
+                <label>Bez ataku max (min)
+                  <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
+                </label>
+                <label>Przy ataku min (min)
+                  <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
+                </label>
+                <label>Przy ataku max (min)
+                  <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
+                </label>
+                <label>Ping ataku co (min)
+                  <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
+                </label>
+              </div>
+            </section>
+          </details>
+
+          <details class="more" id="calc-more">
+            <summary>▸ Więcej… Kalkulator</summary>
+            <div id="pane-calc" class="calc-panel">
+              <header class="settings-head pane-head">
+                <h2 id="calc-title">Kalkulator</h2>
+                <span id="calc-account" class="muted calc-account">—</span>
+              </header>
+              <div id="calc-overlay" class="calc-inline">
+                <details class="calc-params">
+                  <summary>Parametry konta i uniwersum <span class="muted">(z obiektów planet — można zmienić ręcznie)</span></summary>
+                  <div class="calc-form">
+                    <label>Klasa
+                      <select data-param="player_class">
+                        <option value="none">bez klasy</option>
+                        <option value="collector">Kolekcjoner</option>
+                        <option value="general">Generał</option>
+                        <option value="discoverer">Odkrywca</option>
+                      </select>
+                    </label>
+                    <label>Napęd spalinowy <input type="number" min="0" data-param="combustion" /></label>
+                    <label>Napęd impulsowy <input type="number" min="0" data-param="impulse" /></label>
+                    <label>Napęd nadprzestrzenny <input type="number" min="0" data-param="hyperspace" /></label>
+                    <label>Techn. nadprzestrzenna <input type="number" min="0" data-param="hyperspace_tech" /></label>
+                  </div>
+                  <div class="calc-form">
+                    <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
+                    <label>Badania x <input type="number" min="1" step="1" data-param="speed_research" /></label>
+                    <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
+                    <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
+                    <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
+                    <label>Galaktyki <input type="number" min="1" data-param="galaxies" /></label>
+                    <label>Układy <input type="number" min="1" data-param="systems" /></label>
+                    <label>Zużycie deuteru
+                      <select data-param="deuterium_factor">
+                        <option value="0.5">50%</option>
+                        <option value="0.6">60%</option>
+                        <option value="0.7">70%</option>
+                        <option value="0.8">80%</option>
+                        <option value="0.9">90%</option>
+                        <option value="1">100%</option>
+                      </select>
+                    </label>
+                    <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
+                    <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
+                    <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
+                  </div>
+                </details>
+                <div class="chrome-tabs chrome-subtabs" role="tablist" aria-label="Kalkulator">
+                  <button type="button" class="chrome-tab calc-tab is-active" data-calc-tab="flight" role="tab" aria-selected="true">Flota</button>
+                  <button type="button" class="chrome-tab calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
+                  <button type="button" class="chrome-tab calc-tab" data-calc-tab="research" role="tab" aria-selected="false">Badania</button>
+                  <button type="button" class="chrome-tab calc-tab" data-calc-tab="universe" role="tab" aria-selected="false">Serwer</button>
+                </div>
+
+                <div class="calc-pane stats-body" data-calc-pane="flight">
+                  <div class="calc-form">
+                    <label>Start
+                      <select id="calc-from-body" aria-label="Planeta startowa"></select>
+                    </label>
+                    <label>Współrzędne startu
+                      <input id="calc-from" type="text" placeholder="G:S:P" />
+                    </label>
+                    <label>Cel
+                      <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
+                    </label>
+                    <label>Misja
+                      <select id="calc-mission">
+                        <option value="peaceful" selected>pokojowa (transport, ekspo)</option>
+                        <option value="war">wojenna (atak, szpieg)</option>
+                        <option value="holding">zatrzymanie (ACS obrona)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="calc-ships-head">
+                    <span class="muted">Statki (prędkość z Twoich napędów)</span>
+                    <span>
+                      <button type="button" id="calc-ships-all" class="btn calc-btn">Wszystkie z planety</button>
+                      <button type="button" id="calc-ships-clear" class="btn calc-btn">Wyczyść</button>
+                    </span>
+                  </div>
+                  <div id="calc-ships" class="calc-ships"></div>
+                  <div id="calc-flight-result" class="calc-result"></div>
+                </div>
+
+                <div class="calc-pane stats-body" data-calc-pane="build" hidden>
+                  <div class="calc-form">
+                    <label>Planeta
+                      <select id="calc-build-body" aria-label="Planeta budowy"></select>
+                    </label>
+                    <label>Co
+                      <select id="calc-item" aria-label="Budynek, badanie lub statek"></select>
+                    </label>
+                    <label class="calc-levels">Z poziomu
+                      <input id="calc-from-level" type="number" min="0" value="0" />
+                    </label>
+                    <label class="calc-levels">Na poziom
+                      <input id="calc-to-level" type="number" min="1" value="1" />
+                    </label>
+                    <label class="calc-qty" hidden>Ilość
+                      <input id="calc-qty" type="number" min="1" value="1" />
+                    </label>
+                    <label class="calc-check calc-fac-research">
+                      <input id="calc-technocrat" type="checkbox" /> Technokrata
+                    </label>
+                  </div>
+                  <div class="calc-form">
+                    <label class="calc-fac-build">Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
+                    <label class="calc-fac-build">Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
+                    <label class="calc-fac-build">Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
+                    <label class="calc-fac-research" title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
+                    <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
+                  </div>
+                  <div id="calc-build-result" class="calc-result"></div>
+                </div>
+
+                <div class="calc-pane stats-body" data-calc-pane="universe" hidden>
+                  <div class="uni-scan-row">
+                    <button type="button" id="universe-scan-now" class="btn calc-btn planets-sync-btn universe-scan-btn" title="W wolnej chwili: otwórz overlay Ustawienia serwera, odczytaj i zamknij">
+                      Skan ustawień serwera
+                    </button>
+                    <span id="universe-scan-meta" class="muted">jeszcze nie skanowano</span>
+                  </div>
+                  <p id="universe-scan-title" class="uni-title" hidden></p>
+                  <div id="universe-scan-rows" class="research-grid uni-grid"></div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+
         <section id="pane-expo" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-expo" data-tab="expo" hidden>
           <header class="settings-head pane-head expo-toolbar">
             <h2>Ekspedycje</h2>
-            <label class="expo-enabled-wrap">
-              <input type="checkbox" data-setting="expedition_enabled" checked />
-              włączone
-            </label>
-            <label class="expo-home-select-wrap" title="Planeta albo księżyc, z którego lecą ekspedycje">
-              Planeta ekspo
-              <select id="expo-home-select" data-setting="expedition_home_planet_id">
-                <option value="">— wybierz —</option>
-              </select>
-            </label>
             <label class="expo-enabled-wrap" title="Włączone: bot raz na dobę czyta ranking. Wyłączone: cel ładowni z najwyższego progu TOP1.">
               <input type="checkbox" data-setting="expedition_top1_scan" />
               Skan TOP1 z rankingu
@@ -377,12 +518,9 @@
                   </label>
                 </div>
               </section>
-              <section class="expo-advanced-card panel-card settings-group" data-group="expo">
-                <h3>Zaawansowane</h3>
-                <div class="settings-grid expo-advanced" id="expo-fields">
-                  <label>Limit slotów ekspo
-                    <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
-                  </label>
+              <details class="more expo-advanced-card" id="expo-fields">
+                <summary>▸ Więcej… Zaawansowane</summary>
+                <div class="settings-grid expo-advanced">
                   <label>Resend min (min)
                     <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
                   </label>
@@ -401,11 +539,8 @@
                   <label>Między flotami max (s)
                     <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
                   </label>
-                  <label>Ping ataku co (min)
-                    <input type="number" data-setting="attack_ping_repeat_m" min="0.5" step="0.1" />
-                  </label>
                 </div>
-              </section>
+              </details>
             </div>
           </div>
         </section>
@@ -413,14 +548,6 @@
         <section id="pane-dispatch" class="tab-pane expo-panel dispatch-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
           <header class="settings-head pane-head dispatch-toolbar">
             <h2>Dosył</h2>
-            <label class="dispatch-inline" data-tip="Hub zawsze idzie za ciągłym FS.">
-              Hub
-              <span id="dispatch-hub-label">ruchomy (FS)</span>
-            </label>
-            <label class="dispatch-check">
-              <input type="checkbox" data-setting="dispatch_enabled" />
-              włączone
-            </label>
             <label class="dispatch-reserve">
               Zapas
               <span class="dispatch-reserve-inputs">
@@ -432,6 +559,10 @@
             <label class="dispatch-inline" title="Ile % dostępnej puli huba wolno wydać na Formy Życia">
               FŻ %
               <input type="number" min="0" max="100" step="1" data-setting="lf_budget_pct" />
+            </label>
+            <label class="dispatch-inline" title="Na ile minut do przodu bot liczy paczkę dosyłu. Domyślnie 120.">
+              Horyzont
+              <input type="number" min="15" max="1440" step="1" data-setting="dispatch_pack_horizon_m" />
             </label>
           </header>
           <div class="dispatch-summary panel-card" title="Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.">
@@ -450,132 +581,6 @@
           </div>
           <p id="dispatch-fs-start" class="hint dispatch-fs-start" hidden></p>
           <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
-        </section>
-
-        <section id="pane-calc" class="tab-pane calc-panel" role="tabpanel" aria-labelledby="tab-calc" data-tab="calc" hidden>
-          <header class="settings-head pane-head">
-            <h2 id="calc-title">Kalkulator</h2>
-            <span id="calc-account" class="muted calc-account">—</span>
-          </header>
-          <div id="calc-overlay" class="calc-inline">
-            <details class="calc-params">
-              <summary>Parametry konta i uniwersum <span class="muted">(z obiektów planet — można zmienić ręcznie)</span></summary>
-              <div class="calc-form">
-                <label>Klasa
-                  <select data-param="player_class">
-                    <option value="none">bez klasy</option>
-                    <option value="collector">Kolekcjoner</option>
-                    <option value="general">Generał</option>
-                    <option value="discoverer">Odkrywca</option>
-                  </select>
-                </label>
-                <label>Napęd spalinowy <input type="number" min="0" data-param="combustion" /></label>
-                <label>Napęd impulsowy <input type="number" min="0" data-param="impulse" /></label>
-                <label>Napęd nadprzestrzenny <input type="number" min="0" data-param="hyperspace" /></label>
-                <label>Techn. nadprzestrzenna <input type="number" min="0" data-param="hyperspace_tech" /></label>
-              </div>
-              <div class="calc-form">
-                <label>Ekonomia x <input type="number" min="1" step="1" data-param="speed_economy" /></label>
-                <label>Badania x <input type="number" min="1" step="1" data-param="speed_research" /></label>
-                <label>Flota pokojowa x <input type="number" min="1" step="0.5" data-param="fleet_speed_peaceful" /></label>
-                <label>Flota wojenna x <input type="number" min="1" step="0.5" data-param="fleet_speed_war" /></label>
-                <label>Zatrzymanie x <input type="number" min="1" step="0.5" data-param="fleet_speed_holding" /></label>
-                <label>Galaktyki <input type="number" min="1" data-param="galaxies" /></label>
-                <label>Układy <input type="number" min="1" data-param="systems" /></label>
-                <label>Zużycie deuteru
-                  <select data-param="deuterium_factor">
-                    <option value="0.5">50%</option>
-                    <option value="0.6">60%</option>
-                    <option value="0.7">70%</option>
-                    <option value="0.8">80%</option>
-                    <option value="0.9">90%</option>
-                    <option value="1">100%</option>
-                  </select>
-                </label>
-                <label class="calc-check"><input type="checkbox" data-param="donut_galaxy" /> Donut galaktyk</label>
-                <label class="calc-check"><input type="checkbox" data-param="donut_system" /> Donut układów</label>
-                <button type="button" id="calc-params-reset" class="btn calc-btn" title="Wpisz z powrotem wartości z konta">Z konta</button>
-              </div>
-            </details>
-            <div class="chrome-tabs chrome-subtabs" role="tablist" aria-label="Kalkulator">
-              <button type="button" class="chrome-tab calc-tab is-active" data-calc-tab="flight" role="tab" aria-selected="true">Flota</button>
-              <button type="button" class="chrome-tab calc-tab" data-calc-tab="build" role="tab" aria-selected="false">Budowa</button>
-              <button type="button" class="chrome-tab calc-tab" data-calc-tab="research" role="tab" aria-selected="false">Badania</button>
-              <button type="button" class="chrome-tab calc-tab" data-calc-tab="universe" role="tab" aria-selected="false">Serwer</button>
-            </div>
-
-            <div class="calc-pane stats-body" data-calc-pane="flight">
-              <div class="calc-form">
-                <label>Start
-                  <select id="calc-from-body" aria-label="Planeta startowa"></select>
-                </label>
-                <label>Współrzędne startu
-                  <input id="calc-from" type="text" placeholder="G:S:P" />
-                </label>
-                <label>Cel
-                  <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
-                </label>
-                <label>Misja
-                  <select id="calc-mission">
-                    <option value="peaceful" selected>pokojowa (transport, ekspo)</option>
-                    <option value="war">wojenna (atak, szpieg)</option>
-                    <option value="holding">zatrzymanie (ACS obrona)</option>
-                  </select>
-                </label>
-              </div>
-              <div class="calc-ships-head">
-                <span class="muted">Statki (prędkość z Twoich napędów)</span>
-                <span>
-                  <button type="button" id="calc-ships-all" class="btn calc-btn">Wszystkie z planety</button>
-                  <button type="button" id="calc-ships-clear" class="btn calc-btn">Wyczyść</button>
-                </span>
-              </div>
-              <div id="calc-ships" class="calc-ships"></div>
-              <div id="calc-flight-result" class="calc-result"></div>
-            </div>
-
-            <div class="calc-pane stats-body" data-calc-pane="build" hidden>
-              <div class="calc-form">
-                <label>Planeta
-                  <select id="calc-build-body" aria-label="Planeta budowy"></select>
-                </label>
-                <label>Co
-                  <select id="calc-item" aria-label="Budynek, badanie lub statek"></select>
-                </label>
-                <label class="calc-levels">Z poziomu
-                  <input id="calc-from-level" type="number" min="0" value="0" />
-                </label>
-                <label class="calc-levels">Na poziom
-                  <input id="calc-to-level" type="number" min="1" value="1" />
-                </label>
-                <label class="calc-qty" hidden>Ilość
-                  <input id="calc-qty" type="number" min="1" value="1" />
-                </label>
-                <label class="calc-check calc-fac-research">
-                  <input id="calc-technocrat" type="checkbox" /> Technokrata
-                </label>
-              </div>
-              <div class="calc-form">
-                <label class="calc-fac-build">Fabryka robotów <input type="number" min="0" data-fac="robotics" /></label>
-                <label class="calc-fac-build">Fabryka nanitów <input type="number" min="0" data-fac="nanite" /></label>
-                <label class="calc-fac-build">Stocznia <input type="number" min="0" data-fac="shipyard" /></label>
-                <label class="calc-fac-research" title="Lab tej planety + najwyższe laby z innych (sieć badań)">Lab z siecią <input type="number" min="0" data-fac="lab" /></label>
-                <span class="muted calc-hint">z wybranej planety — możesz zmienić</span>
-              </div>
-              <div id="calc-build-result" class="calc-result"></div>
-            </div>
-
-            <div class="calc-pane stats-body" data-calc-pane="universe" hidden>
-              <div class="uni-scan-row">
-                <button type="button" id="universe-scan-now" class="btn calc-btn planets-sync-btn universe-scan-btn" title="W wolnej chwili: otwórz overlay Ustawienia serwera, odczytaj i zamknij">
-                  Skan ustawień serwera
-                </button>
-                <span id="universe-scan-meta" class="muted">jeszcze nie skanowano</span>
-              </div>
-              <p id="universe-scan-title" class="uni-title" hidden></p>
-              <div id="universe-scan-rows" class="research-grid uni-grid"></div>
-            </div>
-          </div>
         </section>
 
         <section id="pane-stats" class="tab-pane stats-panel" role="tabpanel" aria-labelledby="tab-stats" data-tab="stats" hidden>
@@ -609,150 +614,7 @@
           </div>
         </section>
 
-        <section id="pane-logs" class="tab-pane logs-panel" role="tabpanel" aria-labelledby="tab-logs" data-tab="logs" hidden>
-          <header class="settings-head pane-head">
-            <h2 id="logs-title">Logi</h2>
-          </header>
-          <div class="logs-toolbar" role="toolbar" aria-label="Filtr logów">
-            <div class="logs-mode-toggle" role="tablist" aria-label="Tryb logów">
-              <button type="button" class="logs-mode-btn is-active" data-logs-mode="events">Zdarzenia</button>
-              <button type="button" class="logs-mode-btn" data-logs-mode="errors">Błędy</button>
-              <button type="button" class="logs-mode-btn" data-logs-mode="debug">Debug</button>
-            </div>
-            <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
-          </div>
-          <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
-        </section>
-
-        <section id="pane-quick" class="tab-pane quick-panel" role="tabpanel" aria-labelledby="tab-quick" data-tab="quick" hidden>
-          <header class="settings-head pane-head">
-            <h2>Szybkie</h2>
-            <span id="quick-save-hint" class="settings-save-hint" aria-live="polite"></span>
-          </header>
-          <div class="quick-grid">
-            <div class="quick-col quick-col-global">
-              <section class="quick-card panel-card" aria-label="Flota i FS">
-                <h3>
-                  <span data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów.">Flota i FS</span>
-                  <button type="button" class="quick-help" data-tip="Włączanie fal ekspo, ucieczki FS i odkryć FŻ oraz limity slotów." aria-label="Opis: Flota i FS">?</button>
-                </h3>
-                <label class="quick-toggle" data-tip="Włączone: bot wysyła fale ekspedycji z wybranej planety. Wyłączone: nowe fale nie startują, loty w drodze wracają same.">
-                  <span>Ekspedycje</span>
-                  <input type="checkbox" data-setting="expedition_enabled" checked />
-                </label>
-                <button type="button" class="quick-toggle side-fs-link" data-goto-tab="fs" data-tip="Ciągły FS, księżyc wypraw, prędkość i rezerwy deuteru są na karcie FS.">
-                  <span>Ciągły FS</span>
-                  <span class="side-fs-link-go">karta FS</span>
-                </button>
-                <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
-                  <span>Alarmowy FS</span>
-                  <input type="checkbox" data-setting="alarm_fs_enabled" checked />
-                </label>
-                <label class="quick-toggle" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
-                  <span>Odkrycia FŻ</span>
-                  <input type="checkbox" data-setting="lf_discovery_enabled" />
-                </label>
-                <div class="quick-fields">
-                  <label data-tip="Ile slotów floty bot może zająć ekspedycjami. 0 = bez własnego limitu.">
-                    Slotów ekspo
-                    <input type="number" data-setting="expedition_slots_limit" min="0" max="20" step="1" />
-                  </label>
-                  <label data-tip="Ile lotów odkryć FŻ bot może wysłać w jednej fali.">
-                    Slotów odkryć
-                    <input type="number" min="1" max="25" step="1" data-setting="lf_discovery_max_slots" />
-                  </label>
-                </div>
-              </section>
-
-              <section class="quick-card panel-card" aria-label="Hub i Dosył">
-                <h3>
-                  <span data-tip="Dosył z huba FS, zapas surowców i budżet FŻ.">Hub i Dosył</span>
-                  <button type="button" class="quick-help" data-tip="Dosył z huba FS, zapas surowców i budżet FŻ." aria-label="Opis: Hub i Dosył">?</button>
-                </h3>
-                <div class="quick-toggle-grid">
-                  <label class="quick-toggle" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują. Wyłączone: paczki nie lecą, kolejka zostaje tylko do podglądu.">
-                    <span>Dosył</span>
-                    <input type="checkbox" data-setting="dispatch_enabled" />
-                  </label>
-                </div>
-                <div class="quick-fields quick-fields-5">
-                  <label data-tip="Tyle metalu zostaje na hubie i nie idzie w paczki dosyłu.">
-                    Zapas M
-                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_metal" />
-                  </label>
-                  <label data-tip="Tyle kryształu zostaje na hubie i nie idzie w paczki dosyłu.">
-                    Zapas K
-                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_crystal" />
-                  </label>
-                  <label data-tip="Tyle deuteru zostaje na hubie i nie idzie w paczki dosyłu.">
-                    Zapas D
-                    <input type="number" min="0" step="1" data-setting="dispatch_reserve_deuterium" />
-                  </label>
-                  <label data-tip="Na ile minut do przodu bot liczy paczkę dosyłu. Domyślnie 120.">
-                    Horyzont
-                    <input type="number" min="15" max="1440" step="1" data-setting="dispatch_pack_horizon_m" />
-                  </label>
-                  <label data-tip="Ile procent dostępnej puli huba wolno wydać na Formy Życia.">
-                    FŻ %
-                    <input type="number" min="0" max="100" step="1" data-setting="lf_budget_pct" />
-                  </label>
-                </div>
-              </section>
-
-              <section class="quick-card panel-card" aria-label="Rozwój i Badania">
-                <h3>
-                  <span data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów.">Rozwój i Badania</span>
-                  <button type="button" class="quick-help" data-tip="Autobudowa, kolejka badań, dobór 3:2:1, dosył labu i próg nanitów." aria-label="Opis: Rozwój i Badania">?</button>
-                </h3>
-                <div class="quick-toggle-grid">
-                  <label class="quick-toggle" data-tip="Włączone: bot buduje według planu ROI i klika zielone strzałki. Wyłączone: kolejka budów nie jest dokładana ani klikana.">
-                    <span>Autobudowa</span>
-                    <input type="checkbox" data-setting="autobuild_enabled" />
-                  </label>
-                  <label class="quick-toggle" data-tip="Włączone: przy wolnym labie bot startuje badania z ręcznej kolejki. Wyłączone: kolejka czeka, bot nic nie klika w labie.">
-                    <span>Badania (kolejka)</span>
-                    <input type="checkbox" data-setting="autoresearch_enabled" />
-                  </label>
-                  <label class="quick-toggle" data-tip="Włączone: gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie 3:2:1. Wyłączone: pusta kolejka oznacza, że lab stoi.">
-                    <span>Dobór 3:2:1</span>
-                    <input type="checkbox" data-setting="auto_research_enabled" />
-                  </label>
-                  <label class="quick-toggle" data-tip="Włączone: hub dosyła surowce na badania planety labu. Wyłączone: badania nie generują dosyłu.">
-                    <span>Dosył badań</span>
-                    <input type="checkbox" data-setting="research_hub_enabled" />
-                  </label>
-                </div>
-                <div class="quick-fields">
-                  <label data-tip="Gdy następna kopalnia trwa dłużej niż ten próg, plan ROI bierze nanity. 0 = tylko spłata.">
-                    Nanity min
-                    <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-                  </label>
-                </div>
-              </section>
-            </div>
-
-            <div class="quick-col quick-col-planets">
-              <section class="quick-card panel-card quick-card-lf" aria-label="Planety">
-                <h3>
-                  <span data-tip="Szybkie przełączniki każdej planety: budowa, dosył, FŻ, hub, ekspo, lab i źródło odkryć.">Planety</span>
-                  <button type="button" class="quick-help" data-tip="Szybkie przełączniki każdej planety: budowa, dosył, FŻ, hub, ekspo, lab i źródło odkryć." aria-label="Opis: Planety">?</button>
-                </h3>
-                <div class="quick-lf-head">
-                  <label class="quick-toggle" data-tip="Włączone: bot buduje bazę FŻ i wybrane technologie na planetach z Autobudową FŻ. Wyłączone: kolejka FŻ nie jest klikana.">
-                    <span>Formy Życia (budowa)</span>
-                    <input type="checkbox" data-setting="lf_build_enabled" />
-                  </label>
-                  <button type="button" id="quick-lf-scan" class="btn calc-btn planets-sync-btn lf-scan-btn" data-tip="W wolnej chwili bot odczyta budynki i badania FŻ wybranej albo aktywnej planety.">Skan FŻ</button>
-                </div>
-                <div id="quick-planet-table" class="quick-planet-table" aria-label="Planety">
-                  <p class="muted">Brak planet — uruchom bota.</p>
-                </div>
-              </section>
-            </div>
-          </div>
-        </section>
-
-        <section id="pane-settings" class="tab-pane settings-panel-inline" role="tabpanel" aria-labelledby="tab-settings" data-tab="settings" hidden>
+        <section id="pane-settings" class="tab-pane settings-panel-inline" role="tabpanel" aria-labelledby="btn-settings" data-tab="settings" hidden>
           <header class="settings-head pane-head">
             <h2 id="settings-title">Ustawienia</h2>
             <span id="settings-save-hint" class="settings-save-hint" aria-live="polite"></span>
@@ -760,15 +622,6 @@
           <p class="hint settings-hint">Zmiana pola zapisuje się od razu — bez przycisku Zapisz.</p>
           <div id="settings-overlay" class="settings-inline">
             <div class="settings-groups">
-              <section class="settings-group" data-group="sim">
-                <h3>Symulacja ROI</h3>
-                <div class="settings-grid">
-                  <label class="span-2">Nanity gdy następna eko dłuższa niż (min)
-                    <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-                  </label>
-                </div>
-                <p class="hint">Czas samej kopalni. Domyślnie 300. 0 = tylko test spłaty.</p>
-              </section>
               <section class="settings-group" data-group="account">
                 <h3>Konto i uniwersum</h3>
                 <div class="settings-grid">
@@ -781,18 +634,16 @@
                   <label>Host uniwersum (np. s278-pl)
                     <input type="text" data-setting="universe_host" autocomplete="off" />
                   </label>
-                  <label>Login (auto-login później)
-                    <input type="text" data-setting="account_user" autocomplete="username" />
-                  </label>
-                  <label>Hasło
-                    <input type="password" data-setting="account_password" autocomplete="current-password" />
+                  <label class="side-task" data-tip="Włączone: bot startuje sam po otwarciu panelu. Wyłączone: trzeba kliknąć Start.">
+                    <span class="side-task-label">Autostart</span>
+                    <input type="checkbox" data-setting="bot_autostart_on_gui_launch" checked />
                   </label>
                 </div>
               </section>
 
               <section class="settings-group discord-notify-card" data-group="discord">
                 <h3>Powiadomienia Discord</h3>
-                <p class="hint">Token i kanał zapisują się tutaj. Zmiana działa po restarcie panelu. Filtry poniżej dotyczą tylko Discorda. Logi na dysku zostają zawsze. Alarm ATAK / FS jest zawsze włączony.</p>
+                <p class="hint restart-note">Token i kanał: działa po restarcie Chrome/panelu. Filtry poniżej dotyczą tylko Discorda. Logi na dysku zostają zawsze. Alarm ATAK / FS jest zawsze włączony.</p>
                 <div class="settings-grid discord-connect-grid">
                   <label class="span-2">Token bota
                     <input type="text" data-setting="discord_token" autocomplete="off" spellcheck="false" />
@@ -820,7 +671,7 @@
                     <input type="checkbox" data-setting="discord_notify_dispatch" checked />
                     <span>
                       <b>Dosył / Hub</b>
-                      <small>paczki, zwózka, zmiana huba, doloty</small>
+                      <small>paczki, zmiana huba, doloty</small>
                     </span>
                   </label>
                   <label class="discord-notify-row">
@@ -847,27 +698,9 @@
                 </div>
               </section>
 
-              <section class="settings-group" data-group="eventbox">
-                <h3>Eventbox / lista lotów</h3>
-                <p class="hint">Co ile minut bot sprawdza eventbox. Bez ataku rzadziej, przy ataku częściej. Domyślnie 10–15 i 1–3.</p>
-                <div class="settings-grid">
-                  <label>Bez ataku min (min)
-                    <input type="number" data-setting="eventbox_interval_min_m" min="0" step="0.1" />
-                  </label>
-                  <label>Bez ataku max (min)
-                    <input type="number" data-setting="eventbox_interval_max_m" min="0" step="0.1" />
-                  </label>
-                  <label>Przy ataku min (min)
-                    <input type="number" data-setting="eventbox_alert_min_m" min="0" step="0.1" />
-                  </label>
-                  <label>Przy ataku max (min)
-                    <input type="number" data-setting="eventbox_alert_max_m" min="0" step="0.1" />
-                  </label>
-                </div>
-              </section>
-
               <section class="settings-group" data-group="chrome">
                 <h3>Chrome / CDP</h3>
+                <p class="hint restart-note">działa po restarcie Chrome/panelu</p>
                 <div class="settings-grid">
                   <label class="span-2">Lobby URL
                     <input type="text" data-setting="lobby_url" autocomplete="off" />
@@ -903,7 +736,25 @@
     </aside>
   </div>
 
+  <div id="logs-drawer" class="logs-drawer" hidden aria-label="Logi">
+    <header class="settings-head pane-head">
+      <h2 id="logs-title">Logi</h2>
+      <button type="button" id="logs-close" class="btn" title="Zamknij">Zamknij</button>
+    </header>
+    <div class="logs-toolbar" role="toolbar" aria-label="Filtr logów">
+      <div class="logs-mode-toggle" role="tablist" aria-label="Tryb logów">
+        <button type="button" class="logs-mode-btn is-active" data-logs-mode="events">Zdarzenia</button>
+        <button type="button" class="logs-mode-btn" data-logs-mode="errors">Błędy</button>
+        <button type="button" class="logs-mode-btn" data-logs-mode="debug">Debug</button>
+      </div>
+      <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+    </div>
+    <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs121"></script>
+  <script src="/js/icons.js?v=fund3"></script>
+  <script src="/js/store.js?v=fund3"></script>
+  <script src="/js/panel.js?v=fund3"></script>
 </body>
 </html>

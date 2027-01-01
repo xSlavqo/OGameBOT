@@ -27,9 +27,6 @@ _DEFAULTS: dict[str, Any] = {
     "chrome_profile_dir": "chrome-ogame-profil",
     "cdp_url": "http://127.0.0.1:9223",
     "cdp_port": 9223,
-    # Opcjonalnie: auto-login później
-    "account_user": "",
-    "account_password": "",
     # Wybór konta w lobby (nazwa uniwersum z listy, np. West)
     "universe_name": "",
     # Opcjonalnie: doprecyzuj gracza gdy kilka kont na tym samym uni
