@@ -784,8 +784,28 @@ def merge_moon_hops(
                 )
             row["stop_s"] = stop_s
             row["stop_min"] = round(stop_s / 60.0, 1) if stop_s else 0
+            # Po zdjęciu wspólnego hopa paliwo licz tylko z odcinków, które zostały.
+            planet_d = 0
+            if str(row.get("kind") or "") == "planet" and account is not None:
+                planet = account.planet(str(row.get("place_id") or ""))
+                planet_d = int(getattr(planet, "deuterium", 0) or 0) if planet is not None else 0
+            row["fuel"] = _fuel_split(kept, planet_d, 0, start_on_moon=str(row.get("kind") or "") == "moon")
+            last_to = str(kept[-1].get("to_id") or kept[-1].get("to") or "")
+            if lead_eta_of and last_to in lead_eta_of and float(lead_eta_of.get(last_to) or 0) > 0:
+                before_s = float(lead_eta_of[last_to]) - float(kept[-1].get("arrive_at") or 0)
+                kept[-1]["before_lead_s"] = before_s
+                kept[-1]["before_lead_min"] = round(before_s / 60.0, 1) if before_s > 0 else 0
+                row["before_lead_s"] = before_s
+                row["before_lead_min"] = round(before_s / 60.0, 1) if before_s > 0 else 0
+            else:
+                kept[-1]["before_lead_s"] = 0
+                kept[-1]["before_lead_min"] = 0
+                row["before_lead_s"] = 0
+                row["before_lead_min"] = 0
+            row["warnings"] = list(row.get("warnings") or []) + ["dalej jeden lot z księżyca"]
         else:
             row["warnings"] = list(row.get("warnings") or []) + ["dalej jeden lot z księżyca"]
+            row["fuel"] = {}
         new_rows.append(row)
     new_rows.extend(merged_out)
     return new_rows, merged_out
