@@ -4925,6 +4925,26 @@ dd.alert {
 .stats-nav-pill.down { background: #3a2020; border-color: #7a3d3d; color: #f0a8a8; }
 .stats-empty-card { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.84rem; }
 
+.stats-days { display: inline-flex; gap: 0.35rem; }
+.stats-days-btn {
+  border: 1px solid #334058;
+  background: #1a2434;
+  color: #c5d0df;
+  border-radius: 8px;
+  padding: 0.28rem 0.7rem;
+  cursor: pointer;
+}
+.stats-days-btn.is-on { border-color: #4fb3ff; color: #fff; background: #1d3a55; }
+.stats-chart { width: 100%; height: 240px; }
+.stats-foot { margin: 0.4rem 0 0; color: #c5d0df; font-size: 0.86rem; }
+.stats-outcomes { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.stats-outcome {
+  border: 1px solid #334058;
+  border-radius: 8px;
+  padding: 0.35rem 0.6rem;
+  background: #141c28;
+}
+
 .stats-history-wrap {
   overflow: auto;
   border: 1px solid #334058;

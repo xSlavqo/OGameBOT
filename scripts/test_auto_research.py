@@ -19,6 +19,10 @@ from backend.bot.core.state.settings import begin_test_settings
 
 begin_test_settings()
 
+from backend.bot.log.logger import begin_test_logs
+
+begin_test_logs()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.locks import research_blocked_until

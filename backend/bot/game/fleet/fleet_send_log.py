@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from backend.bot.game.fleet.fs_gather import _fmt_ships
 from backend.bot.log import logger
 
 _return_logged: set[str] = set()
@@ -25,24 +24,46 @@ def fleet_id_text(fleet_id: str, reason: str = "") -> str:
     return f"ID: brak ({why})"
 
 
+def fmt_int(n: Any) -> str:
+    try:
+        value = int(n or 0)
+    except (TypeError, ValueError):
+        value = 0
+    sign = "-" if value < 0 else ""
+    digits = str(abs(value))
+    parts = []
+    while digits:
+        parts.append(digits[-3:])
+        digits = digits[:-3]
+    return sign + " ".join(reversed(parts))
+
+
 def cargo_text(cargo: dict[str, Any] | None) -> str:
     bag = cargo or {}
     metal = int(bag.get("metal") or bag.get("cargo_metal") or 0)
     crystal = int(bag.get("crystal") or bag.get("cargo_crystal") or 0)
     deut = int(bag.get("deuterium") or bag.get("cargo_deuterium") or 0)
-    return f"M{metal} K{crystal} D{deut}"
+    return f"M {fmt_int(metal)} · K {fmt_int(crystal)} · D {fmt_int(deut)}"
 
 
 def ships_text(ships: dict[str, int] | dict[int, int] | None) -> str:
-    raw: dict[str, int] = {}
+    from backend.bot.game.expeditions.compose import SHIP_META
+
+    bits = []
+    items = []
     for key, value in (ships or {}).items():
         try:
+            sid = int(key)
             n = int(value or 0)
         except (TypeError, ValueError):
             continue
         if n > 0:
-            raw[str(key)] = n
-    return _fmt_ships(raw)
+            items.append((sid, n))
+    items.sort(key=lambda row: row[0])
+    for sid, n in items:
+        short = str((SHIP_META.get(sid) or {}).get("short") or sid)
+        bits.append(f"{short} {fmt_int(n)}")
+    return " · ".join(bits) if bits else "—"
 
 
 def log_gather_send(

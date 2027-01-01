@@ -19,6 +19,10 @@ from backend.bot.core.state.settings import begin_test_settings
 
 begin_test_settings()
 
+from backend.bot.log.logger import begin_test_logs
+
+begin_test_logs()
+
 from backend.bot.game.account import store
 from backend.bot.game.account.demand import window_steps
 from backend.bot.game.account.dispatch import _building_n, _work_s

@@ -18,8 +18,6 @@ from backend.bot.game.expeditions.compose import SHIP_META
 PROJECT_DIR = Path(__file__).resolve().parents[4]
 REPORTS_PATH = PROJECT_DIR / "runtime" / "expo_reports.json"
 
-_RECENT_MAX = 2000
-
 SHIP_LABELS = {sid: meta["short"] for sid, meta in SHIP_META.items()}
 
 
@@ -77,7 +75,6 @@ def add_if_new(report: dict[str, Any]) -> bool:
         row = _normalize(report)
         _reports.insert(0, row)
         _by_id.add(msg_id)
-        del _reports[_RECENT_MAX:]
         _rebuild_ids()
         _persist()
         return True
@@ -349,7 +346,7 @@ def _ensure_loaded() -> None:
             seen.add(msg_id)
             cleaned.append(_normalize(row))
     _reports.clear()
-    _reports.extend(cleaned[:_RECENT_MAX])
+    _reports.extend(cleaned)
     _rebuild_ids()
     _loaded = True
     if dropped:

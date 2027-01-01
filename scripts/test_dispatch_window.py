@@ -16,6 +16,10 @@ from backend.bot.core.state.settings import begin_test_settings
 
 begin_test_settings()
 
+from backend.bot.log.logger import begin_test_logs
+
+begin_test_logs()
+
 from backend.bot.game.account.dispatch import arrival_in_window
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.plan_list import build_plan_list

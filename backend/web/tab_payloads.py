@@ -68,6 +68,8 @@ def fs_tab_extra(payload: dict[str, Any], account: Any) -> dict[str, Any]:
         live = get_live_snapshot() or {}
     except Exception:
         live = {}
+    from backend.bot.game.account.place_names import rewrite_game_place
+
     own = []
     for trip in live.get("trips") or []:
         if not isinstance(trip, dict):
@@ -85,8 +87,8 @@ def fs_tab_extra(payload: dict[str, Any], account: Any) -> dict[str, Any]:
             {
                 "fleet_id": str(trip.get("fleet_id") or trip.get("trip_id") or ""),
                 "role": str(trip.get("role") or "ręczny"),
-                "origin": str(trip.get("origin") or trip.get("origin_name") or ""),
-                "dest": str(trip.get("dest") or trip.get("dest_name") or ""),
+                "origin": rewrite_game_place(str(trip.get("origin") or trip.get("origin_name") or "")),
+                "dest": rewrite_game_place(str(trip.get("dest") or trip.get("dest_name") or "")),
                 "dep_at": trip.get("dep_at"),
                 "arr_at": trip.get("arr_at"),
                 "ret_at": trip.get("ret_at"),
@@ -399,6 +401,34 @@ def _early_window() -> int:
         return 300
 
 
+def _step_start_from_axis(account: Any, pid: str, step: str, arr_at: float | None) -> float | None:
+    """Start kroku: z osi/kolejki, albo lądowanie dosyłu. Inaczej pusto → panel pisze „po dosyle”."""
+    label = str(step or "").strip().lower()
+    planet = account.planet(pid) if pid and hasattr(account, "planet") else None
+    queues = []
+    if planet is not None:
+        queues.extend(list(getattr(planet, "build_queue", None) or []))
+        queues.extend(list(getattr(planet, "ship_queue", None) or []))
+    last_end = 0.0
+    for item in queues:
+        if not isinstance(item, dict):
+            continue
+        end = _float(item.get("end_at") or item.get("end"))
+        if end > last_end:
+            last_end = end
+        name = str(item.get("label") or item.get("name") or "").strip().lower()
+        start = _float(item.get("start_at") or item.get("start"))
+        if label and name and (label in name or name in label) and start > 0:
+            return start
+    if last_end > 0:
+        if arr_at and arr_at > last_end:
+            return float(arr_at)
+        return last_end
+    if arr_at and arr_at > 0:
+        return float(arr_at)
+    return None
+
+
 def _pack_row(
     account: Any,
     pid: str,
@@ -416,6 +446,8 @@ def _pack_row(
         name = planet_label(planet)
     name = name or str(row.get("name") or row.get("place") or pid)
     step_start = _float(row.get("step_start_at")) or None
+    if not step_start:
+        step_start = _step_start_from_axis(account, pid, str(row.get("next_label") or row.get("step") or ""), arr_at)
     return {
         "planet_id": pid,
         "planet": name,

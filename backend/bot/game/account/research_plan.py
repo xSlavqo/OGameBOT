@@ -441,6 +441,55 @@ def research_click_on(account: Any) -> bool:
     return bool(getattr(settings, "auto_research_enabled", False))
 
 
+def auto_idle_why(account: Any) -> str:
+    """Prawdziwy powód, czemu automat nie bierze badania. Bez zmiany limitów."""
+    from backend.bot.core.state.settings import settings
+
+    if not bool(getattr(settings, "auto_research_enabled", False)):
+        return "moduł badań wyłączony"
+    caps = auto_max_levels()
+    hours_cap = auto_max_hours()
+    msbn_cap = msbn_auto_cap(account)
+    after = researches_after_queue(account)
+    hours_block = ""
+    req_block = ""
+    open_n = 0
+    for item_id in RESEARCH:
+        cap = int(caps.get(int(item_id), 0) or 0)
+        current = int(after.get(int(item_id), 0) or 0)
+        if cap <= 0 or current >= cap:
+            continue
+        open_n += 1
+        if int(item_id) == _IRN and current >= msbn_cap:
+            continue
+        if not research_reqs_ok(account, int(item_id), levels=after):
+            if not req_block:
+                req_block = f"{RESEARCH[item_id][1]}: brak wymagań"
+            continue
+        job = {
+            "id": int(item_id),
+            "kind": "one",
+            "from": current,
+            "to": current + 1,
+            "name": str(RESEARCH[item_id][1]),
+        }
+        seconds = int(job_cost(account, job).get("seconds") or 0)
+        if hours_cap > 0 and seconds > hours_cap * 3600 + 1e-6:
+            hours = seconds / 3600.0
+            hours_block = (
+                f"{job['name']} {job['to']} trwa "
+                f"{str(round(hours, 1)).replace('.', ',')} h, limit {str(hours_cap).replace('.', ',')} h"
+            )
+            continue
+    if hours_block:
+        return hours_block
+    if req_block:
+        return req_block
+    if open_n <= 0:
+        return "wszystkie badania na limicie"
+    return "brak kandydata"
+
+
 def auto_status(account: Any) -> dict[str, Any]:
     """Status do panelu WWW: następne badanie albo powód czekania."""
     from backend.bot.core.state.settings import settings
@@ -454,7 +503,7 @@ def auto_status(account: Any) -> dict[str, Any]:
         wait = "kolejka ręczna"
         nxt = next_open_job(account)
     elif not enabled:
-        wait = "autobadanie wyłączone"
+        wait = "moduł badań wyłączony"
     elif account.research_queue:
         wait = "trwa badanie"
     elif labs_hold_research(account) or blocked_until > time.time() + 1e-6:
@@ -462,7 +511,7 @@ def auto_status(account: Any) -> dict[str, Any]:
     else:
         nxt = pick_auto_job(account)
         if nxt is None:
-            wait = "brak kandydata"
+            wait = auto_idle_why(account)
     if nxt is not None and not wait:
         wait = ""
     cost = job_cost(account, nxt) if nxt is not None else None

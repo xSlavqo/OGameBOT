@@ -158,6 +158,12 @@ def append_fs_leg(state: dict[str, Any], prev: dict[str, Any] | None = None) -> 
         body["legs"] = legs
         return
     fleet_id = str(body.get("fleet_id") or body.get("cargo_fleet_id") or "")
+    try:
+        from backend.bot.game.fleet.fs_value_history import record_landing
+
+        record_landing(body, old)
+    except Exception:
+        pass
     if legs:
         last = legs[-1]
         if str(last.get("fleet_id") or "") == fleet_id and abs(float(last.get("arr_at") or 0) - arr_at) < 1.0:
@@ -320,8 +326,10 @@ def stamp_trip_times(trip: dict[str, Any], *, role: str) -> dict[str, Any]:
     ret_at = _float(ret.get("end_at") or ret.get("arrival_time"))
     row["fleet_id"] = str(row.get("fleet_id") or row.get("trip_id") or "")
     row["mission"] = str(row.get("mission_label") or row.get("mission_type") or "")
-    row["origin"] = str(row.get("origin_name") or row.get("origin_coords") or "")
-    row["dest"] = str(row.get("dest_name") or row.get("dest_coords") or "")
+    from backend.bot.game.account.place_names import rewrite_game_place
+
+    row["origin"] = rewrite_game_place(str(row.get("origin_name") or row.get("origin_coords") or ""))
+    row["dest"] = rewrite_game_place(str(row.get("dest_name") or row.get("dest_coords") or ""))
     row["dep_at"] = dep_at or None
     row["arr_at"] = arr_at or None
     row["ret_at"] = ret_at or None

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs5" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs6" />
 </head>
 <body>
   <div class="layout">
@@ -595,31 +595,13 @@
         <section id="pane-stats" class="tab-pane stats-panel" role="tabpanel" aria-labelledby="tab-stats" data-tab="stats" hidden>
           <header class="settings-head pane-head">
             <h2 id="stats-title">Statystyki</h2>
-            <label class="stats-period-wrap">
-              Okres
-              <select id="stats-period" aria-label="Okres podsumowania">
-                <option value="all" selected>Wszystko</option>
-                <option value="today">Dziś (0–24)</option>
-                <option value="yesterday">Ostatni dzień</option>
-                <option value="days2">2 dni</option>
-                <option value="week">Tydzień</option>
-                <option value="month">Miesiąc</option>
-              </select>
-            </label>
+            <div class="stats-days" role="group" aria-label="Okres">
+              <button type="button" class="stats-days-btn is-on" data-stats-days="7">7 dni</button>
+              <button type="button" class="stats-days-btn" data-stats-days="30">30 dni</button>
+            </div>
           </header>
-          <div class="chrome-tabs chrome-subtabs" role="tablist" aria-label="Statystyki">
-            <button type="button" class="chrome-tab stats-tab is-active" data-stats-tab="summary" role="tab" aria-selected="true">Podsumowanie</button>
-            <button type="button" class="chrome-tab stats-tab" data-stats-tab="history" role="tab" aria-selected="false">Historia ekspo</button>
-          </div>
-          <div id="stats-summary" class="stats-pane" data-stats-pane="summary">
-            <div id="stats-summary-body" class="stats-body">
-              <p class="fleets-empty">Brak raportów ekspo.</p>
-            </div>
-          </div>
-          <div id="stats-history" class="stats-pane" data-stats-pane="history" hidden>
-            <div id="stats-history-body" class="stats-body">
-              <p class="fleets-empty">Brak raportów ekspo.</p>
-            </div>
+          <div id="stats-body" class="stats-body">
+            <p class="fleets-empty">Ładuję statystyki…</p>
           </div>
         </section>
 
@@ -762,9 +744,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/icons.js?v=tabs5"></script>
-  <script src="/js/clock.js?v=tabs5"></script>
-  <script src="/js/store.js?v=tabs5"></script>
-  <script src="/js/panel.js?v=tabs5"></script>
+  <script src="/js/icons.js?v=tabs6"></script>
+  <script src="/js/clock.js?v=tabs6"></script>
+  <script src="/js/store.js?v=tabs6"></script>
+  <script src="/js/panel.js?v=tabs6"></script>
 </body>
 </html>

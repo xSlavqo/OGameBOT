@@ -193,25 +193,14 @@ def create_app(runner: Any) -> FastAPI:
         return {"ok": ok, "message": message}
 
     @app.get("/api/stats")
-    def stats(period: str = "all") -> dict[str, Any]:
-        """Statystyki ekspo i odkryć FŻ. period: today | week | all | …"""
-        from backend.bot.game.expeditions.lf_reports import (
-            aggregate_lf_stats,
-            get_all_reports as get_all_lf_reports,
-        )
-        from backend.bot.game.expeditions.reports import aggregate_stats, get_all_reports
+    def stats(days: int = 7, period: str = "") -> dict[str, Any]:
+        """Statystyki wypraw z pełnej historii. days: 7 albo 30."""
+        from backend.web.stats_payload import build_stats
 
-        p = str(period or "all").strip() or "all"
-        expo_rows = get_all_reports()
-        lf_rows = get_all_lf_reports()
-        return {
-            "ok": True,
-            "period": p,
-            "expo": aggregate_stats(expo_rows, period=p),
-            "lf_discovery": aggregate_lf_stats(lf_rows, period=p),
-            "reports": expo_rows[:300],
-            "lf_reports": lf_rows[:300],
-        }
+        span = 30 if int(days or 7) >= 30 or str(period or "") in ("month", "30") else 7
+        if str(period or "") in ("week", "7"):
+            span = 7
+        return build_stats(span)
 
     @app.post("/api/stats/clear")
     def stats_clear() -> dict[str, Any]:

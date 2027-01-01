@@ -614,9 +614,8 @@ function flightMetaHtml(t) {
   return `<div class="flight-meta">${id}${badge}</div>`;
 }
 
-let _statsReports = [];
-let _statsLfReports = [];
-let _statsPeriod = "all";
+let _statsDays = 7;
+let _statsCharts = {};
 
 const RESULT_LABELS = {
   nothing: "Nic",
@@ -955,12 +954,136 @@ function renderLfStatsCard(reports) {
     </section>`;
 }
 
+function statsChart(id) {
+  const el = document.getElementById(id);
+  if (!el || typeof echarts === "undefined") return null;
+  if (_statsCharts[id]) return _statsCharts[id];
+  _statsCharts[id] = echarts.init(el);
+  return _statsCharts[id];
+}
+
+function renderStatsCharts(data) {
+  const loot = Array.isArray(data.loot_days) ? data.loot_days : [];
+  const ships = Array.isArray(data.ships_days) ? data.ships_days : [];
+  const labels = loot.map((row) => row.label);
+  const lootChart = statsChart("stats-loot-chart");
+  if (lootChart) {
+    lootChart.setOption({
+      backgroundColor: "transparent",
+      tooltip: { trigger: "axis" },
+      legend: { data: ["Metal", "Kryształ", "Deuter"], textStyle: { color: "#c5d0df" } },
+      grid: { left: 48, right: 16, top: 36, bottom: 28 },
+      xAxis: { type: "category", data: labels, axisLabel: { color: "#9aabc0" } },
+      yAxis: { type: "value", axisLabel: { color: "#9aabc0" } },
+      series: [
+        { name: "Metal", type: "bar", stack: "loot", data: loot.map((row) => row.metal), itemStyle: { color: "#aab6c6" } },
+        { name: "Kryształ", type: "bar", stack: "loot", data: loot.map((row) => row.crystal), itemStyle: { color: "#4fb3ff" } },
+        { name: "Deuter", type: "bar", stack: "loot", data: loot.map((row) => row.deuterium), itemStyle: { color: "#2fe0b4" } },
+      ],
+    });
+  }
+  const shipChart = statsChart("stats-ships-chart");
+  if (shipChart) {
+    shipChart.setOption({
+      backgroundColor: "transparent",
+      tooltip: {
+        trigger: "axis",
+        formatter(items) {
+          const idx = items && items[0] ? items[0].dataIndex : 0;
+          const row = ships[idx] || {};
+          const bits = [`${row.label || ""}`, `Pancerniki: ${fmtNum(row.pancernik || 0)}`, `reszta: ${fmtNum(row.other || 0)}`];
+          const extra = row.other_by || {};
+          Object.keys(extra)
+            .sort()
+            .forEach((name) => bits.push(`${name}: ${fmtNum(extra[name])}`));
+          return bits.join("<br>");
+        },
+      },
+      legend: { data: ["Pancerniki", "reszta"], textStyle: { color: "#c5d0df" } },
+      grid: { left: 48, right: 16, top: 36, bottom: 28 },
+      xAxis: { type: "category", data: ships.map((row) => row.label), axisLabel: { color: "#9aabc0" } },
+      yAxis: { type: "value", axisLabel: { color: "#9aabc0" } },
+      series: [
+        { name: "Pancerniki", type: "bar", data: ships.map((row) => row.pancernik), itemStyle: { color: "#b48cff" } },
+        { name: "reszta", type: "bar", data: ships.map((row) => row.other), itemStyle: { color: "#5b6472" } },
+      ],
+    });
+  }
+  const fsChart = statsChart("stats-fs-chart");
+  if (fsChart) {
+    const pts = Array.isArray(data.fs_points) ? data.fs_points : [];
+    fsChart.setOption({
+      backgroundColor: "transparent",
+      tooltip: { trigger: "axis" },
+      grid: { left: 64, right: 16, top: 24, bottom: 28 },
+      xAxis: {
+        type: "category",
+        data: pts.map((row) => clock(row.arr_at, true)),
+        axisLabel: { color: "#9aabc0" },
+      },
+      yAxis: { type: "value", axisLabel: { color: "#9aabc0" } },
+      series: [
+        {
+          name: "metal_eq",
+          type: "line",
+          data: pts.map((row) => Math.round(row.metal_eq || 0)),
+          itemStyle: { color: "#b48cff" },
+          lineStyle: { color: "#b48cff" },
+          symbolSize: 8,
+        },
+      ],
+    });
+  }
+}
+
+async function refreshStats() {
+  const box = document.getElementById("stats-body");
+  if (!box) return;
+  try {
+    const data = await (await fetch(`/api/stats?days=${_statsDays}`, { cache: "no-store" })).json();
+    const gap = String(data.gap_note || "");
+    const fromTxt = data.history_from_label ? `dane od ${data.history_from_label}` : "brak historii";
+    const lootSum = data.loot_sum || {};
+    const lootAvg = data.loot_avg || {};
+    const outcomes = (data.outcomes || [])
+      .map(
+        (row) =>
+          `<div class="stats-outcome"><b>${esc(row.name)}</b> ${esc(fmtNum(row.count))} · ${esc(String(row.pct).replace(".", ","))}%</div>`
+      )
+      .join("");
+    box.innerHTML = `
+      <p class="hint">${esc(fromTxt)}${gap ? " · " + esc(gap) : ""} · raportów w okresie: ${esc(fmtNum(data.reports || 0))}</p>
+      <section class="stats-card">
+        <div class="stats-card-head"><h3>Łup z wypraw na dobę</h3></div>
+        <div id="stats-loot-chart" class="stats-chart"></div>
+        <p class="stats-foot">Suma: M ${esc(fmtNum(lootSum.metal))} · K ${esc(fmtNum(lootSum.crystal))} · D ${esc(fmtNum(lootSum.deuterium))}
+          · średnio na dobę: M ${esc(fmtNum(Math.round(lootAvg.metal || 0)))} · K ${esc(fmtNum(Math.round(lootAvg.crystal || 0)))} · D ${esc(fmtNum(Math.round(lootAvg.deuterium || 0)))}</p>
+      </section>
+      <section class="stats-card">
+        <div class="stats-card-head"><h3>Znalezione statki na dobę</h3><span class="stats-card-tag">Pancerniki ${esc(fmtNum(data.pancernik_sum || 0))}</span></div>
+        <div id="stats-ships-chart" class="stats-chart"></div>
+      </section>
+      <section class="stats-card">
+        <div class="stats-card-head"><h3>Wyniki wypraw</h3></div>
+        <div class="stats-outcomes">${outcomes}</div>
+      </section>
+      <section class="stats-card">
+        <div class="stats-card-head"><h3>Wartość floty FS</h3><span class="stats-card-tag">${esc(data.fs_note || "")}</span></div>
+        <div id="stats-fs-chart" class="stats-chart"></div>
+      </section>`;
+    _statsCharts = {};
+    renderStatsCharts(data);
+  } catch (_) {
+    box.innerHTML = `<p class="fleets-empty">Nie udało się wczytać statystyk.</p>`;
+  }
+}
+
 function renderStatsSummary(reports) {
   const box = document.getElementById("stats-summary-body");
   if (!box) return;
-  const filtered = filterReportsByPeriod(reports, _statsPeriod);
+  const filtered = filterReportsByPeriod(reports, "all");
   const stats = aggregateReports(filtered);
-  const lfCard = renderLfStatsCard(_statsLfReports);
+  const lfCard = "";
   if (!stats.reports) {
     box.innerHTML = `<div class="stats-summary"><p class="fleets-empty">Brak raportów w tym okresie.</p>${lfCard}</div>`;
     return;
@@ -1105,33 +1228,15 @@ function renderStatsHistory(reports) {
     </div>`;
 }
 
-function renderStatsPanel(reports, lfReports) {
-  _statsReports = Array.isArray(reports) ? reports : [];
-  if (lfReports !== undefined) {
-    _statsLfReports = Array.isArray(lfReports) ? lfReports : [];
-  }
-  renderStatsSummary(_statsReports);
-  renderStatsHistory(_statsReports);
+function renderStatsPanel() {
+  refreshStats();
 }
 
 function openStats() {
-  renderStatsPanel(_statsReports);
+  refreshStats();
 }
 
 function closeStats() {}
-
-function setStatsTab(name) {
-  const tab = String(name || "summary");
-  document.querySelectorAll(".stats-tab").forEach((btn) => {
-    const on = btn.getAttribute("data-stats-tab") === tab;
-    btn.classList.toggle("is-active", on);
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  document.querySelectorAll(".stats-pane").forEach((pane) => {
-    pane.hidden = pane.getAttribute("data-stats-pane") !== tab;
-  });
-}
 
 function formatClock(ts) {
   const n = Number(ts);
@@ -2037,7 +2142,7 @@ async function refreshFleets() {
   try {
     const data = await (await fetch("/api/fleets")).json();
     renderFleets(data);
-    renderStatsPanel(data.recent_reports || [], data.recent_lf_reports || []);
+    if (typeof activeTab !== "undefined" && activeTab === "stats") refreshStats();
   } catch (err) {
     /* panel może jeszcze nie mieć danych */
   }
@@ -4156,19 +4261,15 @@ document.querySelectorAll("[data-goto-tab]").forEach((btn) => {
   });
 });
 
-document.querySelectorAll(".stats-tab").forEach((btn) => {
+document.querySelectorAll("[data-stats-days]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    setStatsTab(btn.getAttribute("data-stats-tab"));
+    _statsDays = Number(btn.getAttribute("data-stats-days")) === 30 ? 30 : 7;
+    document.querySelectorAll("[data-stats-days]").forEach((other) => {
+      other.classList.toggle("is-on", other === btn);
+    });
+    refreshStats();
   });
 });
-
-const statsPeriod = document.getElementById("stats-period");
-if (statsPeriod) {
-  statsPeriod.addEventListener("change", () => {
-    _statsPeriod = String(statsPeriod.value || "all");
-    renderStatsPanel(_statsReports);
-  });
-}
 
 document.querySelectorAll(".calc-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -8949,7 +9050,7 @@ function researchHeaderNote(data) {
   const labs = researchBlockingLabs(data);
   if (labs.length) return `wstrzymane — laby (${labs.length})`;
   const wait = String(((data && data.auto) || {}).wait || "");
-  if (wait === "czeka na Laby w planie" || wait === "czeka na budowę labu") return wait;
+  if (wait) return wait;
   return "lab wolny";
 }
 
@@ -10919,8 +11020,9 @@ function miniResHtml(m, k, d) {
 
 function dispatchRowBodyHtml(d, fallbackWhat) {
   const row = d || {};
+  const dest = String(row.planet || row.to || "").trim();
   return (
-    escText((row.from || "hub") + " → ") +
+    escText((row.from || "hub") + " → " + (dest || "—") + " ") +
     miniResHtml(row.metal, row.crystal, row.deuterium) +
     (row.step || fallbackWhat ? ` · ${escText(row.step || fallbackWhat)}` : "") +
     (row.dep_at ? ` · wylot ${escText(clock(row.dep_at))}` : "") +
@@ -10946,7 +11048,7 @@ function dispatchGroupRowHtml(row) {
   const body =
     escText((row.planet || "") + " · ") +
     dispatchRowBodyHtml(row, row.step || "dosył") +
-    (start > 0 ? ` · start kroku ${escText(clock(start))}` : "");
+    (start > 0 ? ` · start kroku ${escText(clock(start))}` : " · start kroku po dosyle");
   return (
     `<div class="plan-row kind-dispatch">` +
     `<div class="plan-line">` +

@@ -672,17 +672,47 @@ def _ids_on_eventlist() -> set[str]:
     return ids
 
 
+def _fleet_ships_total(fleet: dict[str, Any]) -> int:
+    total = int(fleet.get("ships_total") or 0)
+    if total > 0:
+        return total
+    ships = fleet.get("ships") if isinstance(fleet.get("ships"), dict) else {}
+    n = 0
+    for value in ships.values():
+        try:
+            n += int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    return n
+
+
+def _ships_total(ships: dict | None) -> int:
+    n = 0
+    for value in (ships or {}).values():
+        try:
+            n += int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    return n
+
+
 def _match_new_transport(
     fleets: list | None,
     *,
     origin_coords: str,
     dest_coords: str,
     before_ids: set[str],
+    ships: dict | None = None,
+    land_at: float = 0.0,
+    land_slack_s: float = 8.0,
 ) -> dict[str, Any] | None:
+    """Nowa flota dosyłu: misja 3, start, cel, liczba statków, lądowanie ± kilka s."""
     from backend.bot.game.account.fleet_stock import _norm_coords
 
     want_o = _norm_coords(origin_coords)
     want_d = _norm_coords(dest_coords)
+    want_ships = _ships_total(ships)
+    want_land = float(land_at or 0)
     found = []
     for fleet in fleets or []:
         if not isinstance(fleet, dict):
@@ -700,10 +730,18 @@ def _match_new_transport(
         fid = str(fleet.get("fleet_id") or "").strip()
         if fid and fid in before_ids:
             continue
+        if want_ships > 0 and _fleet_ships_total(fleet) != want_ships:
+            continue
+        if want_land > 0:
+            got_land = float(fleet.get("arrival_time") or fleet.get("arr_at") or 0)
+            if got_land <= 0 or abs(got_land - want_land) > float(land_slack_s):
+                continue
         found.append(fleet)
-    if len(found) == 1:
-        return found[0]
-    return None
+    if not found:
+        return None
+    if want_land > 0:
+        found.sort(key=lambda row: abs(float(row.get("arrival_time") or row.get("arr_at") or 0) - want_land))
+    return found[0]
 
 
 def _dispatch_step_label(row: dict[str, Any]) -> str:
@@ -744,11 +782,15 @@ def _log_dispatch_send_line(
         f"{int(getattr(hub, 'system', 0) or 0)}:"
         f"{int(getattr(hub, 'position', 0) or 0)}"
     )
+    eta_s = float(row.get("eta_s") or 0)
+    want_land = float(sent_at) + eta_s if eta_s > 0 else 0.0
     found = _match_new_transport(
         list(get_snapshot().get("fleets") or []),
         origin_coords=origin_coords,
         dest_coords=dest_coords,
         before_ids=before_ids,
+        ships=ships,
+        land_at=want_land,
     )
     fleet_id = str((found or {}).get("fleet_id") or "")
     miss = ""

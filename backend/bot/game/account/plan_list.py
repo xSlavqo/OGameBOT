@@ -103,6 +103,37 @@ def _waits_dispatch(row: dict[str, Any] | None) -> bool:
     return False
 
 
+def _uncovered_gap_reason(
+    order: dict[str, Any],
+    account: Any,
+    packs: list[dict[str, Any]] | None,
+) -> str:
+    """Luka bez paczki: liczby z huba, bez łączenia z dosyłem którego nie ma."""
+    from backend.bot.game.account.hub_queue import coverage_why
+
+    pool = {"metal": 0, "crystal": 0, "deuterium": 0}
+    hub = getattr(account, "hub_stock", None) if account is not None else None
+    if isinstance(hub, dict):
+        for key in _RES:
+            pool[key] = max(0, _int(hub.get(key) or hub.get("pool_" + key)))
+    first_names: list[str] = []
+    for pack in packs or []:
+        if not isinstance(pack, dict):
+            continue
+        for key in _RES:
+            pool[key] = max(0, int(pool[key]) - _int(pack.get(key)))
+        name = str(pack.get("place") or pack.get("planet") or "").strip()
+        if name and name not in first_names:
+            first_names.append(name)
+    need = _cost(order)
+    why = coverage_why(
+        {"metal": need["metal"], "crystal": need["crystal"], "deuterium": need["deuterium"]},
+        pool,
+        first_names=first_names,
+    )
+    return "bez pokrycia: " + why
+
+
 def _gap_reason(row: dict[str, Any] | None) -> str:
     item = row or {}
     wait = str(item.get("wait_for") or "").strip()
@@ -392,6 +423,9 @@ def build_plan_list(
         )
     )
 
+    from backend.bot.game.account.place_names import planet_label
+
+    dest_name = planet_label(planet) if planet is not None else ""
     planet_packs = [
         dict(pack)
         for pack in (packs or [])
@@ -463,6 +497,8 @@ def build_plan_list(
             reason = "czeka na dosył"
         if waits:
             gap_to = pack_arr
+        if waits and not matched:
+            reason = _uncovered_gap_reason(order, account, planet_packs)
         need_gap = False
         if waits and (pack_arr is None or pack_arr > gap_from + 1):
             need_gap = True
@@ -508,6 +544,7 @@ def build_plan_list(
                         gap_reason="czeka na dosył",
                         dispatch={
                             "from": str(pack.get("origin") or pack.get("from") or "hub"),
+                            "planet": dest_name or str(pack.get("place") or ""),
                             "metal": _int(pack.get("metal")),
                             "crystal": _int(pack.get("crystal")),
                             "deuterium": _int(pack.get("deuterium")),
@@ -575,6 +612,7 @@ def build_plan_list(
                         end_at=arr,
                         dispatch={
                             "from": str(pack.get("origin") or pack.get("from") or "hub"),
+                            "planet": dest_name or str(pack.get("place") or ""),
                             "metal": _int(pack.get("metal")),
                             "crystal": _int(pack.get("crystal")),
                             "deuterium": _int(pack.get("deuterium")),
