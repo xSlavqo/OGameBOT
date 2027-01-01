@@ -2286,7 +2286,10 @@ function dispatchOrderName(order) {
     }
     if (id >= 200) return named;
     const toLevel = Number(order.to_level) || 0;
-    return toLevel ? `${named} ${toLevel}` : named;
+    let name = toLevel ? `${named} ${toLevel}` : named;
+    const satQty = Number(order.sat_qty) || 0;
+    if (satQty > 0) name += ` + Satelita słoneczny ×${satQty}`;
+    return name;
   }
   return String((order && order.label) || "").trim();
 }
