@@ -95,17 +95,24 @@ def _use_temp(*, with_fields: bool = False, migrate: bool = True) -> dict[str, P
         "player_name": "Tester",
         "research_plan": [],
         "planets": {PLANET_ID: _planet_body()},
+        "moons": {
+            HUB_ID: {
+                "planet_id": HUB_ID,
+                "name": "Hub",
+                "coords": "1:2:3",
+                **_hub_body(),
+            }
+        },
+        "active_hub_id": HUB_ID,
+        "pending_transports": _pending_body() if migrate and not with_fields else {"transports": {}, "needs_sync": []},
     }
     if with_fields:
-        raw["hub_stock"] = {"id": HUB_ID, "metal": 1, "crystal": 2, "deuterium": 3}
+        raw["moons"][HUB_ID]["metal"] = 1
+        raw["moons"][HUB_ID]["crystal"] = 2
+        raw["moons"][HUB_ID]["deuterium"] = 3
         raw["pending_transports"] = {"transports": {}, "needs_sync": []}
     _write_json(account_path, raw)
-    if migrate:
-        _write_json(hub_path, _hub_body())
-        _write_json(pending_path, _pending_body())
     store.ACCOUNT_PATH = account_path
-    store.HUB_STOCK_LEGACY_PATH = hub_path
-    store.PENDING_LEGACY_PATH = pending_path
     store.reset_account_memory()
     fleet_store._landed_transports = []
     pending_transports._startup_done = False
@@ -135,12 +142,11 @@ def test_migration_from_legacy_files() -> None:
     assert PLANET_ID in ((live.pending_transports or {}).get("needs_sync") or [])
 
     disk = json.loads(paths["account"].read_text(encoding="utf-8"))
-    assert "hub_stock" in disk
+    assert "hub_stock" not in disk
+    assert "moon_stocks" not in disk
     assert "pending_transports" in disk
-    assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 50000
+    assert int(((disk.get("moons") or {}).get(HUB_ID) or {}).get("metal") or 0) == 50000
     assert "e:fly" in ((disk.get("pending_transports") or {}).get("transports") or {})
-    assert not paths["hub"].is_file(), "po migracji moons hub_stock.json ma zniknąć"
-    assert not paths["pending"].is_file(), "po migracji pending_transports.json ma zniknąć"
 
 
 def test_migration_skips_when_fields_exist() -> None:
@@ -150,7 +156,7 @@ def test_migration_skips_when_fields_exist() -> None:
     assert int(live.hub_stock.get("metal") or 0) == 1
     assert not ((live.pending_transports or {}).get("transports") or {})
     disk = json.loads(paths["account"].read_text(encoding="utf-8"))
-    assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 1
+    assert int(((disk.get("moons") or {}).get(HUB_ID) or {}).get("metal") or 0) == 1
 
 
 def test_send_is_atomic() -> None:
@@ -179,10 +185,8 @@ def test_send_is_atomic() -> None:
     assert str(row.get("planet_id") or "") == PLANET_ID
 
     disk = json.loads(paths["account"].read_text(encoding="utf-8"))
-    assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 49000
+    assert int(((disk.get("moons") or {}).get(HUB_ID) or {}).get("metal") or 0) == 49000
     assert "send:test" in ((disk.get("pending_transports") or {}).get("transports") or {})
-    assert not paths["hub"].is_file()
-    assert not paths["pending"].is_file()
 
 
 def test_land_is_atomic() -> None:

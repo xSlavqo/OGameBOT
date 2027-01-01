@@ -70,13 +70,19 @@ def _use_temp(raw: dict | None = None) -> Path:
             PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
             PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
         },
-        "hub_stock": {
-            "id": MOON_A,
-            "metal": 2_000_000,
-            "crystal": 1_000_000,
-            "deuterium": 400_000,
-            "ships": {"202": 4, "203": 10},
+        "moons": {
+            MOON_A: {
+                "planet_id": MOON_A,
+                "name": "A (k)",
+                "coords": "1:10:8",
+                "parent_planet_id": PLANET_A,
+                "metal": 2_000_000,
+                "crystal": 1_000_000,
+                "deuterium": 400_000,
+                "ships": {"202": 4, "203": 10},
+            }
         },
+        "active_hub_id": MOON_A,
     }
     _write_json(path, body)
     store.ACCOUNT_PATH = path
@@ -117,8 +123,10 @@ def test_migrate_hub_stock_to_moon_stocks() -> None:
     assert int(live.hub_stock.get("metal") or 0) == 2_000_000
     assert str(live.hub_stock.get("id") or "") == MOON_A
     disk = json.loads(path.read_text(encoding="utf-8"))
-    assert MOON_A in (disk.get("moon_stocks") or {})
-    assert int((disk.get("hub_stock") or {}).get("metal") or 0) == 2_000_000
+    assert MOON_A in (disk.get("moons") or {})
+    assert "moon_stocks" not in disk
+    assert "hub_stock" not in disk
+    assert int(((disk.get("moons") or {}).get(MOON_A) or {}).get("metal") or 0) == 2_000_000
 
 
 def test_save_two_moon_stocks() -> None:

@@ -81,9 +81,12 @@ def _old_moon_stocks_raw() -> dict:
         "player_name": "Tester",
         "research_plan": [],
         "planets": {PLANET_A: _planet()},
-        "moon_stocks": {
+        "moons": {
             MOON_A: {
-                "id": MOON_A,
+                "planet_id": MOON_A,
+                "name": "Dom",
+                "coords": COORDS,
+                "parent_planet_id": PLANET_A,
                 "metal": 2_000_000,
                 "crystal": 1_000_000,
                 "deuterium": 400_000,
@@ -93,12 +96,6 @@ def _old_moon_stocks_raw() -> dict:
                 "ships": {"202": 4, "203": 10},
                 "scanned_at": time.time() - 20,
             }
-        },
-        "hub_stock": {
-            "id": MOON_A,
-            "metal": 2_000_000,
-            "crystal": 1_000_000,
-            "deuterium": 400_000,
         },
         "active_hub_id": MOON_A,
     }
@@ -147,9 +144,13 @@ def test_api_view_hub_and_moon_stocks() -> None:
     begin_test_settings()
     _use_temp(_old_moon_stocks_raw())
     live = store.load_account()
+    from backend.bot.game.account.model import moon_stocks_view
+
     dumped = live.to_dict()
-    stocks = dumped.get("moon_stocks") or {}
-    hub = dumped.get("hub_stock") or {}
+    assert "moon_stocks" not in dumped
+    assert "hub_stock" not in dumped
+    stocks = moon_stocks_view(live)
+    hub = live.hub_stock
     moon = live.moon(MOON_A)
     assert moon is not None
     assert MOON_A in stocks

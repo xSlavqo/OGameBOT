@@ -68,23 +68,28 @@ def _account_raw() -> dict:
             PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
             PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
         },
-        "moon_stocks": {
+        "moons": {
             MOON_A: {
-                "id": MOON_A,
+                "planet_id": MOON_A,
+                "name": "A (k)",
+                "coords": "1:10:8",
+                "parent_planet_id": PLANET_A,
                 "metal": 500000,
                 "crystal": 200000,
                 "deuterium": 80000,
                 "ships": {"202": 2, "203": 8, "212": 4},
             },
             MOON_B: {
-                "id": MOON_B,
+                "planet_id": MOON_B,
+                "name": "B (k)",
+                "coords": "1:20:4",
+                "parent_planet_id": PLANET_B,
                 "metal": 8000000,
                 "crystal": 2000000,
                 "deuterium": 1000000,
                 "ships": {"203": 20},
             },
         },
-        "hub_stock": {"id": MOON_B, "metal": 8000000, "crystal": 2000000, "deuterium": 1000000},
         "active_hub_id": MOON_B,
     }
 

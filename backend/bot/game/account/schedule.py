@@ -73,7 +73,28 @@ _SCHED_LOGIC = "build_seq_v35_lf_shared_axis"
 # Wtedy znowu: fresh = plan_orders(...) przy każdym request_and_schedule.
 # Nie ruszaj _apply_drift / fingerprintu — to ta sama lista powodów do nowego szablonu.
 _ALWAYS_RESIMULATE = False
-_CACHE_PATH = PROJECT_DIR / "runtime" / "schedule_cache.json"
+def cache_path() -> Path:
+    """schedule_cache.json obok account.json — testy nie piszą do żywego runtime."""
+    from backend.bot.game.account.store import ACCOUNT_PATH
+
+    return Path(ACCOUNT_PATH).resolve().parent / "schedule_cache.json"
+
+
+def _account_planet_ids() -> set[str]:
+    try:
+        from backend.bot.game.account.store import load_account
+
+        live = load_account()
+        return {str(pid) for pid in (live.planets or {})}
+    except Exception:
+        return set()
+
+
+def _cache_key_planet_id(key: str) -> str:
+    text = str(key or "")
+    if "|" in text:
+        return text.split("|", 1)[0]
+    return text
 
 # Cache schematu ROI per planeta — ten sam fingerprint → ta sama lista budynków.
 _scheme_cache: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -91,14 +112,17 @@ def _ensure_plan_cache() -> None:
         if _disk_loaded:
             return
         _disk_loaded = True
-        raw = load_file(_CACHE_PATH)
+        raw = load_file(cache_path())
         if str(raw.get("logic") or "") != _SCHED_LOGIC:
             return
         planets = raw.get("planets")
         if not isinstance(planets, dict):
             return
+        known = _account_planet_ids()
         for pid, row in planets.items():
             if not isinstance(row, dict):
+                continue
+            if known and _cache_key_planet_id(str(pid)) not in known:
                 continue
             finger = str(row.get("finger") or "")
             template = row.get("template")
@@ -120,8 +144,11 @@ def _ensure_plan_cache() -> None:
 def _persist_plan_cache() -> None:
     """Zapis szablonu — tylko po pełnym plan_orders, nie przy suchym odliczaniu."""
     planets: dict[str, Any] = {}
+    known = _account_planet_ids()
     with _plan_lock:
         for pid, (finger, anchor, template) in _plan_drift.items():
+            if known and _cache_key_planet_id(str(pid)) not in known:
+                continue
             row: dict[str, Any] = {
                 "finger": finger,
                 "anchor": anchor,
@@ -131,7 +158,7 @@ def _persist_plan_cache() -> None:
             if hit and hit[0] == finger:
                 row["scheme"] = hit[1]
             planets[pid] = row
-    save_file_atomic(_CACHE_PATH, {"logic": _SCHED_LOGIC, "planets": planets})
+    save_file_atomic(cache_path(), {"logic": _SCHED_LOGIC, "planets": planets})
 
 
 def _paid_slot_free_at(planet: Planet, moment: float, *, ship: bool) -> float:

@@ -429,6 +429,28 @@ def test_hub_only_from_fs() -> None:
     assert get_active_hub_id(live, settings) == current_fs_hub_id(live)
 
 
+def test_cleanup_moons_cache_pathfinders() -> None:
+    """Brak moon_stocks/hub_stock na dysku; cache obok konta; jedna liczba Pionierów."""
+    begin_test_settings()
+    from backend.bot.game.account.fleet_stock import count_pathfinders
+    from backend.bot.game.account.schedule import cache_path
+    from backend.bot.game.expeditions.need import refresh_expo_need
+    from backend.bot.game.fleet.lf_discovery import lf_discovery_panel_status
+
+    path = _use_temp()
+    live = store.load_account()
+    store.mutate_account(lambda acc: True, save=True)
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    assert "moon_stocks" not in disk, disk.keys()
+    assert "hub_stock" not in disk, disk.keys()
+    assert cache_path().parent == path.parent
+    n = count_pathfinders(live)
+    need = refresh_expo_need(live, now=time.time())
+    assert int(need.get("available_pathfinders") or 0) == n
+    panel = lf_discovery_panel_status()
+    assert int(panel.get("pathfinders") or 0) == n
+
+
 if __name__ == "__main__":
     test_decision_uses_object_not_scan()
     test_failed_save_blocks_click()
@@ -438,4 +460,5 @@ if __name__ == "__main__":
     test_send_paths_read_object()
     test_lead_fs_only_from_cycle()
     test_hub_only_from_fs()
+    test_cleanup_moons_cache_pathfinders()
     print("ok")

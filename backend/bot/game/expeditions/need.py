@@ -8,6 +8,7 @@ from typing import Any
 
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import as_bool, settings
+from backend.bot.game.account.fleet_stock import count_pathfinders
 from backend.bot.log import logger
 
 WAVES_KEEP = 4
@@ -308,7 +309,7 @@ def need_inputs(account: Any) -> dict[str, Any]:
         "ships": ships,
         "returning": {str(k): int(v) for k, v in returning.items()},
         "fs_incoming": {str(k): int(v) for k, v in incoming.items()},
-        "available_pathfinders": int(available.get(_PF) or 0),
+        "available_pathfinders": count_pathfinders(account),
         "consumption": int(last_expo_consumption(moon_id) or 0) if moon_id else 0,
         "top1_points": int(top1.get("points") or 0),
         "settings": {
@@ -408,7 +409,7 @@ def build_expo_need(
         },
         "standing": {str(k): int(v) for k, v in standing.items()},
         "returning": {str(k): int(v) for k, v in returning.items()},
-        "available_pathfinders": int(available.get(_PF) or 0),
+        "available_pathfinders": count_pathfinders(account),
         "fs_incoming": {str(k): int(v) for k, v in fs_incoming_ships(account, moon_id).items()},
         "found_ships": dict(found.get("ships") or {}),
         "found_labels": ships_with_labels(found.get("ships") or {}),

@@ -18,6 +18,7 @@ from backend.bot.browser.input.keyboard import press_shortcut, type_text
 from backend.bot.core.control import StopRequested, control
 from backend.bot.core.control.flags import STATE_RUNNING
 from backend.bot.core.state.settings import as_bool, settings
+from backend.bot.game.account.fleet_stock import count_pathfinders
 from backend.bot.game.account.hub_resolve import get_active_hub_id, hub_in_flight
 from backend.bot.game.account.model import copy_lf_discovery_state
 from backend.bot.game.expeditions.ui import switch_home_planet
@@ -425,7 +426,7 @@ def lf_discovery_panel_status() -> dict[str, Any]:
         "next_arrow": arrow,
         "right_system": int(state.get("right_system") or 0),
         "left_system": int(state.get("left_system") or 0),
-        "pathfinders": int(state.get("available_pathfinders") or 0),
+        "pathfinders": count_pathfinders(account),
         "status": status or "ok",
         "cooldown_until": float(state.get("cooldown_until") or 0),
     }
@@ -475,7 +476,6 @@ def tick_lf_discovery(context) -> None:
         save_state(
             {
                 "status": "brak_pionierow",
-                "available_pathfinders": 0,
                 "cooldown_until": now + _COOLDOWN_S,
                 "last_run_at": now,
             }
@@ -532,7 +532,6 @@ def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
         {
             "done_count": done,
             "limit_count": limit,
-            "available_pathfinders": pathfinders,
             "last_origin_id": origin_id,
             "origin_galaxy": galaxy,
             "origin_system": system,
@@ -550,7 +549,6 @@ def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
         return
     if pathfinders < 1:
         pathfinders = pathfinders_on(account, origin_id)
-        save_state({"available_pathfinders": pathfinders})
     if pathfinders < 1:
         save_state(
             {
@@ -673,7 +671,6 @@ def _run_wave(page, account, origin_id: str, to_send: int, settings) -> None:
         state["status"] = "ok"
     state["done_count"] = done
     state["limit_count"] = limit
-    state["available_pathfinders"] = pathfinders
     state["last_run_at"] = time.time()
     save_state(state)
 

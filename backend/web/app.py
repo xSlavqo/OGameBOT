@@ -241,9 +241,14 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account")
     def account_view() -> dict[str, Any]:
         """Obiekty planet: poziomy, surowce, kolejka, data importu."""
+        from backend.bot.game.account.model import copy_hub_stock, moon_stocks_view
         from backend.bot.game.account.store import apply_landed_cargo
 
-        return apply_landed_cargo().to_dict()
+        live = apply_landed_cargo()
+        data = live.to_dict()
+        data["moon_stocks"] = moon_stocks_view(live)
+        data["hub_stock"] = copy_hub_stock(live.hub_stock)
+        return data
 
     @app.get("/api/account/timeline")
     def account_timeline() -> dict[str, Any]:

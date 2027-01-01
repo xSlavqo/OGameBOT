@@ -513,3 +513,50 @@ def migrate_fleet_positions() -> int:
     if moved:
         logger.info("Flota: przeniesiono %s miejsc z fleet_positions.json do konta", moved)
     return moved
+
+
+def _pathfinder_n(ships: Any) -> int:
+    if not isinstance(ships, dict):
+        return 0
+    return max(0, int(ships.get("219") or ships.get(219) or 0))
+
+
+def count_pathfinders(account: Any | None = None) -> int:
+    """Pioniery: księżyce + ładunek FS w locie + własne loty z eventlisty."""
+    if account is None:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+    total = 0
+    seen: set[str] = set()
+    for moon in (getattr(account, "moons", None) or {}).values():
+        total += _pathfinder_n(getattr(moon, "ships", None))
+    state = getattr(account, "continuous_fs_state", None)
+    if not isinstance(state, dict):
+        state = {}
+    if str(state.get("phase") or "") == "flying":
+        total += _pathfinder_n(state.get("sent_ships"))
+        fid = str(state.get("fleet_id") or state.get("cargo_fleet_id") or "").strip()
+        if fid:
+            seen.add(fid)
+    try:
+        from backend.bot.game.fleet_watch.store import get_snapshot
+
+        fleets = list(get_snapshot().get("fleets") or [])
+    except Exception:
+        fleets = []
+    for row in fleets:
+        if not isinstance(row, dict):
+            continue
+        if row.get("is_own") is False:
+            continue
+        fid = str(row.get("fleet_id") or row.get("id") or "").strip()
+        if fid and fid in seen:
+            continue
+        n = _pathfinder_n(row.get("ships"))
+        if n <= 0:
+            continue
+        total += n
+        if fid:
+            seen.add(fid)
+    return total

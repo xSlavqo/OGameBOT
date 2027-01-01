@@ -20,10 +20,8 @@ from backend.bot.game.account.model import (
     copy_fleet_slots,
     copy_fuel_wait,
     copy_last_expo_consumption,
-    copy_hub_stock,
     copy_lf_discovery_state,
     copy_pending_transports,
-    migrate_hub_stock_into_moon_stocks,
     refresh_moon_views,
     sync_hub_stock_from_moons,
 )
@@ -31,11 +29,6 @@ from backend.bot.game.account.origin import apply_origin
 from backend.bot.log import logger
 
 ACCOUNT_PATH = PROJECT_DIR / "runtime" / "account.json"
-# Stare pliki — tylko jednorazowa migracja przy starcie, potem nikt tu nie pisze.
-HUB_STOCK_LEGACY_PATH = PROJECT_DIR / "runtime" / "hub_stock.json"
-PENDING_LEGACY_PATH = PROJECT_DIR / "runtime" / "pending_transports.json"
-FLEET_SLOTS_LEGACY_PATH = PROJECT_DIR / "runtime" / "fleet_slots.json"
-DISPATCH_LAST_LEGACY_PATH = PROJECT_DIR / "runtime" / "dispatch_last.json"
 _RES = ("metal", "crystal", "deuterium")
 
 T = TypeVar("T")
@@ -44,39 +37,6 @@ _lock = threading.RLock()
 _live: Account | None = None
 # Jeden świeży odczyt paska na dany hold dolotu — nie wracaj na planetę w każdym ticku.
 _land_hold_scanned: set[str] = set()
-
-
-def _migrate_legacy_into(account: Account, raw: dict[str, Any]) -> bool:
-    """
-    Gdy account.json nie ma jeszcze pól huba / TAM, a stare pliki są na dysku —
-    wczytaj je do Account. Zapis robi wołający.
-    """
-    changed = False
-    if "hub_stock" not in raw:
-        old = load_file(HUB_STOCK_LEGACY_PATH)
-        if isinstance(old, dict) and old:
-            account.hub_stock = copy_hub_stock(old)
-            changed = True
-            logger.debug("Migracja: hub_stock.json → account.json")
-    if "pending_transports" not in raw:
-        old = load_file(PENDING_LEGACY_PATH)
-        if isinstance(old, dict) and old:
-            account.pending_transports = copy_pending_transports(old)
-            changed = True
-            logger.debug("Migracja: pending_transports.json → account.json")
-    if "fleet_slots" not in raw:
-        old = load_file(FLEET_SLOTS_LEGACY_PATH)
-        if isinstance(old, dict) and old:
-            account.fleet_slots = copy_fleet_slots(old)
-            changed = True
-            logger.debug("Migracja: fleet_slots.json → account.json")
-    if "dispatch_last" not in raw:
-        old = load_file(DISPATCH_LAST_LEGACY_PATH)
-        if isinstance(old, dict) and old:
-            account.dispatch_last = copy_dispatch_last(old)
-            changed = True
-            logger.debug("Migracja: dispatch_last.json → account.json")
-    return changed
 
 
 def _read_from_disk() -> Account:
@@ -91,52 +51,18 @@ def _read_from_disk() -> Account:
         expire_lf_queues(planet)
         if planet.lf_building_queue != before_b or planet.lf_research_queue != before_r:
             expired_lf = True
-    migrated = _migrate_legacy_into(account, raw)
-    moons_migrated = migrate_hub_stock_into_moon_stocks(account)
     sync_hub_stock_from_moons(account)
-    missing_moons = "moons" not in raw or "moon_stocks" not in raw
     missing_runtime = (
         "fleet_slots" not in raw
         or "dispatch_last" not in raw
         or "expedition_state" not in raw
         or "lf_discovery_state" not in raw
+        or "moon_stocks" in raw
+        or "hub_stock" in raw
     )
-    if migrated or moons_migrated or missing_moons or missing_runtime or expired_lf:
+    if missing_runtime or expired_lf:
         save_file_atomic(ACCOUNT_PATH, account.to_dict())
-        if moons_migrated or missing_moons:
-            hid = str((account.hub_stock or {}).get("id") or "")
-            if hid:
-                logger.debug("Migracja: moon_stocks / hub_stock → moons[%s]", hid)
-    disk_had_moons = isinstance(raw.get("moons"), dict) and bool(raw.get("moons"))
-    _drop_unused_legacy_files(account, disk_had_moons=disk_had_moons)
     return account
-
-
-def _drop_unused_legacy_files(account: Account, *, disk_had_moons: bool = False) -> None:
-    """Stare JSON-y huba / TAM — kasuj gdy account.json na dysku ma już moons i pending."""
-    del account
-    live_runtime = ACCOUNT_PATH.parent.resolve() == (PROJECT_DIR / "runtime").resolve()
-    # Żywy runtime: kasuj dopiero gdy moons już były na dysku przed tym odczytem.
-    # Inaczej test / stary bot bez restartu mógłby zgubić pliki, a account.json wróci bez moons.
-    if live_runtime and not disk_had_moons:
-        return
-    disk = load_file(ACCOUNT_PATH) or {}
-    moons = disk.get("moons")
-    if not isinstance(moons, dict) or not moons:
-        return
-    pending = disk.get("pending_transports")
-    if not isinstance(pending, dict) or "transports" not in pending:
-        return
-    account_dir = ACCOUNT_PATH.parent.resolve()
-    for path in (HUB_STOCK_LEGACY_PATH, PENDING_LEGACY_PATH):
-        try:
-            if path.parent.resolve() != account_dir:
-                continue
-            if path.is_file():
-                path.unlink()
-                logger.info("Usunięto nieużywany plik: %s", path.name)
-        except OSError:
-            pass
 
 
 def _ensure_loaded() -> Account:

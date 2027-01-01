@@ -1230,8 +1230,6 @@ class Account:
                 pid: dict(row) for pid, row in self.archived_planets.items()
             },
             "moons": {mid: moon.to_dict() for mid, moon in self.moons.items()},
-            "hub_stock": copy_hub_stock(self.hub_stock),
-            "moon_stocks": copy_moon_stocks(moon_stocks_view(self)),
             "active_hub_id": self.active_hub_id or "",
             "hub_fs_target_id": self.hub_fs_target_id or "",
             "hub_fs_eta_ts": float(self.hub_fs_eta_ts or 0) or None,
@@ -1285,7 +1283,6 @@ class Account:
         eta = raw.get("hub_fs_eta_ts")
         account.hub_fs_eta_ts = _float(eta) if eta not in (None, "", 0, 0.0) else None
         load_moons_into_account(account, raw)
-        migrate_hub_stock_into_moon_stocks(account)
         sync_hub_stock_from_moons(account)
         account.pending_transports = copy_pending_transports(raw.get("pending_transports"))
         account.alarm_fs_plans = copy_alarm_fs_plans(raw.get("alarm_fs_plans"))
@@ -1440,7 +1437,7 @@ def refresh_moon_views(account: Account) -> None:
 
 
 def load_moons_into_account(account: Account, raw: dict[str, Any] | None) -> bool:
-    """Wczytaj moons; stary zapis moon_stocks / hub_stock → Account.moons."""
+    """Wczytaj księżyce tylko z Account.moons."""
     data = raw if isinstance(raw, dict) else {}
     loaded = False
     moons_raw = data.get("moons")
@@ -1453,24 +1450,6 @@ def load_moons_into_account(account: Account, raw: dict[str, Any] | None) -> boo
             body.setdefault("planet_id", pid)
             account.moons[pid] = Moon(body)
             loaded = True
-    if not account.moons:
-        stocks = copy_moon_stocks(data.get("moon_stocks"))
-        for pid, row in stocks.items():
-            body = dict(row)
-            body.setdefault("planet_id", pid)
-            account.moons[pid] = Moon(body)
-            loaded = True
-    if not account.moons:
-        stock = copy_hub_stock(data.get("hub_stock"))
-        hid = str(stock.get("id") or "").strip()
-        if hid and stock:
-            body = dict(stock)
-            body.setdefault("planet_id", hid)
-            account.moons[hid] = Moon(body)
-            loaded = True
-    raw_hub = copy_hub_stock(data.get("hub_stock"))
-    if raw_hub:
-        account._hub_stock = raw_hub
     refresh_moon_views(account)
     return loaded
 
@@ -1623,7 +1602,6 @@ def blank_lf_discovery_state() -> dict[str, Any]:
     return {
         "done_count": 0,
         "limit_count": 0,
-        "available_pathfinders": 0,
         "last_origin_id": "",
         "origin_galaxy": 0,
         "origin_system": 0,
@@ -1644,7 +1622,6 @@ def copy_lf_discovery_state(raw: Any) -> dict[str, Any]:
         return data
     data["done_count"] = max(0, _int(raw.get("done_count")))
     data["limit_count"] = max(0, _int(raw.get("limit_count")))
-    data["available_pathfinders"] = max(0, _int(raw.get("available_pathfinders")))
     data["last_origin_id"] = str(raw.get("last_origin_id") or "").strip()
     data["origin_galaxy"] = max(0, _int(raw.get("origin_galaxy")))
     data["origin_system"] = max(0, _int(raw.get("origin_system")))
