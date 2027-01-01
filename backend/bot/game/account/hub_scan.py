@@ -61,6 +61,7 @@ def commit_moon_row(
     body = dict(row or {})
     body["id"] = mid
     body["at"] = moment
+    body["resources_at"] = moment
     if touch_scanned:
         body["scanned_at"] = moment
     else:

@@ -933,6 +933,7 @@ class Moon:
         )
         self.scanned_at = _float(data.get("scanned_at"))
         self.at = _float(data.get("at") or data.get("scanned_at"))
+        self.resources_at = _float(data.get("resources_at") or data.get("at") or data.get("scanned_at"))
         self.ver = max(0, _int(data.get("ver")))
         self.ships_at = _float(data.get("ships_at"))
         self.ships_ver = max(0, _int(data.get("ships_ver")))
@@ -982,6 +983,10 @@ class Moon:
             self.at = _float(data.get("at"))
         elif "scanned_at" in data:
             self.at = _float(data.get("scanned_at"))
+        if "resources_at" in data:
+            self.resources_at = _float(data.get("resources_at"))
+        elif "at" in data or "scanned_at" in data:
+            self.resources_at = float(self.at or self.scanned_at or 0)
         if "ver" in data:
             self.ver = max(0, _int(data.get("ver")))
         if "ships_at" in data:
@@ -1039,6 +1044,7 @@ class Moon:
             "ships": dict(self.ships),
             "scanned_at": float(self.scanned_at or 0),
             "at": float(self.at or self.scanned_at or 0),
+            "resources_at": float(self.resources_at or self.at or self.scanned_at or 0),
             "ver": int(self.ver or 0),
             "ships_at": float(self.ships_at or 0),
             "ships_ver": int(self.ships_ver or 0),

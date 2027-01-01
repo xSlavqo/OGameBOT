@@ -168,6 +168,82 @@ def test_empty_scan_retries_before_save() -> None:
     assert body_ships_total(MOON_A) == 300, ships_on_body(MOON_A)
 
 
+def test_resources_saved_together() -> None:
+    """M/K/D jednym zapisem; nowszy odczyt wygrywa; samo D nie rusza starych M/K."""
+    begin_test_settings()
+    _use_temp()
+    t1 = time.time()
+    save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [{"id": 203, "number": 8}],
+            "metalOnPlanet": 11_000,
+            "crystalOnPlanet": 22_000,
+            "deuteriumOnPlanet": 33_000,
+            "scanned_at": t1,
+        },
+        source="test",
+        at=t1,
+    )
+    planet = store.load_account().planet(PLANET_A)
+    assert planet is not None
+    assert int(planet.metal) == 11_000
+    assert int(planet.crystal) == 22_000
+    assert int(planet.deuterium) == 33_000
+    assert abs(float(planet.resources_at) - t1) < 0.01
+
+    from backend.bot.game.account.store import correct_planet_stocks
+
+    t2 = t1 + 5
+    assert correct_planet_stocks(PLANET_A, 44_000, 55_000, 66_000, now=t2)
+    planet = store.load_account().planet(PLANET_A)
+    assert int(planet.metal) == 44_000
+    assert int(planet.crystal) == 55_000
+    assert int(planet.deuterium) == 66_000
+    assert abs(float(planet.resources_at) - t2) < 0.01
+
+    save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [{"id": 203, "number": 8}],
+            "metalOnPlanet": 1,
+            "crystalOnPlanet": 2,
+            "deuteriumOnPlanet": 3,
+            "scanned_at": t1,
+        },
+        source="test",
+        at=t1,
+    )
+    planet = store.load_account().planet(PLANET_A)
+    assert int(planet.metal) == 44_000, planet.metal
+    assert int(planet.crystal) == 55_000, planet.crystal
+    assert int(planet.deuterium) == 66_000, planet.deuterium
+
+    t3 = t2 + 5
+    save_body_fleet(
+        {
+            "originPlanetId": MOON_A,
+            "shipsOnPlanet": [{"id": 203, "number": 9}],
+            "metalOnPlanet": 70_000,
+            "crystalOnPlanet": 80_000,
+            "deuteriumOnPlanet": 90_000,
+            "scanned_at": t3,
+        },
+        source="test",
+        at=t3,
+    )
+    moon = store.load_account().moon(MOON_A)
+    assert moon is not None
+    assert int(moon.metal) == 70_000, moon.metal
+    assert int(moon.crystal) == 80_000, moon.crystal
+    assert int(moon.deuterium) == 90_000, moon.deuterium
+    assert abs(float(getattr(moon, "resources_at", 0) or moon.at) - t3) < 0.05
+
+    src = (ROOT / "backend/bot/game/account/fleet_stock.py").read_text(encoding="utf-8")
+    assert "planet.deuterium = deut" not in src
+    assert "save_hub_bar(origin, metal, crystal, deut" not in src
+
+
 def test_send_paths_read_object() -> None:
     """Kod wysyłek nie liczy składu / paliwa z pól skanu."""
     files = {
@@ -188,5 +264,6 @@ if __name__ == "__main__":
     test_decision_uses_object_not_scan()
     test_failed_save_blocks_click()
     test_empty_scan_retries_before_save()
+    test_resources_saved_together()
     test_send_paths_read_object()
     print("ok")

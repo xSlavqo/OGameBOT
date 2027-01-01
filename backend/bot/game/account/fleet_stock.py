@@ -499,6 +499,8 @@ def migrate_fleet_positions() -> int:
             scan = {
                 "originPlanetId": str(pid),
                 "shipsOnPlanet": ships,
+                "metalOnPlanet": int(row.get("metal") or 0),
+                "crystalOnPlanet": int(row.get("crystal") or 0),
                 "deuteriumOnPlanet": int(row.get("deuterium") or 0),
                 "scanned_at": float(row.get("at") or 0),
             }

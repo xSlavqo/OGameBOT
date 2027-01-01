@@ -292,6 +292,9 @@ def correct_planet_stocks(
         planet = account.planet(pid)
         if planet is None:
             return False
+        prev_res = float(planet.resources_at or 0)
+        if prev_res > 0 and moment + 0.001 < prev_res:
+            return False
         force_bar = planet_needs_sync_on(account, pid)
         old_storage = {
             "metal": int((planet.storage or {}).get("metal") or 0),
