@@ -3272,21 +3272,34 @@ function renderFsGather(data) {
   const plan = (data && data.gather_plan) || {};
   const slots = plan.slots || {};
   const rows = Array.isArray(plan.rows) ? plan.rows : [];
-  const slotLine = `Sloty zbiórki: potrzeba ${slots.needed || 0}, wolne ${slots.free || 0} (zajęte ${slots.fleet_used || 0}/${slots.fleet_max || 0}, niewysłane ekspo ${slots.unsent_expo || 0}, rezerwa dosyłu ${slots.dispatch_reserve || 0})`;
+  const slotLine = `Sloty zbiórki: szczyt ${slots.peak || slots.needed || 0}, teraz ${slots.now || 0}, później ${slots.later || 0}, wolne ${slots.free || 0} (zajęte ${slots.fleet_used || 0}/${slots.fleet_max || 0}, niewysłane ekspo ${slots.unsent_expo || 0}, rezerwa dosyłu ${slots.dispatch_reserve || 0})`;
   if (!rows.length) {
     box.innerHTML = `<h3>Plan zbiórki (na sucho)</h3><p class="hint">${esc(slotLine)}</p><p class="fleets-empty">Brak miejsc z flotą ponad rezerwę. Najpierw zrób skan.</p>`;
     return;
   }
   const items = rows
     .map((row) => {
-      const legs = (row.legs || [])
-        .map((leg) => `${leg.from_name || "—"} → ${leg.to_name || "—"} ${leg.speed_percent || 0}%`)
-        .join(" · ");
+      const legs = Array.isArray(row.legs) ? row.legs : [];
+      const legHtml = legs
+        .map((leg, idx) => {
+          const arrive = leg.arrive_at || leg.land_at || 0;
+          const before =
+            idx === legs.length - 1
+              ? ` · ${esc(String(leg.before_lead_min || row.before_lead_min || 0))} min przed wiodącym`
+              : "";
+          return `<div>Odcinek ${idx + 1}: ${esc(leg.from_name || "—")} → ${esc(leg.to_name || "—")} · ${esc(String(leg.speed || leg.speed_percent || 0))}% · wylot ${esc(formatClockPl(leg.depart_at))} · lądowanie ${esc(formatClockPl(arrive))}${before} · D ${esc(fmtNum(leg.fuel || leg.deuterium || 0))}</div>`;
+        })
+        .join("");
+      const stop =
+        Number(row.stop_s || 0) > 0
+          ? `<div>Postój na księżycu: ${esc(String(row.stop_min || 0))} min</div>`
+          : "";
       const fuel = row.fuel || {};
       const warn = (row.warnings || []).join(", ");
       return `<div class="fs-gather-row">
-        <div><b>${esc(row.place_name || "—")}</b> · ${esc(legs || "—")}</div>
-        <div>prędkość ${esc(String(row.speed_percent || 0))}% · wylot ${esc(formatClockPl(row.depart_at))} · lądowanie ${esc(formatClockPl(row.land_at))} · ${esc(String(row.before_lead_min || 0))} min przed wiodącym</div>
+        <div><b>${esc(row.place_name || "—")}</b></div>
+        ${legHtml || "<div>—</div>"}
+        ${stop}
         <div>stoi: ${esc(row.ships_standing_text || "—")}</div>
         <div>rezerwa: ${esc(row.ships_reserve_text || "—")}</div>
         <div>leci: ${esc(row.ships_fly_text || "—")}</div>

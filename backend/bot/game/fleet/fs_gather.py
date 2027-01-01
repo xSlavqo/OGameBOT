@@ -570,6 +570,147 @@ def _slot_budget(account: Any) -> dict[str, int]:
     }
 
 
+def _same_body(left_id: str, right_id: str) -> bool:
+    return bool(str(left_id or "").strip()) and str(left_id) == str(right_id)
+
+
+def _leg(
+    *,
+    from_id: str,
+    from_name: str,
+    to_id: str,
+    to_name: str,
+    to_coords: str,
+    speed: int,
+    seconds: int,
+    depart_at: float,
+    fuel: int,
+    before_s: float = 0.0,
+) -> dict[str, Any]:
+    arrive = float(depart_at) + max(0, int(seconds))
+    return {
+        "from": str(from_id),
+        "to": str(to_id),
+        "from_id": str(from_id),
+        "from_name": from_name,
+        "to_id": str(to_id),
+        "to_name": to_name,
+        "to_coords": to_coords,
+        "speed": int(speed),
+        "speed_percent": int(speed),
+        "seconds": int(seconds),
+        "depart_at": float(depart_at),
+        "arrive_at": arrive,
+        "land_at": arrive,
+        "fuel": int(fuel),
+        "deuterium": int(fuel),
+        "before_lead_s": float(before_s),
+        "before_lead_min": round(float(before_s) / 60.0, 1) if before_s else 0,
+    }
+
+
+def _fuel_split(
+    legs: list[dict[str, Any]],
+    planet_deut: int,
+    moon_deut: int,
+    *,
+    start_on_moon: bool = False,
+) -> dict[str, Any]:
+    """Paliwo na każdy odcinek + 5%. Odcinek 1 z planety, reszta z księżyca po dolocie."""
+    raw = [max(0, int(leg.get("fuel") or 0)) for leg in legs]
+    base = sum(raw)
+    need = int(math.ceil(base * FUEL_PAD)) if base else 0
+    extra = max(0, need - base)
+    padded = list(raw)
+    if padded and extra:
+        padded[-1] += extra
+    have_planet = max(0, int(planet_deut or 0))
+    have_moon = max(0, int(moon_deut or 0))
+    from_planet = 0
+    from_moon = 0
+    missing = 0
+    # Pierwszy odcinek z planety musi wylecieć z jej deuteru.
+    # Lot z księżyca płaci deuterem tego księżyca.
+    for index, amount in enumerate(padded):
+        if index == 0 and not start_on_moon:
+            take = min(have_planet, amount)
+            have_planet -= take
+            from_planet += take
+            gap = amount - take
+            missing += gap
+            legs[index]["fuel_from_planet"] = take
+            legs[index]["fuel_from_moon"] = 0
+            legs[index]["fuel_missing"] = gap
+        else:
+            take_p = min(have_planet, amount) if not start_on_moon else 0
+            have_planet -= take_p
+            rest = amount - take_p
+            take_m = min(have_moon, rest)
+            have_moon -= take_m
+            gap = rest - take_m
+            from_planet += take_p
+            from_moon += take_m
+            missing += gap
+            legs[index]["fuel_from_planet"] = take_p
+            legs[index]["fuel_from_moon"] = take_m
+            legs[index]["fuel_missing"] = gap
+    return {
+        "need": need,
+        "from_planet": from_planet,
+        "from_moon": from_moon,
+        "leg1": raw[0] if raw else 0,
+        "leg2": raw[1] if len(raw) > 1 else 0,
+        "pad_pct": 5,
+        "missing": missing,
+        "legs": [
+            {
+                "fuel": int(leg.get("fuel") or 0),
+                "from_planet": int(leg.get("fuel_from_planet") or 0),
+                "from_moon": int(leg.get("fuel_from_moon") or 0),
+                "missing": int(leg.get("fuel_missing") or 0),
+            }
+            for leg in legs
+        ],
+    }
+
+
+def slot_peak(rows: list[dict[str, Any]], *, now: float) -> dict[str, Any]:
+    """
+    Ile slotów jest zajętych w danej chwili.
+    Odcinki 1 startują teraz, odcinki 2 później. Szczyt = maksimum na osi czasu.
+    """
+    events: list[tuple[float, int]] = []
+    now_count = 0
+    later_count = 0
+    for row in rows:
+        for index, leg in enumerate(row.get("legs") or []):
+            depart = float(leg.get("depart_at") or 0)
+            arrive = float(leg.get("arrive_at") or leg.get("land_at") or 0)
+            if arrive <= depart:
+                continue
+            events.append((depart, 1))
+            events.append((arrive, -1))
+            if depart <= float(now) + 1.0:
+                now_count += 1
+            else:
+                later_count += 1
+    events.sort(key=lambda item: (item[0], item[1]))
+    current = 0
+    peak = 0
+    peak_at = float(now)
+    for moment, delta in events:
+        current += delta
+        if current > peak:
+            peak = current
+            peak_at = moment
+    return {
+        "now": now_count,
+        "later": later_count,
+        "peak": peak,
+        "peak_at": peak_at,
+    }
+
+
 def _fmt_ships(ships: dict[str, int]) -> str:
     parts = []
     for sid in sorted(ships, key=lambda x: int(x)):
@@ -679,105 +820,97 @@ def build_gather_plan(
             info1 = _flight_info(origin, hop["coords"], fly, 100)
             moon_name, moon_coords = _place_label(account, hop["id"], "moon")
             depart1 = moment
-            land1 = depart1 + int(info1.get("seconds") or 0)
+            seconds1 = int(info1.get("seconds") or 0)
+            fuel1 = int(info1.get("deuterium") or 0)
             legs.append(
-                {
-                    "from_id": place["id"],
-                    "from_name": place["name"],
-                    "to_id": hop["id"],
-                    "to_name": moon_name,
-                    "to_coords": moon_coords,
-                    "speed_percent": 100,
-                    "seconds": int(info1.get("seconds") or 0),
-                    "depart_at": depart1,
-                    "land_at": land1,
-                    "deuterium": int(info1.get("deuterium") or 0),
-                }
+                _leg(
+                    from_id=place["id"],
+                    from_name=place["name"],
+                    to_id=hop["id"],
+                    to_name=moon_name,
+                    to_coords=moon_coords,
+                    speed=100,
+                    seconds=seconds1,
+                    depart_at=depart1,
+                    fuel=fuel1,
+                )
             )
-            # drugi odcinek jak flota z księżyca
+            land1 = float(legs[0]["arrive_at"])
+            # Najbliższy księżyc jest już celem wiodącego — jeden odcinek, bez X → X.
+            same_as_lead = _same_body(hop["id"], dest_id)
             moon_origin = hop["coords"]
             pick = None
-            if dest_eta > land1 and targets.get("dest_coords") is not None:
-                pick = pick_speed_to_land_before(
-                    moon_origin,
-                    targets["dest_coords"],
-                    fly,
-                    now=land1,
-                    lead_eta=dest_eta,
-                )
-            if pick is None:
-                used_next = True
-                dest_id = str(targets.get("next_id") or "")
-                dest_eta = float(targets.get("next_eta") or 0)
-                warnings_row.append("nie zdąży → następny cel")
-                if dest_eta > land1 and targets.get("next_coords") is not None:
-                    pick = pick_speed_to_land_before(
-                        moon_origin,
-                        targets["next_coords"],
-                        fly,
-                        now=land1,
-                        lead_eta=dest_eta,
+            if not same_as_lead:
+                if dest_eta > land1 and targets.get("dest_coords") is not None:
+                    if not _same_body(hop["id"], dest_id):
+                        pick = pick_speed_to_land_before(
+                            moon_origin,
+                            targets["dest_coords"],
+                            fly,
+                            now=land1,
+                            lead_eta=dest_eta,
+                        )
+                if pick is None:
+                    used_next = True
+                    dest_id = str(targets.get("next_id") or "")
+                    dest_eta = float(targets.get("next_eta") or 0)
+                    warnings_row.append("nie zdąży → następny cel")
+                    if (
+                        dest_eta > land1
+                        and targets.get("next_coords") is not None
+                        and not _same_body(hop["id"], dest_id)
+                    ):
+                        pick = pick_speed_to_land_before(
+                            moon_origin,
+                            targets["next_coords"],
+                            fly,
+                            now=land1,
+                            lead_eta=dest_eta,
+                        )
+                if pick is not None and not _same_body(hop["id"], dest_id):
+                    speed = int(pick["speed_percent"])
+                    before_s = float(pick["before_s"])
+                    dest_name, dest_coords_s = _place_label(account, dest_id, "moon")
+                    legs.append(
+                        _leg(
+                            from_id=hop["id"],
+                            from_name=moon_name,
+                            to_id=dest_id,
+                            to_name=dest_name,
+                            to_coords=dest_coords_s,
+                            speed=speed,
+                            seconds=int(pick.get("seconds") or 0),
+                            depart_at=float(pick["depart_at"]),
+                            fuel=int(pick["deuterium"]),
+                            before_s=before_s,
+                        )
                     )
-            if pick is None:
-                warnings_row.append("nie zdąży na żaden cel wiodącego")
-                speed = 100
-                depart2 = land1
-                land2 = land1
-                fuel2 = 0
-                before_s = 0.0
-            else:
-                speed = int(pick["speed_percent"])
-                depart2 = float(pick["depart_at"])
-                land2 = float(pick["land_at"])
-                fuel2 = int(pick["deuterium"])
-                before_s = float(pick["before_s"])
-            dest_name, dest_coords_s = _place_label(account, dest_id, "moon")
-            legs.append(
-                {
-                    "from_id": hop["id"],
-                    "from_name": moon_name,
-                    "to_id": dest_id,
-                    "to_name": dest_name,
-                    "to_coords": dest_coords_s,
-                    "speed_percent": speed,
-                    "seconds": int((pick or {}).get("seconds") or 0),
-                    "depart_at": depart2,
-                    "land_at": land2,
-                    "deuterium": fuel2,
-                }
-            )
-            fuel1 = int(info1.get("deuterium") or 0)
-            need = int(math.ceil((fuel1 + fuel2) * FUEL_PAD))
-            have_p = int(stock["deuterium"] or 0)
-            from_planet = min(have_p, need)
-            rest = max(0, need - from_planet)
-            moon_stock = place_stock(
-                {
-                    "id": hop["id"],
-                    "ships": {},
-                    "deuterium": int(
-                        getattr(account.moon(hop["id"]), "deuterium", 0) or 0
-                    ),
-                },
-                pos,
-            )
-            from_moon = min(int(moon_stock["deuterium"] or 0), rest)
-            missing = max(0, rest - from_moon)
-            fuel_rows.append(
-                {
-                    "need": need,
-                    "from_planet": from_planet,
-                    "from_moon": from_moon,
-                    "leg1": fuel1,
-                    "leg2": fuel2,
-                    "pad_pct": 5,
-                    "missing": missing,
-                }
-            )
-            if missing > 0:
+                elif pick is None and used_next:
+                    warnings_row.append("nie zdąży na żaden cel wiodącego")
+            moon_have = 0
+            if len(legs) > 1:
+                moon_stock = place_stock(
+                    {
+                        "id": hop["id"],
+                        "ships": {},
+                        "deuterium": int(
+                            getattr(account.moon(hop["id"]), "deuterium", 0) or 0
+                        ),
+                    },
+                    pos,
+                )
+                moon_have = int(moon_stock["deuterium"] or 0)
+            fuel_rows.append(_fuel_split(legs, int(stock["deuterium"] or 0), moon_have))
+            if int(fuel_rows[-1].get("missing") or 0) > 0:
                 warnings_row.append("za mało D")
-            depart_at = depart1
-            land_at = land2
+            depart_at = float(legs[0]["depart_at"])
+            land_at = float(legs[-1]["arrive_at"])
+            speed = int(legs[-1]["speed"])
+            before_s = float(legs[-1].get("before_lead_s") or 0)
+            if len(legs) == 1 and dest_eta > land_at:
+                before_s = dest_eta - land_at
+                legs[0]["before_lead_s"] = before_s
+                legs[0]["before_lead_min"] = round(before_s / 60.0, 1)
         else:
             moon = account.moon(place["id"])
             origin = _coords_of_moon(moon, account)
@@ -804,59 +937,57 @@ def build_gather_plan(
                         lead_eta=dest_eta,
                     )
             dest_name, dest_coords_s = _place_label(account, dest_id, "moon")
-            if pick is None:
-                warnings_row.append("nie zdąży na żaden cel wiodącego")
+            if pick is None or _same_body(place["id"], dest_id):
+                if pick is None:
+                    warnings_row.append("nie zdąży na żaden cel wiodącego")
                 speed = 100
-                fuel2 = 0
                 depart_at = moment
                 land_at = moment
                 before_s = 0.0
-                seconds = 0
             else:
                 speed = int(pick["speed_percent"])
-                fuel2 = int(pick["deuterium"])
                 depart_at = float(pick["depart_at"])
-                land_at = float(pick["land_at"])
                 before_s = float(pick["before_s"])
-                seconds = int(pick["seconds"])
-            legs.append(
-                {
-                    "from_id": place["id"],
-                    "from_name": place["name"],
-                    "to_id": dest_id,
-                    "to_name": dest_name,
-                    "to_coords": dest_coords_s,
-                    "speed_percent": speed,
-                    "seconds": seconds if pick is not None else 0,
-                    "depart_at": depart_at,
-                    "land_at": land_at,
-                    "deuterium": fuel2 if pick is not None else 0,
-                }
-            )
-            need = int(math.ceil((fuel2 if pick is not None else 0) * FUEL_PAD))
-            have_m = int(stock["deuterium"] or 0)
-            missing = max(0, need - have_m)
+                legs.append(
+                    _leg(
+                        from_id=place["id"],
+                        from_name=place["name"],
+                        to_id=dest_id,
+                        to_name=dest_name,
+                        to_coords=dest_coords_s,
+                        speed=speed,
+                        seconds=int(pick.get("seconds") or 0),
+                        depart_at=depart_at,
+                        fuel=int(pick["deuterium"]),
+                        before_s=before_s,
+                    )
+                )
+                land_at = float(legs[-1]["arrive_at"])
             fuel_rows.append(
-                {
-                    "need": need,
-                    "from_planet": 0,
-                    "from_moon": min(have_m, need),
-                    "leg1": 0,
-                    "leg2": fuel2 if pick is not None else 0,
-                    "pad_pct": 5,
-                    "missing": missing,
-                }
+                _fuel_split(
+                    legs,
+                    0,
+                    int(stock["deuterium"] or 0),
+                    start_on_moon=True,
+                )
             )
-            if missing > 0:
+            if int(fuel_rows[-1].get("missing") or 0) > 0:
                 warnings_row.append("za mało D")
 
-        slots_needed += 1
+        stop_s = 0.0
+        if len(legs) > 1:
+            stop_s = max(
+                0.0,
+                float(legs[1].get("depart_at") or 0) - float(legs[0].get("arrive_at") or 0),
+            )
         rows.append(
             {
                 "place_id": place["id"],
                 "place_name": place["name"],
                 "kind": place["kind"],
                 "legs": legs,
+                "stop_s": stop_s,
+                "stop_min": round(stop_s / 60.0, 1) if stop_s else 0,
                 "speed_percent": speed,
                 "depart_at": depart_at,
                 "land_at": land_at,
@@ -876,17 +1007,19 @@ def build_gather_plan(
         )
 
     free = int(slots.get("free_for_gather") or 0)
+    peak = slot_peak(rows, now=moment)
+    slots_needed = int(peak.get("peak") or 0)
     if slots_needed > free:
-        left = free
+        warnings.append("za mało wolnych slotów na szczyt zbiórki")
         for row in rows:
-            if left > 0:
-                left -= 1
-                continue
             row.setdefault("warnings", []).append("brak slotu")
-        warnings.append("za mało wolnych slotów na całą zbiórkę")
 
     slots_view = dict(slots)
     slots_view["needed"] = slots_needed
+    slots_view["peak"] = slots_needed
+    slots_view["now"] = int(peak.get("now") or 0)
+    slots_view["later"] = int(peak.get("later") or 0)
+    slots_view["peak_at"] = float(peak.get("peak_at") or 0)
     slots_view["free"] = free
     plan = {
         "dry_run": True,

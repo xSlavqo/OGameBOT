@@ -260,16 +260,19 @@ def test_fuel_two_legs_and_missing_d() -> None:
     assert row is not None, plan["rows"]
     fuel = row.get("fuel") or {}
     assert int(fuel.get("leg1") or 0) > 0, fuel
-    assert int(fuel.get("leg2") or 0) >= 0, fuel
+    assert int(fuel.get("leg2") or 0) > 0, fuel
     assert int(fuel.get("need") or 0) >= int(fuel.get("leg1") or 0) + int(fuel.get("leg2") or 0)
     assert int(fuel.get("from_planet") or 0) <= 100
     assert int(fuel.get("from_moon") or 0) > 0 or int(fuel.get("missing") or 0) > 0, fuel
-    # Planeta 002 ma dużo D — paliwo z planety.
+    assert len(row.get("legs") or []) == 2, row.get("legs")
+    # Planeta 002 ma dużo D — paliwo z planety. Najbliższy księżyc = cel wiodącego → 1 odcinek.
     row_a = next((r for r in plan["rows"] if r["place_id"] == PLANET_A), None)
     assert row_a is not None, plan["rows"]
     fuel_a = row_a.get("fuel") or {}
     assert int(fuel_a.get("from_planet") or 0) > 0, fuel_a
     assert int(fuel_a.get("missing") or 0) == 0, fuel_a
+    assert len(row_a.get("legs") or []) == 1, row_a.get("legs")
+    assert int(fuel_a.get("leg2") or 0) == 0, fuel_a
 
 
 def test_expo_moon_skipped_and_slots() -> None:
@@ -292,7 +295,133 @@ def test_expo_moon_skipped_and_slots() -> None:
     assert all(r["place_id"] != EXPO for r in plan["rows"])
     slots = plan.get("slots") or {}
     assert "needed" in slots and "free" in slots, slots
-    assert int(slots.get("needed") or 0) == len(plan["rows"])
+    assert int(slots.get("peak") or slots.get("needed") or 0) >= 1, slots
+    assert "now" in slots and "later" in slots, slots
+
+
+def _no_same_place_legs(plan: dict) -> None:
+    for row in plan.get("rows") or []:
+        for leg in row.get("legs") or []:
+            assert str(leg.get("from") or leg.get("from_id")) != str(leg.get("to") or leg.get("to_id")), leg
+            assert "arrive_at" in leg and "depart_at" in leg and "speed" in leg and "fuel" in leg, leg
+
+
+def test_one_leg_when_moon_is_lead_dest() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    pos = _seed_scans(acc)
+    now = time.time()
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": now + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+    )
+    _no_same_place_legs(plan)
+    row = next(r for r in plan["rows"] if r["place_id"] == PLANET_A)
+    legs = row.get("legs") or []
+    assert len(legs) == 1, legs
+    assert str(legs[0].get("to")) == EXPO, legs[0]
+    assert int(legs[0].get("speed") or 0) == 100, legs[0]
+    assert abs(float(legs[0].get("depart_at") or 0) - now) < 1.0, legs[0]
+    fuel = row.get("fuel") or {}
+    assert int(fuel.get("leg1") or 0) > 0, fuel
+    assert int(fuel.get("leg2") or 0) == 0, fuel
+    assert int(fuel.get("need") or 0) >= int(fuel.get("leg1") or 0), fuel
+
+
+def test_two_legs_times_and_stop() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    pos = _seed_scans(acc)
+    now = time.time()
+    lead_eta = now + 5 * 3600
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": lead_eta,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+    )
+    row = next(r for r in plan["rows"] if r["place_id"] == PLANET_B)
+    legs = row.get("legs") or []
+    assert len(legs) == 2, legs
+    assert int(legs[0].get("speed") or 0) == 100, legs[0]
+    assert abs(float(legs[0].get("depart_at") or 0) - now) < 1.0, legs[0]
+    assert float(legs[0].get("arrive_at") or 0) > float(legs[0].get("depart_at") or 0)
+    assert float(legs[1].get("depart_at") or 0) >= float(legs[0].get("arrive_at") or 0)
+    assert float(row.get("stop_s") or 0) > 0, row
+    assert float(legs[1].get("arrive_at") or 0) < lead_eta
+    assert lead_eta - float(legs[1].get("arrive_at") or 0) <= gather.LAND_WINDOW_S + 1.5
+    assert 10 <= int(legs[1].get("speed") or 0) <= 100
+    fuel = row.get("fuel") or {}
+    assert int(fuel.get("leg1") or 0) == int(legs[0].get("fuel") or 0)
+    assert int(fuel.get("leg2") or 0) == int(legs[1].get("fuel") or 0)
+
+
+def test_switch_next_target_in_plan() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    pos = _seed_scans(acc)
+    now = time.time()
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": now + 40,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+    )
+    _no_same_place_legs(plan)
+    row = next(r for r in plan["rows"] if r["place_id"] == PLANET_C)
+    assert row.get("next_target") is True, row
+    assert any("następny cel" in str(w) for w in (row.get("warnings") or [])), row
+    legs = row.get("legs") or []
+    assert legs, row
+    assert str(legs[-1].get("to")) == PARTNER, legs
+
+
+def test_slot_peak() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    pos = _seed_scans(acc)
+    now = time.time()
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": now + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+    )
+    slots = plan.get("slots") or {}
+    peak = int(slots.get("peak") or 0)
+    assert peak >= int(slots.get("now") or 0), slots
+    assert peak >= 1, slots
+    # Szczyt nie może być większy niż suma wszystkich odcinków.
+    legs_n = sum(len(r.get("legs") or []) for r in plan.get("rows") or [])
+    assert peak <= legs_n, (peak, legs_n)
+    # Ręczne sprawdzenie osi: dwa loty nachodzące = szczyt 2.
+    fake = [
+        {"legs": [{"depart_at": now, "arrive_at": now + 100}]},
+        {"legs": [{"depart_at": now + 10, "arrive_at": now + 80}]},
+        {"legs": [{"depart_at": now + 200, "arrive_at": now + 250}]},
+    ]
+    got = gather.slot_peak(fake, now=now)
+    assert int(got.get("peak") or 0) == 2, got
+    assert int(got.get("now") or 0) == 1, got
+    assert int(got.get("later") or 0) == 2, got
 
 
 def test_next_target_when_too_late() -> None:
@@ -316,6 +445,10 @@ def main() -> None:
     test_fuel_two_legs_and_missing_d()
     test_expo_moon_skipped_and_slots()
     test_next_target_when_too_late()
+    test_one_leg_when_moon_is_lead_dest()
+    test_two_legs_times_and_stop()
+    test_switch_next_target_in_plan()
+    test_slot_peak()
     print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty")
 
 
