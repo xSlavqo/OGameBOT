@@ -16,6 +16,10 @@ from backend.bot.core.state.settings import begin_test_settings
 
 begin_test_settings()
 
+from backend.bot.log.logger import begin_test_logs
+
+begin_test_logs()
+
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.fleet import continuous_fs as cont_fs
@@ -237,16 +241,18 @@ def test_speed_lands_before_lead() -> None:
     assert pick is not None, "powinien zdążyć"
     assert 10 <= int(pick["speed_percent"]) <= 100
     assert int(pick["speed_percent"]) % 10 == 0
-    assert abs(float(pick["depart_at"]) - now) < 0.01, pick
-    assert pick["land_at"] < lead_eta
-    # Najwolniejsza, która jeszcze zdąży: 10% mniej nie może lądować przed FS.
+    assert pick["land_at"] <= lead_eta + 0.5
+    assert gather.land_in_lead_window(float(pick["land_at"]), lead_eta), pick
+    # Najwolniejsza, która jeszcze zdąży w oknie (ew. po postoju).
     slower = int(pick["speed_percent"]) - 10
     if slower >= 10:
         slow_info = gather._flight_info(origin, dest, ships, slower)
-        assert now + int(slow_info.get("seconds") or 0) >= lead_eta
-    if lead_eta - pick["land_at"] > gather.LAND_WINDOW_S + 1.5:
-        # Nawet 10% ląduje wcześniej niż 5 min — i tak lecimy od razu.
+        slow_dur = int(slow_info.get("seconds") or 0)
+        # Wolniejsza albo nie zdąży, albo lądowałaby po wiodącym nawet przy starcie teraz.
+        assert now + slow_dur > lead_eta or slow_dur <= 0
+    if float(pick["depart_at"]) > now + 1.0:
         assert int(pick["speed_percent"]) == 10, pick
+        assert pick.get("wait") is True, pick
 
     too_soon = gather.pick_speed_to_land_before(
         origin, dest, ships, now=now, lead_eta=now + 5
@@ -373,18 +379,18 @@ def test_two_legs_times_and_stop() -> None:
     assert int(legs[0].get("speed") or 0) == 100, legs[0]
     assert abs(float(legs[0].get("depart_at") or 0) - now) < 1.0, legs[0]
     assert float(legs[0].get("arrive_at") or 0) > float(legs[0].get("depart_at") or 0)
-    assert abs(float(legs[1].get("depart_at") or 0) - float(legs[0].get("arrive_at") or 0)) < 1.0
-    assert float(row.get("stop_s") or 0) < 1.0, row
-    assert float(legs[1].get("arrive_at") or 0) < lead_eta
+    assert float(legs[1].get("depart_at") or 0) + 0.5 >= float(legs[0].get("arrive_at") or 0)
+    assert float(legs[1].get("arrive_at") or 0) <= lead_eta + 0.5
     before = lead_eta - float(legs[1].get("arrive_at") or 0)
-    if int(legs[1].get("speed") or 0) > 10:
-        assert before <= gather.LAND_WINDOW_S + 1.5, (before, legs[1])
+    assert before <= gather.LAND_WINDOW_S + 1.5, (before, legs[1])
+    assert gather.land_in_lead_window(float(legs[1].get("arrive_at") or 0), lead_eta), legs[1]
     slower = int(legs[1].get("speed") or 0) - 10
     if slower >= 10:
         moon_from = (1, 50, 8)
         dest = (1, 10, 8)
         slow_info = gather._flight_info(moon_from, dest, row.get("ships_fly") or {}, slower)
-        assert float(legs[1].get("depart_at") or 0) + int(slow_info.get("seconds") or 0) >= lead_eta
+        land_slow_now = float(legs[0].get("arrive_at") or 0) + int(slow_info.get("seconds") or 0)
+        assert land_slow_now > lead_eta
     assert 10 <= int(legs[1].get("speed") or 0) <= 100
     fuel = row.get("fuel") or {}
     assert int(fuel.get("leg1") or 0) == int(legs[0].get("fuel") or 0)
@@ -748,15 +754,24 @@ def test_leg1_ready_now_leg2_at_depart() -> None:
     acc = store.load_account()
     plan2 = gather.build_gather_plan(acc, lead, state, now=now)
     moon_row = next((r for r in plan2["rows"] if r["place_id"] == MOON_C), None)
-    assert moon_row is not None, plan2["rows"]
-    depart = float((moon_row.get("legs") or [{}])[0].get("depart_at") or 0)
+    merge_row = next(
+        (
+            r
+            for r in plan2["rows"]
+            if r.get("kind") == "merge" and str((r.get("legs") or [{}])[0].get("from_id") or "") == MOON_C
+        ),
+        None,
+    )
+    hop_row = merge_row or moon_row
+    assert hop_row is not None, plan2["rows"]
+    depart = float((hop_row.get("legs") or [{}])[0].get("depart_at") or hop_row.get("depart_at") or 0)
     jobs_early = send.choose_ready_jobs(acc, plan2, lead, state, now=depart - 30)
     moon_early = [j for j in jobs_early if j.get("from_id") == MOON_C]
     if depart > now + 5:
         assert not moon_early, moon_early
-    jobs_ok = send.choose_ready_jobs(acc, plan2, lead, state, now=now + 3600)
+    jobs_ok = send.choose_ready_jobs(acc, plan2, lead, state, now=depart + 1.0)
     moon_ok = [j for j in jobs_ok if j.get("from_id") == MOON_C]
-    assert moon_ok, (jobs_ok, plan2.get("rows"), plan2.get("merged"))
+    assert moon_ok, (jobs_ok, plan2.get("rows"), plan2.get("merged"), depart)
 
 
 def test_live_scan_skip_when_empty() -> None:

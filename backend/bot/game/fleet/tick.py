@@ -522,6 +522,7 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             "crystal": int(row.get("crystal") or 0),
             "deuterium": int(row.get("deuterium") or 0),
         }
+        before_ids = _ids_on_eventlist()
         if cargo["metal"] + cargo["crystal"] + cargo["deuterium"] <= 0:
             continue
         if not _hub_has_pack(origin_id, cargo):
@@ -578,6 +579,7 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             break
 
         sent += 1
+        sent_at = time.time()
         remember_dispatch_pack(str(row.get("planet_id") or ""), row.get("orders"))
         try:
             from backend.bot.game.account.fleet_stock import note_own_depart
@@ -623,6 +625,15 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             row=dispatch_row_audit(row),
         )
         _refresh_hub_after_send(page, origin_id)
+        _log_dispatch_send_line(
+            hub=hub,
+            row=row,
+            ships=ships,
+            cargo=cargo,
+            dest_coords=dest,
+            sent_at=sent_at,
+            before_ids=before_ids,
+        )
 
         if i + 1 < len(todo):
             lo, hi = 2.0, 4.0
@@ -645,6 +656,161 @@ def _hub_has_pack(origin_id: str, cargo: dict[str, int]) -> bool:
         if avail < int(cargo.get(key) or 0):
             return False
     return True
+
+
+def _ids_on_eventlist() -> set[str]:
+    ids: set[str] = set()
+    try:
+        from backend.bot.game.fleet_watch.store import get_snapshot
+
+        for fleet in get_snapshot().get("fleets") or []:
+            fid = str((fleet or {}).get("fleet_id") or "").strip()
+            if fid:
+                ids.add(fid)
+    except Exception:
+        pass
+    return ids
+
+
+def _match_new_transport(
+    fleets: list | None,
+    *,
+    origin_coords: str,
+    dest_coords: str,
+    before_ids: set[str],
+) -> dict[str, Any] | None:
+    from backend.bot.game.account.fleet_stock import _norm_coords
+
+    want_o = _norm_coords(origin_coords)
+    want_d = _norm_coords(dest_coords)
+    found = []
+    for fleet in fleets or []:
+        if not isinstance(fleet, dict):
+            continue
+        if not fleet.get("is_own", True) and str(fleet.get("relation") or "") != "own":
+            continue
+        if int(fleet.get("mission_type") or 0) != 3:
+            continue
+        if bool(fleet.get("return_flight")):
+            continue
+        if _norm_coords(str(fleet.get("origin_coords") or "")) != want_o:
+            continue
+        if _norm_coords(str(fleet.get("dest_coords") or "")) != want_d:
+            continue
+        fid = str(fleet.get("fleet_id") or "").strip()
+        if fid and fid in before_ids:
+            continue
+        found.append(fleet)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _dispatch_step_label(row: dict[str, Any]) -> str:
+    orders = row.get("orders") or []
+    labels = []
+    for item in orders:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        if label:
+            labels.append(label)
+    if labels:
+        return " + ".join(labels[:3])
+    for key in ("next_label", "slot1_label", "pack_anchor"):
+        text = str(row.get(key) or "").strip()
+        if text:
+            return text
+    return "—"
+
+
+def _log_dispatch_send_line(
+    *,
+    hub: Any,
+    row: dict[str, Any],
+    ships: dict,
+    cargo: dict[str, int],
+    dest_coords: str,
+    sent_at: float,
+    before_ids: set[str],
+) -> None:
+    from backend.bot.game.account.place_names import planet_label
+    from backend.bot.game.account.store import load_account
+    from backend.bot.game.fleet.fleet_send_log import log_dispatch_send
+    from backend.bot.game.fleet_watch.store import get_snapshot
+
+    origin_coords = (
+        f"{int(getattr(hub, 'galaxy', 0) or 0)}:"
+        f"{int(getattr(hub, 'system', 0) or 0)}:"
+        f"{int(getattr(hub, 'position', 0) or 0)}"
+    )
+    found = _match_new_transport(
+        list(get_snapshot().get("fleets") or []),
+        origin_coords=origin_coords,
+        dest_coords=dest_coords,
+        before_ids=before_ids,
+    )
+    fleet_id = str((found or {}).get("fleet_id") or "")
+    miss = ""
+    if not fleet_id:
+        miss = "nie pojawiła się na liście ruchów"
+    elif fleet_id:
+        try:
+            from backend.bot.game.account.store import mutate_account
+
+            pid = str(row.get("planet_id") or "")
+
+            def _stamp(account) -> bool:
+                pending = dict(account.pending_transports or {})
+                trans = dict(pending.get("transports") or {})
+                changed = False
+                for key, item in list(trans.items()):
+                    if not isinstance(item, dict):
+                        continue
+                    same_pid = pid and str(item.get("planet_id") or "") == pid
+                    same_coords = dest_coords and str(item.get("coords") or "") == dest_coords
+                    if same_pid or same_coords:
+                        item = dict(item)
+                        item["fleet_id"] = fleet_id
+                        trans[key] = item
+                        changed = True
+                if changed:
+                    pending["transports"] = trans
+                    account.pending_transports = pending
+                return changed
+
+            mutate_account(_stamp, save=True)
+        except Exception as exc:
+            logger.debug("dosył zapis ID floty: %s", exc)
+    land_at = float((found or {}).get("arrival_time") or 0)
+    if land_at <= 0:
+        land_at = float(sent_at) + float(row.get("eta_s") or 0)
+    account = load_account()
+    dest_planet = str(row.get("name") or "")
+    pid = str(row.get("planet_id") or "")
+    planet = account.planet(pid) if pid else None
+    if planet is not None:
+        dest_planet = planet_label(planet) or dest_planet
+    remain_s = float(row.get("remain_s") or 0)
+    eta_s = float(row.get("eta_s") or 0)
+    before_queue_min = 0.0
+    if remain_s > 0:
+        before_queue_min = max(0.0, (remain_s - eta_s) / 60.0)
+    from_name = str(getattr(hub, "name", "") or getattr(hub, "id", "") or "")
+    log_dispatch_send(
+        fleet_id=fleet_id,
+        fleet_id_reason=miss,
+        from_name=from_name,
+        to_name=dest_planet,
+        ships=ships,
+        cargo=cargo,
+        speed=100,
+        depart_at=sent_at,
+        land_at=land_at,
+        dest_planet=dest_planet,
+        step=_dispatch_step_label(row),
+        before_queue_min=before_queue_min,
+    )
 
 
 def _scan_outbound_dests(scan: dict[str, Any]) -> set[str]:

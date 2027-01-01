@@ -23,6 +23,7 @@ NEVER_TAKE = {208, 212, 217}  # kolonizator, satelita, pełzacz
 DEFAULT_PROBE_RESERVE = 200
 PROBE_ID = 210
 LAND_WINDOW_S = 300
+LAND_TARGET_BEFORE_S = 180  # cel: lądowanie ok. 3 min przed wiodącym
 FUEL_PAD = 1.05
 FS_FLIGHT_MISSION = "peaceful"  # misja 4 Stacjonuj = prędkość flot przyjaznych
 
@@ -395,6 +396,22 @@ def nearest_own_moon(
     return best
 
 
+def land_in_lead_window(land_at: float, lead_eta: float) -> bool:
+    """Lądowanie w oknie [wiodący − 300 s, wiodący]. Nigdy wcześniej i nigdy po."""
+    land = float(land_at or 0)
+    lead = float(lead_eta or 0)
+    if lead <= 0 or land <= 0:
+        return False
+    window_lo = lead - float(LAND_WINDOW_S)
+    return (window_lo - 0.5) <= land <= (lead + 0.5)
+
+
+def _fmt_min_pl(seconds: float) -> str:
+    minutes = float(seconds or 0) / 60.0
+    text = f"{minutes:.1f}".replace(".", ",")
+    return text
+
+
 def pick_speed_to_land_before(
     origin: tuple[int, int, int],
     dest: tuple[int, int, int],
@@ -404,37 +421,55 @@ def pick_speed_to_land_before(
     lead_eta: float,
 ) -> dict[str, Any] | None:
     """
-    Start od razu (teraz / po dolocie). Najwolniejsza prędkość 10–100 co 10,
-    przy której ląduje przed wiodącym i najwyżej 5 min przed nim.
-    Gdy nawet 10% ląduje wcześniej niż 5 min — bierzemy 10% (postój i tak 0).
+    Najwolniejsza prędkość 10–100 co 10, przy której lądowanie mieści się
+    w oknie [wiodący − 300 s, wiodący].
+    Gdy nawet 10% startując teraz ląduje za wcześnie — czekamy z wylotem,
+    cel: lądowanie ok. 180 s przed wiodącym.
     None = nie zdąży nawet na 100%.
     """
     if lead_eta <= now:
         return None
-    slowest_before = None
-    slowest_in_window = None
+    window_lo = float(lead_eta) - float(LAND_WINDOW_S)
     for pct in range(10, 101, 10):
         info = _flight_info(origin, dest, ships, pct)
         dur = int(info.get("seconds") or 0)
         if dur <= 0:
             continue
-        land = float(now) + dur
-        if land >= lead_eta:
+        land_now = float(now) + dur
+        # Ta prędkość nie zdąży nawet przy starcie od razu — bierzemy szybszą.
+        if land_now > float(lead_eta) + 0.5:
             continue
-        before_s = lead_eta - land
-        row = {
+        depart_at = float(now)
+        land_at = land_now
+        wait = False
+        wait_reason = ""
+        if land_now < window_lo - 0.5:
+            # Za wcześnie: czekamy, lot na tej (najwolniejszej możliwej) prędkości.
+            target_land = float(lead_eta) - float(LAND_TARGET_BEFORE_S)
+            depart_at = target_land - dur
+            if depart_at < float(now):
+                depart_at = float(now)
+                land_at = float(now) + dur
+            else:
+                land_at = target_land
+            wait = depart_at > float(now) + 1.0
+            before_if_now = float(lead_eta) - land_now
+            wait_reason = (
+                f"za wcześnie: {pct}% ląduje {_fmt_min_pl(before_if_now)} min przed wiodącym"
+            )
+        before_s = float(lead_eta) - land_at
+        return {
             "speed_percent": pct,
             "seconds": dur,
             "deuterium": int(info.get("deuterium") or 0),
-            "depart_at": float(now),
-            "land_at": land,
+            "depart_at": depart_at,
+            "land_at": land_at,
             "before_s": before_s,
+            "wait": wait,
+            "wait_reason": wait_reason,
+            "lead_eta": float(lead_eta),
         }
-        if slowest_before is None:
-            slowest_before = row
-        if before_s <= LAND_WINDOW_S + 0.5 and slowest_in_window is None:
-            slowest_in_window = row
-    return slowest_in_window or slowest_before
+    return None
 
 
 def _lead_targets(account: Any, lead: dict[str, Any] | None, state: dict[str, Any]) -> dict[str, Any]:
@@ -741,6 +776,9 @@ def merge_moon_hops(
             before_s=before_s,
         )
         combined["fuel_sum_parts"] = fuel_sum
+        combined["wait"] = bool(pick.get("wait"))
+        combined["wait_reason"] = str(pick.get("wait_reason") or "")
+        combined["lead_eta"] = float(pick.get("lead_eta") or lead_eta)
         moon_have = int(getattr(from_moon, "deuterium", 0) or 0)
         fuel = _fuel_split([combined], 0, moon_have, start_on_moon=True)
         source_text = " + ".join(
@@ -771,6 +809,10 @@ def merge_moon_hops(
                 "warnings": [],
                 "next_target": False,
                 "scanned_at": now,
+                "wait": bool(pick.get("wait")),
+                "wait_reason": str(pick.get("wait_reason") or ""),
+                "lead_eta": float(pick.get("lead_eta") or lead_eta),
+                "lead_id": "",
             }
         )
 
@@ -1034,6 +1076,9 @@ def build_gather_plan(
                             before_s=before_s,
                         )
                     )
+                    legs[-1]["wait"] = bool(pick.get("wait"))
+                    legs[-1]["wait_reason"] = str(pick.get("wait_reason") or "")
+                    legs[-1]["lead_eta"] = float(pick.get("lead_eta") or dest_eta)
                 elif pick is None and used_next:
                     warnings_row.append("nie zdąży na żaden cel wiodącego")
             moon_have = 0
@@ -1110,6 +1155,9 @@ def build_gather_plan(
                         before_s=before_s,
                     )
                 )
+                legs[-1]["wait"] = bool(pick.get("wait"))
+                legs[-1]["wait_reason"] = str(pick.get("wait_reason") or "")
+                legs[-1]["lead_eta"] = float(pick.get("lead_eta") or dest_eta)
                 land_at = float(legs[-1]["arrive_at"])
             fuel_rows.append(
                 _fuel_split(
@@ -1151,8 +1199,14 @@ def build_gather_plan(
                 "warnings": warnings_row,
                 "next_target": used_next,
                 "scanned_at": stock["scanned_at"],
+                "wait": bool((legs[-1] if legs else {}).get("wait")),
+                "wait_reason": str((legs[-1] if legs else {}).get("wait_reason") or ""),
+                "lead_eta": float((legs[-1] if legs else {}).get("lead_eta") or dest_eta or 0),
+                "can_make_hop": bool(legs) or place["kind"] == "planet",
             }
         )
+        if place["kind"] == "moon" and not legs:
+            rows[-1]["can_make_hop"] = False
 
     lead_eta_of = {
         str(targets.get("dest_id") or ""): float(targets.get("dest_eta") or 0),

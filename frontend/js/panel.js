@@ -11065,14 +11065,28 @@ function renderFsGatherCard(data) {
     const waitHit = waits.find((w) => String(w.place_id || "") === String(row.place_id || ""));
     const waitText = wait || (waitHit && waitHit.text) || "";
     const fuelMiss = Number((row.fuel || {}).missing || 0) > 0;
-    const badge = fuelMiss ? "czeka na deuter" : waitText ? "czeka" : "czeka";
+    const legs = Array.isArray(row.legs) ? row.legs : [];
+    const moonLeg = legs.find((item) => Number(item.depart_at) > Date.now() / 1000 + 1) || legs[0] || {};
+    const departAt = Number(moonLeg.depart_at || row.depart_at) || 0;
+    const hopLand = Number(moonLeg.land_at || moonLeg.arrive_at || row.land_at) || 0;
+    const waitingDepart = departAt > Date.now() / 1000 + 1;
+    const beforeMin = Number(moonLeg.before_lead_min || row.before_lead_min) || 0;
+    let badge = fuelMiss ? "czeka na deuter" : waitText ? "czeka" : "czeka";
+    let note = waitText;
+    if (waitingDepart) {
+      badge = "czeka na wylot";
+      const left = Math.max(0, departAt - Date.now() / 1000);
+      const landTxt = hopLand > 0 ? clock(hopLand) : "—";
+      const beforeTxt = beforeMin > 0 ? `${beforeMin} min przed FS` : "w oknie FS";
+      note = `czeka na wylot do ${clock(departAt, true)} · za ${dur(left)} · lądowanie ${landTxt}, ${beforeTxt}`;
+    } else if (!note) {
+      note =
+        landAt > 0
+          ? `dołącza przy lądowaniu FS ${clock(landAt)} (za ${dur(Math.max(0, landAt - Date.now() / 1000))})`
+          : "";
+    }
     const tone = "wait";
-    const leg = (row.legs || [])[0] || {};
-    const join =
-      landAt > 0
-        ? `dołącza przy lądowaniu FS ${clock(landAt)} (za ${dur(Math.max(0, landAt - Date.now() / 1000))})`
-        : "";
-    const note = waitText || join;
+    const leg = moonLeg.depart_at ? moonLeg : legs[0] || {};
     lines.push(
       `<div class="gather-line"><div><span class="badge ${tone}">${esc(badge)}</span> ${esc(row.place_name || "—")} → ${esc(leg.to_name || lead.dest_name || "—")} · ${esc(gatherShipsShort(row))}</div>` +
         (note ? `<div class="muted">${esc(note)}</div>` : "") +

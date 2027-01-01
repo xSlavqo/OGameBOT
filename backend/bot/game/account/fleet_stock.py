@@ -426,6 +426,55 @@ def reset_land_keys() -> None:
     _APPLIED_LAND_KEYS = []
 
 
+def _log_dispatch_return_if_moon(
+    account: Any,
+    fleet: dict[str, Any],
+    place_id: str,
+    ships: dict[str, Any],
+    at: float,
+    key: str,
+) -> None:
+    """Powrót transportu na księżyc: jedna linia z ID, skąd, statkami i godziną."""
+    if not bool(fleet.get("return_flight")):
+        return
+    if int(fleet.get("mission_type") or 0) != 3:
+        return
+    if not place_id or account is None:
+        return
+    moon = account.moon(place_id) if hasattr(account, "moon") else None
+    if moon is None:
+        return
+    from backend.bot.game.account.place_names import body_label, planet_label
+    from backend.bot.game.fleet.fleet_send_log import log_dispatch_return
+
+    # Na powrocie eventlista: origin = dom, dest = planeta, z której wraca.
+    from_name = str(fleet.get("dest_name") or "").strip()
+    dest_coords = str(fleet.get("dest_coords") or "")
+    dest_pid = place_id_by_coords(account, dest_coords, moon=bool(fleet.get("dest_moon")))
+    if dest_pid:
+        from_name = body_label(account, dest_pid) or from_name
+    if not from_name:
+        planet = None
+        gsp = _norm_coords(dest_coords)
+        if gsp:
+            for item in (account.planets or {}).values():
+                got = f"{int(item.galaxy)}:{int(item.system)}:{int(item.position)}"
+                if got == gsp:
+                    planet = item
+                    break
+        if planet is not None:
+            from_name = planet_label(planet)
+    if not from_name:
+        from_name = dest_coords or "—"
+    log_dispatch_return(
+        fleet_id=str(fleet.get("fleet_id") or ""),
+        from_name=from_name,
+        ships=ships if isinstance(ships, dict) else {},
+        at=at,
+        key=key,
+    )
+
+
 def apply_landed_ships(now: float | None = None) -> int:
     """Po dolocie własnego Stacjonuj albo powrotu: dopisz statki. Ładunek robi apply_landed_cargo."""
     from backend.bot.game.account.store import load_account
@@ -455,6 +504,7 @@ def apply_landed_ships(now: float | None = None) -> int:
             continue
         place_id = _land_place_id(account, fleet)
         ships = fleet.get("ships") if isinstance(fleet.get("ships"), dict) else {}
+        _log_dispatch_return_if_moon(account, fleet, place_id, ships, at, key)
         if not place_id or not ships:
             _APPLIED_LAND_KEYS.append(key)
             continue

@@ -10,8 +10,10 @@ Logger bota — plik + panel (Discord później).
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -20,7 +22,9 @@ from pathlib import Path
 
 from backend.bot.core.state.settings import PROJECT_DIR
 
-_LOG_DIR = PROJECT_DIR / "logs"
+_LIVE_LOG_DIR = PROJECT_DIR / "logs"
+_TEST_LOG_DIR: Path | None = None
+_LOG_DIR = _LIVE_LOG_DIR
 _LOG_FILE = _LOG_DIR / "bot.log"
 _ERRORS_FILE = _LOG_DIR / "errors.log"
 _UI_FILE = _LOG_DIR / "ui.log"
@@ -207,22 +211,70 @@ def _exc_info_if_active() -> bool:
     return sys.exc_info()[0] is not None
 
 
+def current_log_dir() -> Path:
+    if _TEST_LOG_DIR is not None:
+        return _TEST_LOG_DIR
+    return _LIVE_LOG_DIR
+
+
+def begin_test_logs(folder: Path | str | None = None) -> Path:
+    """Testy: logi w katalogu tymczasowym. Żywy logs/ zostaje nietknięty."""
+    global _TEST_LOG_DIR, _LOG_DIR, _LOG_FILE, _ERRORS_FILE, _UI_FILE
+    if folder is None:
+        path = Path(tempfile.mkdtemp(prefix="ogame-test-logs-"))
+    else:
+        path = Path(folder)
+        path.mkdir(parents=True, exist_ok=True)
+    _TEST_LOG_DIR = path
+    _LOG_DIR = path
+    _LOG_FILE = path / "bot.log"
+    _ERRORS_FILE = path / "errors.log"
+    _UI_FILE = path / "ui.log"
+    logger.rebind_log_dir(path)
+    return path
+
+
 class BotLogger:
     def __init__(self) -> None:
-        _LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._logger = logging.getLogger("ogamebot")
         self._logger.setLevel(logging.DEBUG)
         self._logger.propagate = False
         self._file_handlers: dict[str, RotatingFileHandler] = {}
+        self._files_ready = False
 
         if not self._logger.handlers:
-            self._file_handlers = attach_file_handlers(self._logger, _LOG_DIR)
-
             console = _SafeStreamHandler(sys.stdout)
             console.setLevel(logging.INFO)
             console.addFilter(_UserFacingFilter())
             console.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FORMAT))
             self._logger.addHandler(console)
+
+    def _ensure_files(self) -> None:
+        if self._files_ready:
+            return
+        log_dir = current_log_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self._file_handlers = attach_file_handlers(self._logger, log_dir)
+        self._files_ready = True
+        if _TEST_LOG_DIR is None:
+            try:
+                self.prune_logs()
+            except Exception:
+                pass
+
+    def rebind_log_dir(self, log_dir: Path) -> None:
+        """Przepnij pliki logu (testy). Zamyka poprzednie handlery plików."""
+        for handler in list(self._file_handlers.values()):
+            self._logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+        self._file_handlers = {}
+        self._files_ready = False
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self._file_handlers = attach_file_handlers(self._logger, log_dir)
+        self._files_ready = True
 
     def attach_handler(self, handler: logging.Handler) -> None:
         if handler.level == logging.NOTSET:
@@ -241,9 +293,11 @@ class BotLogger:
                 pass
 
     def debug(self, message: str, *args: object) -> None:
+        self._ensure_files()
         self._logger.debug(message, *args)
 
     def info(self, message: str, *args: object, ping: bool = False) -> None:
+        self._ensure_files()
         if ping:
             self.notify(message, *args, ping=True)
             return
@@ -258,6 +312,7 @@ class BotLogger:
         fields: dict | None = None,
     ) -> None:
         """kind → kolorowy embed na Discordzie. Pliki i panel zapisują zawsze."""
+        self._ensure_files()
         prefix = "[USER] "
         msg = str(message)
         if not msg.startswith("[USER]"):
@@ -287,6 +342,7 @@ class BotLogger:
             pass
 
     def warning(self, message: str, *args: object, user: bool = False) -> None:
+        self._ensure_files()
         extra = None
         if user:
             extra = {"user_facing": True, "discord_kind": "warn"}
@@ -309,6 +365,7 @@ class BotLogger:
                 pass
 
     def error(self, message: str, *args: object, ping: bool = False) -> None:
+        self._ensure_files()
         self._logger.error(
             message,
             *args,
@@ -330,6 +387,7 @@ class BotLogger:
             pass
 
     def exception(self, message: str, *args: object, ping: bool = False) -> None:
+        self._ensure_files()
         self._logger.error(
             message,
             *args,
@@ -353,7 +411,7 @@ class BotLogger:
 
 logger = BotLogger()
 
-try:
-    logger.prune_logs()
-except Exception:
-    pass
+# Pliki otwieramy przy pierwszym logu albo w begin_test_logs().
+# Dzięki temu import w teście nie rusza żywego logs/ui.log.
+if str(os.environ.get("OGAMEBOT_TEST_LOGS") or "").strip() in ("1", "true", "yes"):
+    begin_test_logs()

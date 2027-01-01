@@ -22,6 +22,10 @@ from backend.bot.core.state.settings import begin_test_settings
 
 begin_test_settings()
 
+from backend.bot.log.logger import begin_test_logs
+
+begin_test_logs()
+
 HTML = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
 PANEL_JS = (ROOT / "frontend" / "js" / "panel.js").read_text(encoding="utf-8")
 STORE_JS = (ROOT / "frontend" / "js" / "store.js").read_text(encoding="utf-8")

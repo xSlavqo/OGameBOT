@@ -12,8 +12,15 @@ from datetime import datetime
 from typing import Any
 
 from backend.bot.core.state.settings import settings
+from backend.bot.game.fleet.fleet_send_log import (
+    clock_hms,
+    log_gather_send,
+    log_hard_stop,
+    log_wait,
+)
 from backend.bot.game.fleet.fs_gather import (
     FUEL_PAD,
+    LAND_WINDOW_S,
     _flight_info,
     _fmt_ships,
     _lead_targets,
@@ -21,6 +28,7 @@ from backend.bot.game.fleet.fs_gather import (
     _slot_budget,
     build_gather_plan,
     gather_auto_on,
+    land_in_lead_window,
     pick_speed_to_land_before,
     reserve_for,
     save_plan,
@@ -67,6 +75,10 @@ def _clock(ts: float) -> str:
     if float(ts or 0) <= 0:
         return "—"
     return datetime.fromtimestamp(float(ts)).strftime("%H:%M")
+
+
+def _clock_hms(ts: float) -> str:
+    return clock_hms(ts)
 
 
 def _ships_int(ships: dict[str, int] | dict[int, int] | None) -> dict[int, int]:
@@ -202,7 +214,46 @@ def _note_wait(place_id: str, text: str, *, user: bool) -> None:
     if user:
         logger.notify("Zbiórka FS: %s — %s", place_id, text, kind="warn")
     else:
-        logger.debug("Zbiórka FS: %s — %s", place_id, text)
+        logger.info("Zbiórka FS: %s — %s", place_id, text)
+
+
+def hop_lead_eta(to_id: str, targets: dict[str, Any]) -> float:
+    """ETA wiodącego na cel tego odcinka (aktualny albo następny)."""
+    dest = str(targets.get("dest_id") or "")
+    nxt = str(targets.get("next_id") or "")
+    if str(to_id) == nxt and nxt:
+        return float(targets.get("next_eta") or 0)
+    if str(to_id) == dest and dest:
+        return float(targets.get("dest_eta") or 0)
+    return float(targets.get("dest_eta") or 0)
+
+
+def check_gather_land_window(
+    *,
+    origin: tuple[int, int, int],
+    dest: tuple[int, int, int],
+    ships: dict[str, int],
+    speed: int,
+    now: float,
+    lead_eta: float,
+) -> dict[str, Any]:
+    """Tuż przed wysyłką: lądowanie z aktualnej godziny i prędkości."""
+    info = _flight_info(origin, dest, ships, int(speed or 10))
+    dur = int(info.get("seconds") or 0)
+    land_at = float(now) + max(0, dur)
+    window_lo = float(lead_eta) - float(LAND_WINDOW_S) if lead_eta > 0 else 0.0
+    window_hi = float(lead_eta or 0)
+    ok = land_in_lead_window(land_at, lead_eta) if lead_eta > 0 and dur > 0 else False
+    return {
+        "ok": ok,
+        "seconds": dur,
+        "land_at": land_at,
+        "window_lo": window_lo,
+        "window_hi": window_hi,
+        "now": float(now),
+        "speed": int(speed or 0),
+        "lead_eta": float(lead_eta or 0),
+    }
 
 
 def _clear_wait(place_id: str) -> None:
@@ -256,6 +307,25 @@ def choose_ready_jobs(
             from_moon = _place_kind(account, from_id) == "moon"
             depart_at = float(leg.get("depart_at") or 0)
             if from_moon and depart_at > moment + 1.0:
+                from_name = str(leg.get("from_name") or from_id)
+                to_name = str(leg.get("to_name") or to_id)
+                reason = str(leg.get("wait_reason") or row.get("wait_reason") or "za wcześnie na okno lądowania")
+                wait_txt = f"czeka na wylot do {_clock_hms(depart_at)}"
+                waits.append(
+                    {
+                        "place_id": place_id,
+                        "from_id": from_id,
+                        "from_name": from_name,
+                        "to_name": to_name,
+                        "text": wait_txt,
+                        "reason": reason,
+                        "depart_at": depart_at,
+                        "land_at": float(leg.get("land_at") or leg.get("arrive_at") or 0),
+                    }
+                )
+                row["wait"] = wait_txt
+                row["wait_reason"] = reason
+                row["depart_at"] = depart_at
                 continue
             if (not from_moon) and index > 0:
                 continue
@@ -268,21 +338,21 @@ def choose_ready_jobs(
                     continue
             moon_name = str(leg.get("from_name") or from_id)
             can_make = True
-            dest_eta = float(targets.get("dest_eta") or 0)
+            hop_eta = hop_lead_eta(to_id, targets)
             if from_moon:
                 dest_coords = _coords_of(account, to_id)
                 origin = _coords_of(account, from_id)
                 ships = row.get("ships_fly") or {}
                 pick = None
-                if dest_eta > moment:
+                if hop_eta > moment:
                     pick = pick_speed_to_land_before(
                         origin,
                         dest_coords,
                         ships,
                         now=moment,
-                        lead_eta=dest_eta,
+                        lead_eta=hop_eta,
                     )
-                can_make = pick is not None or str(to_id) == str(targets.get("next_id") or "")
+                can_make = pick is not None
                 wait = wait_fs_reason(
                     from_id,
                     targets,
@@ -310,6 +380,27 @@ def choose_ready_jobs(
             )
             break
     plan["waits"] = waits
+    for item in waits:
+        from_id = str(item.get("from_id") or item.get("place_id") or "")
+        text = str(item.get("text") or "")
+        reason = str(item.get("reason") or text)
+        depart_at = float(item.get("depart_at") or 0)
+        from_name = str(item.get("from_name") or from_id)
+        to_name = str(item.get("to_name") or "")
+        prev = _wait_log.get(from_id)
+        stamp = f"{text}|{reason}|{int(depart_at)}"
+        if prev != stamp:
+            _wait_log[from_id] = stamp
+            if depart_at > 0 and "czeka na wylot" in text:
+                log_wait(
+                    what=from_name,
+                    from_name=from_name,
+                    to_name=to_name or "—",
+                    reason=reason,
+                    depart_at=depart_at,
+                )
+            else:
+                logger.info("Zbiórka FS: czekam · %s · %s", from_name, text)
     return jobs
 
 
@@ -406,7 +497,7 @@ def _wait_for_gather_row(
         if row is not None:
             return row
         if time.time() >= deadline:
-            return {}
+            return {"_miss": "nie pojawiła się na liście ruchów"}
         human_delay(LOOKUP_GAP_S, 0.3)
 
 
@@ -503,6 +594,34 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
     dest_moon = account.moon(to_id)
     if dest_moon is None:
         return False
+
+    # Twardy stop: księżyc → cel wiodącego. Tuż przed kliknięciem Wyślij.
+    if job.get("from_moon"):
+        now_send = time.time()
+        targets_now = _lead_targets(account, lead, state)
+        lead_eta_now = hop_lead_eta(to_id, targets_now)
+        check = check_gather_land_window(
+            origin=origin,
+            dest=dest,
+            ships=fly,
+            speed=speed,
+            now=now_send,
+            lead_eta=lead_eta_now,
+        )
+        if not check.get("ok"):
+            from_name_stop, _fc = _place_label(account, from_id, "moon")
+            to_name_stop, _tc = _place_label(account, to_id, "moon")
+            log_hard_stop(
+                from_name=from_name_stop,
+                to_name=to_name_stop,
+                now=now_send,
+                speed=speed,
+                land_at=float(check.get("land_at") or 0),
+                window_lo=float(check.get("window_lo") or 0),
+                window_hi=float(check.get("window_hi") or 0),
+            )
+            return False
+
     g, s, p = dest
     before_ids = _ids_on_eventlist()
     cargo = {"metal": 0, "crystal": 0, "deuterium": cargo_d} if cargo_d > 0 else None
@@ -557,13 +676,17 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
         before_ids=before_ids,
     )
     fleet_id = str(found.get("fleet_id") or "")
+    miss_reason = str(found.get("_miss") or "")
+    if not fleet_id and not miss_reason:
+        miss_reason = "nie odczytano z listy ruchów"
     eta = float(found.get("arrival_time") or 0) or expect_eta
     targets = _lead_targets(account, lead, state)
-    lead_eta = float(targets.get("dest_eta") or (lead or {}).get("eta") or 0)
-    if str(to_id) == str(targets.get("next_id") or ""):
-        lead_eta = float(targets.get("next_eta") or lead_eta)
+    lead_eta = hop_lead_eta(to_id, targets)
+    if lead_eta <= 0:
+        lead_eta = float((lead or {}).get("eta") or 0)
     before_s = max(0.0, lead_eta - eta) if lead_eta > 0 else float(leg.get("before_lead_s") or 0)
     before_min = round(before_s / 60.0, 1) if before_s else 0
+    lead_id = str((lead or {}).get("fleet_id") or state.get("fleet_id") or "")
     flight = {
         "fleet_id": fleet_id,
         "role": ROLE_GATHER,
@@ -588,16 +711,19 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
     }
     upsert_gather_flight(flight)
     _clear_wait(from_id)
-    logger.notify(
-        "Zbiórka FS: %s → %s · %s%% · %s · %s D · lądowanie %s · %s min przed wiodącym",
-        from_name,
-        to_name,
-        speed,
-        _fmt_ships(fly),
-        int(fuel_used or need),
-        _clock(eta),
-        before_min,
-        kind="system",
+    log_gather_send(
+        fleet_id=fleet_id,
+        fleet_id_reason=miss_reason,
+        from_name=from_name,
+        to_name=to_name,
+        ships=fly,
+        cargo=form_cargo,
+        speed=speed,
+        depart_at=sent_at,
+        land_at=eta,
+        before_min=before_min,
+        lead_id=lead_id,
+        lead_land_at=lead_eta,
     )
     _last_send_rows.append(flight)
     return True
@@ -688,8 +814,6 @@ def tick_fs_gather(context) -> None:
     plan = build_gather_plan(account, lead, state)
     jobs = choose_ready_jobs(account, plan, lead, state)
     waits = list(plan.get("waits") or [])
-    for item in waits:
-        _note_wait(str(item.get("from_id") or item.get("place_id") or ""), str(item.get("text") or ""), user=False)
     try:
         plan["waits"] = waits
         save_plan(plan)
