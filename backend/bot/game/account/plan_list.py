@@ -103,19 +103,28 @@ def _waits_dispatch(row: dict[str, Any] | None) -> bool:
     return False
 
 
+def _hub_pool(account: Any, hub_pool: dict[str, Any] | None) -> dict[str, int]:
+    src = hub_pool if isinstance(hub_pool, dict) else {}
+    if not src and account is not None:
+        src = getattr(account, "hub_stock", None) or {}
+    pool = {}
+    for key in _RES:
+        pool[key] = max(0, _int(src.get("pool_" + key) or src.get(key)))
+    return pool
+
+
 def _uncovered_gap_reason(
     order: dict[str, Any],
     account: Any,
     packs: list[dict[str, Any]] | None,
+    *,
+    hub_pool: dict[str, Any] | None = None,
+    planet_id: str = "",
 ) -> str:
-    """Luka bez paczki: liczby z huba, bez łączenia z dosyłem którego nie ma."""
+    """Luka bez paczki: liczby z puli huba po wcześniejszych paczkach."""
     from backend.bot.game.account.hub_queue import coverage_why
 
-    pool = {"metal": 0, "crystal": 0, "deuterium": 0}
-    hub = getattr(account, "hub_stock", None) if account is not None else None
-    if isinstance(hub, dict):
-        for key in _RES:
-            pool[key] = max(0, _int(hub.get(key) or hub.get("pool_" + key)))
+    pool = _hub_pool(account, hub_pool)
     first_names: list[str] = []
     for pack in packs or []:
         if not isinstance(pack, dict):
@@ -392,6 +401,7 @@ def build_plan_list(
     account: Any = None,
     now: float | None = None,
     starts_without: dict[str, float | None] | None = None,
+    hub_pool: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     moment = time.time() if now is None else float(now)
     row = schedule_row if isinstance(schedule_row, dict) else {}
@@ -466,14 +476,9 @@ def build_plan_list(
         for i, pack in enumerate(planet_packs):
             if i in used_packs:
                 continue
-            if _same_step(pack, order) or (waits and not matched):
+            if _same_step(pack, order):
                 matched.append((i, pack))
                 if not waits:
-                    break
-        if waits and not matched and len([p for i, p in enumerate(planet_packs) if i not in used_packs]) == 1:
-            for i, pack in enumerate(planet_packs):
-                if i not in used_packs:
-                    matched.append((i, pack))
                     break
 
         if start is None and matched:
@@ -498,7 +503,13 @@ def build_plan_list(
         if waits:
             gap_to = pack_arr
         if waits and not matched:
-            reason = _uncovered_gap_reason(order, account, planet_packs)
+            reason = _uncovered_gap_reason(
+                order,
+                account,
+                packs,
+                hub_pool=hub_pool,
+                planet_id=str(getattr(planet, "id", "") or ""),
+            )
         need_gap = False
         if waits and (pack_arr is None or pack_arr > gap_from + 1):
             need_gap = True
@@ -753,6 +764,7 @@ def attach_plan_lists(
         has_pack = any(str(pack.get("planet_id") or "") == str(pid) for pack in pack_rows or [])
         if has_pack:
             without = starts_without_dispatch(planet, now=moment, include_lf=include_lf)
+        hub_pool = painted.get("hub") if isinstance(painted.get("hub"), dict) else None
         row["plan_list"] = build_plan_list(
             planet,
             row,
@@ -760,5 +772,6 @@ def attach_plan_lists(
             account=account,
             now=moment,
             starts_without=without,
+            hub_pool=hub_pool,
         )
     return painted

@@ -78,7 +78,14 @@ def _account() -> Account:
             },
         }
     )
-    acc.hub_stock = {"metal": 50_000_000, "crystal": 11_300_000, "deuterium": 10_000_000}
+    acc.hub_stock = {
+        "metal": 50_000_000,
+        "crystal": 11_300_000,
+        "deuterium": 10_000_000,
+        "pool_metal": 50_000_000,
+        "pool_crystal": 11_300_000,
+        "pool_deuterium": 10_000_000,
+    }
     return acc
 
 
@@ -172,16 +179,32 @@ def test_dispatch_row_dest_and_uncovered_004() -> None:
     # paczka jest na inny krok; kopalnia 32 nie ma pokrycia
     packs_other = [
         {
+            "planet_id": P004,
+            "place": "004",
+            "origin": "hub",
+            "metal": 10_000_000,
+            "crystal": 5_000_000,
+            "deuterium": 0,
+            "step": "Ekstraktor deuteru 33",
+        },
+        {
             "planet_id": "006",
             "place": "006",
             "origin": "hub",
-            "metal": 1,
-            "crystal": 1,
+            "metal": 20_000_000,
+            "crystal": 6_000_000,
             "deuterium": 0,
             "step": "inna",
-        }
+        },
     ]
-    plan = build_plan_list(acc.planet(P004), schedule, packs_other, account=acc, now=now)
+    plan = build_plan_list(
+        acc.planet(P004),
+        schedule,
+        packs_other,
+        account=acc,
+        now=now,
+        hub_pool=acc.hub_stock,
+    )
     gaps = [row for row in plan["rows"] if row.get("kind") == "gap"]
     assert gaps, plan["rows"]
     text = str(gaps[0].get("gap_reason") or "")
