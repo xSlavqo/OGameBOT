@@ -1969,6 +1969,165 @@ def test_empty_expo_moon_blocks_fs_start() -> None:
         _restore_settings(snap)
 
 
+def _simulate_panel_restart() -> None:
+    """Jak Reset / restart procesu: RAM pusta, stan tylko z account.json."""
+    cont_fs._ram_state = {}
+    cont_fs._need_fresh_ships = False
+    store.reset_account_memory()
+
+
+def test_fs_state_saved_in_account_file() -> None:
+    """fleet_id, start, cel i ETA FS są w account.json."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        path = _use_temp()
+        _enable_continuous()
+        eta = time.time() + 420
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        state["fleet_id"] = "fs-save"
+        state["cargo_fleet_id"] = "fs-save"
+        cont_fs._save_state(state)
+        saved = json.loads(path.read_text(encoding="utf-8")).get("continuous_fs_state") or {}
+        assert str(saved.get("fleet_id") or "") == "fs-save", saved
+        assert str(saved.get("standing_id") or "") == EXPO, saved
+        assert str(saved.get("dest_id") or "") == NEAR, saved
+        assert str(saved.get("sent_dest_id") or "") == NEAR, saved
+        assert abs(float(saved.get("eta") or 0) - eta) < 0.01, saved
+    finally:
+        _restore_settings(snap)
+
+
+def test_restart_during_flight_keeps_fleet_id() -> None:
+    """Po restarcie w locie bot śledzi ten sam fleet_id z eventlisty."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        eta = now + 380
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        state["fleet_id"] = "fs-fly"
+        state["cargo_fleet_id"] = "fs-fly"
+        cont_fs._save_state(state)
+        _simulate_panel_restart()
+        _set_fleets(
+            [
+                _stacjonuj_row(
+                    origin="1:10:8",
+                    dest="1:12:4",
+                    eta=eta,
+                    fleet_id="fs-fly",
+                    ships_total=90,
+                ),
+                _stacjonuj_row(
+                    origin="1:13:5",
+                    dest="1:12:4",
+                    eta=now + 50,
+                    fleet_id="man-x",
+                    ships_total=7,
+                ),
+            ]
+        )
+        restored = refresh_cycle_from_world()
+        assert restored["phase"] == "flying", restored
+        assert str(restored.get("fleet_id") or "") == "fs-fly", restored
+        assert restored["standing_id"] == EXPO, restored
+        assert restored["dest_id"] == NEAR, restored
+        assert abs(float(restored.get("eta") or 0) - eta) < 1.0, restored
+    finally:
+        _restore_settings(snap)
+
+
+def test_restart_after_landing_continues_from_dest_moon() -> None:
+    """Po restarcie, gdy lot zniknął i ETA minęło, cykl idzie z księżyca celu."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = time.time() - 15
+        state["fleet_id"] = "fs-land"
+        cont_fs._save_state(state)
+        _simulate_panel_restart()
+        _set_fleets([])
+        restored = refresh_cycle_from_world()
+        assert restored["phase"] == "landed", restored
+        assert restored["standing_id"] == NEAR, restored
+        assert restored["standing_id"] != EXPO
+        assert restored["ships_confirmed"] is False
+
+        landed = blank_cycle_state()
+        landed["phase"] = "landed"
+        landed["standing_id"] = NEAR
+        landed["partner_id"] = NEAR
+        landed["dest_id"] = EXPO
+        landed["sent_dest_id"] = NEAR
+        landed["ships_confirmed"] = True
+        landed["window_open"] = True
+        cont_fs._save_state(landed)
+        _simulate_panel_restart()
+        again = refresh_cycle_from_world()
+        assert again["phase"] == "landed", again
+        assert again["standing_id"] == NEAR, again
+    finally:
+        _restore_settings(snap)
+
+
+def test_reset_does_not_drop_fs_flight() -> None:
+    """Reset panelu nie kasuje fleet_id ani celu lotu FS."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        path = _use_temp()
+        _enable_continuous()
+        eta = time.time() + 500
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        state["fleet_id"] = "fs-reset"
+        cont_fs._save_state(state)
+
+        src = Path(ROOT / "backend" / "web" / "app.py").read_text(encoding="utf-8")
+        assert "reset_continuous_fs_state" not in src
+        reset_src = Path(ROOT / "backend" / "web" / "restart.py").read_text(encoding="utf-8")
+        assert "reset_continuous_fs_state" not in reset_src
+        assert "continuous_fs_state" not in reset_src
+
+        _simulate_panel_restart()
+        loaded = cont_fs.cycle_state()
+        assert str(loaded.get("fleet_id") or "") == "fs-reset", loaded
+        assert str(loaded.get("dest_id") or "") == NEAR, loaded
+        saved = json.loads(path.read_text(encoding="utf-8")).get("continuous_fs_state") or {}
+        assert str(saved.get("fleet_id") or "") == "fs-reset", saved
+        assert str(saved.get("sent_dest_id") or "") == NEAR, saved
+    finally:
+        _restore_settings(snap)
+
+
 def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
     """Bez składu z odlotu resztki na 002 nie przechodzą, gdy drugi księżyc ma flotę FS."""
     begin_test_settings()
@@ -2043,4 +2202,8 @@ if __name__ == "__main__":
     test_start_from_zero_sends_first_fs()
     test_manual_stacjonuj_ignored_on_cold_start()
     test_empty_expo_moon_blocks_fs_start()
+    test_fs_state_saved_in_account_file()
+    test_restart_during_flight_keeps_fleet_id()
+    test_restart_after_landing_continues_from_dest_moon()
+    test_reset_does_not_drop_fs_flight()
     print("test_continuous_fs: ok")

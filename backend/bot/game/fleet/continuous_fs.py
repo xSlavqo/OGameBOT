@@ -1158,17 +1158,26 @@ def fs_landing_quiet(*, now: float | None = None) -> bool:
 
 def _load_state() -> dict[str, Any]:
     global _ram_state, _need_fresh_ships
-    if _ram_state:
+    if _ram_state and has_own_fs_cycle(_ram_state):
         return copy_cycle_state(_ram_state)
     try:
         from backend.bot.game.account.store import load_account
 
         raw = getattr(load_account(), "continuous_fs_state", None)
-        _ram_state = copy_cycle_state(raw)
+        file_state = copy_cycle_state(raw)
+        if has_own_fs_cycle(file_state):
+            _ram_state = file_state
+            _need_fresh_ships = True
+            _ram_state["ships_confirmed"] = False
+            return copy_cycle_state(_ram_state)
+        if _ram_state:
+            return copy_cycle_state(_ram_state)
+        _ram_state = file_state
         _need_fresh_ships = True
         _ram_state["ships_confirmed"] = False
     except Exception:
-        _ram_state = blank_cycle_state()
+        if not _ram_state:
+            _ram_state = blank_cycle_state()
     return copy_cycle_state(_ram_state)
 
 
@@ -1259,6 +1268,8 @@ def refresh_cycle_from_world(account: Any | None = None, fleets: list | None = N
     dest_hint = str(prev.get("sent_dest_id") or "")
     if not dest_hint and str(prev.get("phase") or "") == "flying":
         dest_hint = str(prev.get("dest_id") or "")
+    if not dest_hint and str(prev.get("phase") or "") == "landed":
+        dest_hint = str(prev.get("standing_id") or prev.get("dest_id") or "")
     own = has_own_fs_cycle(prev)
     if not own:
         dest_hint = expo
@@ -1558,6 +1569,8 @@ def peek_cycle(account: Any | None = None, fleets: list | None = None) -> dict[s
     dest_hint = str(prev.get("sent_dest_id") or "")
     if not dest_hint and str(prev.get("phase") or "") == "flying":
         dest_hint = str(prev.get("dest_id") or "")
+    if not dest_hint and str(prev.get("phase") or "") == "landed":
+        dest_hint = str(prev.get("standing_id") or prev.get("dest_id") or "")
     own = has_own_fs_cycle(prev)
     if not own:
         dest_hint = expo
@@ -2388,7 +2401,7 @@ def _fs_start_blocked(account: Any, expo_id: str) -> bool:
         _set_fs_panel_message(FS_NO_EXPO_MOON_MSG)
         return True
     state = _load_state()
-    if str(state.get("phase") or "") == "flying" and saved_fs_fleet_id(state):
+    if has_own_fs_cycle(state):
         _set_fs_panel_message("")
         return False
     standing = str(state.get("standing_id") or expo)
