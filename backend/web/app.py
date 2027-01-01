@@ -271,6 +271,13 @@ def create_app(runner: Any) -> FastAPI:
             include_lf=bool(include_lf),
         )
 
+    @app.get("/api/fs")
+    def fs_card() -> dict[str, Any]:
+        """Karta FS: wiodący lot, plan, rejestr, ustawienia."""
+        from backend.bot.game.fleet.fs_registry import fs_card_payload
+
+        return fs_card_payload()
+
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:
         """Karta Dosył: hub, ranking, paczki i powód skip."""

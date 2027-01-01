@@ -67,6 +67,37 @@ def continuous_fs_on(settings_obj: Any | None = None) -> bool:
     return as_bool(getattr(obj, "continuous_fs_enabled", False), False)
 
 
+def fs_speed_percent(settings_obj: Any | None = None) -> int:
+    """Prędkość FS. Domyślnie 10% — ta sama liczba co stała FS_SPEED."""
+    obj = settings if settings_obj is None else settings_obj
+    try:
+        n = int(getattr(obj, "continuous_fs_speed_percent", FS_SPEED) or FS_SPEED)
+    except (TypeError, ValueError):
+        n = FS_SPEED
+    n = max(10, min(100, n))
+    return (n // 10) * 10 or FS_SPEED
+
+
+def expo_waves_keep(settings_obj: Any | None = None) -> int:
+    """Ile fal deuteru zostaje na księżycu ekspo. Domyślnie 4."""
+    obj = settings if settings_obj is None else settings_obj
+    try:
+        n = int(getattr(obj, "continuous_fs_expo_waves", EXPO_WAVE_KEEP) or EXPO_WAVE_KEEP)
+    except (TypeError, ValueError):
+        n = EXPO_WAVE_KEEP
+    return max(1, min(20, n))
+
+
+def partner_deut_keep(settings_obj: Any | None = None) -> int:
+    """Deuter zostawiany na księżycu-partnerze. Domyślnie 500 000."""
+    obj = settings if settings_obj is None else settings_obj
+    try:
+        n = int(getattr(obj, "continuous_fs_partner_deut", SECOND_MOON_DEUT) or SECOND_MOON_DEUT)
+    except (TypeError, ValueError):
+        n = SECOND_MOON_DEUT
+    return max(0, n)
+
+
 def alarm_fs_runtime_on(settings_obj: Any | None = None) -> bool:
     """Alarm działa tylko gdy ciągły FS jest wyłączony."""
     if continuous_fs_on(settings_obj):
@@ -415,7 +446,7 @@ def deut_keep_for_origin(
     reason: str = "",
 ) -> int:
     if str(origin_id or "") == str(expo_id or ""):
-        keep = max(0, int(wave_deut or 0)) * EXPO_WAVE_KEEP
+        keep = max(0, int(wave_deut or 0)) * expo_waves_keep()
         if keep <= 0:
             why = str(reason or "").strip() or "brak danych fali ekspo"
             logger.notify(
@@ -426,7 +457,7 @@ def deut_keep_for_origin(
             )
             return EXPO_MOON_DEUT_FALLBACK
         return keep
-    return SECOND_MOON_DEUT
+    return partner_deut_keep()
 
 
 def plan_fs_cargo(
@@ -640,7 +671,7 @@ def expected_fs_arrival(
             have,
             uni=params.get("uni"),
             drives=params.get("drives"),
-            percent=FS_SPEED,
+            percent=fs_speed_percent(),
             mission="holding",
             player_class=str(params.get("player_class") or "none"),
             hyperspace_tech=int(params.get("hyperspace_tech") or 0),
@@ -1357,6 +1388,12 @@ def _save_state(state: dict[str, Any]) -> None:
         mutate_account(_apply, save=True)
     except Exception as exc:
         logger.debug("ciągły FS zapis stanu: %s", exc)
+    try:
+        from backend.bot.game.fleet.fs_registry import sync_lead_from_cycle
+
+        sync_lead_from_cycle(body)
+    except Exception as exc:
+        logger.debug("ciągły FS rejestr: %s", exc)
 
 
 def reset_continuous_fs_state() -> None:
@@ -2592,7 +2629,7 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
             position=int(dest.get("position") or 0),
             mission=FS_MISSION,
             target_type=FS_TARGET_MOON,
-            speed_percent=FS_SPEED,
+            speed_percent=fs_speed_percent(),
             max_cargo_dkm=True,
             deuterium_reserve=keep_d,
         )

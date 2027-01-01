@@ -5727,3 +5727,74 @@ dd.alert {
     overflow: auto;
   }
 }
+
+.fs-panel {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.fs-card {
+  padding: 0.7rem 0.85rem;
+}
+
+.fs-card h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.95rem;
+}
+
+.fs-kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.8rem;
+}
+
+.fs-kv .k {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.fs-kv .v {
+  display: block;
+  font-size: 0.86rem;
+}
+
+.fs-span {
+  grid-column: 1 / -1;
+}
+
+.fs-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.8rem;
+}
+
+.fs-settings-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.fs-flight-row {
+  padding: 0.28rem 0;
+  border-top: 1px solid #2a3144;
+  font-size: 0.84rem;
+}
+
+.side-fs-link {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.side-fs-link-go {
+  color: var(--primary);
+  font-size: 0.75rem;
+}

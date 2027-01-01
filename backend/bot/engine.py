@@ -58,6 +58,12 @@ def run_bot() -> None:
             control.set_state(STATE_RUNNING, "w grze — podgląd flot")
             logger.notify("W grze — podgląd flot aktywny", kind="system")
             try:
+                from backend.bot.game.fleet.fs_registry import boot_fs_registry
+
+                boot_fs_registry()
+            except Exception as exc:
+                logger.debug("fs_registry start — %s", exc)
+            try:
                 from backend.bot.game.account.officers import tick_officers
 
                 tick_officers(context, force=True)

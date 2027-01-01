@@ -354,6 +354,7 @@ def save_fleets(fleets: list[dict[str, Any]], *, source: str = "live", page=None
     _alert_hostiles(prev, rows, now, page=page)
     _push_trip_memory(rows, now)
     _observe_hub_fs(rows)
+    _observe_fs_registry(rows)
 
 
 def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
@@ -420,6 +421,16 @@ def sync_live_fleets(fleets: list[dict[str, Any]], *, page=None) -> None:
     _alert_hostiles(prev, kept, now, page=page)
     _push_trip_memory(kept, now)
     _observe_hub_fs(kept)
+    _observe_fs_registry(kept)
+
+
+def _observe_fs_registry(fleets: list[dict[str, Any]]) -> None:
+    try:
+        from backend.bot.game.fleet.fs_registry import after_eventlist_scan
+
+        after_eventlist_scan(fleets)
+    except Exception:
+        pass
 
 
 def _observe_hub_fs(fleets: list[dict[str, Any]]) -> None:

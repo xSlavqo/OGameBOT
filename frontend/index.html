@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=tabs116" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs117" />
 </head>
 <body>
   <div class="layout">
@@ -44,16 +44,10 @@
             <span class="side-task-label">Ekspedycje</span>
             <input type="checkbox" data-setting="expedition_enabled" checked />
           </label>
-          <label class="side-task" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali oraz Pionierów i statki ×1; deuter na 4 fale zostaje. Alarmowy FS wtedy nie działa.">
+          <button type="button" class="side-task side-fs-link" data-goto-tab="fs" data-tip="Ciągły FS, księżyc wypraw, prędkość i rezerwy deuteru są na karcie FS.">
             <span class="side-task-label">Ciągły FS</span>
-            <input type="checkbox" data-setting="continuous_fs_enabled" />
-          </label>
-          <label class="side-task side-task-select" data-tip="Księżyc, z którego lecą ekspedycje. Drugi koniec trasy FS to losowy najbliższy własny księżyc.">
-            <span class="side-task-label">Księżyc ekspo</span>
-            <select id="continuous-fs-moon-side" data-setting="continuous_fs_expo_moon_id">
-              <option value="">— wybierz —</option>
-            </select>
-          </label>
+            <span class="side-fs-link-go">karta FS</span>
+          </button>
           <label class="side-task" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
             <span class="side-task-label">Alarmowy FS</span>
             <input type="checkbox" data-setting="alarm_fs_enabled" checked />
@@ -123,6 +117,7 @@
       <div class="chrome-tabs" role="tablist" aria-label="Karty">
         <button type="button" class="chrome-tab is-active" role="tab" id="tab-overview" data-tab="overview" aria-selected="true" aria-controls="pane-overview">Overview</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-fleets" data-tab="fleets" aria-selected="false" aria-controls="pane-fleets">Floty</button>
+        <button type="button" class="chrome-tab" role="tab" id="tab-fs" data-tab="fs" aria-selected="false" aria-controls="pane-fs">FS</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-charts" data-tab="charts" aria-selected="false" aria-controls="pane-charts">Wykresy</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-planets" data-tab="planets" aria-selected="false" aria-controls="pane-planets">Planety</button>
         <button type="button" class="chrome-tab" role="tab" id="tab-research" data-tab="research" aria-selected="false" aria-controls="pane-research">Badania</button>
@@ -199,6 +194,49 @@
           <div id="fleets-list" class="fleets-list">
             <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
           </div>
+        </section>
+
+        <section id="pane-fs" class="tab-pane expo-panel fs-panel" role="tabpanel" aria-labelledby="tab-fs" data-tab="fs" hidden>
+          <header class="settings-head pane-head">
+            <h2>FS</h2>
+            <span id="fs-card-status" class="pill">—</span>
+          </header>
+          <div id="fs-lead-card" class="panel-card fs-card" aria-label="Wiodący FS">
+            <p class="fleets-empty">Ładuję wiodący FS…</p>
+          </div>
+          <div id="fs-plan-card" class="panel-card fs-card" aria-label="Plan wokół wiodącego">
+            <p class="fleets-empty">Ładuję plan FS…</p>
+          </div>
+          <div id="fs-flights-card" class="panel-card fs-card" aria-label="Loty FS">
+            <p class="fleets-empty">Ładuję rejestr lotów…</p>
+          </div>
+          <section class="panel-card fs-card fs-settings-card" aria-label="Ustawienia FS">
+            <h3>Ustawienia FS</h3>
+            <div class="fs-settings-grid">
+              <label class="dispatch-check" data-tip="Włączone: FS lata bez przerwy Stacjonuj między księżycem ekspo a partnerem. Alarmowy FS wtedy nie działa.">
+                <input type="checkbox" data-setting="continuous_fs_enabled" />
+                ciągły FS
+              </label>
+              <label>
+                Księżyc wypraw
+                <select id="continuous-fs-moon-card" data-setting="continuous_fs_expo_moon_id">
+                  <option value="">— wybierz —</option>
+                </select>
+              </label>
+              <label>
+                Prędkość %
+                <input type="number" data-setting="continuous_fs_speed_percent" min="10" max="100" step="10" />
+              </label>
+              <label title="Ile fal deuteru FS zostawia na księżycu wypraw">
+                Rezerwa D (fale)
+                <input type="number" data-setting="continuous_fs_expo_waves" min="1" max="20" step="1" />
+              </label>
+              <label title="Deuter zostawiany na księżycu-partnerze">
+                Rezerwa D partner
+                <input type="number" data-setting="continuous_fs_partner_deut" min="0" step="1" />
+              </label>
+            </div>
+          </section>
         </section>
 
         <section id="pane-charts" class="tab-pane planets-panel" role="tabpanel" aria-labelledby="tab-charts" data-tab="charts" hidden>
@@ -614,22 +652,14 @@
                   <span>Ekspedycje</span>
                   <input type="checkbox" data-setting="expedition_enabled" checked />
                 </label>
-                <label class="quick-toggle" data-tip="Włączone: FS lata bez przerwy Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Najpierw ekspo, potem dosył i FS. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali oraz Pionierów i statki ×1; deuter na 4 fale zostaje. Alarmowy FS wtedy nie działa.">
+                <button type="button" class="quick-toggle side-fs-link" data-goto-tab="fs" data-tip="Ciągły FS, księżyc wypraw, prędkość i rezerwy deuteru są na karcie FS.">
                   <span>Ciągły FS</span>
-                  <input type="checkbox" data-setting="continuous_fs_enabled" />
-                </label>
+                  <span class="side-fs-link-go">karta FS</span>
+                </button>
                 <label class="quick-toggle" data-tip="Włączone: przy ataku, ACS albo niszczeniu flota ucieka w bezpieczne miejsce. Wyłączone: bot nie rusza floty przy alarmie. Przy ciągłym FS alarm jest wyłączony.">
                   <span>Alarmowy FS</span>
                   <input type="checkbox" data-setting="alarm_fs_enabled" checked />
                 </label>
-                <div class="quick-fields">
-                  <label data-tip="Księżyc, z którego lecą ekspedycje. Drugi koniec trasy FS to losowy najbliższy własny księżyc.">
-                    Księżyc ekspo
-                    <select id="continuous-fs-moon-quick" data-setting="continuous_fs_expo_moon_id">
-                      <option value="">— wybierz —</option>
-                    </select>
-                  </label>
-                </div>
                 <label class="quick-toggle" data-tip="Włączone: bot wysyła Pionierów na odkrycia Form Życia. Wyłączone: nowe loty odkryć nie startują.">
                   <span>Odkrycia FŻ</span>
                   <input type="checkbox" data-setting="lf_discovery_enabled" />
@@ -894,6 +924,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/panel.js?v=tabs116"></script>
+  <script src="/js/panel.js?v=tabs117"></script>
 </body>
 </html>

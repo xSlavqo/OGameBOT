@@ -376,6 +376,7 @@ const TAB_STORAGE_KEY = "ogamebot_active_tab";
 const KNOWN_TABS = [
   "overview",
   "fleets",
+  "fs",
   "charts",
   "planets",
   "research",
@@ -2069,8 +2070,7 @@ function fillContinuousFsMoonSelects(planets) {
   if (!hasMoon) {
     rows = accountMoonSelectRows(planetsAccount || overviewAccount || rightRailAccount);
   }
-  fillMoonOnlySelect("continuous-fs-moon-side", want, rows);
-  fillMoonOnlySelect("continuous-fs-moon-quick", want, rows);
+  fillMoonOnlySelect("continuous-fs-moon-card", want, rows);
 }
 
 function syncContinuousFsUi() {
@@ -3132,6 +3132,165 @@ function renderDispatchBoard(data) {
 
 let lastDispatchData = null;
 
+let lastFsCard = null;
+
+function formatClockPl(ts) {
+  const n = Number(ts);
+  if (!n) return "—";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("pl-PL", { hour12: false });
+}
+
+function fsShipsText(ships) {
+  const raw = ships && typeof ships === "object" ? ships : {};
+  const parts = Object.keys(raw)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((sid) => `${shipLabel(sid)} ${fmtNum(raw[sid])}`);
+  return parts.length ? parts.join(" · ") : "—";
+}
+
+function fsMoonLine(row) {
+  if (!row) return "—";
+  const name = String(row.name || row.moon_name || "").trim();
+  const coords = String(row.coords || "").trim();
+  if (name && coords) return `${name} [${coords}]`;
+  return name || coords || "—";
+}
+
+function renderFsLead(data) {
+  const box = document.getElementById("fs-lead-card");
+  const pill = document.getElementById("fs-card-status");
+  if (!box) return;
+  if (!data || data.lead_missing || !data.lead) {
+    box.innerHTML = `<h3>Wiodący FS</h3><p class="fleets-empty">brak wiodącego FS</p>`;
+    if (pill) pill.textContent = "brak wiodącego FS";
+    return;
+  }
+  const lead = data.lead;
+  const flying = String(lead.status || "") === "flying";
+  const phase = flying ? "w locie" : "stoi";
+  if (pill) pill.textContent = flying ? "w locie" : "stoi";
+  const eta = Number(lead.eta) || 0;
+  const sent = Number(lead.sent_at) || 0;
+  const left = flying && eta > 0 ? Math.max(0, eta - Date.now() / 1000) : 0;
+  const pct = Number(data.lead_value_pct) || 0;
+  box.innerHTML = `
+    <h3>Wiodący FS</h3>
+    <div class="fs-kv">
+      <div><span class="k">Faza</span><span class="v">${esc(phase)}</span></div>
+      <div><span class="k">Trasa</span><span class="v">${esc(lead.origin_name || "—")} → ${esc(lead.dest_name || "—")}</span></div>
+      <div><span class="k">Wylot</span><span class="v">${esc(formatClockPl(sent))}</span></div>
+      <div><span class="k">ETA</span><span class="v" data-fs-eta="${eta}">${
+        flying && eta > 0 ? `${esc(formatClockPl(eta))} · ${esc(fmtDuration(left))}` : "—"
+      }</span></div>
+      <div><span class="k">fleet_id</span><span class="v">${esc(lead.fleet_id || "—")}</span></div>
+      <div class="fs-span"><span class="k">Skład</span><span class="v">${esc(fsShipsText(lead.ships))}</span></div>
+      <div><span class="k">Ładunek M/K/D</span><span class="v">${esc(fmtMKD(lead.cargo_metal, lead.cargo_crystal, lead.cargo_deuterium))}</span></div>
+      <div><span class="k">Wartość statki</span><span class="v">${esc(fmtNum(Math.round(lead.value_ships || 0)))}</span></div>
+      <div><span class="k">Wartość towar</span><span class="v">${esc(fmtNum(Math.round(lead.value_cargo || 0)))}</span></div>
+      <div><span class="k">Wartość razem</span><span class="v">${esc(fmtNum(Math.round(lead.value_total || 0)))} metal_eq · ${pct.toLocaleString("pl-PL", { maximumFractionDigits: 1 })}% konta</span></div>
+    </div>`;
+}
+
+function renderFsPlan(data) {
+  const box = document.getElementById("fs-plan-card");
+  if (!box) return;
+  const next = (data && data.next_flight) || {};
+  const expo = (data && data.expo_moon) || {};
+  const partner = (data && data.partner_moon) || {};
+  const hub = (data && data.hub) || {};
+  const slots = (data && data.slots) || {};
+  const flying = Boolean(hub.flying);
+  const landAt = Number(hub.land_at) || 0;
+  const dest = String(hub.dest_name || "").trim();
+  let hubWait = "—";
+  if (flying && landAt > 0) {
+    const left = Math.max(0, landAt - Date.now() / 1000);
+    hubWait = `${fmtDuration(left)} (lądowanie ${formatClockHm(landAt)}, ${dest || "—"})`;
+  } else if (flying) {
+    hubWait = dest ? `— (lądowanie —, ${dest})` : "—";
+  } else {
+    hubWait = "hub na miejscu";
+  }
+  const pool = hub.pool || {};
+  box.innerHTML = `
+    <h3>Plan wokół wiodącego</h3>
+    <div class="fs-kv">
+      <div class="fs-span"><span class="k">Następny wylot</span><span class="v">${esc(next.from_name || "—")} → ${esc(next.dest_name || "—")} · ${esc(String(next.speed_percent || 10))}% · ${esc(fmtDuration(next.seconds || 0))} · ${esc(fmtNum(next.deuterium || 0))} D</span></div>
+      <div><span class="k">Księżyc wypraw</span><span class="v">${esc(fsMoonLine(expo))}</span></div>
+      <div><span class="k">D wypraw teraz / zostawi</span><span class="v">${esc(fmtNum(expo.deuterium || 0))} / ${esc(fmtNum(expo.keep_deuterium || 0))} (${esc(String(expo.waves_keep || 4))} fale)</span></div>
+      <div><span class="k">Księżyc-partner</span><span class="v">${esc(fsMoonLine(partner))}</span></div>
+      <div><span class="k">D partner teraz / zostawi</span><span class="v">${esc(fmtNum(partner.deuterium || 0))} / ${esc(fmtNum(partner.keep_deuterium || 0))}</span></div>
+      <div class="fs-span"><span class="k">HUB dostępny za</span><span class="v" data-fs-hub-eta="${landAt}">${esc(hubWait)}</span></div>
+      <div class="fs-span"><span class="k">Pula huba</span><span class="v">${esc(fmtMKD(pool.metal, pool.crystal, pool.deuterium))} <small>ładunek FS + kupka celu − rezerwa</small></span></div>
+      <div><span class="k">Sloty flot</span><span class="v">${esc(String(slots.fleet_used || 0))}/${esc(String(slots.fleet_max || 0))}</span></div>
+      <div><span class="k">Sloty wypraw</span><span class="v">${esc(String(slots.expo_used || 0))}/${esc(String(slots.expo_max || 0))}</span></div>
+    </div>`;
+}
+
+function renderFsFlights(data) {
+  const box = document.getElementById("fs-flights-card");
+  if (!box) return;
+  const rows = Array.isArray(data && data.flights) ? data.flights : [];
+  if (!rows.length) {
+    box.innerHTML = `<h3>Loty FS</h3><p class="fleets-empty">Brak lotów w rejestrze. Miejsce na loty zbiórki jest gotowe.</p>`;
+    return;
+  }
+  const items = rows
+    .map((row) => {
+      const role = String(row.role || "wiodący");
+      const status = String(row.status || "") === "flying" ? "w locie" : "stoi";
+      return `<div class="fs-flight-row">
+        <b>${esc(role)}</b> · ${esc(status)} · ${esc(row.origin_name || "—")} → ${esc(row.dest_name || "—")}
+        · id ${esc(row.fleet_id || "—")}
+        · ${esc(fmtMKD(row.cargo_metal, row.cargo_crystal, row.cargo_deuterium))}
+        · ${esc(fmtNum(Math.round(row.value_total || 0)))} metal_eq
+      </div>`;
+    })
+    .join("");
+  box.innerHTML = `<h3>Loty FS</h3>${items}<p class="hint">Miejsce na loty zbiórki — na razie tylko wiodący.</p>`;
+}
+
+function tickFsCardEtas() {
+  if (activeTab !== "fs" || !lastFsCard) return;
+  const lead = lastFsCard.lead;
+  const etaEl = document.querySelector("#fs-lead-card [data-fs-eta]");
+  if (etaEl && lead && String(lead.status || "") === "flying") {
+    const eta = Number(lead.eta) || 0;
+    if (eta > 0) {
+      const left = Math.max(0, eta - Date.now() / 1000);
+      etaEl.textContent = `${formatClockPl(eta)} · ${fmtDuration(left)}`;
+    }
+  }
+  const hubEl = document.querySelector("#fs-plan-card [data-fs-hub-eta]");
+  const hub = lastFsCard.hub || {};
+  if (hubEl && hub.flying) {
+    const landAt = Number(hub.land_at) || 0;
+    const dest = String(hub.dest_name || "").trim();
+    if (landAt > 0) {
+      const left = Math.max(0, landAt - Date.now() / 1000);
+      hubEl.textContent = `${fmtDuration(left)} (lądowanie ${formatClockHm(landAt)}, ${dest || "—"})`;
+    }
+  }
+}
+
+async function refreshFsCard() {
+  const pane = document.getElementById("pane-fs");
+  if (!pane) return;
+  try {
+    const data = await (await fetch("/api/fs", { cache: "no-store" })).json();
+    lastFsCard = data || {};
+    renderFsLead(lastFsCard);
+    renderFsPlan(lastFsCard);
+    renderFsFlights(lastFsCard);
+    fillContinuousFsMoonSelects();
+  } catch (_) {
+    const box = document.getElementById("fs-lead-card");
+    if (box) box.innerHTML = `<p class="fleets-empty">Nie udało się wczytać karty FS.</p>`;
+  }
+}
+
 async function refreshDispatch() {
   const scroll = captureDispatchScroll();
   try {
@@ -3605,7 +3764,8 @@ async function patchSettings(patch) {
     activeTab === "expo" ||
     activeTab === "dispatch" ||
     activeTab === "fleets" ||
-    activeTab === "quick";
+    activeTab === "quick" ||
+    activeTab === "fs";
   try {
     const res = await fetch("/api/settings", {
       method: "POST",
@@ -4049,9 +4209,10 @@ function showTab(id) {
   if (next === "logs") openLogs();
   if (next === "stats") openStats();
   if (next === "calc") openCalc();
-  if (next === "settings" || next === "expo" || next === "dispatch" || next === "quick") openSettings();
+  if (next === "settings" || next === "expo" || next === "dispatch" || next === "quick" || next === "fs") openSettings();
   if (next === "quick") openQuickTab();
   if (next === "dispatch") refreshDispatch();
+  if (next === "fs") refreshFsCard();
   if (next === "charts") {
     openPlanetsMenu();
     requestAnimationFrame(() => {
@@ -4191,6 +4352,12 @@ document.getElementById("btn-update").addEventListener("click", async () => {
 document.querySelectorAll(".chrome-tabs:not(.chrome-subtabs) > .chrome-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     showTab(btn.getAttribute("data-tab"));
+  });
+});
+
+document.querySelectorAll("[data-goto-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    showTab(btn.getAttribute("data-goto-tab"));
   });
 });
 
@@ -10710,6 +10877,12 @@ setInterval(refreshRightPlanetsRail, 1000);
 setInterval(() => {
   if (activeTab === "dispatch") refreshDispatch();
 }, 2000);
+setInterval(() => {
+  if (activeTab === "fs") refreshFsCard();
+}, 2000);
+setInterval(() => {
+  if (activeTab === "fs") tickFsCardEtas();
+}, 1000);
 setInterval(() => {
   if (activeTab === "quick") refreshQuickPlanets();
 }, 2000);

@@ -66,6 +66,9 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "lf_discovery_dispatch_reserve_pct",
     "continuous_fs_enabled",
     "continuous_fs_expo_moon_id",
+    "continuous_fs_speed_percent",
+    "continuous_fs_expo_waves",
+    "continuous_fs_partner_deut",
     "alarm_fs_enabled",
     "alarm_fs_lead_min_m",
     "alarm_fs_lead_max_m",
@@ -169,6 +172,9 @@ def get_settings_payload() -> dict[str, Any]:
         ),
         "continuous_fs_enabled": bool(getattr(settings, "continuous_fs_enabled", False)),
         "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
+        "continuous_fs_speed_percent": int(getattr(settings, "continuous_fs_speed_percent", 10) or 10),
+        "continuous_fs_expo_waves": int(getattr(settings, "continuous_fs_expo_waves", 4) or 4),
+        "continuous_fs_partner_deut": int(getattr(settings, "continuous_fs_partner_deut", 500000) or 500000),
         "alarm_fs_enabled": bool(settings.alarm_fs_enabled),
         "alarm_fs_lead_min_m": float(settings.alarm_fs_lead_min_m or 3),
         "alarm_fs_lead_max_m": float(settings.alarm_fs_lead_max_m or 7),
@@ -335,6 +341,17 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "continuous_fs_expo_moon_id":
         settings.continuous_fs_expo_moon_id = str(raw if raw is not None else "")
+        return
+    if key == "continuous_fs_speed_percent":
+        n = int(raw or 10)
+        n = max(10, min(100, n))
+        settings.continuous_fs_speed_percent = (n // 10) * 10 or 10
+        return
+    if key == "continuous_fs_expo_waves":
+        settings.continuous_fs_expo_waves = max(1, min(20, int(raw or 4)))
+        return
+    if key == "continuous_fs_partner_deut":
+        settings.continuous_fs_partner_deut = max(0, int(raw or 0))
         return
     if key == "alarm_fs_enabled":
         settings.alarm_fs_enabled = as_bool(raw, True)

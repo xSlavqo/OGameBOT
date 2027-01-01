@@ -164,17 +164,17 @@ def _fs_keep_deuterium(hub_id: str, account: Any | None = None) -> int:
         return 0
     from backend.bot.game.fleet.continuous_fs import (
         EXPO_MOON_DEUT_FALLBACK,
-        EXPO_WAVE_KEEP,
-        SECOND_MOON_DEUT,
         continuous_fs_on,
         estimate_wave_deut_info,
+        expo_waves_keep,
+        partner_deut_keep,
     )
 
     if not continuous_fs_on():
         return 0
     expo = str(getattr(settings, "continuous_fs_expo_moon_id", "") or "").strip()
     if hid != expo:
-        return SECOND_MOON_DEUT
+        return partner_deut_keep()
     wave = 0
     try:
         from backend.bot.game.expeditions.need import load_expo_need
@@ -190,7 +190,7 @@ def _fs_keep_deuterium(hub_id: str, account: Any | None = None) -> int:
             wave = 0
     if wave <= 0:
         return EXPO_MOON_DEUT_FALLBACK
-    return max(0, int(wave)) * EXPO_WAVE_KEEP
+    return max(0, int(wave)) * expo_waves_keep()
 
 
 def hub_reserve(hub_id: str = "", account: Any | None = None) -> dict[str, int]:

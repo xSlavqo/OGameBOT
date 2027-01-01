@@ -1,0 +1,809 @@
+"""
+Rejestr lotów FS: runtime/fs_registry.json.
+
+Jedno źródło prawdy dla karty FS. Wiodący lot czyta z continuous_fs_state
+i nie prowadzi własnej logiki wysyłki.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.settings import settings
+from backend.bot.game.account.freshness import stamp_at_ver
+from backend.bot.game.calc.data import UNITS
+from backend.bot.game.calc.roi import metal_eq
+from backend.bot.log import logger
+
+ROLE_LEAD = "wiodący"
+ROLE_GATHER = "zbiórka"
+STATUS_FLYING = "flying"
+STATUS_STANDING = "standing"
+_ram: dict[str, Any] = {}
+
+
+def registry_path() -> Path:
+    """runtime/fs_registry.json — obok account.json (testy mają własny katalog)."""
+    from backend.bot.game.account.store import ACCOUNT_PATH
+
+    return Path(ACCOUNT_PATH).resolve().parent / "fs_registry.json"
+
+
+def blank_registry() -> dict[str, Any]:
+    return {
+        "at": 0.0,
+        "ver": 0,
+        "lead_missing": True,
+        "lead_id": "",
+        "position": blank_position(),
+        "flights": [],
+    }
+
+
+def blank_position() -> dict[str, Any]:
+    return {
+        "phase": "",
+        "moon_id": "",
+        "moon_name": "",
+        "coords": "",
+        "eta": 0.0,
+    }
+
+
+def ships_metal_eq(ships: Any) -> float:
+    """Wartość statków: koszt z UNITS, kurs M + 1,5·K + 3·D."""
+    total = 0.0
+    if not isinstance(ships, dict):
+        return 0.0
+    for key, value in ships.items():
+        try:
+            sid = int(key)
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid <= 0 or n <= 0:
+            continue
+        unit = UNITS.get(sid)
+        if not unit:
+            continue
+        cost = unit[2]
+        total += n * metal_eq(cost[0], cost[1], cost[2])
+    return total
+
+
+def cargo_metal_eq(metal: Any = 0, crystal: Any = 0, deuterium: Any = 0) -> float:
+    return metal_eq(metal or 0, crystal or 0, deuterium or 0)
+
+
+def copy_ships(raw: Any) -> dict[str, int]:
+    out: dict[str, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            sid = int(key)
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid > 0 and n > 0:
+            out[str(sid)] = n
+    return out
+
+
+def copy_flight(raw: Any) -> dict[str, Any]:
+    row = raw if isinstance(raw, dict) else {}
+    ships = copy_ships(row.get("ships"))
+    metal = max(0, int(row.get("cargo_metal") or 0))
+    crystal = max(0, int(row.get("cargo_crystal") or 0))
+    deuterium = max(0, int(row.get("cargo_deuterium") or 0))
+    value_ships = float(row.get("value_ships") or 0) or ships_metal_eq(ships)
+    value_cargo = float(row.get("value_cargo") or 0) or cargo_metal_eq(metal, crystal, deuterium)
+    role = str(row.get("role") or ROLE_LEAD)
+    if role not in (ROLE_LEAD, ROLE_GATHER):
+        role = ROLE_LEAD
+    status = str(row.get("status") or "")
+    if status not in (STATUS_FLYING, STATUS_STANDING):
+        status = STATUS_STANDING if status == "landed" else (status or STATUS_STANDING)
+    return {
+        "fleet_id": str(row.get("fleet_id") or ""),
+        "role": role,
+        "status": status,
+        "origin_id": str(row.get("origin_id") or ""),
+        "origin_name": str(row.get("origin_name") or ""),
+        "origin_coords": str(row.get("origin_coords") or ""),
+        "dest_id": str(row.get("dest_id") or ""),
+        "dest_name": str(row.get("dest_name") or ""),
+        "dest_coords": str(row.get("dest_coords") or ""),
+        "sent_at": float(row.get("sent_at") or 0),
+        "eta": float(row.get("eta") or 0),
+        "ships": ships,
+        "cargo_metal": metal,
+        "cargo_crystal": crystal,
+        "cargo_deuterium": deuterium,
+        "value_ships": value_ships,
+        "value_cargo": value_cargo,
+        "value_total": float(row.get("value_total") or 0) or (value_ships + value_cargo),
+        "at": float(row.get("at") or 0),
+        "ver": max(0, int(row.get("ver") or 0)),
+    }
+
+
+def copy_position(raw: Any) -> dict[str, Any]:
+    row = raw if isinstance(raw, dict) else {}
+    data = blank_position()
+    data["phase"] = str(row.get("phase") or "")
+    data["moon_id"] = str(row.get("moon_id") or "")
+    data["moon_name"] = str(row.get("moon_name") or "")
+    data["coords"] = str(row.get("coords") or "")
+    data["eta"] = float(row.get("eta") or 0)
+    return data
+
+
+def copy_registry(raw: Any) -> dict[str, Any]:
+    data = blank_registry()
+    if not isinstance(raw, dict) or not raw:
+        return data
+    data["at"] = float(raw.get("at") or 0)
+    data["ver"] = max(0, int(raw.get("ver") or 0))
+    data["lead_missing"] = bool(raw.get("lead_missing", True))
+    data["lead_id"] = str(raw.get("lead_id") or "")
+    data["position"] = copy_position(raw.get("position"))
+    flights = []
+    for item in raw.get("flights") or []:
+        if isinstance(item, dict):
+            flights.append(copy_flight(item))
+    data["flights"] = flights
+    if data["flights"] and not data["lead_missing"]:
+        data["lead_missing"] = False
+    return data
+
+
+def load_registry() -> dict[str, Any]:
+    """Świeży odczyt z dysku. RAM tylko gdy plik jeszcze pusty w tym procesie."""
+    global _ram
+    disk = copy_registry(load_file(registry_path()))
+    if disk.get("ver") or disk.get("flights") or float(disk.get("at") or 0) > 0:
+        _ram = disk
+        return copy_registry(disk)
+    if _ram:
+        return copy_registry(_ram)
+    return disk
+
+
+def save_registry(data: dict[str, Any]) -> dict[str, Any]:
+    global _ram
+    body = copy_registry(data)
+    stamp_at_ver(body, prev_ver=body.get("ver"))
+    save_file_atomic(registry_path(), body)
+    _ram = copy_registry(body)
+    return copy_registry(body)
+
+
+def reset_registry_memory() -> None:
+    """Testy: zapomnij RAM, następny odczyt idzie z pliku."""
+    global _ram
+    _ram = {}
+
+
+def _moon_label(account: Any, moon_id: str) -> tuple[str, str]:
+    mid = str(moon_id or "").strip()
+    if not mid or account is None:
+        return "", ""
+    moon = account.moon(mid) if hasattr(account, "moon") else None
+    if moon is None:
+        return mid, ""
+    name = str(getattr(moon, "name", "") or mid).strip()
+    if name and "(k)" not in name:
+        name = f"{name} (k)"
+    coords = str(getattr(moon, "coords", "") or "").strip()
+    if not coords:
+        parent = None
+        pid = str(getattr(moon, "parent_planet_id", "") or "")
+        if pid and hasattr(account, "planet"):
+            parent = account.planet(pid)
+        if parent is not None:
+            coords = f"{int(parent.galaxy)}:{int(parent.system)}:{int(parent.position)}"
+    return name, coords
+
+
+def _origin_id_from_state(state: dict[str, Any]) -> str:
+    phase = str(state.get("phase") or "")
+    standing = str(state.get("standing_id") or "")
+    dest = str(state.get("dest_id") or state.get("sent_dest_id") or "")
+    partner = str(state.get("partner_id") or "")
+    if phase == "flying":
+        return standing
+    if standing and dest and dest != standing:
+        return dest
+    if standing and partner and partner != standing:
+        return partner
+    return standing
+
+
+def lead_from_cycle(state: dict[str, Any] | None, account: Any | None = None) -> dict[str, Any] | None:
+    """Wpis wiodącego FS z continuous_fs_state. None = brak złożonej floty FS."""
+    from backend.bot.game.fleet.continuous_fs import (
+        copy_cycle_state,
+        copy_sent_ships,
+        has_own_fs_cycle,
+    )
+
+    st = copy_cycle_state(state)
+    if not has_own_fs_cycle(st):
+        return None
+    acc = account
+    if acc is None:
+        try:
+            from backend.bot.game.account.store import load_account
+
+            acc = load_account()
+        except Exception:
+            acc = None
+    phase = str(st.get("phase") or "")
+    status = STATUS_FLYING if phase == "flying" else STATUS_STANDING
+    origin_id = _origin_id_from_state(st)
+    if status == STATUS_FLYING:
+        dest_id = str(st.get("dest_id") or st.get("sent_dest_id") or "")
+    else:
+        dest_id = str(st.get("standing_id") or "")
+    origin_name, origin_coords = _moon_label(acc, origin_id)
+    dest_name, dest_coords = _moon_label(acc, dest_id)
+    origin_coords = origin_coords or str(st.get("origin_coords") or "")
+    dest_coords = dest_coords or str(st.get("dest_coords") or "")
+    ships = copy_sent_ships(st.get("sent_ships"))
+    metal = max(0, int(st.get("cargo_metal") or 0))
+    crystal = max(0, int(st.get("cargo_crystal") or 0))
+    deuterium = max(0, int(st.get("cargo_deuterium") or 0))
+    value_ships = ships_metal_eq(ships)
+    value_cargo = cargo_metal_eq(metal, crystal, deuterium)
+    eta = float(st.get("eta") or 0) if status == STATUS_FLYING else 0.0
+    return copy_flight(
+        {
+            "fleet_id": str(st.get("fleet_id") or st.get("cargo_fleet_id") or ""),
+            "role": ROLE_LEAD,
+            "status": status,
+            "origin_id": origin_id,
+            "origin_name": origin_name,
+            "origin_coords": origin_coords,
+            "dest_id": dest_id,
+            "dest_name": dest_name,
+            "dest_coords": dest_coords,
+            "sent_at": float(st.get("sent_at") or 0),
+            "eta": eta,
+            "ships": ships,
+            "cargo_metal": metal,
+            "cargo_crystal": crystal,
+            "cargo_deuterium": deuterium,
+            "value_ships": value_ships,
+            "value_cargo": value_cargo,
+            "value_total": value_ships + value_cargo,
+        }
+    )
+
+
+def position_from_cycle(state: dict[str, Any] | None, account: Any | None = None) -> dict[str, Any]:
+    """W locie: cel + ETA. Po lądowaniu: księżyc postoju."""
+    from backend.bot.game.fleet.continuous_fs import copy_cycle_state, has_own_fs_cycle
+
+    st = copy_cycle_state(state)
+    pos = blank_position()
+    if not has_own_fs_cycle(st):
+        return pos
+    acc = account
+    if acc is None:
+        try:
+            from backend.bot.game.account.store import load_account
+
+            acc = load_account()
+        except Exception:
+            acc = None
+    phase = str(st.get("phase") or "")
+    if phase == "flying":
+        moon_id = str(st.get("dest_id") or st.get("sent_dest_id") or "")
+        pos["phase"] = STATUS_FLYING
+        pos["eta"] = float(st.get("eta") or 0)
+    else:
+        moon_id = str(st.get("standing_id") or "")
+        pos["phase"] = STATUS_STANDING
+        pos["eta"] = 0.0
+    name, coords = _moon_label(acc, moon_id)
+    pos["moon_id"] = moon_id
+    pos["moon_name"] = name
+    pos["coords"] = coords or (
+        str(st.get("dest_coords") or "") if phase == "flying" else ""
+    )
+    return pos
+
+
+def _keep_gather_flights(prev: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    for row in prev.get("flights") or []:
+        if str(row.get("role") or "") == ROLE_GATHER:
+            out.append(copy_flight(row))
+    return out
+
+
+def sync_lead_from_cycle(
+    state: dict[str, Any] | None = None,
+    account: Any | None = None,
+    *,
+    fleets: list | None = None,
+) -> dict[str, Any]:
+    """Zapis rejestru z continuous_fs_state. Loty zbiórki zostają na później."""
+    from backend.bot.game.fleet.continuous_fs import copy_cycle_state, cycle_state
+
+    st = copy_cycle_state(state) if state is not None else copy_cycle_state(cycle_state())
+    acc = account
+    if acc is None:
+        try:
+            from backend.bot.game.account.store import load_account
+
+            acc = load_account()
+        except Exception:
+            acc = None
+    prev = load_registry()
+    lead = lead_from_cycle(st, acc)
+    if lead is not None and fleets is not None:
+        lead = _refresh_lead_from_eventlist(lead, fleets)
+    flights = []
+    if lead is not None:
+        flights.append(lead)
+    flights.extend(_keep_gather_flights(prev))
+    body = {
+        "lead_missing": lead is None,
+        "lead_id": str((lead or {}).get("fleet_id") or ""),
+        "position": position_from_cycle(st, acc) if lead is not None else blank_position(),
+        "flights": flights,
+        "ver": prev.get("ver") or 0,
+        "at": prev.get("at") or 0,
+    }
+    try:
+        return save_registry(body)
+    except Exception as exc:
+        logger.debug("zapis fs_registry: %s", exc)
+        return copy_registry(body)
+
+
+def _fleet_by_id(fleets: list | None, fleet_id: str) -> dict[str, Any] | None:
+    want = str(fleet_id or "").strip()
+    if not want:
+        return None
+    for row in fleets or []:
+        if not isinstance(row, dict):
+            continue
+        fid = str(row.get("fleet_id") or row.get("id") or "").strip()
+        if fid == want:
+            return row
+    return None
+
+
+def _refresh_lead_from_eventlist(lead: dict[str, Any], fleets: list | None) -> dict[str, Any]:
+    """Po skanie: ETA i ładunek z eventlisty, gdy fleet_id jest na liście."""
+    row = _fleet_by_id(fleets, str(lead.get("fleet_id") or ""))
+    if row is None:
+        return lead
+    out = copy_flight(lead)
+    arrive = float(row.get("arrival_time") or row.get("eta") or 0)
+    if arrive > 0:
+        out["eta"] = arrive
+        out["status"] = STATUS_FLYING
+    cargo = row.get("cargo") if isinstance(row.get("cargo"), dict) else {}
+    metal = int(cargo.get("metal") or cargo.get("M") or 0)
+    crystal = int(cargo.get("crystal") or cargo.get("K") or 0)
+    deuterium = int(cargo.get("deuterium") or cargo.get("D") or 0)
+    if metal + crystal + deuterium > 0:
+        out["cargo_metal"] = max(0, metal)
+        out["cargo_crystal"] = max(0, crystal)
+        out["cargo_deuterium"] = max(0, deuterium)
+        out["value_cargo"] = cargo_metal_eq(out["cargo_metal"], out["cargo_crystal"], out["cargo_deuterium"])
+        out["value_total"] = float(out["value_ships"]) + float(out["value_cargo"])
+    ships = copy_ships(row.get("ships"))
+    if ships:
+        out["ships"] = ships
+        out["value_ships"] = ships_metal_eq(ships)
+        out["value_total"] = float(out["value_ships"]) + float(out["value_cargo"])
+    return out
+
+
+def check_registry_on_eventlist(fleets: list | None = None) -> dict[str, Any]:
+    """Po restarcie / skanie: wiodący fleet_id na eventliście → flying + ETA."""
+    live = fleets
+    if live is None:
+        try:
+            from backend.bot.game.fleet_watch.store import get_snapshot
+
+            live = list(get_snapshot().get("fleets") or [])
+        except Exception:
+            live = []
+    data = load_registry()
+    lead_id = str(data.get("lead_id") or "")
+    found = _fleet_by_id(live, lead_id)
+    flights = []
+    changed = False
+    for row in data.get("flights") or []:
+        item = copy_flight(row)
+        if str(item.get("role") or "") == ROLE_LEAD and found is not None:
+            item = _refresh_lead_from_eventlist(item, live)
+            changed = True
+        flights.append(item)
+    if changed:
+        data["flights"] = flights
+        if found is not None:
+            pos = copy_position(data.get("position"))
+            arrive = float(found.get("arrival_time") or found.get("eta") or 0)
+            if arrive > 0:
+                pos["phase"] = STATUS_FLYING
+                pos["eta"] = arrive
+            data["position"] = pos
+        try:
+            return save_registry(data)
+        except Exception as exc:
+            logger.debug("fs_registry po eventliście: %s", exc)
+    return data
+
+
+def boot_fs_registry() -> dict[str, Any]:
+    """Start bota: czytaj plik, złóż z continuous_fs_state, sprawdź eventlistę."""
+    reset_registry_memory()
+    load_registry()
+    try:
+        from backend.bot.game.fleet.continuous_fs import cycle_state
+
+        state = cycle_state()
+    except Exception:
+        state = {}
+    data = sync_lead_from_cycle(state)
+    try:
+        data = check_registry_on_eventlist()
+        data = sync_lead_from_cycle(state)
+    except Exception as exc:
+        logger.debug("fs_registry start: %s", exc)
+    return data
+
+
+def after_eventlist_scan(fleets: list | None = None) -> None:
+    """Haczyk po zapisie eventlisty — bez własnej logiki lotu."""
+    try:
+        check_registry_on_eventlist(fleets)
+        sync_lead_from_cycle(fleets=fleets)
+    except Exception as exc:
+        logger.debug("fs_registry po skanie: %s", exc)
+
+
+def account_metal_eq(account: Any, registry: dict[str, Any] | None = None) -> float:
+    """Surowce + statki na planetach i księżycach; w locie dolicza ładunek i statki FS."""
+    total = 0.0
+    if account is None:
+        return 0.0
+    for planet in (getattr(account, "planets", None) or {}).values():
+        total += cargo_metal_eq(
+            getattr(planet, "metal", 0),
+            getattr(planet, "crystal", 0),
+            getattr(planet, "deuterium", 0),
+        )
+        total += ships_metal_eq(getattr(planet, "ships", None) or {})
+    flying_ids: set[str] = set()
+    data = registry if isinstance(registry, dict) else load_registry()
+    for flight in data.get("flights") or []:
+        if str(flight.get("status") or "") == STATUS_FLYING:
+            fid = str(flight.get("fleet_id") or "")
+            if fid:
+                flying_ids.add(fid)
+            total += float(flight.get("value_total") or 0)
+    for moon in (getattr(account, "moons", None) or {}).values():
+        total += cargo_metal_eq(
+            getattr(moon, "metal", 0),
+            getattr(moon, "crystal", 0),
+            getattr(moon, "deuterium", 0),
+        )
+        total += ships_metal_eq(getattr(moon, "ships", None) or {})
+    return total
+
+
+def _moon_stock(account: Any, moon_id: str) -> dict[str, int]:
+    empty = {"metal": 0, "crystal": 0, "deuterium": 0}
+    if account is None or not moon_id:
+        return empty
+    moon = account.moon(moon_id) if hasattr(account, "moon") else None
+    if moon is None:
+        return empty
+    return {
+        "metal": int(getattr(moon, "metal", 0) or 0),
+        "crystal": int(getattr(moon, "crystal", 0) or 0),
+        "deuterium": int(getattr(moon, "deuterium", 0) or 0),
+    }
+
+
+def _fs_keep_deuterium(moon_id: str, account: Any) -> int:
+    from backend.bot.game.fleet.continuous_fs import (
+        deut_keep_for_origin,
+        estimate_wave_deut_info,
+        expo_moon_id,
+        expo_waves_keep,
+    )
+
+    expo = expo_moon_id(settings, account)
+    if str(moon_id or "") != str(expo or ""):
+        return deut_keep_for_origin(moon_id, expo, wave_deut=0)
+    wave = 0
+    try:
+        from backend.bot.game.expeditions.need import load_expo_need
+
+        wave = int((load_expo_need() or {}).get("wave_d") or 0)
+    except Exception:
+        wave = 0
+    if wave <= 0 and account is not None:
+        slots = int(getattr(settings, "expedition_slots_limit", 0) or 0) or 16
+        try:
+            wave, _src = estimate_wave_deut_info(account, expo, slots)
+        except Exception:
+            wave = 0
+    keep = deut_keep_for_origin(moon_id, expo, wave_deut=wave)
+    if wave > 0:
+        return max(0, int(wave)) * expo_waves_keep()
+    return keep
+
+
+def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] | None) -> dict[str, Any]:
+    from backend.bot.game.calc.account import flight_params
+    from backend.bot.game.calc.flight import flight
+    from backend.bot.game.fleet.continuous_fs import (
+        expo_moon_id,
+        fs_speed_percent,
+        next_fs_dest_id,
+    )
+
+    empty = {
+        "dest_id": "",
+        "dest_name": "",
+        "dest_coords": "",
+        "speed_percent": fs_speed_percent(),
+        "seconds": 0,
+        "deuterium": 0,
+        "from_id": "",
+        "from_name": "",
+    }
+    if lead is None or account is None:
+        return empty
+    expo = expo_moon_id(settings, account)
+    partner = str(state.get("partner_id") or "")
+    if str(lead.get("status") or "") == STATUS_FLYING:
+        stand = str(lead.get("dest_id") or "")
+    else:
+        stand = str(state.get("standing_id") or lead.get("dest_id") or "")
+    dest_id = next_fs_dest_id(stand, expo, partner)
+    dest_name, dest_coords = _moon_label(account, dest_id)
+    from_name, _from_c = _moon_label(account, stand)
+    ships: dict[int, int] = {}
+    for key, value in (lead.get("ships") or {}).items():
+        try:
+            ships[int(key)] = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+    seconds = 0
+    fuel = 0
+    origin = account.moon(stand) if stand and hasattr(account, "moon") else None
+    dest = account.moon(dest_id) if dest_id and hasattr(account, "moon") else None
+    if origin is not None and dest is not None and ships:
+        try:
+            params = flight_params()
+            oc = _coords_tuple(origin, account)
+            dc = _coords_tuple(dest, account)
+            info = flight(
+                oc,
+                dc,
+                ships,
+                uni=params.get("uni"),
+                drives=params.get("drives"),
+                percent=fs_speed_percent(),
+                mission="holding",
+                player_class=str(params.get("player_class") or "none"),
+                hyperspace_tech=int(params.get("hyperspace_tech") or 0),
+            )
+            seconds = int(info.get("seconds") or 0)
+            fuel = int(info.get("deuterium") or 0)
+        except Exception:
+            seconds = 0
+            fuel = 0
+    return {
+        "dest_id": dest_id,
+        "dest_name": dest_name,
+        "dest_coords": dest_coords,
+        "speed_percent": fs_speed_percent(),
+        "seconds": seconds,
+        "deuterium": fuel,
+        "from_id": stand,
+        "from_name": from_name,
+    }
+
+
+def _coords_tuple(moon: Any, account: Any) -> tuple[int, int, int]:
+    raw = str(getattr(moon, "coords", "") or "")
+    parts = raw.replace("[", "").replace("]", "").split(":")
+    if len(parts) == 3:
+        try:
+            return int(parts[0]), int(parts[1]), int(parts[2])
+        except (TypeError, ValueError):
+            pass
+    parent = None
+    pid = str(getattr(moon, "parent_planet_id", "") or "")
+    if pid and hasattr(account, "planet"):
+        parent = account.planet(pid)
+    if parent is not None:
+        return int(parent.galaxy), int(parent.system), int(parent.position)
+    return 0, 0, 0
+
+
+def _hub_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] | None) -> dict[str, Any]:
+    from backend.bot.game.account.dispatch import find_hub
+    from backend.bot.game.account.hub_queue import hub_pool, hub_reserve, hub_stock
+    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+    empty = {
+        "hub_id": "",
+        "flying": False,
+        "land_at": 0.0,
+        "dest_name": "",
+        "stock": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "pool": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "reserve": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "cargo": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "dest_stock": {"metal": 0, "crystal": 0, "deuterium": 0},
+    }
+    if account is None:
+        return empty
+    hub = None
+    try:
+        hub = find_hub(account)
+    except Exception:
+        hub = None
+    hid = ""
+    if continuous_fs_on():
+        hid = str(current_fs_hub_id(account) or "")
+    if not hid and hub is not None:
+        hid = str(getattr(hub, "id", "") or "")
+    flying = bool(lead and str(lead.get("status") or "") == STATUS_FLYING)
+    land_at = float((lead or {}).get("eta") or 0) if flying else 0.0
+    dest_name = str((lead or {}).get("dest_name") or "")
+    dest_stock = _moon_stock(account, hid)
+    cargo = {
+        "metal": int((lead or {}).get("cargo_metal") or 0) if flying else 0,
+        "crystal": int((lead or {}).get("cargo_crystal") or 0) if flying else 0,
+        "deuterium": int((lead or {}).get("cargo_deuterium") or 0) if flying else 0,
+    }
+    stock = dest_stock
+    pool = {"metal": 0, "crystal": 0, "deuterium": 0}
+    reserve = {"metal": 0, "crystal": 0, "deuterium": 0}
+    if hub is not None:
+        try:
+            stock = hub_stock(account, hub)
+            pool = hub_pool(account, hub)
+            reserve = hub_reserve(str(getattr(hub, "id", "") or hid), account=account)
+            flying = bool(getattr(hub, "flying", False)) or flying
+            land_at = float(getattr(hub, "land_at", 0) or land_at)
+            dest_name = str(getattr(hub, "dest_name", "") or dest_name)
+        except Exception:
+            pass
+    if flying:
+        stock = {
+            "metal": int(dest_stock["metal"]) + int(cargo["metal"]),
+            "crystal": int(dest_stock["crystal"]) + int(cargo["crystal"]),
+            "deuterium": int(dest_stock["deuterium"]) + int(cargo["deuterium"]),
+        }
+        reserve = hub_reserve(hid, account=account)
+        pool = {key: max(0, int(stock[key]) - int(reserve[key])) for key in stock}
+    return {
+        "hub_id": hid,
+        "flying": flying,
+        "land_at": land_at,
+        "dest_name": dest_name,
+        "stock": stock,
+        "pool": pool,
+        "reserve": reserve,
+        "cargo": cargo,
+        "dest_stock": dest_stock,
+    }
+
+
+def _slots_plan() -> dict[str, int]:
+    try:
+        from backend.bot.game.fleet_watch.store import count_own_fleet_used, count_own_mission, get_slots
+
+        slots = get_slots()
+        return {
+            "fleet_used": int(count_own_fleet_used() or 0),
+            "fleet_max": int(slots.get("fleet_max") or 0),
+            "expo_used": int(count_own_mission(15) or 0),
+            "expo_max": int(slots.get("expedition_max") or 0),
+        }
+    except Exception:
+        return {"fleet_used": 0, "fleet_max": 0, "expo_used": 0, "expo_max": 0}
+
+
+def fs_card_payload() -> dict[str, Any]:
+    """Dane karty FS: rejestr + plan wokół wiodącego."""
+    from backend.bot.game.account.store import load_account
+    from backend.bot.game.fleet.continuous_fs import (
+        copy_cycle_state,
+        cycle_state,
+        expo_moon_id,
+        expo_waves_keep,
+        fs_speed_percent,
+        partner_deut_keep,
+    )
+
+    account = None
+    try:
+        account = load_account()
+    except Exception:
+        account = None
+    try:
+        state = copy_cycle_state(cycle_state())
+    except Exception:
+        state = {}
+    registry = sync_lead_from_cycle(state, account)
+    lead = None
+    for row in registry.get("flights") or []:
+        if str(row.get("role") or "") == ROLE_LEAD:
+            lead = row
+            break
+    expo_id = expo_moon_id(settings, account) if account is not None else str(
+        getattr(settings, "continuous_fs_expo_moon_id", "") or ""
+    )
+    partner_id = str(state.get("partner_id") or "")
+    if lead is not None:
+        ends = {str(lead.get("origin_id") or ""), str(lead.get("dest_id") or "")}
+        if expo_id in ends:
+            other = [mid for mid in ends if mid and mid != expo_id]
+            if other:
+                partner_id = other[0]
+    expo_name, expo_coords = _moon_label(account, expo_id)
+    partner_name, partner_coords = _moon_label(account, partner_id)
+    expo_stock = _moon_stock(account, expo_id)
+    partner_stock = _moon_stock(account, partner_id)
+    expo_keep = _fs_keep_deuterium(expo_id, account) if expo_id else 0
+    partner_keep = partner_deut_keep()
+    account_value = account_metal_eq(account, registry)
+    lead_value = float((lead or {}).get("value_total") or 0)
+    pct = (100.0 * lead_value / account_value) if account_value > 0 else 0.0
+    return {
+        "ok": True,
+        "at": float(registry.get("at") or 0),
+        "ver": int(registry.get("ver") or 0),
+        "lead_missing": bool(registry.get("lead_missing")),
+        "lead_missing_text": "brak wiodącego FS" if registry.get("lead_missing") else "",
+        "lead": lead,
+        "position": registry.get("position") or blank_position(),
+        "flights": list(registry.get("flights") or []),
+        "account_value": account_value,
+        "lead_value_pct": pct,
+        "next_flight": _next_flight_plan(account, state, lead),
+        "expo_moon": {
+            "id": expo_id,
+            "name": expo_name,
+            "coords": expo_coords,
+            "deuterium": int(expo_stock["deuterium"]),
+            "keep_deuterium": int(expo_keep),
+            "waves_keep": expo_waves_keep(),
+        },
+        "partner_moon": {
+            "id": partner_id,
+            "name": partner_name,
+            "coords": partner_coords,
+            "deuterium": int(partner_stock["deuterium"]),
+            "keep_deuterium": int(partner_keep),
+        },
+        "hub": _hub_plan(account, state, lead),
+        "slots": _slots_plan(),
+        "settings": {
+            "continuous_fs_enabled": bool(getattr(settings, "continuous_fs_enabled", False)),
+            "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
+            "continuous_fs_speed_percent": fs_speed_percent(),
+            "continuous_fs_expo_waves": expo_waves_keep(),
+            "continuous_fs_partner_deut": partner_deut_keep(),
+        },
+        "now": time.time(),
+    }

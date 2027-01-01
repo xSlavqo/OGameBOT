@@ -149,6 +149,9 @@ _DEFAULTS: dict[str, Any] = {
     # Ciągły FS: Stacjonuj 10% między księżycem ekspo a najbliższym księżycem
     "continuous_fs_enabled": False,
     "continuous_fs_expo_moon_id": "",
+    "continuous_fs_speed_percent": 10,
+    "continuous_fs_expo_waves": 4,
+    "continuous_fs_partner_deut": 500000,
     # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
     "alarm_fs_enabled": True,
     "alarm_fs_lead_min_m": 3,
