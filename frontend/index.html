@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=fund3" />
+  <link rel="stylesheet" href="/css/panel.css?v=times1" />
 </head>
 <body>
   <div class="layout">
@@ -132,6 +132,12 @@
           <div id="overview-empire-bar" class="overview-empire-bar" aria-label="Pasek imperium">
             <p class="muted">Ładuję imperium…</p>
           </div>
+          <section id="overview-next" class="card overview-next" aria-label="Co dalej">
+            <h3>Co dalej</h3>
+            <ol id="overview-next-list" class="overview-next-list">
+              <li class="muted">Ładuję zdarzenia…</li>
+            </ol>
+          </section>
           <div id="overview-grid" class="overview-grid">
             <p class="fleets-empty">Ładuję planety…</p>
           </div>
@@ -181,7 +187,7 @@
           <div class="research-toolbar panel-card" id="research-auto-box">
             <label class="research-lab-pick" title="Planeta labu. Przy dosyle jest pilne w kolejce huba. Zielony = stać na +1, złoty = stać na +5.">
               Planeta docelowa
-              <select id="research-lab-select" data-research-lab-pick></select>
+              <select id="research-lab-select" data-setting="research_lab_planet_id" data-research-lab-pick></select>
             </label>
             <span id="research-lab-meta" class="research-lab-meta" title="Łączny lab i kupka wybranej planety">Lab: —</span>
             <button type="button" id="research-scan-now-tab" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
@@ -753,8 +759,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/icons.js?v=fund3"></script>
-  <script src="/js/store.js?v=fund3"></script>
-  <script src="/js/panel.js?v=fund3"></script>
+  <script src="/js/icons.js?v=times1"></script>
+  <script src="/js/clock.js?v=times1"></script>
+  <script src="/js/store.js?v=times1"></script>
+  <script src="/js/panel.js?v=times1"></script>
 </body>
 </html>

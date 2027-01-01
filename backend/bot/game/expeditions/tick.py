@@ -46,6 +46,8 @@ from backend.bot.game.expeditions.reports import aggregate_stats, format_loot
 from backend.bot.log import logger
 
 _wave_started_at = 0.0
+_wave_sent = 0
+_wave_returned = 0
 _wake_ready_at: float | None = None
 _resend_ready_at: float | None = None
 _wave_busy = False
@@ -76,7 +78,10 @@ _last_wave_saved: dict[str, Any] | None = None
 def _blank_wave_globals() -> None:
     global _wave_started_at, _resend_ready_at, _wave_busy, _fill_remaining
     global _slots_blocked_until, _wait_until_seen_expo
+    global _wave_sent, _wave_returned
     _wave_started_at = 0.0
+    _wave_sent = 0
+    _wave_returned = 0
     _resend_ready_at = None
     _wave_busy = False
     _fill_remaining = False
@@ -88,6 +93,7 @@ def load_wave_state_from_account() -> None:
     """Po restarcie: wczytaj falę z Account.expedition_state."""
     global _wave_started_at, _resend_ready_at, _wave_busy, _fill_remaining
     global _slots_blocked_until, _wait_until_seen_expo, _wave_state_loaded
+    global _wave_sent, _wave_returned
     from backend.bot.game.account.model import copy_expedition_state
     from backend.bot.game.account.store import load_account
 
@@ -98,6 +104,8 @@ def load_wave_state_from_account() -> None:
     _fill_remaining = bool(state.get("fill_remaining"))
     _slots_blocked_until = float(state.get("slots_blocked_until") or 0)
     _wait_until_seen_expo = bool(state.get("wait_until_seen_expo"))
+    _wave_sent = max(0, int(state.get("sent") or 0))
+    _wave_returned = max(0, int(state.get("returned") or 0))
     # wave_busy to blokada procesu — po restarcie dokończ falę, nie trzymaj locka.
     if bool(state.get("wave_busy")):
         _fill_remaining = True
@@ -115,6 +123,10 @@ def _wave_snapshot() -> dict[str, Any]:
         "fill_remaining": bool(_fill_remaining),
         "slots_blocked_until": float(_slots_blocked_until or 0),
         "wait_until_seen_expo": bool(_wait_until_seen_expo),
+        "last_wave_at": float(_wave_started_at or 0),
+        "next_wave_at": float(_resend_ready_at) if _resend_ready_at else None,
+        "sent": int(_wave_sent or 0),
+        "returned": int(_wave_returned or 0),
     }
 
 
@@ -215,6 +227,7 @@ def _tick_expeditions_body(context) -> None:
     global _no_astro_until, _no_astro_logged
     global _return_confirm_at, _return_retry_left, _return_confirmed
     global _reports_scanned_for_wave, _reports_scan_busy, _reports_ready_at
+    global _wave_sent
 
     tick_daily_summary()
 
@@ -398,6 +411,7 @@ def _tick_expeditions_body(context) -> None:
     try:
         control.set_state(STATE_RUNNING, "wysyłka ekspedycji")
         sent, planned = _run_wave(page)
+        _wave_sent = int(_wave_sent or 0) + max(0, int(sent or 0))
         control.set_state(STATE_RUNNING, "w grze — podgląd flot")
     except StopRequested:
         raise
@@ -515,12 +529,13 @@ def _handle_return_confirm(context) -> None:
 def _finish_return_confirm() -> None:
     """Eventbox potwierdził 0 ekspo (albo F5) → start przerwy resend."""
     global _return_confirm_at, _return_retry_left, _return_confirmed
-    global _resend_ready_at, _wake_ready_at
+    global _resend_ready_at, _wake_ready_at, _wave_returned
 
     _return_confirm_at = None
     _return_retry_left = 0
     _return_confirmed = True
     _wake_ready_at = None
+    _wave_returned = int(_wave_sent or 0)
 
     from backend.bot.game.fleet.continuous_fs import continuous_fs_on
 
@@ -689,8 +704,11 @@ def _run_wave(page) -> tuple[int, int]:
         logger.debug("ekspo: brak wolnego slotu floty (rezerwa FS) — nie otwieram Floty")
         return 0, 0
 
+    global _wave_sent, _wave_returned
     if not _fill_remaining or not _wave_started_at:
         _wave_started_at = time.time()
+        _wave_sent = 0
+        _wave_returned = 0
         persist_wave_state_to_account()
     _reports_scanned_for_wave = False
     _reports_ready_at = None

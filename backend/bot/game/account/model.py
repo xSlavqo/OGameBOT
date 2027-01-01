@@ -832,7 +832,9 @@ class Planet:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        from backend.bot.game.account.times import planet_time_fields, stamp_queue
+
+        data = {
             "id": self.id,
             "name": self.name,
             "galaxy": self.galaxy,
@@ -905,6 +907,13 @@ class Planet:
                 "deuterium": float(self._resource_frac.get("deuterium") or 0),
             },
         }
+        data.update(planet_time_fields(self))
+        data["build_queue"] = stamp_queue(data.get("build_queue"))
+        if data.get("lf_building_queue") is not None:
+            data["lf_building_queue"] = stamp_queue(data.get("lf_building_queue"))
+        if data.get("lf_research_queue") is not None:
+            data["lf_research_queue"] = stamp_queue(data.get("lf_research_queue"))
+        return data
 
 
 class Moon:
@@ -1030,7 +1039,9 @@ class Moon:
         return changed
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        from backend.bot.game.account.times import moon_time_fields
+
+        data = {
             "planet_id": self.planet_id,
             "name": self.name,
             "coords": self.coords,
@@ -1055,6 +1066,8 @@ class Moon:
             "landed_keys": list(self.landed_keys),
             "pending_lands": [dict(row) for row in self.pending_lands],
         }
+        data.update(moon_time_fields(self))
+        return data
 
     def to_stock_dict(self) -> dict[str, Any]:
         """Widok moon_stocks / hub_stock dla API i starego kodu."""
@@ -1207,6 +1220,8 @@ class Account:
         refresh_moon_views(self)
 
     def to_dict(self) -> dict[str, Any]:
+        from backend.bot.game.account.times import stamp_queue
+
         return {
             "player_id": self.player_id,
             "player_name": self.player_name,
@@ -1214,7 +1229,7 @@ class Account:
             "alliance_trader": self.alliance_trader,
             "officers": dict(self.officers),
             "researches": dict(self.researches),
-            "research_queue": [dict(row) for row in self.research_queue],
+            "research_queue": stamp_queue(self.research_queue),
             "research_plan": [dict(row) for row in self.research_plan],
             "research_scanned_at": self.research_scanned_at,
             "universe": dict(self.universe or {}),
@@ -1363,6 +1378,10 @@ def blank_expedition_state() -> dict[str, Any]:
         "fill_remaining": False,
         "slots_blocked_until": 0.0,
         "wait_until_seen_expo": False,
+        "last_wave_at": 0.0,
+        "next_wave_at": None,
+        "sent": 0,
+        "returned": 0,
     }
 
 
@@ -1666,6 +1685,13 @@ def copy_expedition_state(raw: Any) -> dict[str, Any]:
     data["fill_remaining"] = bool(raw.get("fill_remaining"))
     data["slots_blocked_until"] = _float(raw.get("slots_blocked_until"))
     data["wait_until_seen_expo"] = bool(raw.get("wait_until_seen_expo"))
+    data["last_wave_at"] = _float(raw.get("last_wave_at") or raw.get("wave_started_at"))
+    nxt = raw.get("next_wave_at")
+    if nxt in (None, "", 0, 0.0):
+        nxt = data.get("resend_ready_at")
+    data["next_wave_at"] = _float(nxt) if nxt not in (None, "", 0, 0.0) else None
+    data["sent"] = max(0, _int(raw.get("sent")))
+    data["returned"] = max(0, _int(raw.get("returned")))
     return data
 
 

@@ -6159,6 +6159,33 @@ body {
 
 .restart-note { color: var(--wait) !important; }
 
+.overview-next { margin: 0 0 12px; }
+.overview-next h3 { margin: 0 0 8px; font-size: 14px; }
+.overview-next-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.overview-next-list li {
+  display: grid;
+  grid-template-columns: 18px 4.6rem minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.overview-next-list .en-at { font-variant-numeric: tabular-nums; font-weight: 700; }
+.overview-next-list .en-what { min-width: 0; }
+.overview-next-list .en-goal { color: var(--dim); font-size: 12px; }
+.overview-next-list .en-eta { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kind-fs { color: var(--fs, #7eb6ff); }
+.kind-zbiórka { color: #9ad0a8; }
+.kind-dosył { color: #e0c36a; }
+.kind-ekspedycja { color: #c9a0ff; }
+.kind-budowa { color: var(--crystal); }
+.kind-fż { color: #8fd4c8; }
+.kind-badanie { color: #f0a36a; }
+.kind-magazyn { color: var(--wait); }
+.ov-read { font-size: 11px; color: var(--dim); }
+.ov-read.is-stale { color: #e0a050; }
+.ov-dispatch { font-size: 11px; color: var(--dim); }
+.ov-tile .timebar { margin: 4px 0; }
+
 .ov-res-row.is-metal .lab { color: var(--metal); }
 .ov-res-row.is-crystal .lab { color: var(--crystal); }
 .ov-res-row.is-deut .lab { color: var(--deut); }

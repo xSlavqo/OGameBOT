@@ -1071,9 +1071,10 @@ def fs_card_payload() -> dict[str, Any]:
         state = copy_cycle_state(cycle_state())
     except Exception:
         state = {}
-    registry = sync_lead_from_cycle(state, account)
+    registry = load_registry()
     lead = lead_from_cycle(state, account)
     gather = _keep_gather_flights(registry)
+    lead_missing = lead is None
     expo_id = expo_moon_id(settings, account) if account is not None else str(
         getattr(settings, "continuous_fs_expo_moon_id", "") or ""
     )
@@ -1101,7 +1102,7 @@ def fs_card_payload() -> dict[str, Any]:
     except Exception:
         search_fields = {}
     missing_text = ""
-    if registry.get("lead_missing"):
+    if lead_missing:
         if bool(getattr(settings, "continuous_fs_enabled", False)):
             missing_text = str(search_fields.get("lead_missing_text") or "brak wiodącego – szukam")
         else:
@@ -1110,7 +1111,7 @@ def fs_card_payload() -> dict[str, Any]:
         "ok": True,
         "at": float(registry.get("at") or 0),
         "ver": int(registry.get("ver") or 0),
-        "lead_missing": bool(registry.get("lead_missing")),
+        "lead_missing": bool(lead_missing),
         "lead_missing_text": missing_text,
         "lead_search": search_fields.get("lead_search") or registry.get("lead_search") or {},
         "lead_pick_reason": str(search_fields.get("lead_pick_reason") or ""),
@@ -1146,6 +1147,9 @@ def fs_card_payload() -> dict[str, Any]:
             "continuous_fs_partner_deut": partner_deut_keep(),
         },
         "now": time.time(),
+        "legs": list(state.get("legs") or []),
+        "dep_at": float(state.get("depart_at") or state.get("sent_at") or 0) or None,
+        "arr_at": float(state.get("eta") or state.get("landed_at") or 0) or None,
     }
     try:
         from backend.bot.game.fleet.fs_gather import gather_card_payload

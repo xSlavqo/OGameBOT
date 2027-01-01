@@ -269,7 +269,14 @@ def plan_with_hub(
 def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:
     """Karta WWW Dosył: najpierw plik planet, potem kształt tablicy."""
     painted = plan_for_readers(account, who="panel", trips=trips)
-    return dispatch_board(account, trips, painted)
+    data = dispatch_board(account, trips, painted)
+    try:
+        from backend.bot.game.account.times import build_dispatch_packs
+
+        data["packs"] = build_dispatch_packs(account, painted)
+    except Exception:
+        data["packs"] = []
+    return data
 
 
 def timeline_view(

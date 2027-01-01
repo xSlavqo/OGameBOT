@@ -164,6 +164,7 @@ def blank_cycle_state() -> dict[str, Any]:
         "lead_ferry": False,
         "at": 0.0,
         "ver": 0,
+        "legs": [],
     }
 
 
@@ -198,6 +199,9 @@ def copy_cycle_state(raw: Any) -> dict[str, Any]:
     data["lead_ferry"] = bool(raw.get("lead_ferry"))
     data["at"] = float(raw.get("at") or 0)
     data["ver"] = max(0, int(raw.get("ver") or 0))
+    from backend.bot.game.account.times import copy_fs_legs
+
+    data["legs"] = copy_fs_legs(raw.get("legs"))
     return data
 
 
@@ -1937,11 +1941,14 @@ def _stamp_game_landing(state: dict[str, Any], prev: dict[str, Any] | None = Non
     """Zapisz landed_at raz, z godziny przylotu z gry. Potem nie nadpisuj."""
     from backend.bot.game.account.freshness import format_hms
 
-    if float(state.get("landed_at") or 0) > 0:
-        return
-    moment = game_arrival_at(state, prev)
-    state["landed_at"] = moment
-    logger.info("lądowanie (gra) %s", format_hms(moment))
+    from backend.bot.game.account.times import append_fs_leg
+
+    if float(state.get("landed_at") or 0) <= 0:
+        moment = game_arrival_at(state, prev)
+        state["landed_at"] = moment
+        logger.info("lądowanie (gra) %s", format_hms(moment))
+    old = prev if isinstance(prev, dict) else (_ram_state if isinstance(_ram_state, dict) else {})
+    append_fs_leg(state, old)
 
 
 def hub_dispatch_data_fresh() -> tuple[bool, str]:

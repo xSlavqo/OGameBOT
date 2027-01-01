@@ -1218,7 +1218,7 @@ def _row_stub(place, stand, keep, fly, warnings_row, stock) -> dict[str, Any]:
 def gather_card_payload(account: Any, lead: dict[str, Any] | None, state: dict[str, Any]) -> dict[str, Any]:
     from backend.bot.game.fleet.fleet_scan import scan_status_payload
 
-    plan = build_gather_plan(account, lead, state)
+    plan = load_plan()
     places = list_places(account) if account is not None else []
     reserves = load_reserves()
     reserve_view = []

@@ -248,6 +248,19 @@ def create_app(runner: Any) -> FastAPI:
         data = live.to_dict()
         data["moon_stocks"] = moon_stocks_view(live)
         data["hub_stock"] = copy_hub_stock(live.hub_stock)
+        try:
+            from backend.bot.core.state.settings import settings
+            from backend.bot.game.account.times import build_dispatch_packs, stamp_queue
+
+            lab_id = str(getattr(settings, "research_lab_planet_id", "") or "")
+            planets = data.get("planets") if isinstance(data.get("planets"), dict) else {}
+            if lab_id and lab_id in planets and isinstance(planets[lab_id], dict):
+                planets[lab_id]["research_queue"] = stamp_queue(live.research_queue)
+            data["dispatch_packs"] = build_dispatch_packs(live)
+            state = data.get("expedition_state") if isinstance(data.get("expedition_state"), dict) else {}
+            data["expedition_state"] = state
+        except Exception:
+            data["dispatch_packs"] = []
         return data
 
     @app.get("/api/account/timeline")
@@ -275,6 +288,13 @@ def create_app(runner: Any) -> FastAPI:
             trips=trips,
             include_lf=bool(include_lf),
         )
+
+    @app.get("/api/events")
+    def events_view(limit: int = 30) -> dict[str, Any]:
+        """Najbliższe zdarzenia: FS, zbiórka, dosył, ekspo, budowy, magazyn."""
+        from backend.web.events import events_payload
+
+        return events_payload(limit=max(1, min(int(limit or 30), 60)))
 
     @app.get("/api/fs")
     def fs_card() -> dict[str, Any]:
@@ -308,7 +328,15 @@ def create_app(runner: Any) -> FastAPI:
         from backend.bot.game.fleet_watch import get_live_snapshot
 
         trips = (get_live_snapshot() or {}).get("trips") or []
-        return dispatch_board_view(apply_landed_cargo(), trips)
+        live = apply_landed_cargo()
+        data = dispatch_board_view(live, trips)
+        try:
+            from backend.bot.game.account.times import build_dispatch_packs
+
+            data["packs"] = build_dispatch_packs(live)
+        except Exception:
+            data["packs"] = []
+        return data
 
     @app.post("/api/account/research-scan-now")
     def account_research_scan_now() -> dict[str, Any]:

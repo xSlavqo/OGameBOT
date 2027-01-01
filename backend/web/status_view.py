@@ -411,22 +411,11 @@ def live_upcoming_payload(
     expedition_timer: dict[str, Any] | None = None,
     live: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Upcoming z Account + snapshotu flot w pamięci."""
-    from backend.bot.game.account.store import load_account
+    """Upcoming z tej samej listy co /api/events."""
+    from backend.web.events import events_payload, upcoming_from_events
 
-    account = load_account()
     snap = live if isinstance(live, dict) else {}
     trips = list(snap.get("trips") or [])
-    lf_next = None
-    try:
-        from backend.bot.game.fleet import lf_discovery as lf_mod
-
-        lf_next = float(getattr(lf_mod, "_next_at", 0) or 0)
-    except Exception:
-        lf_next = None
-    return build_upcoming(
-        account,
-        trips=trips,
-        expedition_timer=expedition_timer,
-        lf_next_at=lf_next,
-    )
+    payload = events_payload(limit=30, trips=trips)
+    now = float(payload.get("now") or time.time())
+    return upcoming_from_events(list(payload.get("events") or []), now=now, limit=4)

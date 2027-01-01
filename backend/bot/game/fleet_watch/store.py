@@ -896,6 +896,28 @@ def get_live_snapshot() -> dict[str, Any]:
     except Exception:
         hub_status = None
 
+    try:
+        from backend.bot.game.account.store import load_account
+        from backend.bot.game.account.times import flight_role, stamp_trip_times
+        from backend.bot.game.fleet.fs_registry import load_registry
+
+        account = load_account()
+        fs_id = str((getattr(account, "continuous_fs_state", None) or {}).get("fleet_id") or "")
+        gather_ids = {
+            str(row.get("fleet_id") or "")
+            for row in (load_registry().get("flights") or [])
+            if isinstance(row, dict) and str(row.get("fleet_id") or "")
+        }
+        stamped = []
+        for trip in trips:
+            if not isinstance(trip, dict):
+                continue
+            role = flight_role(trip, fs_fleet_id=fs_id, gather_ids=gather_ids)
+            stamped.append(stamp_trip_times(trip, role=role))
+        trips = stamped
+    except Exception:
+        pass
+
     return {
         "updated_at": updated_at,
         "age_s": max(0.0, time.time() - updated_at) if updated_at else None,
