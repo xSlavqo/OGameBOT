@@ -67,4 +67,6 @@ python scripts/install_startup.py
 
 Ustawienia i karta w zakładce **FS** (domyślnie wyłączony). FS lata Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Ekspo ruszają od razu po powrocie. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali (DT, potem MT) oraz brakujących Pionierów i statków ×1; deuter na 4 fale zostaje. Hubem jest księżyc, na którym właśnie ląduje FS — stamtąd idzie dosył, potem kolejny lot. Alarmowy FS wtedy nie działa.
 
+Bez zapisanego wiodącego bot najpierw patrzy na eventlistę (własny Stacjonuj na własny księżyc, droższy niż stojące floty). Gdy nic takiego nie leci, skanuje Flotę na wszystkich planetach i księżycach i bierze najcenniejszą kupkę. Z planety najpierw 100% na najbliższy księżyc. Gdy pojawi się cenniejszy lot albo flota, ona zostaje wiodącym.
+
 Zbiórka auto (karta FS, domyślnie włączona) wysyła porzucone floty na zlot: z planety od razu na najbliższy księżyc, z księżyca o czasie z planu. Wyłączona = plan się liczy, nic nie leci.

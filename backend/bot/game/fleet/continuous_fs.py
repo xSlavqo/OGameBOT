@@ -35,7 +35,7 @@ DEPART_DELAY_MAX_S = 15.0
 LANDING_QUIET_S = 60.0
 DISPATCH_WAIT_LIMIT_S = 300.0
 FS_EMPTY_RECHECK_S = 180.0
-FS_EMPTY_FLEET_MSG = "Brak floty na księżycu ekspedycji — zbierz flotę, FS wystartuje sam"
+FS_EMPTY_FLEET_MSG = "Brak floty na księżycu postoju FS"
 FS_NO_EXPO_MOON_MSG = "Ciągły FS: brak księżyca ekspedycji w ustawieniach"
 FS_WAIT_MOONS_MSG = "Ciągły FS: czekam na księżyce z konta"
 RECALL_SCAN_GAP_S = 90.0
@@ -161,6 +161,7 @@ def blank_cycle_state() -> dict[str, Any]:
         "sent_at": 0.0,
         "cargo_at": 0.0,
         "cargo_ver": 0,
+        "lead_ferry": False,
         "at": 0.0,
         "ver": 0,
     }
@@ -194,6 +195,7 @@ def copy_cycle_state(raw: Any) -> dict[str, Any]:
     data["sent_at"] = float(raw.get("sent_at") or 0)
     data["cargo_at"] = float(raw.get("cargo_at") or 0)
     data["cargo_ver"] = max(0, int(raw.get("cargo_ver") or 0))
+    data["lead_ferry"] = bool(raw.get("lead_ferry"))
     data["at"] = float(raw.get("at") or 0)
     data["ver"] = max(0, int(raw.get("ver") or 0))
     return data
@@ -380,7 +382,7 @@ def fs_ships_to_send(
     expo_id: str,
     keep_ships: dict[int, int] | None = None,
 ) -> dict[int, int]:
-    """Ruchome statki FS. Na księżycu ekspo zostawia keep_ships (brak ładowni)."""
+    """Ruchome statki FS. Kolonizatory, satelity i pełzacze zostają. Na ekspo keep_ships."""
     have = movable_ships(stock)
     if str(origin_id or "") != str(expo_id or ""):
         return have
@@ -1092,13 +1094,15 @@ def restore_cycle(
     if hint and hint in (moons or {}):
         standing = hint
     else:
-        # Start od zera: księżyc ekspedycji, nie największa flota na koncie.
-        standing = expo if expo in (moons or {}) else moon_with_fs_fleet(moon_ships or {}, expo)
+        # Bez wskazówki postoju nie zgadujemy księżyca ekspo — wiodącego wybiera fs_lead.
+        standing = moon_with_fs_fleet(moon_ships or {}, expo) if moon_ships else ""
+    if not standing:
+        return state
     partner = str(partner_hint or "").strip()
     if standing and standing != expo:
         partner = standing
     state["phase"] = "landed"
-    state["standing_id"] = standing or expo
+    state["standing_id"] = standing
     state["partner_id"] = partner
     state["dest_id"] = next_fs_dest_id(state["standing_id"], expo, partner)
     state["sent_dest_id"] = hint or state["standing_id"]
@@ -1107,6 +1111,56 @@ def restore_cycle(
     state["confirmed_at"] = 0.0
     state["ships_confirmed"] = False
     return state
+
+
+def _refresh_lead_ferry(
+    prev: dict[str, Any],
+    fleets: list | None,
+    moons: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Hop 100% planeta→księżyc przy starcie wiodącego. None = to nie ferry."""
+    if not bool(prev.get("lead_ferry")):
+        return None
+    kept = copy_cycle_state(prev)
+    fid = saved_fs_fleet_id(kept)
+    dest_id = str(kept.get("dest_id") or kept.get("sent_dest_id") or "")
+    found = None
+    for fleet in fleets or []:
+        if not isinstance(fleet, dict):
+            continue
+        if fid and str(fleet.get("fleet_id") or "").strip() == fid:
+            found = fleet
+            break
+    now = time.time()
+    if found is not None:
+        kept["phase"] = "flying"
+        kept["window_open"] = False
+        kept["ships_confirmed"] = False
+        eta = float(found.get("arrival_time") or found.get("eta") or 0)
+        if eta > 0:
+            kept["eta"] = eta
+        ships = copy_sent_ships(found.get("ships"))
+        if ships:
+            kept["sent_ships"] = ships
+        return kept
+    eta = float(kept.get("eta") or 0)
+    if str(kept.get("phase") or "") == "flying" and (eta <= 0 or eta > now - 2):
+        kept["window_open"] = False
+        kept["ships_confirmed"] = False
+        return kept
+    kept["phase"] = "landed"
+    kept["standing_id"] = dest_id
+    kept["sent_dest_id"] = dest_id
+    kept["lead_ferry"] = False
+    kept["eta"] = 0.0
+    kept["window_open"] = False
+    kept["ships_confirmed"] = False
+    kept["landed_at"] = eta if eta > 0 else now
+    expo = expo_moon_id(settings)
+    if dest_id and dest_id != expo:
+        kept["partner_id"] = dest_id
+    kept["dest_id"] = next_fs_dest_id(dest_id, expo, str(kept.get("partner_id") or ""))
+    return kept
 
 
 def eventlist_read_ok() -> bool:
@@ -1494,7 +1548,17 @@ def refresh_cycle_from_world(account: Any | None = None, fleets: list | None = N
         dest_hint = str(prev.get("standing_id") or prev.get("dest_id") or "")
     own = has_own_fs_cycle(prev)
     if not own:
-        dest_hint = expo
+        kept = copy_cycle_state(prev)
+        kept["phase"] = "idle"
+        kept["window_open"] = False
+        kept["ships_confirmed"] = False
+        _save_state(kept)
+        return kept
+    if bool(prev.get("lead_ferry")):
+        ferried = _refresh_lead_ferry(prev, live, moons)
+        if ferried is not None:
+            _save_state(ferried)
+            return ferried
     match = fs_match_from_state(prev)
     detect_flight = own and str(prev.get("phase") or "") != "landed"
     restored = restore_cycle(
@@ -1804,7 +1868,11 @@ def peek_cycle(account: Any | None = None, fleets: list | None = None) -> dict[s
         dest_hint = str(prev.get("standing_id") or prev.get("dest_id") or "")
     own = has_own_fs_cycle(prev)
     if not own:
-        dest_hint = expo
+        return copy_cycle_state(prev)
+    if bool(prev.get("lead_ferry")):
+        ferried = _refresh_lead_ferry(prev, fleets if fleets is not None else _live_fleets(), _moon_index(acc))
+        if ferried is not None:
+            return ferried
     return restore_cycle(
         expo_id=expo,
         moons=_moon_index(acc),
@@ -2832,8 +2900,7 @@ def _try_confirm_landed(context, state: dict[str, Any]) -> bool:
 
 
 def _fs_start_blocked(account: Any, expo_id: str) -> bool:
-    """True gdy ciągły FS nie może ruszyć: brak księżyca albo pusty księżyc ekspo."""
-    global _empty_fleet_next_at
+    """True gdy ciągły FS nie może ruszyć: brak księżyca ekspo w ustawieniach."""
     expo = str(expo_id or "").strip()
     if not expo:
         moons_ready = bool(_objects_moons()) or bool(getattr(account, "moons", None))
@@ -2842,25 +2909,8 @@ def _fs_start_blocked(account: Any, expo_id: str) -> bool:
         else:
             _set_fs_panel_message(FS_NO_EXPO_MOON_MSG)
         return True
-    state = _load_state()
-    if has_own_fs_cycle(state):
-        _set_fs_panel_message("")
-        return False
-    standing = str(state.get("standing_id") or expo)
-    if standing != expo:
-        _set_fs_panel_message("")
-        return False
-    if expo_moon_has_fs_ships(account, expo):
-        _set_fs_panel_message("")
-        _empty_fleet_next_at = 0.0
-        return False
-    now = time.time()
-    if _empty_fleet_next_at > now:
-        _set_fs_panel_message(FS_EMPTY_FLEET_MSG)
-        return True
-    _empty_fleet_next_at = now + FS_EMPTY_RECHECK_S
-    _set_fs_panel_message(FS_EMPTY_FLEET_MSG)
-    return True
+    _set_fs_panel_message("")
+    return False
 
 
 def tick_fs_before_actions(context) -> None:
@@ -2882,6 +2932,13 @@ def tick_fs_before_actions(context) -> None:
         else:
             _set_fs_panel_message(FS_NO_EXPO_MOON_MSG)
         return
+    try:
+        from backend.bot.game.fleet.fs_lead import tick_fs_lead
+
+        if tick_fs_lead(context):
+            return
+    except Exception as exc:
+        logger.debug("wybór wiodącego FS — %s", exc)
     state = refresh_cycle_from_world(account)
     state = _ensure_partner(state, moons, expo)
     if str(state.get("phase") or "") == "flying":
@@ -2912,6 +2969,14 @@ def tick_continuous_fs(context) -> None:
         else:
             _set_fs_panel_message(FS_NO_EXPO_MOON_MSG)
         return
+
+    try:
+        from backend.bot.game.fleet.fs_lead import tick_fs_lead
+
+        if tick_fs_lead(context):
+            return
+    except Exception as exc:
+        logger.debug("wybór wiodącego FS — %s", exc)
 
     state = refresh_cycle_from_world(account)
     state = _ensure_partner(state, moons, expo)

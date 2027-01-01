@@ -231,7 +231,7 @@ def test_missing_lead_only_without_fleet() -> None:
     assert data.get("flights") == [], data
     card = reg.fs_card_payload()
     assert card.get("lead_missing") is True, card
-    assert card.get("lead_missing_text") == "brak wiodącego FS", card
+    assert card.get("lead_missing_text") == "brak wiodącego – szukam", card
 
 
 def test_metal_eq_ships_and_cargo() -> None:

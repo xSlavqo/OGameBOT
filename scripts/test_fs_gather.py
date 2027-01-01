@@ -918,10 +918,12 @@ def test_fs_takes_gathered_ships_minus_reserve() -> None:
     assert after.get(202) == 6, after
     assert after.get(203) == 30, after
     assert after.get(210) == 50, after
+    assert 208 not in after and "208" not in after, after
     # Na księżycu wypraw rezerwa zbiórki nie zmienia zasad wypraw.
     expo_send = fs_ships_to_send(stock, origin_id=EXPO, expo_id=EXPO, keep_ships={203: 10})
     expo_after = leave_gather_reserve_on_fs(expo_send, origin_id=EXPO, expo_id=EXPO)
     assert expo_after == expo_send, (expo_after, expo_send)
+    assert 208 not in expo_send, expo_send
 
 
 def test_no_recall_when_lead_plan_changes() -> None:

@@ -3163,8 +3163,18 @@ function renderFsLead(data) {
   const pill = document.getElementById("fs-card-status");
   if (!box) return;
   if (!data || data.lead_missing || !data.lead) {
-    box.innerHTML = `<h3>Wiodący FS</h3><p class="fleets-empty">brak wiodącego FS</p>`;
-    if (pill) pill.textContent = "brak wiodącego FS";
+    const search = (data && data.lead_search) || {};
+    const miss = String((data && data.lead_missing_text) || "brak wiodącego – szukam");
+    const cands = Array.isArray(data && data.lead_candidates) ? data.lead_candidates : (search.candidates || []);
+    const candHtml = cands.length
+      ? `<ul class="fs-cands">${cands
+          .slice(0, 8)
+          .map((row) => `<li>${esc(row.name || row.place_id || "—")} · ${esc(row.kind || "")} · ${esc(fmtNum(Math.round(row.value || 0)))}</li>`)
+          .join("")}</ul>`
+      : "";
+    const scan = search.total ? ` · skan ${esc(String(search.done || 0))}/${esc(String(search.total || 0))}` : "";
+    box.innerHTML = `<h3>Wiodący FS</h3><p class="fleets-empty">${esc(miss)}${scan}</p>${candHtml}`;
+    if (pill) pill.textContent = miss;
     return;
   }
   const lead = data.lead;
@@ -3190,6 +3200,11 @@ function renderFsLead(data) {
       <div><span class="k">Wartość statki</span><span class="v">${esc(fmtNum(Math.round(lead.value_ships || 0)))}</span></div>
       <div><span class="k">Wartość towar</span><span class="v">${esc(fmtNum(Math.round(lead.value_cargo || 0)))}</span></div>
       <div><span class="k">Wartość razem</span><span class="v">${esc(fmtNum(Math.round(lead.value_total || 0)))} metal_eq · ${pct.toLocaleString("pl-PL", { maximumFractionDigits: 1 })}% konta</span></div>
+      ${
+        data.lead_pick_reason
+          ? `<div class="fs-span"><span class="k">Wybór</span><span class="v">${esc(data.lead_pick_reason)}</span></div>`
+          : ""
+      }
     </div>`;
 }
 

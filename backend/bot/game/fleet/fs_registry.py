@@ -40,6 +40,7 @@ def blank_registry() -> dict[str, Any]:
         "lead_id": "",
         "position": blank_position(),
         "flights": [],
+        "lead_search": {},
     }
 
 
@@ -163,6 +164,12 @@ def copy_registry(raw: Any) -> dict[str, Any]:
     data["flights"] = flights
     if data["flights"] and not data["lead_missing"]:
         data["lead_missing"] = False
+    try:
+        from backend.bot.game.fleet.fs_lead import copy_search
+
+        data["lead_search"] = copy_search(raw.get("lead_search"))
+    except Exception:
+        data["lead_search"] = raw.get("lead_search") if isinstance(raw.get("lead_search"), dict) else {}
     return data
 
 
@@ -364,6 +371,7 @@ def sync_lead_from_cycle(
         "flights": flights,
         "ver": prev.get("ver") or 0,
         "at": prev.get("at") or 0,
+        "lead_search": prev.get("lead_search") or {},
     }
     try:
         return save_registry(body)
@@ -1079,12 +1087,28 @@ def fs_card_payload() -> dict[str, Any]:
     account_value = account_metal_eq(account, registry)
     lead_value = float((lead or {}).get("value_total") or 0)
     pct = (100.0 * lead_value / account_value) if account_value > 0 else 0.0
+    search_fields = {}
+    try:
+        from backend.bot.game.fleet.fs_lead import lead_card_fields
+
+        search_fields = lead_card_fields()
+    except Exception:
+        search_fields = {}
+    missing_text = ""
+    if registry.get("lead_missing"):
+        if bool(getattr(settings, "continuous_fs_enabled", False)):
+            missing_text = str(search_fields.get("lead_missing_text") or "brak wiodącego – szukam")
+        else:
+            missing_text = "brak wiodącego FS"
     payload = {
         "ok": True,
         "at": float(registry.get("at") or 0),
         "ver": int(registry.get("ver") or 0),
         "lead_missing": bool(registry.get("lead_missing")),
-        "lead_missing_text": "brak wiodącego FS" if registry.get("lead_missing") else "",
+        "lead_missing_text": missing_text,
+        "lead_search": search_fields.get("lead_search") or registry.get("lead_search") or {},
+        "lead_pick_reason": str(search_fields.get("lead_pick_reason") or ""),
+        "lead_candidates": list(search_fields.get("lead_candidates") or []),
         "lead": lead,
         "position": registry.get("position") or blank_position(),
         "flights": list(registry.get("flights") or []),

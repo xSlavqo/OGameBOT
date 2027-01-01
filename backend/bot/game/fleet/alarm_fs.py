@@ -24,7 +24,7 @@ from backend.bot.game.fleet.send import NoDeuteriumError, plan_load_dkm, scan_fl
 from backend.bot.log import logger
 
 _ALARM_MISSIONS = {1, 2, 9}
-_IMMOBILE = {212, 217}
+_IMMOBILE = {208, 212, 217}  # kolonizator, satelita, pełzacz
 _SPEEDS = (10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
 _SEND_TRIES = 3
 _RETURN_MARGIN_S = 20.0
@@ -389,7 +389,7 @@ def nearest_moon(
 
 
 def movable_ships(ships: Any) -> dict[int, int]:
-    """Ruchome statki. Satelity 212 i pełzacze 217 zostają."""
+    """Ruchome statki. Kolonizatory 208, satelity 212 i pełzacze 217 zostają."""
     stock: dict[int, int] = {}
     if isinstance(ships, dict):
         rows = [{"id": key, "number": val} for key, val in ships.items()]

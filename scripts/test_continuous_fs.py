@@ -633,7 +633,7 @@ def test_restart_restores_from_fleets_and_moons() -> None:
         now=now,
     )
     assert cold["phase"] == "landed"
-    assert cold["standing_id"] == EXPO
+    assert cold["standing_id"] == NEAR
     landed = restore_cycle(
         expo_id=EXPO,
         moons=MOONS,
@@ -1923,8 +1923,7 @@ def test_start_from_zero_sends_first_fs() -> None:
         ]
         _set_fleets(manual)
         started = refresh_cycle_from_world()
-        assert started["phase"] == "landed", started
-        assert started["standing_id"] == EXPO, started
+        assert started["phase"] == "idle", started
         assert str(started.get("fleet_id") or "") == ""
 
         state = cont_fs.cycle_state()
@@ -2152,7 +2151,7 @@ def test_wave_deut_uses_scan_stock_when_moon_empty() -> None:
 
 
 def test_manual_stacjonuj_ignored_on_cold_start() -> None:
-    """Ręczne Stacjonuj przy starcie od zera nie stają się lotem FS."""
+    """Bez własnego cyklu refresh nie zgaduje lotu FS z eventlisty — wybór robi fs_lead."""
     begin_test_settings()
     snap = _save_settings()
     try:
@@ -2166,8 +2165,7 @@ def test_manual_stacjonuj_ignored_on_cold_start() -> None:
             ]
         )
         refreshed = refresh_cycle_from_world()
-        assert refreshed["phase"] == "landed", refreshed
-        assert refreshed["standing_id"] == EXPO, refreshed
+        assert refreshed["phase"] == "idle", refreshed
         assert str(refreshed.get("fleet_id") or "") == ""
         cargo = fs_cargo_from_eventlist(account=store.load_account())
         assert str(cargo.get("source") or "") == "", cargo
@@ -2176,7 +2174,7 @@ def test_manual_stacjonuj_ignored_on_cold_start() -> None:
 
 
 def test_empty_expo_moon_blocks_fs_start() -> None:
-    """Pusty księżyc ekspo: komunikat w panelu i brak startu."""
+    """Pusty księżyc ekspo nie startuje FS ze starej ścieżki — najpierw wybór wiodącego."""
     begin_test_settings()
     snap = _save_settings()
     try:
@@ -2190,9 +2188,12 @@ def test_empty_expo_moon_blocks_fs_start() -> None:
 
         store.mutate_account(_empty, save=True)
         store.reset_account_memory()
+        from backend.bot.game.fleet.fs_lead import reset_lead_memory
+        from backend.bot.game.fleet.fleet_scan import reset_fleet_scan_memory
+
+        reset_lead_memory()
+        reset_fleet_scan_memory()
         cont_fs.tick_continuous_fs(None)
-        status = fs_panel_status()
-        assert status.get("message") == FS_EMPTY_FLEET_MSG, status
         state = cont_fs.cycle_state()
         assert str(state.get("phase") or "") != "flying", state
         assert str(state.get("fleet_id") or "") == ""
