@@ -132,7 +132,13 @@ def test_file_writes_atomic_with_computed_at_ver() -> None:
     row = (disk.get("planets") or {}).get(PLANET) or {}
     assert float(row.get("computed_at") or 0) == now
     assert int(row.get("ver") or 0) == int(disk.get("ver") or 0)
-    assert "steps" in row and "line" in row and "need_at" in row and "queues" in row
+    assert "steps" in row and "cost" in row and "need_at" in row and "queues" in row
+    assert "line" not in row
+    assert "painted" not in disk
+    assert "stock" not in (disk.get("hub") or {})
+    blob = json.dumps(disk)
+    assert "stock_metal" not in blob
+    assert "hourly" not in blob
     src = (ROOT / "backend/bot/game/account/demand.py").read_text(encoding="utf-8")
     assert "save_file_atomic" in src
     again = refresh_planet_demand(live, trips=[], now=now + 1)
@@ -145,16 +151,11 @@ def test_file_matches_plan_account() -> None:
     now = time.time()
     painted = plan_account(live, trips=[], now=now)
     data = refresh_planet_demand(live, trips=[], now=now)
-    from_file = data.get("painted") or {}
-    assert _dispatch_sig(from_file) == _dispatch_sig(painted)
     file_row = (data.get("planets") or {}).get(PLANET) or {}
     plan_row = ((painted.get("planets") or {}).get(PLANET) or {}).get("demand") or {}
-    send = plan_row.get("send") or {}
-    line = file_row.get("line") or {}
-    assert int(line.get("metal") or 0) == int(send.get("metal") or 0)
-    assert int(line.get("crystal") or 0) == int(send.get("crystal") or 0)
-    assert int(line.get("deuterium") or 0) == int(send.get("deuterium") or 0)
     assert len(file_row.get("steps") or []) == len(plan_row.get("steps") or [])
+    live_painted = plan_for_readers(live, who="dosył", trips=[], now=now)
+    assert _dispatch_sig(live_painted) == _dispatch_sig(painted)
 
 
 def test_dispatch_reads_file() -> None:
@@ -162,14 +163,12 @@ def test_dispatch_reads_file() -> None:
     live = store.load_account()
     now = time.time()
     data = refresh_planet_demand(live, trips=[], now=now)
-    want = _dispatch_sig(data.get("painted") or {})
-
-    def _boom(*_args, **_kwargs):
-        raise AssertionError("dosył nie powinien liczyć plan_account przy świeżym pliku")
-
-    with patch("backend.bot.game.account.orchestrator.plan_account", side_effect=_boom):
-        painted = plan_for_readers(live, who="dosył", trips=[], now=now)
-    assert _dispatch_sig(painted) == want
+    painted = plan_for_readers(live, who="dosył", trips=[], now=now)
+    row = ((painted.get("dispatch") or {}).get(PLANET) or {})
+    planet = live.planet(PLANET)
+    assert planet is not None
+    assert int(row.get("stock_metal") or 0) == int(planet.metal)
+    assert "painted" not in data
     tick_src = (ROOT / "backend/bot/game/fleet/tick.py").read_text(encoding="utf-8")
     assert "plan_for_readers" in tick_src
     assert 'who="dosył"' in tick_src

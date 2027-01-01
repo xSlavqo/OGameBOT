@@ -631,12 +631,9 @@ def hub_snapshot(account: Any) -> dict[str, Any]:
         "id": "",
         "flying": False,
         "available_at": 0.0,
-        "stock": {"metal": 0, "crystal": 0, "deuterium": 0},
-        "pool": {"metal": 0, "crystal": 0, "deuterium": 0},
     }
     try:
         from backend.bot.game.account.dispatch import plan_hub
-        from backend.bot.game.account.hub_queue import hub_pool, hub_stock
         from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
 
         hub = plan_hub(account)
@@ -647,16 +644,12 @@ def hub_snapshot(account: Any) -> dict[str, Any]:
             hid = str(getattr(hub, "id", "") or hid)
         if not hid:
             return empty
-        stock = hub_stock(account, hub)
-        pool = hub_pool(account, hub)
         flying = bool(getattr(hub, "flying", False)) if hub is not None else False
         land_at = float(getattr(hub, "land_at", 0) or 0) if hub is not None else 0.0
         return {
             "id": hid,
             "flying": flying,
             "available_at": land_at if flying else 0.0,
-            "stock": {key: int(stock.get(key) or 0) for key in _RES},
-            "pool": {key: int(pool.get(key) or 0) for key in _RES},
         }
     except Exception:
         return empty
@@ -774,23 +767,21 @@ def _planet_file_row(
     demand = plan.get("demand") if isinstance(plan.get("demand"), dict) else {}
     raw_steps = list(demand.get("steps") or plan.get("orders") or [])
     steps = [_step_row(row) for row in raw_steps if isinstance(row, dict)]
-    send = demand.get("send") if isinstance(demand.get("send"), dict) else {}
     queues: list[str] = []
     for row in steps:
         queue = str(row.get("queue") or "").strip()
         if queue and queue not in queues:
             queues.append(queue)
+    cost = {"metal": 0, "crystal": 0, "deuterium": 0}
+    for row in steps:
+        step_cost = row.get("cost") if isinstance(row.get("cost"), dict) else {}
+        for key in _RES:
+            cost[key] += max(0, _int(step_cost.get(key)))
     return {
         "planet_id": pid,
         "name": str(plan.get("name") or dispatch_row.get("name") or pid),
         "steps": steps,
-        "line": {
-            "metal": max(0, _int(send["metal"] if "metal" in send else dispatch_row.get("metal"))),
-            "crystal": max(0, _int(send["crystal"] if "crystal" in send else dispatch_row.get("crystal"))),
-            "deuterium": max(
-                0, _int(send["deuterium"] if "deuterium" in send else dispatch_row.get("deuterium"))
-            ),
-        },
+        "cost": cost,
         "need_at": _need_at(dispatch_row, steps),
         "queues": queues,
         "computed_at": computed_at,
@@ -835,7 +826,6 @@ def build_demand_file(
         "inputs": demand_inputs(account),
         "hub": hub_snapshot(account),
         "planets": planets_out,
-        "painted": _json_safe(painted),
     }
 
 
@@ -863,9 +853,9 @@ def demand_stale_reason(
         return "brak computed_at/ver"
     if int(data.get("limit") or 0) != int(limit) or bool(data.get("include_lf")) != bool(include_lf):
         return "inny zakres planu"
-    painted = data.get("painted")
-    if not isinstance(painted, dict) or "dispatch" not in painted:
-        return "brak planu w pliku"
+    planets = data.get("planets")
+    if not isinstance(planets, dict) or not planets:
+        return "brak kroków w pliku"
     stored = data.get("inputs")
     current = demand_inputs(account)
     if stored != current:
@@ -947,20 +937,73 @@ def painted_from_file_or_plan(
 
     data = load_planet_demand()
     reason = demand_stale_reason(data, account, limit=limit, include_lf=include_lf)
-    if not reason:
-        painted = data.get("painted")
-        if isinstance(painted, dict):
-            _fallback_logged = ""
-            return painted
-        reason = "brak planu w pliku"
-    key = f"{who}|{reason}"
-    if key != _fallback_logged:
-        logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
-        _fallback_logged = key
-    return plan_account(
+    if reason:
+        key = f"{who}|{reason}"
+        if key != _fallback_logged:
+            logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
+            _fallback_logged = key
+    else:
+        _fallback_logged = ""
+    # Kroki z pliku (gdy świeży); kupka i pula huba zawsze z obiektów w tej chwili.
+    painted = plan_account(
         account,
         limit=limit,
         trips=trips,
         now=now,
         include_lf=include_lf,
     )
+    return overlay_live_stocks(painted, account, data if not reason else None)
+
+
+def overlay_live_stocks(
+    painted: dict[str, Any],
+    account: Any,
+    demand_file: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Kupka planety i pula huba z obiektów. Koszt kroków z pliku, gdy jest."""
+    from backend.bot.game.account.hub_queue import hub_pool, hub_stock
+
+    out = dict(painted or {})
+    dispatch = dict(out.get("dispatch") or {})
+    file_planets = {}
+    if isinstance(demand_file, dict):
+        file_planets = demand_file.get("planets") if isinstance(demand_file.get("planets"), dict) else {}
+    for pid, row in list(dispatch.items()):
+        if not isinstance(row, dict) or row.get("is_hub"):
+            continue
+        planet = account.planet(str(pid)) if hasattr(account, "planet") else None
+        if planet is None:
+            continue
+        live_stock = {
+            "metal": int(getattr(planet, "metal", 0) or 0),
+            "crystal": int(getattr(planet, "crystal", 0) or 0),
+            "deuterium": int(getattr(planet, "deuterium", 0) or 0),
+        }
+        row = dict(row)
+        row["stock_metal"] = live_stock["metal"]
+        row["stock_crystal"] = live_stock["crystal"]
+        row["stock_deuterium"] = live_stock["deuterium"]
+        file_row = file_planets.get(str(pid)) if isinstance(file_planets, dict) else None
+        if isinstance(file_row, dict) and isinstance(file_row.get("cost"), dict):
+            row["file_cost"] = {key: max(0, _int(file_row["cost"].get(key))) for key in _RES}
+        dispatch[str(pid)] = row
+    out["dispatch"] = dispatch
+    hub_row = dict(out.get("hub") or {})
+    try:
+        from backend.bot.game.account.dispatch import plan_hub
+
+        hub = plan_hub(account)
+        if hub is not None:
+            stock = hub_stock(account, hub)
+            pool = hub_pool(account, hub)
+            hub_row["id"] = str(getattr(hub, "id", "") or hub_row.get("id") or "")
+            hub_row["metal"] = int(stock.get("metal") or 0)
+            hub_row["crystal"] = int(stock.get("crystal") or 0)
+            hub_row["deuterium"] = int(stock.get("deuterium") or 0)
+            hub_row["pool_metal"] = int(pool.get("metal") or 0)
+            hub_row["pool_crystal"] = int(pool.get("crystal") or 0)
+            hub_row["pool_deuterium"] = int(pool.get("deuterium") or 0)
+    except Exception as exc:
+        logger.debug("dosył kupka huba na żywo: %s", exc)
+    out["hub"] = hub_row
+    return out

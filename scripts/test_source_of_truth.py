@@ -244,6 +244,81 @@ def test_resources_saved_together() -> None:
     assert "save_hub_bar(origin, metal, crystal, deut" not in src
 
 
+def test_dispatch_live_stock_from_object() -> None:
+    """Plan sprzed chwili widział 100M; obiekt ma 70M → brak liczony od 70M."""
+    begin_test_settings()
+    from backend.bot.game.account.demand import refresh_planet_demand
+    from backend.bot.game.account.orchestrator import plan_for_readers
+
+    folder = Path(tempfile.mkdtemp(prefix="ogame-truth-demand-"))
+    path = folder / "account.json"
+    now = time.time()
+    body = {
+        "player_name": "Tester",
+        "planets": {
+            PLANET_A: {
+                "id": PLANET_A,
+                "name": "Dom",
+                "galaxy": 1,
+                "system": 10,
+                "position": 8,
+                "buildings": {
+                    "1": 10, "2": 8, "3": 6, "4": 8, "12": 4, "14": 5,
+                    "21": 4, "22": 6, "23": 6, "24": 5,
+                },
+                "ships": {"212": 10, "202": 8, "203": 20},
+                "resources": {"metal": 100_000_000, "crystal": 50_000_000, "deuterium": 20_000_000, "energy": 80},
+                "temperature_max": 25,
+                "resources_at": now,
+                "supplies_scanned": True,
+                "facilities_scanned": True,
+                "build_goals": [{"id": 1, "to": 14}],
+            }
+        },
+        "moons": {
+            MOON_A: {
+                "planet_id": MOON_A,
+                "name": "Hub",
+                "coords": "1:10:8",
+                "parent_planet_id": PLANET_A,
+                "metal": 200_000_000,
+                "crystal": 100_000_000,
+                "deuterium": 80_000_000,
+                "ships": {"202": 40, "203": 80},
+                "ships_at": now,
+                "scanned_at": now,
+            }
+        },
+        "active_hub_id": MOON_A,
+    }
+    _write_json(path, body)
+    store.ACCOUNT_PATH = path
+    store.reset_account_memory()
+    live = store.load_account()
+    refresh_planet_demand(live, trips=[], now=now)
+    disk = json.loads((folder / "planet_demand.json").read_text(encoding="utf-8"))
+    assert "painted" not in disk
+    row = (disk.get("planets") or {}).get(PLANET_A) or {}
+    assert "steps" in row and "cost" in row
+    assert "stock_metal" not in json.dumps(disk)
+
+    def _drop(account):
+        planet = account.planet(PLANET_A)
+        planet.metal = 70_000_000
+        planet.resources_at = time.time()
+        return True
+
+    store.mutate_account(_drop, save=True)
+    live2 = store.load_account()
+    painted = plan_for_readers(live2, who="dosył", trips=[], now=time.time())
+    drow = ((painted.get("dispatch") or {}).get(PLANET_A) or {})
+    assert int(drow.get("stock_metal") or 0) == 70_000_000, drow
+    cost_m = int(drow.get("cost_metal") or 0)
+    send_m = int(drow.get("metal") or 0)
+    if cost_m > 70_000_000:
+        assert send_m >= cost_m - 70_000_000 - 5_000_000, (cost_m, send_m, drow)
+
+
 def test_send_paths_read_object() -> None:
     """Kod wysyłek nie liczy składu / paliwa z pól skanu."""
     files = {
@@ -265,5 +340,6 @@ if __name__ == "__main__":
     test_failed_save_blocks_click()
     test_empty_scan_retries_before_save()
     test_resources_saved_together()
+    test_dispatch_live_stock_from_object()
     test_send_paths_read_object()
     print("ok")

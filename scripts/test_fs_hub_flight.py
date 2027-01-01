@@ -295,8 +295,8 @@ def test_flying_pool_is_cargo_plus_dest_moon() -> None:
         assert str(hub_row.get("id") or "") == MOON_002, hub_row
         assert bool(hub_row.get("flying")) is True
         assert abs(float(hub_row.get("available_at") or 0) - float(shown.get("land_at") or 0)) < 1.0
-        assert int((hub_row.get("pool") or {}).get("metal") or 0) == int(shown.get("pool_metal") or 0)
-        assert int((hub_row.get("pool") or {}).get("deuterium") or 0) == int(shown.get("pool_deuterium") or 0)
+        assert "stock" not in hub_row
+        assert "pool" not in hub_row
         fs_hub = ((data.get("inputs") or {}).get("fs_hub") or {})
         assert str(fs_hub.get("hub_id") or "") == MOON_002, fs_hub
     finally:
