@@ -510,6 +510,14 @@ def fs_need_from_file_or_fallback(
         data = refresh_expo_need(account)
     wave_d = max(0, int(data.get("wave_d") or 0))
     source = _source_label(str(data.get("source") or ""))
+    if wave_d <= 0:
+        from backend.bot.game.fleet.continuous_fs import estimate_wave_deut_info
+
+        wave_d, src = estimate_wave_deut_info(account, expo_id, expo_slots)
+        wave_d = max(0, int(wave_d or 0))
+        source = _source_label(str(src or source or ""))
+        if wave_d <= 0:
+            logger.info("expo_need: fala 0 D — wzór i pomiar milczą (%s)", source or "brak")
     standing = _ships_int(stock)
     kw = _plan_kwargs(account)
     returning = returning_expo_ships(account, expo_id)

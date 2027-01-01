@@ -154,6 +154,7 @@ def test_fs_reads_file() -> None:
     assert ships == want
     fs_src = (ROOT / "backend/bot/game/fleet/continuous_fs.py").read_text(encoding="utf-8")
     assert "fs_need_from_file_or_fallback" in fs_src
+    assert "resolve_fs_wave_deut" in fs_src
 
 
 def test_missing_file_falls_back_with_log() -> None:

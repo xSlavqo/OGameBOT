@@ -1334,7 +1334,7 @@ def test_landed_at_stays_while_waiting_confirm() -> None:
 
 
 def test_missing_flight_scans_home_then_dest() -> None:
-    """Gdy lot zniknie z listy, skan startu i celu działa mimo pamięci trasy."""
+    """Przed ETA zero wizyt. Po ETA + margines najpierw cel, potem start, nie częściej niż co 90 s."""
     from unittest.mock import MagicMock, patch
 
     begin_test_settings()
@@ -1353,39 +1353,46 @@ def test_missing_flight_scans_home_then_dest() -> None:
         }
         page = MagicMock()
         page.url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame"
+        visits: list[str] = []
 
-        def _flying_state() -> dict:
+        def _flying_state(*, eta: float, fleet_id: str = "") -> dict:
             state = blank_cycle_state()
             state["phase"] = "flying"
             state["standing_id"] = NEAR
             state["partner_id"] = NEAR
             state["dest_id"] = EXPO
             state["sent_dest_id"] = EXPO
-            state["eta"] = now + 400
+            state["eta"] = eta
+            state["fleet_id"] = fleet_id
             state["sent_ships"] = {"202": 90000, "203": 55000}
             cont_fs._save_state(state)
             cont_fs._recall_scan_at = 0.0
+            cont_fs._recall_next_is_dest = True
             return state
 
+        def _confirm(_page, moon_id, **_kw):
+            visits.append(str(moon_id))
+            return False
+
         _set_fleets([])
-        state = _flying_state()
+        state = _flying_state(eta=now + 400)
         with (
             patch_trip_rows(trip),
             patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
             patch(
                 "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
-                side_effect=lambda _page, moon_id, **_kw: moon_id == NEAR,
+                side_effect=_confirm,
             ),
         ):
             cont_fs._check_recalled_fs(None, state, EXPO)
-        recalled = cont_fs.cycle_state()
-        assert recalled["phase"] == "landed", recalled
-        assert recalled["standing_id"] == NEAR, recalled
-        assert recalled["ships_confirmed"] is True
+        assert visits == [], visits
+        still_early = cont_fs.cycle_state()
+        assert still_early["phase"] == "flying", still_early
 
-        state = _flying_state()
+        visits.clear()
+        state = _flying_state(eta=now - 70)
         with (
-            patch_trip_rows(trip),
+            patch_trip_rows({}),
             patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
             patch(
                 "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
@@ -1397,24 +1404,45 @@ def test_missing_flight_scans_home_then_dest() -> None:
         assert arrived["phase"] == "landed", arrived
         assert arrived["standing_id"] == EXPO, arrived
         assert arrived["ships_confirmed"] is True
-        with patch_trip_rows(trip):
+        with patch_trip_rows({}):
             stayed = refresh_cycle_from_world()
         assert stayed["phase"] == "landed", stayed
         assert stayed["standing_id"] == EXPO, stayed
 
-        state = _flying_state()
+        visits.clear()
+        state = _flying_state(eta=now - 70)
         with (
-            patch_trip_rows(trip),
+            patch_trip_rows({}),
             patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
             patch(
                 "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
-                return_value=False,
+                side_effect=_confirm,
             ),
         ):
             cont_fs._check_recalled_fs(None, state, EXPO)
+            cont_fs._check_recalled_fs(None, state, EXPO)
+        assert visits == [EXPO], visits
         still = cont_fs.cycle_state()
         assert still["phase"] == "flying", still
         assert still["dest_id"] == EXPO, still
+
+        visits.clear()
+        state = _flying_state(eta=now - 70)
+        cont_fs._recall_scan_at = now - 91
+        with (
+            patch_trip_rows({}),
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
+                side_effect=lambda _page, moon_id, **_kw: moon_id == NEAR,
+            ),
+        ):
+            cont_fs._recall_next_is_dest = False
+            cont_fs._check_recalled_fs(None, state, EXPO)
+        recalled = cont_fs.cycle_state()
+        assert recalled["phase"] == "landed", recalled
+        assert recalled["standing_id"] == NEAR, recalled
+        assert recalled["ships_confirmed"] is True
     finally:
         _restore_settings(snap)
 
@@ -1824,6 +1852,55 @@ def test_fallback_picks_fs_or_warns() -> None:
         cargo = fs_cargo_from_eventlist([fs_row, twin], store.load_account())
         assert str(cargo.get("source") or "") == "", cargo
         assert dispatch_window_open() is False
+
+        long_eta = now + 4 * 3600
+        drifted = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=long_eta + 20,
+            fleet_id="fs-drift",
+            ships_total=70000,
+        )
+        drifted["origin_moon"] = False
+        drifted["dest_moon"] = False
+        matched = find_continuous_fs_flight(
+            [drifted],
+            MOONS,
+            EXPO,
+            origin_id=EXPO,
+            dest_id=NEAR,
+            eta=long_eta,
+            sent_at=now,
+            warn=True,
+        )
+        assert matched is not None
+        assert str((matched.get("fleet") or {}).get("fleet_id") or "") == "fs-drift"
+
+        logs: list[str] = []
+
+        def _catch(message, *args, **_kwargs):
+            text = str(message) % args if args else str(message)
+            logs.append(text)
+
+        from unittest.mock import patch
+
+        with patch("backend.bot.game.fleet.continuous_fs.logger.warning", side_effect=_catch):
+            missed_diag = find_continuous_fs_flight(
+                [small],
+                MOONS,
+                EXPO,
+                origin_id=EXPO,
+                dest_id=NEAR,
+                eta=now + 9000,
+                sent_at=now,
+                warn=True,
+            )
+        assert missed_diag is None
+        joined = " | ".join(logs)
+        assert "diagnostyka dopasowania" in joined, logs
+        assert "man-3" in joined, logs
+        assert "1:10:8" in joined, logs
+        assert "1:12:4" in joined, logs
     finally:
         _restore_settings(snap)
 
@@ -1910,7 +1987,167 @@ def test_start_from_zero_sends_first_fs() -> None:
         assert str(after.get("fleet_id") or "") == "fs-new", after
         assert after["standing_id"] == EXPO
         assert after["dest_id"] == NEAR
+        assert str(after.get("origin_coords") or "") == "1:10:8", after
+        assert str(after.get("dest_coords") or "") == "1:12:4", after
     finally:
+        _restore_settings(snap)
+
+
+def test_send_saves_fleet_id_when_row_appears_late() -> None:
+    """Wiersz Stacjonuj pojawia się po kilku sekundach — bot zapisuje fleet_id."""
+    from unittest.mock import MagicMock, patch
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        settings.expedition_enabled = False
+        settings.dispatch_enabled = False
+        now = time.time()
+        _set_fleets([])
+        state = cont_fs.cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["ships_confirmed"] = True
+        state["window_open"] = True
+        state["dispatch_idle"] = True
+        state["depart_at"] = now - 1
+        cont_fs._save_state(state)
+
+        page = MagicMock()
+        page.url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame"
+        scan = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [
+                {"id": 202, "number": 20},
+                {"id": 203, "number": 80},
+                {"id": 204, "number": 10},
+            ],
+            "maxFleetCount": 10,
+            "maxExpeditionCount": 1,
+        }
+        polls = {"n": 0}
+
+        def _fake_send(_page, **kwargs):
+            return None
+
+        def _refresh(_page):
+            polls["n"] += 1
+            if polls["n"] < 2:
+                _set_fleets([])
+                return
+            dest = MOONS[NEAR]
+            ships = {202: 20, 203: 80}
+            eta = cont_fs.expected_fs_arrival(MOONS[EXPO], dest, ships, sent_at=time.time())
+            _set_fleets(
+                [
+                    _stacjonuj_row(
+                        origin="1:10:8",
+                        dest="1:12:4",
+                        eta=eta,
+                        fleet_id="fs-late",
+                        ships_total=100,
+                    )
+                ]
+            )
+
+        with (
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+            patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
+            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=scan),
+            patch("backend.bot.game.fleet.continuous_fs.send_fleet", side_effect=_fake_send),
+            patch("backend.bot.game.fleet.continuous_fs.human_delay"),
+            patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now", side_effect=_refresh),
+            patch("backend.bot.game.fleet.continuous_fs._objects_moons", return_value=list(MOONS.values())),
+        ):
+            cont_fs.tick_continuous_fs(None)
+        after = cont_fs.cycle_state()
+        assert polls["n"] >= 2, polls
+        assert after["phase"] == "flying", after
+        assert str(after.get("fleet_id") or "") == "fs-late", after
+    finally:
+        _restore_settings(snap)
+
+
+def test_unidentified_before_eta_skips_moons() -> None:
+    """Niezidentyfikowany lot przed ETA: stan w locie, zero wizyt na księżycach."""
+    from unittest.mock import MagicMock, patch
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = now + 800
+        state["fleet_id"] = ""
+        state["sent_at"] = now
+        cont_fs._save_state(state)
+        _set_fleets([])
+        page = MagicMock()
+        page.url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame"
+        visits: list[str] = []
+        with (
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
+                side_effect=lambda _page, moon_id, **_kw: visits.append(str(moon_id)) or False,
+            ),
+        ):
+            kept = refresh_cycle_from_world()
+            cont_fs._check_recalled_fs(None, kept, EXPO)
+        assert kept["phase"] == "flying", kept
+        assert str(kept.get("fleet_id") or "") == ""
+        assert last_fs_lookup_status() == "unidentified"
+        assert visits == [], visits
+    finally:
+        _restore_settings(snap)
+
+
+def test_wave_deut_uses_scan_stock_when_moon_empty() -> None:
+    """Brak składu na koncie: wzór z aktualnego skanu, nie od razu 2 000 000 D."""
+    from backend.bot.game.fleet.fuel_wait import reset_fuel_wait_state
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        reset_fuel_wait_state()
+
+        def _empty_ships(acc) -> bool:
+            moon = acc.moon(EXPO)
+            moon.ships = {}
+            return True
+
+        store.mutate_account(_empty_ships, save=True)
+        live = store.load_account()
+        wave0, src0 = estimate_wave_deut_info(live, EXPO, 4)
+        assert src0 == "awaryjny", src0
+        assert wave0 == 0
+        wave, src, _keep = cont_fs.resolve_fs_wave_deut(
+            live,
+            EXPO,
+            4,
+            {202: 20, 203: 80, 204: 10, 214: 1},
+        )
+        assert wave > 0, (wave, src)
+        assert src == "wzór", src
+        keep = deut_keep_for_origin(EXPO, EXPO, wave_deut=wave, reason=src)
+        assert keep == wave * EXPO_WAVE_KEEP
+        assert keep != EXPO_MOON_DEUT_FALLBACK
+    finally:
+        reset_fuel_wait_state()
         _restore_settings(snap)
 
 
@@ -2200,6 +2437,9 @@ if __name__ == "__main__":
     test_manual_stacjonuj_does_not_land_fs()
     test_fallback_picks_fs_or_warns()
     test_start_from_zero_sends_first_fs()
+    test_send_saves_fleet_id_when_row_appears_late()
+    test_unidentified_before_eta_skips_moons()
+    test_wave_deut_uses_scan_stock_when_moon_empty()
     test_manual_stacjonuj_ignored_on_cold_start()
     test_empty_expo_moon_blocks_fs_start()
     test_fs_state_saved_in_account_file()
