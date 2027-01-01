@@ -5,7 +5,7 @@ Hub nie liczy własnych budynków. Paczka Budowy bierze orders eko z schedule
 (energia + min. 1 budynek, okno = max(2 h, lot TAM), max 5 budynków, 80% magu).
 FŻ i Badania dokładają własny koszt, gdy ich źródło jest włączone.
 send = max(0, koszt włączonych źródeł − kupka przy ETA).
-Kolejka w grze → wylot, by dolecieć 60 s przed końcem slotu.
+Kolejka w grze → wylot, by dolecieć najwyżej 5 min przed końcem slotu.
 Pusty slot → wylot od razu (uzupełnienie pierwszego kliku Planu).
 """
 
@@ -35,7 +35,19 @@ _RES = ("metal", "crystal", "deuterium")
 _SOLAR = 4
 _SAT = 212
 # Przylot minutę przed zejściem ostatniego budynku z kolejki.
-_ARRIVE_LEAD_S = 60
+def _early_arrival_max_s() -> float:
+    try:
+        value = float(getattr(settings, "dispatch_early_arrival_max_s", 300) or 300)
+    except (TypeError, ValueError):
+        value = 300.0
+    return max(0.0, value)
+
+
+def arrival_in_window(*, arrive_at: float, queue_end_at: float) -> bool:
+    """True gdy przylot nie jest wcześniej niż koniec kolejki minus okno."""
+    if float(queue_end_at) <= 0:
+        return True
+    return float(arrive_at) + 1e-6 >= float(queue_end_at) - _early_arrival_max_s()
 
 
 def _package_send_at(send_at: float, moment: float, hub: HubPlace | None) -> float:
@@ -50,10 +62,11 @@ def _package_send_at(send_at: float, moment: float, hub: HubPlace | None) -> flo
 
 
 def _queue_ready_for_arrival(*, idle: bool, remain_s: float, arrive_at: float, moment: float) -> bool:
-    """Kolejka wchodzi do paczki, gdy jest wolna albo kończy się przed dolotem."""
+    """Kolejka wchodzi do paczki, gdy jest wolna albo kończy się w oknie przylotu."""
     if idle or float(remain_s) <= 0:
         return True
-    return float(moment) + float(remain_s) < float(arrive_at)
+    queue_end = float(moment) + float(remain_s)
+    return arrival_in_window(arrive_at=float(arrive_at), queue_end_at=queue_end)
 # Duża paczka na starym pasku planety — najpierw odśwież kupkę.
 STALE_SCAN_S = 30 * 60
 LARGE_SEND_MIN = 5_000_000
@@ -114,7 +127,16 @@ def find_dispatch_origin(account: Account) -> HubPlace | None:
             place.land_at = float(state.get("eta") or 0)
             place.dest_name = place.name
             place.cargo_source = str(cargo.get("source") or "")
-            place.name = f"FS w locie → {place.dest_name}"
+            land_at = float(place.land_at or 0)
+            clock = ""
+            if land_at > 0:
+                from datetime import datetime
+
+                clock = datetime.fromtimestamp(land_at).strftime("%H:%M")
+            if clock:
+                place.name = f"hub FS na {place.dest_name} od {clock}"
+            else:
+                place.name = f"hub FS na {place.dest_name}"
             return place
         oid = dispatch_origin_id()
         if not oid:
@@ -204,8 +226,9 @@ def _hub_place_from_moon(account: Account, hid: str, moon: Any) -> HubPlace:
     g, s, p = _parse_coords(str(getattr(moon, "coords", "") or ""))
     if parent is not None and (g, s, p) == (0, 0, 0):
         g, s, p = _coords(parent)
-    raw_name = str(getattr(moon, "name", "") or (parent.name if parent else hid) or hid)
-    name = raw_name if raw_name.endswith("(k)") else f"{raw_name} (k)"
+    from backend.bot.game.account.place_names import moon_label
+
+    name = moon_label(account, moon) or str(hid)
     return HubPlace(
         id=hid,
         name=name,
@@ -860,7 +883,7 @@ def _row_from_planet(
         skip_code = "dolot_hold"
     elif not build_on:
         skip_code = "brak_paczki"
-    elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
+    elif timing_remain > float(eta_s) + _early_arrival_max_s() and timing_remain > 0:
         skip_code = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
         skip_code = "brak_paczki"
@@ -940,7 +963,7 @@ def _send_at(
     is_hub: bool,
     now: float | None = None,
 ) -> float:
-    """Unix: kiedy ruszyć z huba, by dolecieć 60 s przed końcem kolejki."""
+    """Unix: kiedy ruszyć z huba, by nie wylądować wcześniej niż okno przed końcem kolejki."""
     if is_hub or skip_code in (
         "hub",
         "brak_huba",
@@ -953,7 +976,7 @@ def _send_at(
         "pula",
     ):
         return 0.0
-    wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _ARRIVE_LEAD_S)
+    wait = max(0.0, float(remain_s or 0) - float(eta_s or 0) - _early_arrival_max_s())
     moment = time.time() if now is None else float(now)
     return moment + wait
 
@@ -1145,7 +1168,7 @@ def apply_lab_research(
     if idle:
         r_send_at = moment
     else:
-        wait = max(0.0, remain_r - eta_s - _ARRIVE_LEAD_S)
+        wait = max(0.0, remain_r - eta_s - _early_arrival_max_s())
         r_send_at = moment + wait
     b_send_at = float(row.get("send_at") or 0)
     b_skip = str(row.get("skip_code") or "")
@@ -1424,7 +1447,7 @@ def apply_planet_demand_line(
     if lock_remain > timing_remain:
         timing_remain = lock_remain
     build_at = moment
-    if timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
+    if timing_remain > float(eta_s) + _early_arrival_max_s() and timing_remain > 0:
         # FŻ na wolnym slocie nie czeka na koniec budowy.
         lf_idle = True
         if flags["lf"]:
@@ -1434,7 +1457,7 @@ def apply_planet_demand_line(
                 getattr(planet, "lf_research_queue", None), now=moment
             )
         if not (flags["lf"] and lf_idle and not flags["build"]):
-            build_at = moment + max(0.0, timing_remain - eta_s - _ARRIVE_LEAD_S)
+            build_at = moment + max(0.0, timing_remain - eta_s - _early_arrival_max_s())
 
     research_at = moment
     remain_r = 0.0
@@ -1444,8 +1467,8 @@ def apply_planet_demand_line(
 
         remain_r = float(research_remain_s(account, now=moment) or 0)
         lab_free = bool(lab_idle(account))
-        if not lab_free and remain_r > float(eta_s) + _ARRIVE_LEAD_S:
-            research_at = moment + max(0.0, remain_r - eta_s - _ARRIVE_LEAD_S)
+        if not lab_free and remain_r > float(eta_s) + _early_arrival_max_s():
+            research_at = moment + max(0.0, remain_r - eta_s - _early_arrival_max_s())
 
     build_kind = "lf" if flags["lf"] and not flags["build"] else "build"
     build_purpose = "lf" if build_kind == "lf" else ""
@@ -1635,7 +1658,7 @@ def _restore_build_dispatch(
     account: Account | None = None,
     now: float | None = None,
 ) -> None:
-    """Paczka budowy jak w _row_from_planet: zapas na lot, 60 s przed końcem kolejki."""
+    """Paczka budowy jak w _row_from_planet: zapas na lot, okno przed końcem kolejki."""
     if row.get("is_hub"):
         return
     pid = str(row.get("planet_id") or "")
@@ -1667,7 +1690,7 @@ def _restore_build_dispatch(
         skip = "wylaczona"
     elif not _autobuild_on(pid):
         skip = "brak_paczki"
-    elif timing_remain > float(eta_s) + _ARRIVE_LEAD_S and timing_remain > 0:
+    elif timing_remain > float(eta_s) + _early_arrival_max_s() and timing_remain > 0:
         skip = "za_wczesnie"
     elif send["metal"] + send["crystal"] + send["deuterium"] <= 0:
         skip = "brak_paczki"

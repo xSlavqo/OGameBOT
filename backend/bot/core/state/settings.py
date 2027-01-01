@@ -85,6 +85,8 @@ _DEFAULTS: dict[str, Any] = {
     # Pakowanie dosyłu: min. okno budowy (minuty) i próg magazynu (%)
     "dispatch_pack_horizon_m": 120,
     "dispatch_pack_storage_pct": 80,
+    # Dosył może wylądować najwyżej tyle sekund przed końcem kolejki.
+    "dispatch_early_arrival_max_s": 300,
     # skład ekspo: input name → off | one (×1) | split (stock÷sloty)
     "expedition_ships": {
         "transporterSmall": "split",

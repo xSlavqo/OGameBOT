@@ -269,7 +269,7 @@ def test_flying_pool_is_cargo_plus_dest_moon() -> None:
         assert hub is not None
         assert hub.flying is True
         assert hub.id == MOON_002
-        assert "FS w locie" in hub.name
+        assert "hub FS na" in hub.name
         stock = hub_stock(live, hub)
         assert stock["metal"] == CARGO_M + DEST_M, stock
         assert stock["crystal"] == CARGO_K + DEST_K, stock

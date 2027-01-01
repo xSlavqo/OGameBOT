@@ -218,9 +218,9 @@ def _place_label(account: Any, place_id: str, kind: str) -> tuple[str, str]:
         moon = account.moon(place_id) if hasattr(account, "moon") else None
         if moon is None:
             return place_id, ""
-        name = str(moon.name or place_id)
-        if "(k)" not in name:
-            name = f"{name} (k)"
+        from backend.bot.game.account.place_names import moon_label
+
+        name = moon_label(account, moon) or str(moon.name or place_id)
         coords = str(moon.coords or "")
         if not coords:
             g, s, p = _coords_of_moon(moon, account)
@@ -229,7 +229,9 @@ def _place_label(account: Any, place_id: str, kind: str) -> tuple[str, str]:
     planet = account.planet(place_id) if hasattr(account, "planet") else None
     if planet is None:
         return place_id, ""
-    return str(planet.name or place_id), f"{int(planet.galaxy)}:{int(planet.system)}:{int(planet.position)}"
+    from backend.bot.game.account.place_names import planet_label
+
+    return planet_label(planet) or place_id, f"{int(planet.galaxy)}:{int(planet.system)}:{int(planet.position)}"
 
 
 def list_places(account: Any) -> list[dict[str, Any]]:

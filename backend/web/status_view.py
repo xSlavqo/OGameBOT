@@ -30,14 +30,10 @@ def notice_kind_of(notice: Any, kind: Any = "") -> str:
     return "warn"
 
 
-def _pos_label(position: Any) -> str:
-    try:
-        pos = int(position or 0)
-    except (TypeError, ValueError):
-        pos = 0
-    if pos > 0:
-        return f"{pos:03d}"
-    return ""
+def _planet_name(planet: Any) -> str:
+    from backend.bot.game.account.place_names import planet_label
+
+    return planet_label(planet)
 
 
 def _item(kind: str, label: str, detail: str, at: float, now: float) -> dict[str, Any]:
@@ -110,7 +106,7 @@ def _upcoming_dispatch(
         return None
     pack = str(best.get("pack_kind") or "")
     label = "Dosył (badania)" if pack in ("research", "both") else "Dosył"
-    detail = _pos_label(best.get("position")) or str(best.get("name") or "")
+    detail = str(best.get("name") or "")
     return _item("dispatch", label, detail, best_at, now)
 
 
@@ -179,7 +175,7 @@ def _upcoming_build(
                 best_end = end
                 name = str(row.get("name") or "").strip()
                 to_level = int(row.get("to") or 0)
-                pos = _pos_label(getattr(planet, "position", 0))
+                pos = _planet_name(planet)
                 bits = []
                 if name and to_level:
                     bits.append(f"{name} {to_level}")
@@ -277,7 +273,7 @@ def _upcoming_lf_build(
                     best_end = end
                     name = str(row.get("name") or "").strip()
                     to_level = int(row.get("to") or 0)
-                    pos = _pos_label(getattr(planet, "position", 0))
+                    pos = _planet_name(planet)
                     bits = [kind]
                     if name and to_level:
                         bits.append(f"{name} {to_level}")

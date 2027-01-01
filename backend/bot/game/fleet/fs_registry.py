@@ -211,9 +211,9 @@ def _moon_label(account: Any, moon_id: str) -> tuple[str, str]:
     moon = account.moon(mid) if hasattr(account, "moon") else None
     if moon is None:
         return mid, ""
-    name = str(getattr(moon, "name", "") or mid).strip()
-    if name and "(k)" not in name:
-        name = f"{name} (k)"
+    from backend.bot.game.account.place_names import moon_label
+
+    name = moon_label(account, moon) or str(getattr(moon, "name", "") or mid).strip()
     coords = str(getattr(moon, "coords", "") or "").strip()
     if not coords:
         parent = None

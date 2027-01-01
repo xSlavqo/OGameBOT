@@ -18,31 +18,15 @@ _KIND_LABEL = {
 
 
 def _pos(planet: Any) -> str:
-    try:
-        pos = int(getattr(planet, "position", 0) or 0)
-    except (TypeError, ValueError):
-        pos = 0
-    if pos > 0:
-        return f"{pos:03d}"
-    return str(getattr(planet, "name", "") or "")
+    from backend.bot.game.account.place_names import planet_label
+
+    return planet_label(planet)
 
 
 def _place_name(account: Any, body_id: str) -> str:
-    bid = str(body_id or "")
-    if not bid or account is None:
-        return bid
-    planet = account.planet(bid) if hasattr(account, "planet") else None
-    if planet is not None:
-        return f"{_pos(planet)}"
-    moon = account.moon(bid) if hasattr(account, "moon") else None
-    if moon is not None:
-        parent = None
-        pid = str(getattr(moon, "parent_planet_id", "") or "")
-        if pid and hasattr(account, "planet"):
-            parent = account.planet(pid)
-        label = _pos(parent) if parent is not None else str(getattr(moon, "name", "") or bid)
-        return f"{label} (k)"
-    return bid
+    from backend.bot.game.account.place_names import body_label
+
+    return body_label(account, body_id)
 
 
 def _event(at: float, kind: str, place: str, what: str, goal: str) -> dict[str, Any]:
@@ -250,9 +234,15 @@ def _gather_events(account: Any, *, now: float, horizon: float) -> list[dict[str
 
 
 def _dispatch_packs(account: Any) -> list[dict[str, Any]]:
+    from backend.bot.game.account.orchestrator import plan_for_readers
     from backend.bot.game.account.times import build_dispatch_packs
 
-    return build_dispatch_packs(account)
+    painted = None
+    try:
+        painted = plan_for_readers(account, who="events")
+    except Exception:
+        painted = None
+    return build_dispatch_packs(account, painted)
 
 
 def _dispatch_events(account: Any, *, now: float, horizon: float) -> list[dict[str, Any]]:

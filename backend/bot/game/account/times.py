@@ -214,10 +214,9 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
         planet = account.planet(pid) if hasattr(account, "planet") else None
         place = ""
         if planet is not None:
-            try:
-                place = f"{int(getattr(planet, 'position', 0) or 0):03d}"
-            except (TypeError, ValueError):
-                place = str(getattr(planet, "name", "") or pid)
+            from backend.bot.game.account.place_names import planet_label
+
+            place = planet_label(planet) or str(pid)
         elif row.get("coords"):
             place = str(row.get("coords") or pid)
         origin = str(row.get("origin_name") or row.get("from_name") or row.get("hub_name") or "")
@@ -249,6 +248,11 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
             if send_at <= 0:
                 continue
             pid = str(row.get("planet_id") or row.get("id") or "")
+            planned = painted.get("planned_arrivals") if isinstance(painted, dict) else None
+            if isinstance(planned, dict):
+                covered = planned.get(pid) or []
+                if not covered:
+                    continue
             packs.append(
                 {
                     "planet_id": pid,
@@ -286,10 +290,9 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
         planet = account.planet(str(pid)) if hasattr(account, "planet") else None
         place = str(row.get("name") or pid)
         if planet is not None:
-            try:
-                place = f"{int(getattr(planet, 'position', 0) or 0):03d}"
-            except (TypeError, ValueError):
-                place = str(getattr(planet, "name", "") or pid)
+            from backend.bot.game.account.place_names import planet_label
+
+            place = planet_label(planet) or str(pid)
         packs.append(
             {
                 "planet_id": str(pid),
