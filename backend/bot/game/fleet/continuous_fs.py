@@ -1174,30 +1174,28 @@ def eventlist_read_ok() -> bool:
     return source == "live"
 
 
+def _stock_from_body(standing_id: str) -> dict[int, int]:
+    from backend.bot.game.account.fleet_stock import stock_by_id_from_body
+
+    return stock_by_id_from_body(standing_id)
+
+
 def fleet_stands_on_moon(scan: dict[str, Any] | None, standing_id: str) -> bool:
-    """Świeży skan Floty: jesteśmy na księżycu postoju i są ruchome statki."""
+    """Po zapisie: jesteśmy na księżycu postoju i obiekt ma ruchome statki."""
     want = str(standing_id or "").strip()
-    if not want or not isinstance(scan, dict):
+    if not want:
         return False
-    origin = str(scan.get("originPlanetId") or "").strip()
-    if origin != want:
-        return False
-    stock: dict[int, int] = {}
-    for row in scan.get("shipsOnPlanet") or []:
-        if not isinstance(row, dict):
-            continue
-        try:
-            sid = int(row.get("id") or 0)
-            n = int(row.get("number") or 0)
-        except (TypeError, ValueError):
-            continue
-        if sid > 0 and n > 0:
-            stock[sid] = n
+    if isinstance(scan, dict):
+        origin = str(scan.get("originPlanetId") or "").strip()
+        if origin and origin != want:
+            return False
+    stock = _stock_from_body(want)
     return _movable_count(stock) > 0
 
 
 def _scan_mt_dt(scan: dict[str, Any] | None) -> tuple[int, int]:
-    stock = _stock_from_scan(scan)
+    origin = str((scan or {}).get("originPlanetId") or "").strip()
+    stock = _stock_from_body(origin) if origin else {}
     return _ship_n(stock, _MT), _ship_n(stock, _DT)
 
 
@@ -2379,6 +2377,11 @@ def confirm_standing_on_moon(page, standing_id: str, *, save_scan: bool = True) 
     human_delay(0.6, 0.2)
     refresh_fleet_page(page)
     scan = scan_fleetdispatch(page)
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved
+
+    if not fleet_scan_saved(scan):
+        logger.info("Ciągły FS: nie zapisałem stanu %s — confirm wstrzymany", want)
+        return False
     sent = expected_fs_ships()
     have_mt, have_dt = _scan_mt_dt(scan)
     away: dict[str, Any] = {}
@@ -2697,13 +2700,17 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
         fleet_max=int(scan.get("maxFleetCount") or 0),
         expedition_max=int(scan.get("maxExpeditionCount") or 0),
     )
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved
+
+    if not fleet_scan_saved(scan):
+        logger.info("Ciągły FS: nie zapisałem stanu %s — wysyłka wstrzymana", standing)
+        return False
     if not fleet_stands_on_moon(scan, standing):
         logger.info("Ciągły FS: przed odlotem flota nie stoi na %s", standing)
         if str(standing or "") == str(expo_id or ""):
             _set_fs_panel_message(FS_EMPTY_FLEET_MSG)
         return False
-    _remember_moon_ships(standing, scan)
-    stock = _stock_from_scan(scan)
+    stock = _stock_from_body(standing)
     wave_deut, wave_src, wave_ships = resolve_fs_wave_deut(
         load_account(),
         expo_id,

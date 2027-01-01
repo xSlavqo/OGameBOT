@@ -900,15 +900,31 @@ def test_recalled_fs_return_flight_goes_home() -> None:
         _restore_settings(snap)
 
 
+def _put_scan_on_object(scan: dict) -> dict:
+    from backend.bot.game.account.fleet_stock import save_body_fleet
+
+    body = dict(scan)
+    body.setdefault("scanned_at", time.time())
+    body.setdefault("metalOnPlanet", 8_000_000)
+    body.setdefault("crystalOnPlanet", 4_000_000)
+    body.setdefault("deuteriumOnPlanet", 3_000_000)
+    save_body_fleet(body, source="test")
+    body["_save_ok"] = True
+    return body
+
+
 def test_fs_refreshes_fleet_before_scan() -> None:
     """Po lądowaniu Flota musi wejść od nowa, inaczej shipsOnPlanet zostaje stare."""
     from unittest.mock import MagicMock, patch
 
+    begin_test_settings()
+    _use_temp()
     page = MagicMock()
     scan = {
         "originPlanetId": EXPO,
         "shipsOnPlanet": [{"id": 203, "number": 10}],
     }
+    _put_scan_on_object(scan)
     state = blank_cycle_state()
     state["sent_ships"] = {"203": 10}
     cont_fs._ram_state = dict(state)
@@ -955,17 +971,29 @@ def test_refresh_fleet_only_when_already_there() -> None:
 
 
 def test_send_requires_fleet_on_standing_moon() -> None:
-    """Przed nowym FS skan musi pokazać flotę na księżycu postoju."""
+    """Przed nowym FS obiekt księżyca postoju musi mieć ruchome statki."""
     begin_test_settings()
+    _use_temp()
     ok_scan = {
         "originPlanetId": NEAR,
         "shipsOnPlanet": [{"id": 203, "number": 40}, {"id": 212, "number": 8}],
+        "metalOnPlanet": 1_000_000,
+        "crystalOnPlanet": 500_000,
+        "deuteriumOnPlanet": 900_000,
     }
+    _put_scan_on_object(ok_scan)
     assert fleet_stands_on_moon(ok_scan, NEAR) is True
     wrong_moon = dict(ok_scan)
     wrong_moon["originPlanetId"] = EXPO
     assert fleet_stands_on_moon(wrong_moon, NEAR) is False
-    empty = {"originPlanetId": NEAR, "shipsOnPlanet": [{"id": 212, "number": 8}]}
+    empty = {
+        "originPlanetId": NEAR,
+        "shipsOnPlanet": [{"id": 212, "number": 8}],
+        "metalOnPlanet": 1_000_000,
+        "crystalOnPlanet": 500_000,
+        "deuteriumOnPlanet": 900_000,
+    }
+    _put_scan_on_object(empty)
     assert fleet_stands_on_moon(empty, NEAR) is False
     assert fleet_stands_on_moon(None, NEAR) is False
 
@@ -996,12 +1024,18 @@ def test_confirm_rejects_expo_leftovers_until_fs_fleet() -> None:
             "deuteriumOnPlanet": 483_093_112,
         }
         sent = {"202": 93000, "203": 55000}
+        _put_scan_on_object(leftover)
         assert fs_fleet_on_moon(leftover, EXPO, sent) is False
+        _put_scan_on_object(fs_scan)
         assert fs_fleet_on_moon(fs_scan, EXPO, sent) is True
         after_wave = {
             "originPlanetId": EXPO,
             "shipsOnPlanet": [{"id": 202, "number": 93609}, {"id": 203, "number": 20000}],
+            "metalOnPlanet": 1_199_504_932,
+            "crystalOnPlanet": 958_972_863,
+            "deuteriumOnPlanet": 483_093_112,
         }
+        _put_scan_on_object(after_wave)
         assert fs_fleet_on_moon(after_wave, EXPO, sent) is False
         assert fs_fleet_on_moon(after_wave, EXPO, sent, {"203": 40000}) is True
 
@@ -1018,7 +1052,10 @@ def test_confirm_rejects_expo_leftovers_until_fs_fleet() -> None:
         with (
             patch("backend.bot.game.expeditions.ui.switch_home_planet"),
             patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
-            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=leftover),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.scan_fleetdispatch",
+                side_effect=lambda _page: _put_scan_on_object(leftover),
+            ),
             patch("backend.bot.game.fleet.continuous_fs.human_delay"),
         ):
             assert cont_fs.confirm_standing_on_moon(page, EXPO) is False
@@ -1026,7 +1063,10 @@ def test_confirm_rejects_expo_leftovers_until_fs_fleet() -> None:
         with (
             patch("backend.bot.game.expeditions.ui.switch_home_planet"),
             patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
-            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=fs_scan),
+            patch(
+                "backend.bot.game.fleet.continuous_fs.scan_fleetdispatch",
+                side_effect=lambda _page: _put_scan_on_object(fs_scan),
+            ),
             patch("backend.bot.game.fleet.continuous_fs.human_delay"),
         ):
             assert cont_fs.confirm_standing_on_moon(page, EXPO) is True
@@ -2387,6 +2427,7 @@ def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
             "originPlanetId": EXPO,
             "shipsOnPlanet": [{"id": 202, "number": 296}, {"id": 203, "number": 2433}],
         }
+        _put_scan_on_object(leftover)
         assert fs_fleet_on_moon(leftover, EXPO, {}) is False
         big = {
             "originPlanetId": EXPO,
@@ -2396,6 +2437,7 @@ def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
         path.write_text(json.dumps(body, indent=2), encoding="utf-8")
         store.reset_account_memory()
         cont_fs._save_state(state)
+        _put_scan_on_object(big)
         assert fs_fleet_on_moon(big, EXPO, {}) is True
     finally:
         _restore_settings(snap)

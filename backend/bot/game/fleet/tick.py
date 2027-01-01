@@ -477,19 +477,11 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             fleet_max=int(scan.get("maxFleetCount") or 0),
             expedition_max=int(scan.get("maxExpeditionCount") or 0),
         )
-        from backend.bot.game.account.hub_queue import remember_hub_ships
-        from backend.bot.game.account.hub_scan import fleet_scan_may_update_hub, save_from_fleet_scan
+        from backend.bot.game.account.fleet_stock import fleet_scan_saved, ships_rows_from_body
 
-        origin_scan = str(scan.get("originPlanetId") or origin_id or "").strip()
-        if origin_scan:
-            save_from_fleet_scan(scan, origin_scan, source="dosył")
-        if fleet_scan_may_update_hub(origin_id, float(scan.get("scanned_at") or 0)):
-            remember_hub_ships(
-                hub,
-                scan.get("shipsOnPlanet"),
-                scan_at=float(scan.get("scanned_at") or 0) or None,
-                source="dosył",
-            )
+        if not fleet_scan_saved(scan):
+            logger.info("dosył: nie zapisałem stanu huba — wysyłka wstrzymana")
+            break
         used = int(scan.get("fleetCount") or 0)
         maximum = int(scan.get("maxFleetCount") or 0)
         if maximum > 0:
@@ -532,26 +524,24 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
         }
         if cargo["metal"] + cargo["crystal"] + cargo["deuterium"] <= 0:
             continue
-        if not _hub_has_pack(scan, cargo):
+        if not _hub_has_pack(origin_id, cargo):
             logger.debug("dosył: hub bez pełnej paczki — stop")
             from backend.bot.game.account.dispatch_audit import audit
+            from backend.bot.game.account.fleet_stock import resources_on_body
 
+            hub_stock_now = resources_on_body(origin_id)
             audit(
                 "delay",
                 why="hub_bez_paczki",
                 name=row.get("name"),
                 need=cargo,
-                hub={
-                    "metal": int(scan.get("metalOnPlanet") or 0),
-                    "crystal": int(scan.get("crystalOnPlanet") or 0),
-                    "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
-                },
+                hub=hub_stock_now,
             )
             break
 
         ships = pack_transports(
             cargo,
-            scan.get("shipsOnPlanet"),
+            ships_rows_from_body(origin_id),
             scan.get("shipsData"),
         )
         if not ships:
@@ -644,17 +634,14 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
     return sent
 
 
-def _hub_has_pack(scan: dict[str, Any], cargo: dict[str, int]) -> bool:
+def _hub_has_pack(origin_id: str, cargo: dict[str, int]) -> bool:
+    from backend.bot.game.account.fleet_stock import resources_on_body
     from backend.bot.game.account.hub_queue import hub_reserve
 
-    stock = {
-        "metal": int(scan.get("metalOnPlanet") or 0),
-        "crystal": int(scan.get("crystalOnPlanet") or 0),
-        "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
-    }
+    stock = resources_on_body(origin_id)
     reserve = hub_reserve()
     for key in _RES:
-        avail = max(0, stock[key] - int(reserve.get(key) or 0))
+        avail = max(0, int(stock.get(key) or 0) - int(reserve.get(key) or 0))
         if avail < int(cargo.get(key) or 0):
             return False
     return True

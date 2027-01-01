@@ -1049,7 +1049,13 @@ def _slots_full(scan: dict[str, Any]) -> bool:
 
 
 def _ships_from_scan(scan: dict[str, Any]) -> dict[int, int]:
-    return movable_ships(scan.get("shipsOnPlanet") or [])
+    """Ruchome statki z obiektu po zapisie Floty. scan tylko wskazuje miejsce."""
+    from backend.bot.game.account.fleet_stock import ships_on_body
+
+    origin = str((scan or {}).get("originPlanetId") or "").strip()
+    if origin:
+        return movable_ships(ships_on_body(origin))
+    return movable_ships((scan or {}).get("shipsOnPlanet") or [])
 
 
 def _fleet_ships_ready(page) -> bool:
@@ -1143,10 +1149,18 @@ def _execute_plan(
         logger.info("Alarm FS: %s — Flota jeszcze niegotowa, ponowię", name)
         return
     scan = scan_fleetdispatch(page)
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved
+
+    if not fleet_scan_saved(scan):
+        logger.info("Alarm FS: %s — nie zapisałem stanu, wysyłka wstrzymana", name)
+        mark_retry(eid, now=now)
+        return
     if _slots_full(scan):
         logger.info("Alarm FS: %s — brak wolnego slotu floty", name)
         mark_retry(eid, now=now)
         return
+    if not str(scan.get("originPlanetId") or "").strip():
+        scan["originPlanetId"] = origin_id
     ships = _ships_from_scan(scan)
     if not ships:
         logger.info("Alarm FS: %s — brak ruchomych statków", name)

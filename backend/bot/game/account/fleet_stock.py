@@ -15,6 +15,11 @@ from typing import Any
 from backend.bot.game.account.freshness import next_ver
 from backend.bot.log import logger
 
+# Ostatni własny wylot z miejsca — pusty skan po nim jest prawdziwy.
+_LAST_OWN_DEPART: dict[str, float] = {}
+_LARGE_FLEET = 10
+_DEPART_GRACE_S = 180.0
+
 
 def ships_from_scan(rows: list | None) -> dict[str, int]:
     out: dict[str, int] = {}
@@ -42,8 +47,149 @@ def _body(account: Any, place_id: str) -> Any | None:
     return planet
 
 
+def place_name(place_id: str) -> str:
+    pid = str(place_id or "").strip()
+    if not pid:
+        return "?"
+    try:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+        moon = account.moon(pid) if hasattr(account, "moon") else None
+        if moon is not None:
+            return str(getattr(moon, "name", "") or pid)
+        planet = account.planet(pid) if hasattr(account, "planet") else None
+        if planet is not None:
+            return str(getattr(planet, "name", "") or pid)
+    except Exception as exc:
+        logger.debug("nazwa miejsca %s: %s", pid, exc)
+    return pid
+
+
+def note_save_failed(place_id: str) -> None:
+    """Zdarzenia: zapis stanu nie wyszedł — wysyłka stoi do następnego obiegu."""
+    name = place_name(place_id)
+    logger.notify(
+        "nie zapisałem stanu %s, wysyłka wstrzymana",
+        name,
+        kind="warn",
+    )
+
+
+def ships_on_body(place_id: str, account: Any | None = None) -> dict[str, int]:
+    """Pełny skład z obiektu planety albo księżyca."""
+    pid = str(place_id or "").strip()
+    if not pid:
+        return {}
+    if account is None:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+    body = _body(account, pid)
+    if body is None:
+        return {}
+    raw = getattr(body, "ships", None) or {}
+    out: dict[str, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            sid = str(int(key))
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            out[sid] = n
+    return out
+
+
+def ships_rows_from_body(place_id: str, account: Any | None = None) -> list[dict[str, int]]:
+    """Skład obiektu w kształcie shipsOnPlanet — dla pack_transports."""
+    rows: list[dict[str, int]] = []
+    for sid, n in ships_on_body(place_id, account).items():
+        rows.append({"id": int(sid), "number": int(n)})
+    return rows
+
+
+def stock_by_id_from_body(place_id: str, account: Any | None = None) -> dict[int, int]:
+    out: dict[int, int] = {}
+    for sid, n in ships_on_body(place_id, account).items():
+        out[int(sid)] = int(n)
+    return out
+
+
+def resources_on_body(place_id: str, account: Any | None = None) -> dict[str, int]:
+    """M/K/D z obiektu. Brak ciała → zera."""
+    empty = {"metal": 0, "crystal": 0, "deuterium": 0}
+    pid = str(place_id or "").strip()
+    if not pid:
+        return empty
+    if account is None:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+    body = _body(account, pid)
+    if body is None:
+        return empty
+    return {
+        "metal": max(0, int(getattr(body, "metal", 0) or 0)),
+        "crystal": max(0, int(getattr(body, "crystal", 0) or 0)),
+        "deuterium": max(0, int(getattr(body, "deuterium", 0) or 0)),
+    }
+
+
+def fleet_scan_saved(scan: dict[str, Any] | None) -> bool:
+    """False tylko gdy ten skan nie zapisał obiektu. Brak klucza = test / stary mock."""
+    if not isinstance(scan, dict):
+        return False
+    if "_save_ok" not in scan:
+        return True
+    return bool(scan.get("_save_ok"))
+
+
+def scan_ships_total(scan: dict[str, Any] | None) -> int:
+    total = 0
+    for row in (scan or {}).get("shipsOnPlanet") or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            total += max(0, int(row.get("number") or 0))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def body_ships_total(place_id: str, account: Any | None = None) -> int:
+    return sum(int(n or 0) for n in ships_on_body(place_id, account).values())
+
+
+def recent_own_depart(place_id: str, *, now: float | None = None) -> bool:
+    pid = str(place_id or "").strip()
+    if not pid:
+        return False
+    stamped = float(_LAST_OWN_DEPART.get(pid) or 0)
+    if stamped <= 0:
+        return False
+    moment = time.time() if now is None else float(now)
+    return moment - stamped <= _DEPART_GRACE_S
+
+
+def scan_looks_empty_vs_object(scan: dict[str, Any] | None) -> bool:
+    """Flota pokazuje 0 statków, a obiekt miał dużą flotę i nie było naszego wylotu."""
+    origin = str((scan or {}).get("originPlanetId") or "").strip()
+    if not origin:
+        return False
+    if scan_ships_total(scan) > 0:
+        return False
+    if body_ships_total(origin) < _LARGE_FLEET:
+        return False
+    if recent_own_depart(origin):
+        return False
+    return True
+
+
 def save_body_fleet(scan: dict[str, Any] | None, *, source: str = "flota", at: float | None = None) -> bool:
-    """Pełny skład i deuter z fleetdispatch → obiekt planety albo księżyca."""
+    """Pełny skład i M/K/D z fleetdispatch → obiekt planety albo księżyca."""
     if not isinstance(scan, dict):
         return False
     origin = str(scan.get("originPlanetId") or "").strip()
@@ -51,38 +197,48 @@ def save_body_fleet(scan: dict[str, Any] | None, *, source: str = "flota", at: f
         return False
     moment = float(at or 0) or float(scan.get("scanned_at") or 0) or time.time()
     ships = ships_from_scan(scan.get("shipsOnPlanet"))
+    metal = max(0, int(scan.get("metalOnPlanet") or 0))
+    crystal = max(0, int(scan.get("crystalOnPlanet") or 0))
     deut = max(0, int(scan.get("deuteriumOnPlanet") or 0))
 
     from backend.bot.game.account.store import mutate_account
 
-    def _apply(account: Any) -> tuple[str, bool, int, int]:
+    def _apply(account: Any) -> tuple[str, bool]:
         moon = account.moon(origin)
         if moon is not None:
             from backend.bot.game.account.hub_scan import save_moon_ships_on
 
             ok = save_moon_ships_on(account, origin, ships, at=moment, source=source)
-            return "moon", bool(ok), int(moon.metal or 0), int(moon.crystal or 0)
+            return "moon", bool(ok)
         planet = account.planet(origin)
         if planet is None:
-            return "none", False, 0, 0
-        prev_at = float(getattr(planet, "ships_at", 0) or 0)
-        if prev_at > 0 and moment + 0.001 < prev_at:
-            return "planet", False, 0, 0
-        planet.ships = dict(ships)
-        planet.ships_at = moment
-        planet.ships_ver = next_ver(getattr(planet, "ships_ver", 0))
-        planet.deuterium = deut
-        return "planet", True, 0, 0
+            return "none", False
+        prev_ships = float(getattr(planet, "ships_at", 0) or 0)
+        if prev_ships > 0 and moment + 0.001 < prev_ships:
+            ships_ok = False
+        else:
+            planet.ships = dict(ships)
+            planet.ships_at = moment
+            planet.ships_ver = next_ver(getattr(planet, "ships_ver", 0))
+            ships_ok = True
+        prev_res = float(getattr(planet, "resources_at", 0) or 0)
+        if prev_res <= 0 or moment + 0.001 >= prev_res:
+            planet.snap_stocks(metal, crystal, deut, at=moment)
+            planet.bar_at = moment
+        # Ciało jest — decyzja i tak idzie z obiektu, nawet gdy ten skan był starszy.
+        del ships_ok
+        return "planet", True
 
-    try:
-        kind, ok, metal, crystal = mutate_account(_apply, save=True)
-    except Exception as exc:
-        logger.debug("zapis floty %s: %s", origin, exc)
+    kind, ok = mutate_account(_apply, save=True)
+    if kind == "none":
         return False
-    if kind == "moon" and ok:
-        from backend.bot.game.account.hub_scan import save_hub_bar
+    if kind == "moon":
+        from backend.bot.game.account.hub_scan import save_from_fleet_scan
 
-        save_hub_bar(origin, metal, crystal, deut, at=moment, source=source)
+        body = dict(scan)
+        body["scanned_at"] = moment
+        res_ok = save_from_fleet_scan(body, origin, source=source)
+        return bool(ok or res_ok)
     return bool(ok)
 
 
@@ -196,6 +352,9 @@ def note_own_depart(
     cargo_already_taken: bool = False,
 ) -> bool:
     """Haczyk po potwierdzonej wysyłce wypraw / dosyłu / FS."""
+    pid = str(place_id or "").strip()
+    if pid:
+        _LAST_OWN_DEPART[pid] = time.time()
     if cargo_already_taken:
         return subtract_ships_on_depart(place_id, ships, cargo=None, fuel=int(fuel or 0))
     return subtract_ships_on_depart(place_id, ships, cargo=cargo, fuel=int(fuel or 0))

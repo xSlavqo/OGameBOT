@@ -83,10 +83,16 @@ def _ships_int(ships: dict[str, int] | dict[int, int] | None) -> dict[int, int]:
 
 
 def ships_from_live_scan(scan: dict[str, Any] | None, place_id: str) -> dict[str, int]:
-    """Żywy skład ponad rezerwę, bez satelit / pełzaczy / kolonizatorów."""
-    from backend.bot.game.account.fleet_stock import ships_from_scan
+    """Skład z obiektu po zapisie, ponad rezerwę. Argument scan zostaje dla testów starego API."""
+    del scan
+    return ships_from_body(place_id)
 
-    standing = ships_from_scan((scan or {}).get("shipsOnPlanet"))
+
+def ships_from_body(place_id: str) -> dict[str, int]:
+    """Żywy skład obiektu ponad rezerwę, bez satelit / pełzaczy / kolonizatorów."""
+    from backend.bot.game.account.fleet_stock import ships_on_body
+
+    standing = ships_on_body(place_id)
     _stand, _keep, fly = split_take(standing, reserve_for(place_id))
     return fly
 
@@ -435,7 +441,12 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
     if origin_now and origin_now != from_id:
         logger.info("Zbiórka FS: skan nie na %s tylko %s — pomijam", from_id, origin_now)
         return False
-    fly = ships_from_live_scan(scan, from_id)
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
+
+    if not fleet_scan_saved(scan):
+        logger.info("Zbiórka FS: nie zapisałem stanu %s — wysyłka wstrzymana", from_id)
+        return False
+    fly = ships_from_body(from_id)
     if not fly:
         logger.info("Zbiórka FS: pusto ponad rezerwę na %s — pomijam i przeliczam plan", from_id)
         return False
@@ -444,7 +455,7 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
     dest = _coords_of(account, to_id)
     speed = int(leg.get("speed") or leg.get("speed_percent") or (100 if not job.get("from_moon") else 10))
     need = fuel_need_for_leg(origin, dest, fly, speed)
-    have_d = max(0, int(scan.get("deuteriumOnPlanet") or 0))
+    have_d = max(0, int(resources_on_body(from_id).get("deuterium") or 0))
     cargo_d = 0
     next_need = 0
     row = job.get("row") or {}

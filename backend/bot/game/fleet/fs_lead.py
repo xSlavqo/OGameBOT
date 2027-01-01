@@ -547,10 +547,12 @@ def _send_ferry(page, account: Any, planet_id: str, moon_id: str, ships: dict[st
     human_delay(0.6, 0.2)
     refresh_fleet_page(page)
     scan = scan_fleetdispatch(page)
-    fly = flyable_above_reserve(
-        {str(r.get("id")): int(r.get("number") or 0) for r in (scan.get("shipsOnPlanet") or []) if isinstance(r, dict)},
-        planet_id,
-    )
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, ships_on_body
+
+    if not fleet_scan_saved(scan):
+        logger.info("Wiodący FS: nie zapisałem stanu %s — wysyłka wstrzymana", planet_id)
+        return False
+    fly = flyable_above_reserve(ships_on_body(planet_id), planet_id)
     if not fly:
         fly = dict(ships)
     dest = _coords_of_moon(moon, account)

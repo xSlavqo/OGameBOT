@@ -461,6 +461,8 @@ def test_scan_writes_planet_object() -> None:
         {
             "originPlanetId": PLANET_A,
             "shipsOnPlanet": [{"id": 203, "number": 12}, {"id": 210, "number": 40}],
+            "metalOnPlanet": 111,
+            "crystalOnPlanet": 222,
             "deuteriumOnPlanet": 12345,
             "scanned_at": now,
         },
@@ -473,7 +475,10 @@ def test_scan_writes_planet_object() -> None:
     assert int(planet.ships.get("203") or 0) == 12, planet.ships
     assert int(planet.ships.get("210") or 0) == 40, planet.ships
     assert int(planet.deuterium or 0) == 12345
+    assert int(planet.metal or 0) == 111
+    assert int(planet.crystal or 0) == 222
     assert abs(float(planet.ships_at or 0) - now) < 0.01
+    assert abs(float(planet.resources_at or 0) - now) < 0.01
     send_src = (ROOT / "backend/bot/game/fleet/send.py").read_text(encoding="utf-8")
     assert "save_body_fleet" in send_src
     assert "def scan_fleetdispatch" in send_src
@@ -757,15 +762,53 @@ def test_leg1_ready_now_leg2_at_depart() -> None:
 def test_live_scan_skip_when_empty() -> None:
     begin_test_settings()
     _use_temp()
+    from backend.bot.game.account.fleet_stock import save_body_fleet
     from backend.bot.game.fleet.fs_gather_send import ships_from_live_scan
 
+    now = time.time()
+    save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [],
+            "metalOnPlanet": 1000,
+            "crystalOnPlanet": 800,
+            "deuteriumOnPlanet": 5_000_000,
+            "scanned_at": now,
+        },
+        source="test",
+        at=now,
+    )
     empty = ships_from_live_scan({"shipsOnPlanet": []}, PLANET_A)
     assert empty == {}, empty
+    save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [{"id": 210, "number": 200}, {"id": 212, "number": 4}],
+            "metalOnPlanet": 1000,
+            "crystalOnPlanet": 800,
+            "deuteriumOnPlanet": 5_000_000,
+            "scanned_at": now + 1,
+        },
+        source="test",
+        at=now + 1,
+    )
     only_reserve = ships_from_live_scan(
         {"shipsOnPlanet": [{"id": 210, "number": 200}, {"id": 212, "number": 4}]},
         PLANET_A,
     )
     assert only_reserve == {}, only_reserve
+    save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [{"id": 204, "number": 50}, {"id": 210, "number": 250}, {"id": 208, "number": 1}],
+            "metalOnPlanet": 1000,
+            "crystalOnPlanet": 800,
+            "deuteriumOnPlanet": 5_000_000,
+            "scanned_at": now + 2,
+        },
+        source="test",
+        at=now + 2,
+    )
     fly = ships_from_live_scan(
         {"shipsOnPlanet": [{"id": 204, "number": 50}, {"id": 210, "number": 250}, {"id": 208, "number": 1}]},
         PLANET_A,

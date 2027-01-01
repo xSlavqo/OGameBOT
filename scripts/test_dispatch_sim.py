@@ -550,15 +550,21 @@ def test_hub_has_pack_clamps_reserve_when_stock_below() -> None:
         settings.dispatch_reserve_metal = 0
         settings.dispatch_reserve_crystal = 0
         settings.dispatch_reserve_deuterium = 10_000_000
-        scan = {
-            "metalOnPlanet": 100_000_000,
-            "crystalOnPlanet": 50_000_000,
-            "deuteriumOnPlanet": 7_000_000,
-        }
+        account = _account_ships(dt=40, mt=10, hub_metal=100_000_000)
+        _use_temp(account)
+
+        def _set_hub(live):
+            hub = live.planet(HUB_ID)
+            hub.metal = 100_000_000
+            hub.crystal = 50_000_000
+            hub.deuterium = 7_000_000
+            return True
+
+        store.mutate_account(_set_hub, save=True)
         pack_mk = {"metal": 25_000_000, "crystal": 10_000_000, "deuterium": 0}
         pack_d = {"metal": 25_000_000, "crystal": 10_000_000, "deuterium": 1_000_000}
-        assert _hub_has_pack(scan, pack_mk) is True, pack_mk
-        assert _hub_has_pack(scan, pack_d) is False, pack_d
+        assert _hub_has_pack(HUB_ID, pack_mk) is True, pack_mk
+        assert _hub_has_pack(HUB_ID, pack_d) is False, pack_d
     finally:
         for key, value in old.items():
             setattr(settings, key, value)

@@ -104,14 +104,15 @@ def test_callers_use_hub_write_api() -> None:
         "zwózka": ROOT / "backend/bot/game/fleet/hub_sweep.py",
     }
     expo = files["ekspedycje"].read_text(encoding="utf-8")
-    assert "save_from_fleet_scan" in expo and "remember_hub_ships" in expo
+    assert "scan_fleetdispatch" in expo
     bar = files["pasek"].read_text(encoding="utf-8")
     assert "save_from_bar" in bar
     dispatch = files["dosył"].read_text(encoding="utf-8")
-    assert "save_from_bar" in dispatch and "save_from_fleet_scan" in dispatch
-    assert "remember_hub_ships" in dispatch
+    assert "save_from_bar" in dispatch and "scan_fleetdispatch" in dispatch
     fs = files["FS"].read_text(encoding="utf-8")
-    assert "save_from_fleet_scan" in fs and "remember_hub_ships" in fs
+    assert "save_from_fleet_scan" in fs and "scan_fleetdispatch" in fs
+    stock = (ROOT / "backend/bot/game/account/fleet_stock.py").read_text(encoding="utf-8")
+    assert "save_from_fleet_scan" in stock and "save_moon_ships_on" in stock
     sweep = files["zwózka"].read_text(encoding="utf-8")
     assert "save_from_bar" in sweep and "commit_moon_row" in sweep
     assert "write_moon_stock" not in sweep

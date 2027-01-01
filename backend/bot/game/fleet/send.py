@@ -98,8 +98,8 @@ def fuel_shortage(
     return False
 
 
-def scan_fleetdispatch(page) -> dict[str, Any]:
-    """Odczyt zmiennych JS i DOM ze strony Flota (fleet1/fleet2 + eventlista)."""
+def _eval_fleetdispatch(page) -> dict[str, Any]:
+    """Sam odczyt JS/DOM. Zapis na obiekt robi scan_fleetdispatch."""
     raw = page.evaluate(
         """() => {
             const num = (v) => {
@@ -221,13 +221,42 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
         return dict(_SCAN_EMPTY)
     out = dict(_SCAN_EMPTY)
     out.update(raw)
-    # Każde wejście na Flotę zapisuje skład i deuter na obiekcie planety/księżyca.
-    try:
-        from backend.bot.game.account.fleet_stock import save_body_fleet
+    return out
 
-        save_body_fleet(out, source="flota")
-    except Exception:
-        pass
+
+def scan_fleetdispatch(page) -> dict[str, Any]:
+    """Odczyt Floty, ewentualny ponowny odczyt przy pustym skanie, zapis na obiekt."""
+    from backend.bot.game.account.fleet_stock import (
+        note_save_failed,
+        save_body_fleet,
+        scan_looks_empty_vs_object,
+    )
+
+    out = _eval_fleetdispatch(page)
+    if scan_looks_empty_vs_object(out):
+        logger.info(
+            "Flota: pusty skan przy dużej flocie na %s — ponawiam odczyt",
+            out.get("originPlanetId") or "?",
+        )
+        human_delay(0.8, 0.2)
+        out = _eval_fleetdispatch(page)
+    origin = str(out.get("originPlanetId") or "").strip()
+    out["scanned_at"] = time.time()
+    if not origin:
+        out["_save_ok"] = False
+        return out
+    try:
+        ok = save_body_fleet(out, source="flota")
+    except Exception as exc:
+        logger.error("zapis stanu Floty %s: %s", origin, exc)
+        note_save_failed(origin)
+        out["_save_ok"] = False
+        return out
+    if not ok:
+        note_save_failed(origin)
+        out["_save_ok"] = False
+        return out
+    out["_save_ok"] = True
     return out
 
 
@@ -526,24 +555,33 @@ def set_expedition_hours(page, hours: int) -> None:
 
 
 def read_fuel_status(page) -> dict[str, Any]:
-    """Odczyt #consumption, .overmark, #sendFleet.off i deuteru na obiekcie."""
+    """Odczyt #consumption, .overmark, #sendFleet.off i deuteru z obiektu po zapisie."""
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
+
     scan = scan_fleetdispatch(page)
     text = str(scan.get("consumptionText") or "")
     consumption = int(scan.get("consumption") or 0)
     if consumption <= 0 and text:
         consumption = parse_consumption_text(text)
+    origin = str(scan.get("originPlanetId") or "")
+    have = 0
+    if fleet_scan_saved(scan) and origin:
+        have = int(resources_on_body(origin).get("deuterium") or 0)
     return {
         "consumption": consumption,
-        "have": int(scan.get("deuteriumOnPlanet") or 0),
+        "have": have,
         "overmark": bool(scan.get("consumptionOvermark"))
         or consumption_has_overmark(html=text),
         "send_off": bool(scan.get("sendFleetOff")),
-        "origin_id": str(scan.get("originPlanetId") or ""),
+        "origin_id": origin,
+        "save_ok": fleet_scan_saved(scan),
     }
 
 
 def _raise_if_no_deuterium(page, *, wave_count: int = 0) -> None:
     status = read_fuel_status(page)
+    if not bool(status.get("save_ok", True)):
+        raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
     consumption = int(status.get("consumption") or 0)
     have = int(status.get("have") or 0)
     n = max(0, int(wave_count or 0))
@@ -641,12 +679,18 @@ def fill_max_cargo_dkm(page, *, deuterium_reserve: int = 0) -> None:
             human_delay(0.35, 0.12)
         if clicked:
             return
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
+
     scan = scan_fleetdispatch(page)
+    if not fleet_scan_saved(scan):
+        raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
+    origin = str(scan.get("originPlanetId") or "")
+    stock = resources_on_body(origin)
     cargo = plan_load_dkm(
         {
-            "metal": int(scan.get("metalOnPlanet") or 0),
-            "crystal": int(scan.get("crystalOnPlanet") or 0),
-            "deuterium": int(scan.get("deuteriumOnPlanet") or 0),
+            "metal": int(stock.get("metal") or 0),
+            "crystal": int(stock.get("crystal") or 0),
+            "deuterium": int(stock.get("deuterium") or 0),
         },
         cargo_cap=int(scan.get("maxresources") or 0),
         fuel=int(scan.get("consumption") or 0),
@@ -682,9 +726,14 @@ def plan_load_dkm(
 
 def _fill_cargo(page, cargo: dict[str, int]) -> None:
     """Ładunek M/K/D. Deuter zostawia zapas na paliwo z #consumption."""
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
+
     scan = scan_fleetdispatch(page)
+    if not fleet_scan_saved(scan):
+        raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
     fuel = int(scan.get("consumption") or 0)
-    stock_d = int(scan.get("deuteriumOnPlanet") or 0)
+    origin = str(scan.get("originPlanetId") or "")
+    stock_d = int(resources_on_body(origin).get("deuterium") or 0)
     want = {key: max(0, int(cargo.get(key) or 0)) for key in _RES}
     max_d = max(0, stock_d - fuel)
     if want["deuterium"] > max_d:

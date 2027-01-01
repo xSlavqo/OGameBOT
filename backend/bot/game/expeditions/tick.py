@@ -20,7 +20,6 @@ from backend.bot.game.expeditions.compose import (
     own_expedition_trips_any,
     plan_wave_systems,
     resolve_ship_modes,
-    stock_by_id,
 )
 from backend.bot.game.expeditions.top1 import effective_top1_points
 from backend.bot.game.expeditions.ui import (
@@ -711,34 +710,12 @@ def _run_wave(page) -> tuple[int, int]:
         fleet_max=int(scan.get("maxFleetCount") or 0),
         expedition_max=int(scan.get("maxExpeditionCount") or 0),
     )
-    try:
-        from backend.bot.game.account.hub_resolve import pid_is_own_moon
-        from backend.bot.game.account.hub_scan import fleet_scan_may_update_hub, save_from_fleet_scan
-        from backend.bot.game.account.hub_queue import remember_hub_ships
-        from backend.bot.game.account.dispatch import HubPlace
+    from backend.bot.game.account.fleet_stock import fleet_scan_saved, stock_by_id_from_body
 
-        origin = str(scan.get("originPlanetId") or home_id or "").strip()
-        if origin:
-            save_from_fleet_scan(scan, origin, source="ekspedycje")
-            if pid_is_own_moon(origin) and fleet_scan_may_update_hub(
-                origin, float(scan.get("scanned_at") or 0)
-            ):
-                remember_hub_ships(
-                    HubPlace(
-                        id=origin,
-                        name=origin,
-                        galaxy=0,
-                        system=0,
-                        position=0,
-                        is_moon=True,
-                        planet_id="",
-                    ),
-                    scan.get("shipsOnPlanet"),
-                    scan_at=float(scan.get("scanned_at") or 0) or None,
-                    source="ekspedycje",
-                )
-    except Exception as exc:
-        logger.error("ekspo: zapis skanu Floty — %s", exc)
+    origin = str(scan.get("originPlanetId") or home_id or "").strip()
+    if not fleet_scan_saved(scan):
+        logger.info("ekspo: nie zapisałem stanu %s — wysyłka wstrzymana", origin or home_id)
+        return 0, 0
 
     try:
         from backend.bot.game.expeditions.need import tick_expo_need
@@ -796,7 +773,7 @@ def _run_wave(page) -> tuple[int, int]:
     )
     max_system = int(scan.get("maxSystem") or 499)
 
-    stock = stock_by_id(scan.get("shipsOnPlanet"))
+    stock = stock_by_id_from_body(origin)
     ship_modes = resolve_ship_modes(
         expedition_ships=settings.expedition_ships,
         allow_ships=settings.expedition_allow_ships,
@@ -887,9 +864,7 @@ def _run_wave(page) -> tuple[int, int]:
     from backend.bot.game.fleet.send import NoDeuteriumError
 
     origin_id = str(scan.get("originPlanetId") or home_id or "").strip()
-    have_d = int(scan.get("deuteriumOnPlanet") or 0)
-    if have_d <= 0 and origin_id:
-        have_d = origin_deuterium(origin_id)
+    have_d = origin_deuterium(origin_id) if origin_id else 0
     wave_need = estimate_expo_wave_deut(
         fleets,
         systems,
