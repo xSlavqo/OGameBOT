@@ -46,8 +46,6 @@ FS_SEND_LOOKUP_GAP_S = 3.0
 FS_SEND_LOOKUP_LIMIT_S = 30.0
 RECALL_AFTER_ETA_S = 60.0
 CONFIRM_SCAN_GAP_S = 90.0
-_MT = 202
-_DT = 203
 
 _busy = False
 _ram_state: dict[str, Any] = {}
@@ -1197,12 +1195,6 @@ def fleet_stands_on_moon(scan: dict[str, Any] | None, standing_id: str) -> bool:
     return _movable_count(stock) > 0
 
 
-def _scan_mt_dt(scan: dict[str, Any] | None) -> tuple[int, int]:
-    origin = str((scan or {}).get("originPlanetId") or "").strip()
-    stock = _stock_from_body(origin) if origin else {}
-    return _ship_n(stock, _MT), _ship_n(stock, _DT)
-
-
 def sent_ships_from_flight(
     fleets: list | None,
     moons: dict[str, dict[str, Any]],
@@ -1247,31 +1239,28 @@ def fs_fleet_on_moon(
     sent_ships: dict[str, Any] | None = None,
     away_ships: dict[str, Any] | None = None,
 ) -> bool:
-    """Flota FS stoi, gdy DT i MT są co najmniej ~90% tego, co FS wysłał.
+    """Flota FS stoi, gdy na księżycu jest ~90% każdego typu z lotu.
 
-    Ekspo z tego księżyca zabierają DT/MT — doliczamy statki, które jeszcze wracają.
+    Ekspo zabierają statki z księżyca — doliczamy te, które jeszcze wracają.
+    Bez zapamiętanego składu: większa ruchoma flota niż na drugim księżycu.
     """
     if not fleet_stands_on_moon(scan, standing_id):
         return False
-    sent = copy_sent_ships(sent_ships if sent_ships is not None else expected_fs_ships())
-    have_mt, have_dt = _scan_mt_dt(scan)
+    sent = movable_ships(copy_sent_ships(sent_ships if sent_ships is not None else expected_fs_ships()))
+    origin = str((scan or {}).get("originPlanetId") or standing_id or "").strip()
+    stock = _stock_from_body(origin) if origin else {}
     away = away_ships if isinstance(away_ships, dict) else {}
-    have_mt += _ship_n(away, _MT)
-    have_dt += _ship_n(away, _DT)
-    need_mt = int(sent.get(str(_MT)) or 0)
-    need_dt = int(sent.get(str(_DT)) or 0)
-    if need_mt <= 0 and need_dt <= 0:
-        # Po restarcie bez zapamiętanego składu: flota FS jest na księżycu z większą kupką DT/MT.
-        other_mt, other_dt = _partner_mt_dt(standing_id)
-        return (have_mt + have_dt) > 0 and (have_mt + have_dt) >= (other_mt + other_dt)
-    if need_mt > 0 and have_mt < int(need_mt * FS_FLEET_RATIO):
-        return False
-    if need_dt > 0 and have_dt < int(need_dt * FS_FLEET_RATIO):
-        return False
-    return True
+    if sent:
+        for sid, need in sent.items():
+            have = _ship_n(stock, int(sid)) + _ship_n(away, int(sid))
+            if have < int(int(need) * FS_FLEET_RATIO):
+                return False
+        return True
+    have_n = _movable_count(stock) + _movable_count(away)
+    return have_n > 0 and have_n >= _partner_movable_count(standing_id)
 
 
-def _partner_mt_dt(standing_id: str) -> tuple[int, int]:
+def _partner_movable_count(standing_id: str) -> int:
     try:
         from backend.bot.game.account.store import load_account
 
@@ -1285,9 +1274,9 @@ def _partner_mt_dt(standing_id: str) -> tuple[int, int]:
             other = expo if standing != expo else str(state.get("partner_id") or "")
         moon = acc.moon(other) if other and hasattr(acc, "moon") else None
         ships = getattr(moon, "ships", None) if moon is not None else {}
-        return _ship_n(ships, _MT), _ship_n(ships, _DT)
+        return _movable_count(ships)
     except Exception:
-        return 0, 0
+        return 0
 
 
 def fs_flight_from_trips(
@@ -2372,7 +2361,7 @@ def _apply_confirm_scan(standing_id: str, scan: dict[str, Any] | None) -> None:
 
 
 def confirm_standing_on_moon(page, standing_id: str, *, save_scan: bool = True) -> bool:
-    """Świeży odczyt Floty na księżycu postoju. Bez floty FS (~90% DT/MT) nie ma confirm."""
+    """Świeży odczyt Floty na księżycu postoju. Bez floty FS (~90% składu) nie ma confirm."""
     global _last_confirm_scan
     from backend.bot.game.expeditions.ui import refresh_fleet_page, switch_home_planet
 
@@ -2389,7 +2378,9 @@ def confirm_standing_on_moon(page, standing_id: str, *, save_scan: bool = True) 
         logger.info("Ciągły FS: nie zapisałem stanu %s — confirm wstrzymany", want)
         return False
     sent = expected_fs_ships()
-    have_mt, have_dt = _scan_mt_dt(scan)
+    stock = _stock_from_body(want)
+    have_n = _movable_count(stock)
+    sent_n = _movable_count(sent)
     away: dict[str, Any] = {}
     try:
         from backend.bot.game.account.store import load_account
@@ -2400,18 +2391,16 @@ def confirm_standing_on_moon(page, standing_id: str, *, save_scan: bool = True) 
         away = {}
     if not fs_fleet_on_moon(scan, want, sent, away):
         logger.info(
-            "Ciągły FS: flota nie stoi na %s — czekam (DT/MT %s/%s, FS DT/MT %s/%s)",
+            "Ciągły FS: flota nie stoi na %s — czekam (statki %s, FS %s)",
             want,
-            have_dt,
-            have_mt,
-            int(sent.get(str(_DT)) or 0),
-            int(sent.get(str(_MT)) or 0),
+            have_n,
+            sent_n,
         )
         return False
     _last_confirm_scan = dict(scan or {})
     if save_scan:
         _apply_confirm_scan(want, scan)
-    logger.info("Ciągły FS: flota FS potwierdzona (DT/MT %s/%s)", have_dt, have_mt)
+    logger.info("Ciągły FS: flota FS potwierdzona (statki %s)", have_n)
     return True
 
 

@@ -2406,6 +2406,36 @@ def test_reset_does_not_drop_fs_flight() -> None:
         _restore_settings(snap)
 
 
+def test_confirm_accepts_mm_only_fleet() -> None:
+    """FS z samych MM przechodzi confirm. Brak MM na księżycu — nie."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        sent = {"204": 400}
+        mm_scan = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 204, "number": 400}],
+        }
+        empty = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 212, "number": 8}],
+        }
+        _put_scan_on_object(mm_scan)
+        assert fs_fleet_on_moon(mm_scan, EXPO, sent) is True
+        _put_scan_on_object(empty)
+        assert fs_fleet_on_moon(empty, EXPO, sent) is False
+        mixed = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 204, "number": 400}, {"id": 203, "number": 2}],
+        }
+        _put_scan_on_object(mixed)
+        assert fs_fleet_on_moon(mixed, EXPO, sent) is True
+    finally:
+        _restore_settings(snap)
+
+
 def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
     """Bez składu z odlotu resztki na 002 nie przechodzą, gdy drugi księżyc ma flotę FS."""
     begin_test_settings()
@@ -2466,6 +2496,7 @@ if __name__ == "__main__":
     test_refresh_fleet_only_when_already_there()
     test_send_requires_fleet_on_standing_moon()
     test_confirm_rejects_expo_leftovers_until_fs_fleet()
+    test_confirm_accepts_mm_only_fleet()
     test_expo_wait_only_when_fs_lands_on_expo_moon()
     test_old_scan_does_not_overwrite_hub_after_landing()
     test_trip_memory_keeps_fs_flying_when_eventlist_misses()
