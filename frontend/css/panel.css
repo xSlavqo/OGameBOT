@@ -6209,3 +6209,50 @@ body {
 .dispatch-why { font-size: 12px; color: var(--wait); margin: 2px 0 8px 8px; }
 .tab-stack { display: flex; flex-direction: column; gap: 12px; }
 #pane-fs, #pane-expo, #pane-dispatch, #pane-research { overflow: auto; }
+
+.update-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 10, 16, 0.62);
+}
+
+.update-dialog[hidden] {
+  display: none;
+}
+
+.update-dialog-card {
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 1rem 1.05rem 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.update-dialog-text {
+  margin: 0 0 0.9rem;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.update-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.update-dialog-actions .btn {
+  flex: 0 0 auto;
+  min-width: 6.2rem;
+  background: #242a3a;
+}
+
+.update-dialog-actions .btn.primary {
+  background: var(--primary);
+  color: #081018;
+}

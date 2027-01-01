@@ -172,17 +172,32 @@ def create_app(runner: Any) -> FastAPI:
         ok, message = request_process_restart(request.app, reason="panel")
         return {"ok": ok, "message": message}
 
+    @app.get("/api/control/update/check")
+    def update_check() -> dict[str, Any]:
+        """Lokalny commit i main na GitHubie. Nic nie podmienia."""
+        from backend.web.github_update import check_github_update
+
+        return check_github_update()
+
+    @app.post("/api/control/update/cancel")
+    def update_cancel() -> dict[str, Any]:
+        """Zapis w logu: użytkownik anulował aktualizację."""
+        from backend.web.github_update import log_update_cancelled
+
+        log_update_cancelled()
+        return {"ok": True, "message": "Aktualizacja anulowana"}
+
     @app.post("/api/control/update")
     def update_from_github(request: Request) -> dict[str, Any]:
-        """Pobierz ZIP z GitHuba, podmień kod, zrestartuj panel."""
+        """Sprawdź ochronę, pobierz kod (git albo ZIP), zrestartuj panel."""
         from backend.web.github_update import apply_github_update
         from backend.web.restart import request_process_restart
 
-        ok, message = apply_github_update()
-        if not ok:
-            return {"ok": False, "message": message}
+        result = apply_github_update()
+        if not result.get("ok"):
+            return result
         request_process_restart(request.app, reason="update")
-        return {"ok": True, "message": message}
+        return result
 
     @app.post("/api/control/shutdown")
     def shutdown(request: Request) -> dict[str, Any]:

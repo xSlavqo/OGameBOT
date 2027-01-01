@@ -3,6 +3,25 @@ async function post(path) {
   return res.json();
 }
 
+async function getJson(path) {
+  const res = await fetch(path);
+  return res.json();
+}
+
+let updateBarHoldUntil = 0;
+let updateBarHoldText = "";
+
+function holdUpdateBar(text, ms) {
+  updateBarHoldText = String(text || "");
+  updateBarHoldUntil = Date.now() + (Number(ms) || 4000);
+  const msgEl = document.getElementById("message");
+  if (msgEl) msgEl.textContent = updateBarHoldText;
+}
+
+function updateBarHeld() {
+  return Date.now() < updateBarHoldUntil && Boolean(updateBarHoldText);
+}
+
 function esc(text) {
   return String(text ?? "")
     .replace(/&/g, "&amp;")
@@ -326,8 +345,12 @@ async function refreshStatus() {
     }
     const msg = String(data.message || "").trim();
     const msgEl = document.getElementById("message");
-    if (msgEl && msgEl.textContent !== (msg || "—")) {
-      msgEl.textContent = msg || "—";
+    if (msgEl) {
+      if (updateBarHeld()) {
+        if (msgEl.textContent !== updateBarHoldText) msgEl.textContent = updateBarHoldText;
+      } else if (msgEl.textContent !== (msg || "—")) {
+        msgEl.textContent = msg || "—";
+      }
     }
 
     const notice = document.getElementById("notice");
@@ -4083,29 +4106,103 @@ document.getElementById("btn-reset").addEventListener("click", async () => {
   waitPanelBack();
 });
 
+function hideUpdateDialog() {
+  const box = document.getElementById("update-dialog");
+  if (box) box.hidden = true;
+}
+
+function showUpdateDialog(text, canUpdate) {
+  const box = document.getElementById("update-dialog");
+  const label = document.getElementById("update-dialog-text");
+  const okBtn = document.getElementById("update-dialog-ok");
+  if (!box || !label || !okBtn) return;
+  label.textContent = String(text || "");
+  okBtn.hidden = !canUpdate;
+  box.hidden = false;
+}
+
+async function cancelUpdateDialog() {
+  hideUpdateDialog();
+  holdUpdateBar("Aktualizacja anulowana", 4000);
+  try {
+    await post("/api/control/update/cancel");
+  } catch (_) {}
+}
+
 document.getElementById("btn-update").addEventListener("click", async () => {
-  if (!confirm("Pobrać nową wersję z GitHuba i zrestartować panel?")) return;
+  const btn = document.getElementById("btn-update");
+  btn.disabled = true;
+  holdUpdateBar("sprawdzam…", 8000);
+  try {
+    const data = await getJson("/api/control/update/check");
+    if (!data || data.check_ok === false || data.ok === false) {
+      const why = (data && (data.message || data.reason)) || "nie udało się sprawdzić wersji";
+      showUpdateDialog(why, false);
+      holdUpdateBar(why, 6000);
+      return;
+    }
+    if (data.same) {
+      showUpdateDialog("Masz najnowszą wersję", false);
+      holdUpdateBar("Masz najnowszą wersję", 5000);
+      return;
+    }
+    if (data.blocked) {
+      const why = data.reason || data.message || "aktualizacja zablokowana";
+      showUpdateDialog(why, false);
+      holdUpdateBar(why, 6000);
+      return;
+    }
+    const localS = data.local_short || "brak";
+    const remoteS = data.remote_short || "brak";
+    showUpdateDialog(`masz ${localS}, na GitHubie jest ${remoteS}`, true);
+  } catch (err) {
+    showUpdateDialog("brak połączenia z panelem", false);
+    holdUpdateBar("Aktualizacja: błąd połączenia", 5000);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("update-dialog-cancel").addEventListener("click", () => {
+  cancelUpdateDialog();
+});
+
+document.getElementById("update-dialog-ok").addEventListener("click", async () => {
+  hideUpdateDialog();
   const btn = document.getElementById("btn-update");
   const resetBtn = document.getElementById("btn-reset");
   btn.disabled = true;
   resetBtn.disabled = true;
   btn.textContent = "Pobieram…";
-  document.getElementById("message").textContent = "Aktualizacja z GitHuba…";
+  holdUpdateBar("pobieram…", 120000);
   try {
     const data = await post("/api/control/update");
-    document.getElementById("message").textContent =
-      (data && data.message) || "Aktualizacja…";
     if (data && data.ok) {
+      const ver = String((data && data.remote) || "").trim();
+      try {
+        if (ver) sessionStorage.setItem("ogamebot_updated_to", ver);
+      } catch (_) {}
+      holdUpdateBar("restart…", 120000);
       waitPanelBack();
       return;
     }
+    const why = (data && data.message) || "Aktualizacja nieudana";
+    holdUpdateBar(why, 6000);
   } catch (err) {
-    document.getElementById("message").textContent = "Aktualizacja — błąd połączenia";
+    holdUpdateBar("Aktualizacja — błąd połączenia", 6000);
   }
   btn.disabled = false;
   resetBtn.disabled = false;
   btn.textContent = "Aktualizuj";
 });
+
+try {
+  const updatedTo = sessionStorage.getItem("ogamebot_updated_to");
+  if (updatedTo) {
+    sessionStorage.removeItem("ogamebot_updated_to");
+    holdUpdateBar(`zaktualizowano do ${updatedTo}`, 8000);
+  }
+} catch (_) {}
 
 document.querySelectorAll(".chrome-tabs:not(.chrome-subtabs) > .chrome-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
