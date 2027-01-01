@@ -128,6 +128,11 @@ def copy_flight(raw: Any) -> dict[str, Any]:
         "value_total": float(row.get("value_total") or 0) or (value_ships + value_cargo),
         "at": float(row.get("at") or 0),
         "ver": max(0, int(row.get("ver") or 0)),
+        "speed_percent": max(0, int(row.get("speed_percent") or row.get("speed") or 0)),
+        "fuel": max(0, int(row.get("fuel") or 0)),
+        "before_lead_min": float(row.get("before_lead_min") or 0),
+        "place_id": str(row.get("place_id") or ""),
+        "leg_index": max(0, int(row.get("leg_index") or 0)),
     }
 
 
@@ -465,6 +470,7 @@ def boot_fs_registry() -> dict[str, Any]:
     try:
         data = check_registry_on_eventlist()
         data = sync_lead_from_cycle(state)
+        refresh_gather_flights()
     except Exception as exc:
         logger.debug("fs_registry start: %s", exc)
     return data
@@ -475,8 +481,124 @@ def after_eventlist_scan(fleets: list | None = None) -> None:
     try:
         check_registry_on_eventlist(fleets)
         sync_lead_from_cycle(fleets=fleets)
+        refresh_gather_flights(fleets)
     except Exception as exc:
         logger.debug("fs_registry po skanie: %s", exc)
+
+
+def upsert_gather_flight(flight: dict[str, Any]) -> dict[str, Any]:
+    """Dopisz albo podmień lot zbiórki. Przetrwa restart w fs_registry.json."""
+    data = load_registry()
+    row = copy_flight(flight)
+    row["role"] = ROLE_GATHER
+    fid = str(row.get("fleet_id") or "")
+    place = str(row.get("place_id") or "")
+    origin = str(row.get("origin_id") or "")
+    kept = []
+    replaced = False
+    for item in data.get("flights") or []:
+        same_id = fid and str(item.get("fleet_id") or "") == fid
+        same_leg = (
+            str(item.get("role") or "") == ROLE_GATHER
+            and str(item.get("origin_id") or "") == origin
+            and str(item.get("place_id") or "") == place
+            and str(item.get("status") or "") == STATUS_FLYING
+        )
+        if same_id or same_leg:
+            kept.append(row)
+            replaced = True
+            continue
+        kept.append(copy_flight(item))
+    if not replaced:
+        kept.append(row)
+    data["flights"] = kept
+    return save_registry(data)
+
+
+def drop_gather_flight(*, fleet_id: str = "", origin_id: str = "", dest_id: str = "") -> dict[str, Any]:
+    data = load_registry()
+    want_id = str(fleet_id or "").strip()
+    want_o = str(origin_id or "").strip()
+    want_d = str(dest_id or "").strip()
+    kept = []
+    for item in data.get("flights") or []:
+        if str(item.get("role") or "") != ROLE_GATHER:
+            kept.append(copy_flight(item))
+            continue
+        if want_id and str(item.get("fleet_id") or "") == want_id:
+            continue
+        if (not want_id) and want_o and str(item.get("origin_id") or "") == want_o:
+            if not want_d or str(item.get("dest_id") or "") == want_d:
+                continue
+        kept.append(copy_flight(item))
+    data["flights"] = kept
+    return save_registry(data)
+
+
+def gather_flights_flying() -> list[dict[str, Any]]:
+    out = []
+    for row in load_registry().get("flights") or []:
+        if str(row.get("role") or "") == ROLE_GATHER and str(row.get("status") or "") == STATUS_FLYING:
+            out.append(copy_flight(row))
+    return out
+
+
+def refresh_gather_flights(fleets: list | None = None) -> list[dict[str, Any]]:
+    """Po eventliście: ETA z żywego lotu; po zniknięciu i ETA — lądowanie."""
+    live = fleets
+    if live is None:
+        try:
+            from backend.bot.game.fleet_watch.store import get_snapshot
+
+            live = list(get_snapshot().get("fleets") or [])
+        except Exception:
+            live = []
+    now = time.time()
+    landed: list[dict[str, Any]] = []
+    data = load_registry()
+    kept = []
+    changed = False
+    for row in data.get("flights") or []:
+        item = copy_flight(row)
+        if str(item.get("role") or "") != ROLE_GATHER:
+            kept.append(item)
+            continue
+        if str(item.get("status") or "") != STATUS_FLYING:
+            changed = True
+            continue
+        found = _fleet_by_id(live, str(item.get("fleet_id") or ""))
+        if found is not None:
+            arrive = float(found.get("arrival_time") or found.get("eta") or 0)
+            if arrive > 0 and abs(arrive - float(item.get("eta") or 0)) > 0.5:
+                item["eta"] = arrive
+                changed = True
+            ships = copy_ships(found.get("ships"))
+            if ships:
+                item["ships"] = ships
+                item["value_ships"] = ships_metal_eq(ships)
+                item["value_total"] = float(item["value_ships"]) + float(item.get("value_cargo") or 0)
+                changed = True
+            kept.append(item)
+            continue
+        eta = float(item.get("eta") or 0)
+        if eta > 0 and now + 2.0 < eta:
+            kept.append(item)
+            continue
+        item["status"] = STATUS_STANDING
+        landed.append(copy_flight(item))
+        kept.append(item)
+        changed = True
+    if changed:
+        data["flights"] = kept
+        try:
+            save_registry(data)
+        except Exception as exc:
+            logger.debug("zapis lotów zbiórki: %s", exc)
+    standing = []
+    for row in (load_registry().get("flights") or []):
+        if str(row.get("role") or "") == ROLE_GATHER and str(row.get("status") or "") == STATUS_STANDING:
+            standing.append(copy_flight(row))
+    return standing or landed
 
 
 def _name_to_ship_id() -> dict[str, int]:

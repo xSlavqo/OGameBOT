@@ -1,7 +1,7 @@
 """
-Zbiórka FS na sucho: rezerwy i plan lotów z obiektów planet.
+Zbiórka FS: rezerwy i plan lotów z obiektów planet.
 
-Bot na tym etapie niczego nie wysyła. Plan ląduje w runtime/fs_gather_plan.json.
+Plan ląduje w runtime/fs_gather_plan.json. Wysyłka jest w fs_gather_send.py.
 """
 
 from __future__ import annotations
@@ -59,6 +59,13 @@ def ship_label(sid: int) -> str:
     return str(sid)
 
 
+def gather_auto_on(settings_obj: Any | None = None) -> bool:
+    from backend.bot.core.state.settings import as_bool
+
+    obj = settings if settings_obj is None else settings_obj
+    return as_bool(getattr(obj, "fs_gather_auto", True), True)
+
+
 def blank_plan() -> dict[str, Any]:
     return {
         "at": 0.0,
@@ -91,7 +98,7 @@ def load_plan() -> dict[str, Any]:
 def save_plan(data: dict[str, Any]) -> dict[str, Any]:
     global _PLAN_RAM
     body = dict(data)
-    body["dry_run"] = True
+    body["dry_run"] = not gather_auto_on()
     stamp_at_ver(body, prev_ver=data.get("ver") or 0)
     save_file_atomic(plan_path(), body)
     _PLAN_RAM = dict(body)
@@ -509,8 +516,9 @@ def _slot_budget(account: Any) -> dict[str, int]:
     # Wyprawy > dosył > zbiórka. Gdy ekspo rozesłane, zbiórka bierze resztę.
     reserved = unsent_expo + dispatch_reserve
     free_for_gather = max(0, free_now - reserved)
+    # Wyprawy rozesłane: zbiórka bierze wszystkie wolne sloty (dosył już miał swoją kolej).
     if unsent_expo <= 0:
-        free_for_gather = max(0, free_now - dispatch_reserve)
+        free_for_gather = free_now
     return {
         "fleet_max": fleet_max,
         "fleet_used": fleet_used,
@@ -865,7 +873,7 @@ def build_gather_plan(
     now: float | None = None,
     reserves: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Plan zbiórki na sucho. Nic nie wysyła. Dane z obiektów planet."""
+    """Plan zbiórki. Dane z obiektów planet. Wysyłka osobno, gdy auto włączone."""
     moment = time.time() if now is None else float(now)
     res = reserves if reserves is not None else load_reserves()
     state = state if isinstance(state, dict) else {}
@@ -1164,7 +1172,7 @@ def build_gather_plan(
     slots_view["peak_at"] = float(peak.get("peak_at") or 0)
     slots_view["free"] = free
     plan = {
-        "dry_run": True,
+        "dry_run": not gather_auto_on(),
         "rows": rows,
         "places": places_out,
         "slots": slots_view,
@@ -1174,6 +1182,7 @@ def build_gather_plan(
         "now": moment,
         "ver": load_plan().get("ver") or 0,
         "at": load_plan().get("at") or 0,
+        "waits": list(load_plan().get("waits") or []),
     }
     try:
         return save_plan(plan)
@@ -1231,4 +1240,6 @@ def gather_card_payload(account: Any, lead: dict[str, Any] | None, state: dict[s
         "fleet_scan": scan_status_payload(),
         "never_take": sorted(NEVER_TAKE),
         "default_probe_reserve": DEFAULT_PROBE_RESERVE,
+        "fs_gather_auto": gather_auto_on(),
+        "gather_waits": list((_PLAN_RAM or {}).get("waits") or plan.get("waits") or []),
     }

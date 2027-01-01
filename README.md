@@ -60,9 +60,11 @@ python scripts/install_startup.py
 | `runtime/expo_need.json` | cel fali ekspo: ładowność, statki, brak dla FS (właściciel: ekspedycje) |
 | `runtime/expo_top1.json` | punkty gracza TOP1 z rankingu (odczyt raz na dobę) |
 | `runtime/expo_found.json` | statki znalezione przez ekspo od ostatniego odlotu FS |
-| `runtime/fs_registry.json` | rejestr lotów FS (wiodący; później zbiórka) |
-| `runtime/fs_gather_plan.json` | plan zbiórki FS na sucho (bez wysyłki) |
+| `runtime/fs_registry.json` | rejestr lotów FS (wiodący i zbiórka) |
+| `runtime/fs_gather_plan.json` | plan zbiórki FS |
 
 ## Ciągły FS
 
 Ustawienia i karta w zakładce **FS** (domyślnie wyłączony). FS lata Stacjonuj 10% między księżycem ekspo a najbliższym własnym księżycem. Ekspo ruszają od razu po powrocie. Na księżycu ekspo FS zostawia brakującą ładowność do celu fali (DT, potem MT) oraz brakujących Pionierów i statków ×1; deuter na 4 fale zostaje. Hubem jest księżyc, na którym właśnie ląduje FS — stamtąd idzie dosył, potem kolejny lot. Alarmowy FS wtedy nie działa.
+
+Zbiórka auto (karta FS, domyślnie włączona) wysyła porzucone floty na zlot: z planety od razu na najbliższy księżyc, z księżyca o czasie z planu. Wyłączona = plan się liczy, nic nie leci.

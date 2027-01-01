@@ -705,6 +705,251 @@ def test_next_target_when_too_late() -> None:
     assert pick is None
 
 
+def _lead_flying(now: float | None = None) -> dict:
+    moment = time.time() if now is None else float(now)
+    return {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": moment + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+
+
+def test_leg1_ready_now_leg2_at_depart() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet import fs_gather_send as send
+
+    send.reset_gather_send_memory()
+    acc = store.load_account()
+    _seed_scans(acc)
+    acc = store.load_account()
+    now = time.time()
+    lead = _lead_flying(now)
+    state = {"partner_id": PARTNER, "standing_id": PARTNER}
+    plan = gather.build_gather_plan(acc, lead, state, now=now)
+    jobs = send.choose_ready_jobs(acc, plan, lead, state, now=now)
+    planet_jobs = [j for j in jobs if not j.get("from_moon")]
+    assert planet_jobs, jobs
+    assert all(int(j.get("leg_index") or 0) == 0 for j in planet_jobs), planet_jobs
+    def _put_moon(live) -> bool:
+        moon = live.moon(MOON_C)
+        moon.ships = {"203": 18, "210": 3}
+        moon.ships_at = time.time()
+        moon.deuterium = 900_000
+        return True
+
+    store.mutate_account(_put_moon, save=True)
+    acc = store.load_account()
+    plan2 = gather.build_gather_plan(acc, lead, state, now=now)
+    moon_row = next((r for r in plan2["rows"] if r["place_id"] == MOON_C), None)
+    assert moon_row is not None, plan2["rows"]
+    depart = float((moon_row.get("legs") or [{}])[0].get("depart_at") or 0)
+    jobs_early = send.choose_ready_jobs(acc, plan2, lead, state, now=depart - 30)
+    moon_early = [j for j in jobs_early if j.get("from_id") == MOON_C]
+    if depart > now + 5:
+        assert not moon_early, moon_early
+    jobs_ok = send.choose_ready_jobs(acc, plan2, lead, state, now=now + 3600)
+    moon_ok = [j for j in jobs_ok if j.get("from_id") == MOON_C]
+    assert moon_ok, (jobs_ok, plan2.get("rows"), plan2.get("merged"))
+
+
+def test_live_scan_skip_when_empty() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_gather_send import ships_from_live_scan
+
+    empty = ships_from_live_scan({"shipsOnPlanet": []}, PLANET_A)
+    assert empty == {}, empty
+    only_reserve = ships_from_live_scan(
+        {"shipsOnPlanet": [{"id": 210, "number": 200}, {"id": 212, "number": 4}]},
+        PLANET_A,
+    )
+    assert only_reserve == {}, only_reserve
+    fly = ships_from_live_scan(
+        {"shipsOnPlanet": [{"id": 204, "number": 50}, {"id": 210, "number": 250}, {"id": 208, "number": 1}]},
+        PLANET_A,
+    )
+    assert fly.get("204") == 50, fly
+    assert fly.get("210") == 50, fly
+    assert "208" not in fly, fly
+
+
+def test_fuel_priority_and_wait() -> None:
+    begin_test_settings()
+    from backend.bot.game.fleet.fs_gather_send import (
+        cargo_deuterium_for_leg2,
+        moon_leg_fuel_gap,
+        planet_leg1_fuel_ok,
+    )
+
+    assert planet_leg1_fuel_ok(1000, 100) is True
+    assert planet_leg1_fuel_ok(50, 100) is False
+    assert cargo_deuterium_for_leg2(1000, 100, 400) == 400
+    assert cargo_deuterium_for_leg2(250, 100, 400) == 150
+    assert cargo_deuterium_for_leg2(80, 100, 400) == 0
+    assert moon_leg_fuel_gap(10, 50) == 40
+    assert moon_leg_fuel_gap(80, 50) == 0
+
+
+def test_wait_when_moon_is_next_lead_target() -> None:
+    begin_test_settings()
+    from backend.bot.game.fleet.fs_gather_send import wait_fs_reason
+
+    targets = {
+        "flying": True,
+        "dest_id": EXPO,
+        "dest_eta": time.time() + 600,
+        "next_id": PARTNER,
+        "next_eta": time.time() + 4000,
+    }
+    text = wait_fs_reason(PARTNER, targets, can_make_hop=True, moon_name="005 (k)")
+    assert "czeka na FS na 005 (k)" in text, text
+    assert "następny cel" in text, text
+    text2 = wait_fs_reason(EXPO, targets, can_make_hop=False, moon_name="002 (k)")
+    assert "czeka na FS na 002 (k)" in text2, text2
+    assert wait_fs_reason(MOON_C, targets, can_make_hop=True, moon_name="006 (k)") == ""
+
+
+def test_slots_expo_then_dispatch_then_gather() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_gather import _slot_budget
+    from backend.bot.game.fleet_watch.store import save_fleet_slots
+
+    save_fleet_slots(fleet_max=10, expedition_max=4)
+    settings.expedition_enabled = True
+    acc = store.load_account()
+    budget = _slot_budget(acc)
+    # Ekspo jeszcze nie wyleciały w teście (brak lotów) — zbiórka nie bierze ich slotów.
+    if int(budget.get("unsent_expo") or 0) > 0:
+        assert int(budget.get("free_for_gather") or 0) <= int(budget.get("free_now") or 0)
+        reserved = int(budget.get("unsent_expo") or 0) + int(budget.get("dispatch_reserve") or 0)
+        assert int(budget.get("free_for_gather") or 0) == max(
+            0, int(budget.get("free_now") or 0) - reserved
+        )
+    # Po rozesłaniu ekspo zbiórka może wziąć wolne sloty.
+    settings.expedition_enabled = False
+    budget2 = _slot_budget(acc)
+    assert int(budget2.get("unsent_expo") or 0) == 0, budget2
+    assert int(budget2.get("free_for_gather") or 0) == int(budget2.get("free_now") or 0), budget2
+
+
+def test_registry_gather_survives_restart() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_registry import (
+        gather_flights_flying,
+        load_registry,
+        reset_registry_memory,
+        upsert_gather_flight,
+    )
+
+    upsert_gather_flight(
+        {
+            "fleet_id": "g-101",
+            "role": "zbiórka",
+            "status": "flying",
+            "origin_id": PLANET_A,
+            "origin_name": "002",
+            "dest_id": MOON_C,
+            "dest_name": "006 (k)",
+            "eta": time.time() + 300,
+            "ships": {"204": 50},
+            "speed_percent": 100,
+            "fuel": 120,
+            "place_id": PLANET_A,
+        }
+    )
+    reset_registry_memory()
+    flying = gather_flights_flying()
+    assert len(flying) == 1, flying
+    assert flying[0].get("fleet_id") == "g-101", flying
+    assert flying[0].get("role") == "zbiórka", flying
+    disk = load_registry()
+    roles = [r.get("role") for r in disk.get("flights") or []]
+    assert "zbiórka" in roles, disk
+
+
+def test_fs_takes_gathered_ships_minus_reserve() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.continuous_fs import fs_ships_to_send, leave_gather_reserve_on_fs
+
+    settings.fs_gather_reserves = {PARTNER: {"210": 200}}
+    stock = {202: 6, 203: 30, 210: 250, 208: 1}
+    send = fs_ships_to_send(stock, origin_id=PARTNER, expo_id=EXPO, keep_ships={})
+    after = leave_gather_reserve_on_fs(send, origin_id=PARTNER, expo_id=EXPO)
+    assert after.get(202) == 6, after
+    assert after.get(203) == 30, after
+    assert after.get(210) == 50, after
+    # Na księżycu wypraw rezerwa zbiórki nie zmienia zasad wypraw.
+    expo_send = fs_ships_to_send(stock, origin_id=EXPO, expo_id=EXPO, keep_ships={203: 10})
+    expo_after = leave_gather_reserve_on_fs(expo_send, origin_id=EXPO, expo_id=EXPO)
+    assert expo_after == expo_send, (expo_after, expo_send)
+
+
+def test_no_recall_when_lead_plan_changes() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_registry import gather_flights_flying, upsert_gather_flight
+
+    upsert_gather_flight(
+        {
+            "fleet_id": "g-202",
+            "role": "zbiórka",
+            "status": "flying",
+            "origin_id": MOON_C,
+            "dest_id": EXPO,
+            "eta": time.time() + 800,
+            "ships": {"203": 12},
+            "place_id": MOON_C,
+        }
+    )
+    # Zmiana celu wiodącego nie rusza lecącej zbiórki.
+    lead = _lead_flying()
+    lead["dest_id"] = PARTNER
+    acc = store.load_account()
+    gather.build_gather_plan(acc, lead, {"partner_id": PARTNER, "standing_id": EXPO})
+    flying = gather_flights_flying()
+    assert len(flying) == 1, flying
+    assert flying[0].get("dest_id") == EXPO, flying
+    src = (ROOT / "backend/bot/game/fleet/fs_gather_send.py").read_text(encoding="utf-8")
+    assert "recall" not in src.lower()
+    assert "zawró" not in src.lower()
+
+
+def test_gather_auto_switch_default_on() -> None:
+    begin_test_settings()
+    from backend.bot.game.fleet.fs_gather import gather_auto_on
+
+    assert gather_auto_on() is True
+    settings.fs_gather_auto = False
+    assert gather_auto_on() is False
+    _use_temp()
+    acc = store.load_account()
+    _seed_scans(acc)
+    plan = gather.build_gather_plan(
+        store.load_account(),
+        _lead_flying(),
+        {"partner_id": PARTNER, "standing_id": PARTNER},
+    )
+    assert plan.get("dry_run") is True, plan
+    settings.fs_gather_auto = True
+    plan2 = gather.build_gather_plan(
+        store.load_account(),
+        _lead_flying(),
+        {"partner_id": PARTNER, "standing_id": PARTNER},
+    )
+    assert plan2.get("dry_run") is False, plan2
+    send_src = (ROOT / "backend/bot/game/fleet/fs_gather_send.py").read_text(encoding="utf-8")
+    assert "if not gather_auto_on()" in send_src
+    expo_src = (ROOT / "backend/bot/game/expeditions/tick.py").read_text(encoding="utf-8")
+    dispatch_src = (ROOT / "backend/bot/game/fleet/tick.py").read_text(encoding="utf-8")
+    assert "fs_gather_send" not in expo_src
+    assert "fs_gather_send" not in dispatch_src
+
+
 def main() -> None:
     test_reserves_and_never_take()
     test_nearest_moon_and_tie()
@@ -723,7 +968,16 @@ def main() -> None:
     test_fs_depart_empties_moon()
     test_land_and_return_add_ships()
     test_merge_same_moon()
-    print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty")
+    test_leg1_ready_now_leg2_at_depart()
+    test_live_scan_skip_when_empty()
+    test_fuel_priority_and_wait()
+    test_wait_when_moon_is_next_lead_target()
+    test_slots_expo_then_dispatch_then_gather()
+    test_registry_gather_survives_restart()
+    test_fs_takes_gathered_ships_minus_reserve()
+    test_no_recall_when_lead_plan_changes()
+    test_gather_auto_switch_default_on()
+    print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty, wysyłka")
 
 
 if __name__ == "__main__":

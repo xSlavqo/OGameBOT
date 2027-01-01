@@ -3272,9 +3272,22 @@ function renderFsGather(data) {
   const plan = (data && data.gather_plan) || {};
   const slots = plan.slots || {};
   const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const autoOn = data && data.fs_gather_auto !== false;
+  const waits = Array.isArray(data && data.gather_waits) ? data.gather_waits : (plan.waits || []);
+  const waitHtml = waits
+    .map((w) => `<div class="fs-warn">${esc(w.text || w)}</div>`)
+    .join("");
+  const autoHtml = `<label class="dispatch-check" data-tip="Włączone: bot wysyła odcinki zbiórki. Wyłączone: plan się liczy, nic nie leci.">
+      <input type="checkbox" data-setting="fs_gather_auto" ${autoOn ? "checked" : ""} />
+      Zbiórka auto
+    </label>`;
   const slotLine = `Sloty zbiórki: szczyt ${slots.peak || slots.needed || 0}, teraz ${slots.now || 0}, później ${slots.later || 0}, wolne ${slots.free || 0} (zajęte ${slots.fleet_used || 0}/${slots.fleet_max || 0}, niewysłane ekspo ${slots.unsent_expo || 0}, rezerwa dosyłu ${slots.dispatch_reserve || 0})`;
+  const dryHint = autoOn
+    ? "Wysyłka: planeta od razu, księżyc o czasie z planu."
+    : "Zbiórka auto wyłączona — plan się liczy, nic nie leci.";
   if (!rows.length) {
-    box.innerHTML = `<h3>Plan zbiórki (na sucho)</h3><p class="hint">${esc(slotLine)}</p><p class="fleets-empty">Brak miejsc z flotą ponad rezerwę. Najpierw zrób skan.</p>`;
+    box.innerHTML = `<h3>Plan zbiórki</h3>${autoHtml}<p class="hint">${esc(slotLine)}. ${esc(dryHint)}</p>${waitHtml}<p class="fleets-empty">Brak miejsc z flotą ponad rezerwę. Najpierw zrób skan.</p>`;
+    bindGatherAuto();
     return;
   }
   const items = rows
@@ -3296,11 +3309,13 @@ function renderFsGather(data) {
           : "";
       const fuel = row.fuel || {};
       const warn = (row.warnings || []).join(", ");
+      const wait = row.wait ? `<div class="fs-warn">${esc(row.wait)}</div>` : "";
       const sources = row.sources_text
         ? `<div>skąd statki: ${esc(row.sources_text)}</div>`
         : "";
       return `<div class="fs-gather-row">
         <div><b>${esc(row.place_name || "—")}</b></div>
+        ${wait}
         ${legHtml || "<div>—</div>"}
         ${stop}
         ${sources}
@@ -3314,7 +3329,25 @@ function renderFsGather(data) {
       </div>`;
     })
     .join("");
-  box.innerHTML = `<h3>Plan zbiórki (na sucho)</h3><p class="hint">${esc(slotLine)}. Bot na tym etapie nic nie wysyła.</p>${items}`;
+  box.innerHTML = `<h3>Plan zbiórki</h3>${autoHtml}<p class="hint">${esc(slotLine)}. ${esc(dryHint)}</p>${waitHtml}${items}`;
+  bindGatherAuto();
+}
+
+function bindGatherAuto() {
+  const inp = document.querySelector('#fs-gather-card [data-setting="fs_gather_auto"]');
+  if (!inp || inp.dataset.bound === "1") return;
+  inp.dataset.bound = "1";
+  inp.addEventListener("change", async () => {
+    try {
+      await fetch("/api/settings", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fs_gather_auto: Boolean(inp.checked) }),
+      });
+      await refreshFsCard();
+    } catch (_) {}
+  });
 }
 
 function renderFsPlaces(data) {
@@ -3390,16 +3423,19 @@ function renderFsFlights(data) {
   const items = rows
     .map((row) => {
       const role = String(row.role || "wiodący");
-      const status = String(row.status || "") === "flying" ? "w locie" : "stoi";
+      const flying = String(row.status || "") === "flying";
+      const status = flying ? "w locie" : "stoi";
+      const eta = flying && Number(row.eta) > 0 ? ` · lądowanie ${formatClockPl(row.eta)}` : "";
+      const speed = Number(row.speed_percent) > 0 ? ` · ${esc(String(row.speed_percent))}%` : "";
       return `<div class="fs-flight-row">
-        <b>${esc(role)}</b> · ${esc(status)} · ${esc(row.origin_name || "—")} → ${esc(row.dest_name || "—")}
+        <b>${esc(role)}</b> · ${esc(status)} · ${esc(row.origin_name || "—")} → ${esc(row.dest_name || "—")}${speed}${eta}
         · id ${esc(row.fleet_id || "—")}
         · ${esc(fmtMKD(row.cargo_metal, row.cargo_crystal, row.cargo_deuterium))}
         · ${esc(fmtNum(Math.round(row.value_total || 0)))} metal_eq
       </div>`;
     })
     .join("");
-  box.innerHTML = `<h3>Loty FS</h3>${items}<p class="hint">Miejsce na loty zbiórki — na razie tylko wiodący.</p>`;
+  box.innerHTML = `<h3>Loty FS</h3>${items}<p class="hint">Wiodący i loty zbiórki w locie.</p>`;
 }
 
 function tickFsCardEtas() {

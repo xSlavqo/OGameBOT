@@ -393,6 +393,30 @@ def fs_ships_to_send(
     return out
 
 
+def leave_gather_reserve_on_fs(
+    ships: dict[int, int] | None,
+    *,
+    origin_id: str,
+    expo_id: str,
+) -> dict[int, int]:
+    """Na księżycu poza ekspo FS zostawia rezerwę zbiórki. Na ekspo zasady wypraw jak dziś."""
+    have = dict(ships or {})
+    if str(origin_id or "") == str(expo_id or ""):
+        return have
+    try:
+        from backend.bot.game.fleet.fs_gather import reserve_for
+
+        reserve = reserve_for(str(origin_id or ""))
+    except Exception:
+        reserve = {}
+    out: dict[int, int] = {}
+    for sid, n in have.items():
+        left = max(0, int(n or 0) - int(reserve.get(str(sid), 0) or 0))
+        if left > 0:
+            out[int(sid)] = left
+    return out
+
+
 def keep_ships_for_fs_origin(
     stock: dict[int, int] | dict[str, int] | None,
     *,
@@ -2623,6 +2647,7 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
     else:
         keep = wave_ships
     ships = fs_ships_to_send(stock, origin_id=standing, expo_id=expo_id, keep_ships=keep)
+    ships = leave_gather_reserve_on_fs(ships, origin_id=standing, expo_id=expo_id)
     if not ships:
         logger.info("Ciągły FS: brak statków do lotu z %s", standing)
         if str(standing or "") == str(expo_id or ""):

@@ -154,6 +154,8 @@ _DEFAULTS: dict[str, Any] = {
     "continuous_fs_partner_deut": 500000,
     # Zbiórka FS: rezerwa statków per miejsce {place_id: {ship_id: n}}. Puste = 200 sond.
     "fs_gather_reserves": {},
+    # Zbiórka auto: plan zawsze, wysyłka tylko gdy włączone.
+    "fs_gather_auto": True,
     # Alarmowy FS: ucieczka przed atakiem / ACS / niszcz
     "alarm_fs_enabled": True,
     "alarm_fs_lead_min_m": 3,

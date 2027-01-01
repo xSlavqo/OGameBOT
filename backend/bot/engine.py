@@ -248,6 +248,12 @@ def _loop_until_stop(context) -> None:
             context = _safe_tick(context, "continuous_fs", tick_continuous_fs)
         except Exception as exc:
             logger.debug("ciągły FS — %s", exc)
+        try:
+            from backend.bot.game.fleet.fs_gather_send import tick_fs_gather
+
+            context = _safe_tick(context, "fs_gather", tick_fs_gather)
+        except Exception as exc:
+            logger.debug("zbiórka FS — %s", exc)
         if not fs_quiet:
             try:
                 from backend.bot.game.fleet.fleet_scan import tick_fleet_scan
