@@ -398,6 +398,13 @@ const TAB_ALIASES = {
 let activeTab = "pulpit";
 let planetsObjectsSelectedId = "";
 let planetsObjectsMoonId = "";
+const PLANET_SUBTAB_KEY = "ogame-planet-subtab";
+const PLANET_SUBTABS = ["overview", "build", "lf", "lf-research"];
+let planetSubtab = "overview";
+try {
+  const savedSub = String(localStorage.getItem(PLANET_SUBTAB_KEY) || "");
+  if (PLANET_SUBTABS.includes(savedSub)) planetSubtab = savedSub;
+} catch (_) {}
 
 function readSavedTab() {
   try {
@@ -4014,6 +4021,7 @@ async function ensurePlanetsObjectTab() {
     } catch (_) {}
   }
   if (store.api.account) renderPlanetObjectDetail(planetsObjectsSelectedId);
+  syncPlanetSubtabChrome();
   if (!planetsPullSoft) startPlanetsPulls();
 }
 
@@ -4216,6 +4224,7 @@ function selectPlanetsObject(planetId) {
     planetsSelectedId = planetsObjectsSelectedId;
     if (isPlanetsTab() && store.api.account) renderPlanetsMenu(store.api.account, { soft: true });
   }
+  syncPlanetSubtabChrome();
   highlightRightRail();
 }
 
@@ -6230,17 +6239,52 @@ function planImpactHtml(impact) {
   return `<div class="plan-impact">↳ wpływ na plan: z dosyłem ruszy ${escText(withTxt)} · ${escText(without)}</div>`;
 }
 
+function planRowLane(row) {
+  const queue = String((row && row.queue) || "");
+  const kind = String((row && row.kind) || "");
+  if (queue === "lf_buildings" || queue === "lf_research" || kind === "lf_building" || kind === "lf_research") {
+    return "lf";
+  }
+  const what = String((row && (row.what || row.gap_reason)) || "").toLowerCase();
+  const planet = Object.values((store.api.account && store.api.account.planets) || {}).find(
+    (p) => String(p.id) === String(planetsObjectsSelectedId)
+  );
+  const names = []
+    .concat((planet && planet.lf_building_rows) || [])
+    .concat((planet && planet.lf_tech_rows) || [])
+    .map((item) => String((item && item.name) || "").toLowerCase())
+    .filter(Boolean);
+  if (what && names.some((name) => what.includes(name))) return "lf";
+  return "eco";
+}
+
+function currentPlanLane() {
+  if (String(planetsSelectedId) === "__all__") return "";
+  if (planetsObjectsMoonId) return "";
+  if (planetSubtab === "lf") return "lf";
+  if (planetSubtab === "build") return "eco";
+  return "";
+}
+
+function filterPlanRows(rows, lane) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!lane) return list;
+  return list.filter((row) => planRowLane(row) === lane);
+}
+
 function renderPlanListFromApi(plan) {
   const box = document.getElementById("planet-build-plan");
   if (!box || !plan) return false;
-  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const lane = currentPlanLane();
+  const rows = filterPlanRows(Array.isArray(plan.rows) ? plan.rows : [], lane);
   const sum = plan.summary || {};
   const sig = JSON.stringify({
+    lane,
     n: rows.length,
     flying: sum.flying,
     planned: sum.planned,
     until: sum.plan_until,
-    rows: rows.map((r) => [r.kind, r.state, r.what, r.start_at, r.end_at, (r.dispatch || {}).status]),
+    rows: rows.map((r) => [r.kind, r.state, r.what, r.start_at, r.end_at, (r.dispatch || {}).status, r.queue]),
   });
   if (sig === planetsPlanSig && box.querySelector(".plan-build-list")) return true;
   planetsPlanSig = sig;
@@ -6291,8 +6335,9 @@ function renderPlanListFromApi(plan) {
       );
     })
     .join("");
+  const title = lane === "lf" ? "Plan FŻ" : lane === "eco" ? "Plan budowy eko" : "Plan budów";
   box.innerHTML =
-    `<h4>Plan budów</h4>` +
+    `<h4>${title}</h4>` +
     badges +
     `<div class="plan-build-list">` +
     `<div class="plan-head"><span>Stan</span><span>Co</span><span>Start</span><span>Koniec</span><span>Za ile / czas</span></div>` +
@@ -6933,40 +6978,14 @@ function planetDetailHtml(planet, isGlobal) {
     );
   }
   if (!planet) return '<p class="fleets-empty">Wybierz planetę</p>';
-  const series = timelineSeriesPayload(planet.id);
-  const res = livePlanetStocks(planet, series);
   const coords = [planet.galaxy, planet.system, planet.position].join(":");
-  const temp =
-    planet.temperature_max == null ? "brak (skan w grze)" : String(planet.temperature_max) + "°";
-  const hourly = planet.hourly || planet.production || {};
-  const effective = planet.effective || {};
-  let note =
-      "Lista planu u góry. Oś surowców zwinięta pod spodem. Zoom: kółko / pasek dołu.";
-  if (planet.temperature_max == null) {
-    note = "Brak temperatury — bot skanuje Podgląd. Do wtedy produkcja z eko może być pusta.";
-  }
-  const buildOn = planetBuildOn(planet.id);
+  const note = "Lista planu u góry. Oś surowców zwinięta pod spodem. Zoom: kółko / pasek dołu.";
   return (
     `<article class="planet-detail">` +
     `<h3 class="planet-detail-head">` +
     `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
-    `<span class="planet-detail-switches">` +
-    `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
-    `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
-    `Budowa` +
-    `</label>` +
     chartsLfSwitchHtml() +
-    `</span>` +
     `</h3>` +
-    `<dl class="planet-facts">` +
-    `<div data-fact="temp"><dt>Temperatura</dt><dd>${escText(temp)}</dd></div>` +
-    `<div data-fact="metal"><dt>Metal</dt><dd>${fmtNum(res.metal)}</dd></div>` +
-    `<div data-fact="crystal"><dt>Kryształ</dt><dd>${fmtNum(res.crystal)}</dd></div>` +
-    `<div data-fact="deuterium"><dt>Deuter</dt><dd>${fmtNum(res.deuterium)}</dd></div>` +
-    `<div data-fact="rate-actual"><dt>Prod./h (aktualna)</dt><dd>${escText(prodLine(effective, hourly))}</dd></div>` +
-    `<div data-fact="rate-potential"><dt>Potencjał /h</dt><dd>${fmtNum(hourly.metal)} / ${fmtNum(hourly.crystal)} / ${fmtNum(hourly.deuterium)}</dd></div>` +
-    cost6hFactHtml(planetCost6hPack()) +
-    `</dl>` +
     timelineStackHtml(note) +
     `</article>`
   );
@@ -7095,16 +7114,17 @@ function renderPlanetsMenu(data, opts = {}) {
   const selected = isGlobal
     ? null
     : planets.find((p) => String(p.id) === String(planetsSelectedId));
+  const renderKey = String(planetsSelectedId) + ":" + String(planetSubtab) + ":" + String(planetsObjectsMoonId || "");
 
   if (
     soft &&
-    String(planetsRenderedFor) === String(planetsSelectedId) &&
+    String(planetsRenderedFor) === renderKey &&
     softPatchPlanetsMenu(planets, selected, isGlobal)
   ) {
     return;
   }
 
-  planetsRenderedFor = String(planetsSelectedId);
+  planetsRenderedFor = renderKey;
   disposePlanetsChart();
   body.innerHTML =
     '<div class="planets-layout"><div class="planets-detail">' +
@@ -7695,6 +7715,7 @@ function planetObjectDetailSignature(planet) {
     dispatchOn: planetDispatchOn(planet.id),
     ship_queue: planet.ship_queue || [],
     qstat: planetQueueStatuses(planet.id, queueStatusCtx(store.api.account, planetsSchedule, store.api.dispatch)),
+    subtab: planetSubtab,
   });
 }
 
@@ -8010,89 +8031,130 @@ function lifeformsSectionHtml(planet) {
   );
 }
 
-function renderMoonObjectDetail(moonId) {
-  const box = document.getElementById("planet-object-detail");
-  if (!box) return;
-  const shown = "moon:" + String(moonId || "");
-  const keepScroll = planetObjectDetailShownId === shown;
-  const scrollPos = keepScroll ? capturePlanetDetailScroll() : null;
-  const mid = String(moonId || "");
-  const snapPlanets = Array.isArray(rightRailPlanets) ? rightRailPlanets : [];
-  let moon = null;
-  let parent = null;
-  for (const p of snapPlanets) {
-    if (p && p.moon && String(p.moon.planet_id || "") === mid) {
-      moon = p.moon;
-      parent = p;
-      break;
-    }
-  }
-  const account = store.api.account || {};
-  const stocks = (account.moon_stocks || {})[mid] || {};
-  const ships = stocks.ships || {};
-  const coords = moon
-    ? String(moon.coords || (parent && parent.coords) || "?")
-    : "?";
-  const name = (moon && moon.name) || (parent && parent.name) || "Księżyc";
-  const hubId = String(account.active_hub_id || "");
-  const fsId = String(account.hub_fs_target_id || "");
-  const fsEta = Number(account.hub_fs_eta_ts || 0);
-  const badges = [];
-  if (hubId && hubId === mid) badges.push("HUB");
-  if (fsId === mid && fsEta > Date.now() / 1000) badges.push("FS →");
-  box.innerHTML =
-    `<article class="planet-detail object-detail">` +
-    `<h3 class="planet-detail-head">` +
-    `<span>${escText(name)} <span class="muted">[${escText(coords)}] księżyc</span></span>` +
-    (badges.length ? `<span class="muted">${escText(badges.join(" · "))}</span>` : "") +
-    `</h3>` +
-    `<div class="object-kpi-grid">` +
-    `<div class="object-kpi is-metal"><span class="k">Metal</span><span class="v">${fmtNum(stocks.metal)}</span><span class="s">na księżycu</span></div>` +
-    `<div class="object-kpi is-crystal"><span class="k">Kryształ</span><span class="v">${fmtNum(stocks.crystal)}</span><span class="s">na księżycu</span></div>` +
-    `<div class="object-kpi is-deut"><span class="k">Deuter</span><span class="v">${fmtNum(stocks.deuterium)}</span><span class="s">na księżycu</span></div>` +
-    `<div class="object-kpi"><span class="k">MT / DT</span><span class="v">${fmtNum(ships["202"] != null ? ships["202"] : ships[202])} / ${fmtNum(ships["203"] != null ? ships["203"] : ships[203])}</span><span class="s">transportery, jeśli znane</span></div>` +
-    `</div>` +
-    `<p class="hint">Księżyc z paska. Kupka z ostatniego skanu huba.</p>` +
-    `</article>`;
-  planetObjectDetailShownId = shown;
-  planetObjectDetailSig = "";
-  if (keepScroll) restorePlanetDetailScroll(scrollPos);
+function planetPanelView(planet) {
+  const id = String((planet && planet.id) || "");
+  const cached = ((store.api.account && store.api.account.planet_panel) || {})[id];
+  if (cached && typeof cached === "object") return cached;
+  return null;
 }
 
-function renderPlanetObjectDetail(planetId, opts) {
-  const box = document.getElementById("planet-object-detail");
-  if (!box) return;
-  if (planetsObjectsMoonId) {
-    renderMoonObjectDetail(planetsObjectsMoonId);
-    return;
+function lfMissingText() {
+  return "brak danych (skan FŻ)";
+}
+
+function planetLfScanned(planet) {
+  return Number((planet && planet.lf_scanned_at) || 0) > 0;
+}
+
+function lfFoodHousingState(planet) {
+  const view = planetPanelView(planet);
+  if (view && view.food_housing) return view.food_housing;
+  if (!planetLfScanned(planet) || !String((planet && planet.lf_race) || "").trim()) {
+    return { missing: true, ok: false, text: lfMissingText() };
   }
-  const force = !!(opts && opts.force);
-  if (!force && planetGoalFormBusy()) return;
-  readBuildGoalDraft(box);
-  const id = String(planetId || "");
-  if (!id || !store.api.account) {
-    box.innerHTML = '<p class="fleets-empty">Wybierz planetę</p>';
-    planetObjectDetailShownId = "";
-    planetObjectDetailSig = "";
-    return;
+  const race = String(planet.lf_race || "");
+  const housingId = { humans: 11101, rocktal: 12101, mecha: 13101, kaelesh: 14101 }[race] || 0;
+  const foodId = housingId ? housingId + 1 : 0;
+  const buildings = planet.lf_buildings || {};
+  const housing = Number(buildings[housingId] != null ? buildings[housingId] : buildings[String(housingId)]) || 0;
+  const food = Number(buildings[foodId] != null ? buildings[foodId] : buildings[String(foodId)]) || 0;
+  const ok = food === housing + 1;
+  return {
+    missing: false,
+    ok,
+    food,
+    housing,
+    text: ok
+      ? `Żywność ${food} / Mieszkania ${housing} ✓`
+      : `Żywność ${food} / Mieszkania ${housing} — powinno być Żywność = Mieszkania + 1`,
+  };
+}
+
+function planRowsForPlanet(pid) {
+  const series = timelineSeriesPayload(pid);
+  return (((series || {}).plan_list || {}).rows) || [];
+}
+
+function laneBadgeText(lane, pid, queue) {
+  if (Array.isArray(queue) && queue.length) return "W TOKU";
+  const rows = filterPlanRows(planRowsForPlanet(pid), lane);
+  for (const row of rows) {
+    if (String(row.kind || "") === "running" || String(row.state || "") === "W TOKU") return "W TOKU";
   }
-  const planet = Object.values(store.api.account.planets || {}).find(
-    (p) => String(p.id) === id
+  for (const row of rows) {
+    const state = String(row.state || "");
+    const status = String((row.dispatch || {}).status || "");
+    if (state === "CZEKA NA DOSYŁ" || status === "planowany") return "czeka na dosył";
+    if (state === "DOSYŁ LECI" || status === "leci") return "leci";
+    if (String(row.gap_reason || row.what || "").includes("bez pokrycia")) return "bez pokrycia";
+  }
+  return "";
+}
+
+function badgeClass(text) {
+  if (text === "W TOKU") return "is-run";
+  if (text === "czeka na dosył") return "is-wait";
+  if (text === "leci") return "is-fly";
+  if (text === "bez pokrycia") return "is-gap";
+  return "";
+}
+
+function savePlanetSubtab(id) {
+  const next = PLANET_SUBTABS.includes(id) ? id : "overview";
+  planetSubtab = next;
+  try {
+    localStorage.setItem(PLANET_SUBTAB_KEY, next);
+  } catch (_) {}
+}
+
+function syncPlanetSubtabChrome() {
+  const moon = !!planetsObjectsMoonId;
+  const all = String(planetsSelectedId) === "__all__";
+  const bar = document.getElementById("planet-subtabs");
+  if (bar) {
+    bar.hidden = moon;
+    bar.querySelectorAll("[data-planet-subtab]").forEach((btn) => {
+      const id = btn.getAttribute("data-planet-subtab");
+      const on = !moon && !all && id === planetSubtab;
+      btn.classList.toggle("is-active", on || (moon && id === "overview"));
+      btn.setAttribute("aria-selected", on || (moon && id === "overview") ? "true" : "false");
+      if (moon && id !== "overview") btn.hidden = true;
+      else btn.hidden = false;
+    });
+  }
+  const nanite = document.getElementById("planet-nanite-setting");
+  if (nanite) nanite.hidden = moon || all || planetSubtab !== "build";
+  const plan = document.getElementById("planets-plan-section");
+  if (plan) plan.hidden = !(all || (!moon && (planetSubtab === "build" || planetSubtab === "lf")));
+  const detail = document.getElementById("planet-object-detail");
+  if (detail) detail.hidden = all;
+  const title = document.getElementById("planets-title");
+  if (title) {
+    title.textContent = all ? "Plan budów" : planetSubtab === "lf" ? "Plan FŻ" : "Plan budowy eko";
+  }
+  const pid = String(planetsObjectsSelectedId || "");
+  const planet = Object.values((store.api.account && store.api.account.planets) || {}).find(
+    (p) => String(p.id) === pid
   );
-  if (!planet) {
-    box.innerHTML =
-      '<p class="fleets-empty">Brak danych obiektu — odczekaj skan / pasek.</p>';
-    planetObjectDetailShownId = "";
-    planetObjectDetailSig = "";
-    return;
-  }
-  const nextSig = planetObjectDetailSignature(planet);
-  const samePlanet = planetObjectDetailShownId === id;
-  if (!force && samePlanet && nextSig === planetObjectDetailSig && box.querySelector(".object-detail")) {
-    patchPlanetObjectFacts();
-    return;
-  }
-  const scrollPos = samePlanet ? capturePlanetDetailScroll() : null;
+  const buildBadge = moon || all ? "" : laneBadgeText("eco", pid, planet && planet.build_queue);
+  const lfQueue = planet && Array.isArray(planet.lf_building_queue) ? planet.lf_building_queue : [];
+  const lfBadge = moon || all ? "" : laneBadgeText("lf", pid, lfQueue);
+  document.querySelectorAll("[data-subtab-badge]").forEach((el) => {
+    const key = el.getAttribute("data-subtab-badge");
+    let text = "";
+    if (key === "build") text = buildBadge;
+    if (key === "lf") text = lfBadge;
+    if (key === "lf-research") {
+      const view = planetPanelView(planet);
+      text = view && view.research && view.research.length ? String(view.research.length) : "";
+    }
+    el.hidden = !text;
+    el.textContent = text;
+    el.className = "planet-subtab-badge" + (text ? " " + badgeClass(text) : "");
+  });
+}
+
+function planetOverviewHtml(planet) {
   const coords = [planet.galaxy, planet.system, planet.position].join(":");
   const res = planet.resources || {};
   const hourly = planet.hourly || planet.production || {};
@@ -8109,16 +8171,10 @@ function renderPlanetObjectDetail(planetId, opts) {
     planet.fields_used != null || planet.fields_total != null
       ? `${planet.fields_used ?? "?"} / ${planet.fields_total ?? "?"}`
       : "";
-
-  const buildOn = planetBuildOn(planet.id);
-  box.innerHTML =
+  return (
     `<article class="planet-detail object-detail">` +
     `<h3 class="planet-detail-head">` +
     `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
-    `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
-    `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
-    `Budowa` +
-    `</label>` +
     `</h3>` +
     planetQueuePillsHtml(planet.id, queueStatusCtx(store.api.account, planetsSchedule, store.api.dispatch)) +
     `<div class="object-kpi-grid">` +
@@ -8153,29 +8209,230 @@ function renderPlanetObjectDetail(planetId, opts) {
     `</div>` +
     `<div class="object-detail-cols">` +
     `<div class="object-detail-col">` +
+    `<h4>Budynki</h4>` +
+    `<p class="hint object-section-hint">Poziomy z obiektu planety (skan).</p>` +
+    objectLevelRows(planet.buildings, true) +
+    `</div>` +
+    `<div class="object-detail-col">` +
+    `<h4>Statki i obrona</h4>` +
+    objectLevelRows(planet.ships, false) +
+    `</div>` +
+    `</div>` +
+    `</article>`
+  );
+}
+
+function planetBuildHtml(planet) {
+  const coords = [planet.galaxy, planet.system, planet.position].join(":");
+  const buildOn = planetBuildOn(planet.id);
+  return (
+    `<article class="planet-detail object-detail">` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
+    `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
+    `Budowa` +
+    `</label>` +
+    `</h3>` +
     `<h4>Kolejka budowy</h4>` +
     `<p class="hint object-section-hint">Slot 1 = opłacony w grze; 2–5 = koszt przy starcie. Koniec = godzina ukończenia; zostanie = kupka po zapłacie.</p>` +
     frozenQueueHint(planet) +
     queueSlotsHtml(planet) +
     buildGoalsHtml(planet) +
-    `<h4>Badania</h4>` +
-    `<p class="hint object-section-hint">Wspólne dla konta — pełna lista i koszty w zakładce Badania.</p>` +
-    researchQueueHtml(store.api.account) +
+    `</article>`
+  );
+}
+
+function lfQueueOrMissing(planet, rows, emptyText) {
+  if (!planetLfScanned(planet)) {
+    return `<p class="muted object-empty">${escText(lfMissingText())}</p>`;
+  }
+  return lfQueueHtml(rows, emptyText);
+}
+
+function lfLevelsOrMissing(planet) {
+  if (!planetLfScanned(planet)) {
+    return `<p class="muted object-empty">${escText(lfMissingText())}</p>`;
+  }
+  const rows = Array.isArray(planet.lf_building_rows) ? planet.lf_building_rows : [];
+  if (!rows.length && !(planet.lf_buildings && Object.keys(planet.lf_buildings).length)) {
+    return `<p class="muted object-empty">${escText(lfMissingText())}</p>`;
+  }
+  return lfLevelRows(rows, lfMissingText());
+}
+
+function lfGatherHtml(planet) {
+  if (!planetLfScanned(planet)) {
+    return `<p class="planet-lf-gather">${escText(lfMissingText())}</p>`;
+  }
+  const st = lfQueueStatus(planet, planet.id, queueStatusCtx(store.api.account, planetsSchedule, store.api.dispatch));
+  const text = (st && (st.prefix || st.text)) || "—";
+  return `<p class="planet-lf-gather"><b>FŻ zbiera:</b> ${escText(text)}</p>`;
+}
+
+function lfRuleHtml(planet) {
+  const rule = lfFoodHousingState(planet);
+  const cls = rule.missing ? "is-miss" : rule.ok ? "is-ok" : "is-warn";
+  return `<p class="planet-lf-rule ${cls}">${escText(rule.text || lfMissingText())}</p>`;
+}
+
+function planetLfBuildHtml(planet) {
+  const coords = [planet.galaxy, planet.system, planet.position].join(":");
+  const lfOn = !!(planet && planet.lf_autobuild);
+  const scanned = planetLfScanned(planet);
+  return (
+    `<article class="planet-detail object-detail">` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<label class="planet-build-switch planet-lf-switch" title="Autobudowa FŻ na tej planecie">` +
+    `<input type="checkbox" data-planet-lf="${escText(planet.id)}"${lfOn ? " checked" : ""} />` +
+    `FŻ` +
+    `</label>` +
+    `</h3>` +
+    lfRuleHtml(planet) +
+    lfGatherHtml(planet) +
+    `<p class="hint object-section-hint">${scanned ? "odczyt z gry" : lfMissingText()}</p>` +
+    `<h4>Kolejka FŻ</h4>` +
+    lfQueueOrMissing(planet, planet.lf_building_queue, "brak budowy FŻ") +
+    `<h4>Budynki FŻ</h4>` +
+    lfLevelsOrMissing(planet) +
+    `<details class="more">` +
+    `<summary>▸ Więcej FŻ</summary>` +
+    `<button type="button" class="btn calc-btn planets-sync-btn lf-scan-btn" data-lf-scan="${escText(
+      planet.id
+    )}" title="W wolnej chwili: odczyt budynków i badań FŻ tej planety">Skan FŻ</button>` +
+    (scanned ? lfCapsHtml(planet) + lfGoalsHtml(planet) : `<p class="muted">${escText(lfMissingText())}</p>`) +
+    `</details>` +
+    `</article>`
+  );
+}
+
+function planetLfResearchHtml(planet) {
+  const coords = [planet.galaxy, planet.system, planet.position].join(":");
+  const scanned = planetLfScanned(planet);
+  const view = planetPanelView(planet);
+  const rows = (view && view.research) || (Array.isArray(planet.lf_tech_rows) ? planet.lf_tech_rows : []);
+  let list = `<p class="hint">wkrótce</p>`;
+  if (!scanned) {
+    list += `<p class="muted object-empty">${escText(lfMissingText())}</p>`;
+  } else if (!rows.length) {
+    list += `<p class="muted object-empty">brak wybranych technologii</p>`;
+  } else {
+    list += lfTechRowsHtml(planet, "brak wybranych technologii");
+  }
+  return (
+    `<article class="planet-detail object-detail">` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `</h3>` +
+    `<h4>Badania FŻ</h4>` +
+    list +
+    `</article>`
+  );
+}
+
+function renderMoonObjectDetail(moonId) {
+  const box = document.getElementById("planet-object-detail");
+  if (!box) return;
+  const shown = "moon:" + String(moonId || "");
+  const keepScroll = planetObjectDetailShownId === shown;
+  const scrollPos = keepScroll ? capturePlanetDetailScroll() : null;
+  const mid = String(moonId || "");
+  const snapPlanets = Array.isArray(rightRailPlanets) ? rightRailPlanets : [];
+  let moon = null;
+  let parent = null;
+  for (const p of snapPlanets) {
+    if (p && p.moon && String(p.moon.planet_id || "") === mid) {
+      moon = p.moon;
+      parent = p;
+      break;
+    }
+  }
+  const account = store.api.account || {};
+  const stocks = (account.moon_stocks || {})[mid] || {};
+  const ships = stocks.ships || {};
+  const coords = moon
+    ? String(moon.coords || (parent && parent.coords) || "?")
+    : "?";
+  const baseName = (parent && parent.name) || (moon && moon.name) || "Księżyc";
+  const name = String(baseName).includes("(k)") ? baseName : `${baseName} (k)`;
+  const hubId = String(account.active_hub_id || "");
+  const fsId = String(account.hub_fs_target_id || "");
+  const fsEta = Number(account.hub_fs_eta_ts || 0);
+  const badges = [];
+  if (hubId && hubId === mid) badges.push("HUB");
+  if (fsId === mid && fsEta > Date.now() / 1000) badges.push("FS →");
+  box.innerHTML =
+    `<article class="planet-detail object-detail">` +
+    `<h3 class="planet-detail-head">` +
+    `<span>${escText(name)} <span class="muted">[${escText(coords)}] księżyc</span></span>` +
+    (badges.length ? `<span class="muted">${escText(badges.join(" · "))}</span>` : "") +
+    `</h3>` +
+    `<div class="object-kpi-grid">` +
+    `<div class="object-kpi is-metal"><span class="k">Metal</span><span class="v">${fmtNum(stocks.metal)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi is-crystal"><span class="k">Kryształ</span><span class="v">${fmtNum(stocks.crystal)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi is-deut"><span class="k">Deuter</span><span class="v">${fmtNum(stocks.deuterium)}</span><span class="s">na księżycu</span></div>` +
+    `<div class="object-kpi"><span class="k">MT / DT</span><span class="v">${fmtNum(ships["202"] != null ? ships["202"] : ships[202])} / ${fmtNum(ships["203"] != null ? ships["203"] : ships[203])}</span><span class="s">transportery, jeśli znane</span></div>` +
     `</div>` +
-    `<div class="object-detail-col">` +
-    `<h4>Budynki</h4>` +
-    `<p class="hint object-section-hint">Poziomy z obiektu planety (skan).</p>` +
-    objectLevelRows(planet.buildings, true) +
-    `<h4>Statki i obrona</h4>` +
-    objectLevelRows(planet.ships, false) +
-    `</div>` +
-    `</div>` +
-    lifeformsSectionHtml(planet) +
+    `<p class="hint">Księżyc z paska. Kupka z ostatniego skanu huba.</p>` +
     `</article>`;
-  applyBuildGoalDraft(box, planet);
+  planetObjectDetailShownId = shown;
+  planetObjectDetailSig = "";
+  syncPlanetSubtabChrome();
+  if (keepScroll) restorePlanetDetailScroll(scrollPos);
+}
+
+function renderPlanetObjectDetail(planetId, opts) {
+  const box = document.getElementById("planet-object-detail");
+  if (!box) return;
+  syncPlanetSubtabChrome();
+  if (String(planetsSelectedId) === "__all__") {
+    box.innerHTML = "";
+    planetObjectDetailShownId = "__all__";
+    planetObjectDetailSig = "";
+    return;
+  }
+  if (planetsObjectsMoonId) {
+    renderMoonObjectDetail(planetsObjectsMoonId);
+    return;
+  }
+  const force = !!(opts && opts.force);
+  if (!force && planetGoalFormBusy()) return;
+  readBuildGoalDraft(box);
+  const id = String(planetId || "");
+  if (!id || !store.api.account) {
+    box.innerHTML = '<p class="fleets-empty">Wybierz planetę</p>';
+    planetObjectDetailShownId = "";
+    planetObjectDetailSig = "";
+    return;
+  }
+  const planet = Object.values(store.api.account.planets || {}).find(
+    (p) => String(p.id) === id
+  );
+  if (!planet) {
+    box.innerHTML =
+      '<p class="fleets-empty">Brak danych obiektu — odczekaj skan / pasek.</p>';
+    planetObjectDetailShownId = "";
+    planetObjectDetailSig = "";
+    return;
+  }
+  const nextSig = planetObjectDetailSignature(planet);
+  const samePlanet = planetObjectDetailShownId === id;
+  if (!force && samePlanet && nextSig === planetObjectDetailSig && box.querySelector(".object-detail")) {
+    patchPlanetObjectFacts();
+    syncPlanetSubtabChrome();
+    return;
+  }
+  const scrollPos = samePlanet ? capturePlanetDetailScroll() : null;
+  if (planetSubtab === "build") box.innerHTML = planetBuildHtml(planet);
+  else if (planetSubtab === "lf") box.innerHTML = planetLfBuildHtml(planet);
+  else if (planetSubtab === "lf-research") box.innerHTML = planetLfResearchHtml(planet);
+  else box.innerHTML = planetOverviewHtml(planet);
+  if (planetSubtab === "build") applyBuildGoalDraft(box, planet);
   planetObjectDetailShownId = id;
   planetObjectDetailSig = nextSig;
   syncLfScanButtons(store.api.account);
+  syncPlanetSubtabChrome();
   if (scrollPos) restorePlanetDetailScroll(scrollPos);
 }
 
@@ -8230,6 +8487,18 @@ document.addEventListener("change", (ev) => {
       .finally(() => {
         planetsHeavyBusy = false;
       });
+    return;
+  }
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-planet-lf")) {
+    const id = String(el.getAttribute("data-planet-lf") || "");
+    if (!id) return;
+    patchLfGoals({ action: "save", planet_id: id, lf_autobuild: !!el.checked }).then(() => {
+      if (store.api.account) {
+        const live = Object.values(store.api.account.planets || {}).find((p) => String(p.id) === id);
+        if (live) live.lf_autobuild = !!el.checked;
+      }
+      if (store.api.account && isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+    });
     return;
   }
   if (!(el instanceof HTMLInputElement) || !el.hasAttribute("data-planet-build")) return;
@@ -8466,7 +8735,10 @@ function selectChartsPlanet(nextId) {
     planetsObjectsSelectedId = String(nextId);
     planetsObjectsMoonId = "";
   }
+  planetsPlanSig = "";
   renderPlanetsMenu(store.api.account);
+  if (isPlanetsTab()) renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+  syncPlanetSubtabChrome();
   highlightRightRail();
 }
 
@@ -8480,7 +8752,27 @@ document.getElementById("planets-body").addEventListener("click", (ev) => {
 const chartsAllBtn = document.getElementById("charts-all-btn");
 if (chartsAllBtn) {
   chartsAllBtn.addEventListener("click", () => {
+    planetsObjectsMoonId = "";
     selectChartsPlanet("__all__");
+    syncPlanetSubtabChrome();
+    renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+  });
+}
+const planetSubtabsEl = document.getElementById("planet-subtabs");
+if (planetSubtabsEl) {
+  planetSubtabsEl.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-planet-subtab]");
+    if (!btn || planetsObjectsMoonId) return;
+    const next = String(btn.getAttribute("data-planet-subtab") || "overview");
+    savePlanetSubtab(next);
+    if (String(planetsSelectedId) === "__all__" && planetsObjectsSelectedId) {
+      planetsSelectedId = planetsObjectsSelectedId;
+    }
+    planetsPlanSig = "";
+    planetsRenderedFor = "";
+    syncPlanetSubtabChrome();
+    renderPlanetObjectDetail(planetsObjectsSelectedId, { force: true });
+    if (store.api.account) renderPlanetsMenu(store.api.account);
   });
 }
 let researchBoardData = null;
@@ -9628,6 +9920,7 @@ async function openMoonFromRail(moonId, parentId) {
   if (!isPlanetsTab()) showTab("planets");
   await ensurePlanetsObjectTab();
   renderMoonObjectDetail(mid);
+  syncPlanetSubtabChrome();
   highlightRightRail();
 }
 

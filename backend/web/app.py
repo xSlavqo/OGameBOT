@@ -256,6 +256,13 @@ def create_app(runner: Any) -> FastAPI:
             data["expedition_state"] = state
         except Exception:
             data["dispatch_packs"] = []
+        try:
+            from backend.web.tab_payloads import attach_planet_panel
+
+            attach_planet_panel(data, live)
+        except Exception:
+            data["planet_panel"] = {}
+            data["moon_panel"] = {}
         return data
 
     @app.get("/api/account/timeline")

@@ -89,6 +89,62 @@ def _kind_of(row: dict[str, Any] | None) -> str:
     return "building"
 
 
+def _queue_of(row: dict[str, Any] | None) -> str:
+    """Kolejka kroku: buildings / shipyard / lf_buildings / lf_research / research."""
+    item = row or {}
+    queue = str(item.get("queue") or "").strip()
+    if queue:
+        return queue
+    kind = _kind_of(item)
+    if kind == "lf":
+        if str(item.get("kind") or "") == "lf_research":
+            return "lf_research"
+        return "lf_buildings"
+    if kind == "research":
+        return "research"
+    if kind == "ship":
+        return "shipyard"
+    return "buildings"
+
+
+def _fill_plan_row_queues(rows: list[dict[str, Any]]) -> None:
+    """Dopisz queue do przerw i dosyłów z sąsiedniego kroku planu."""
+    last = ""
+    pending: list[dict[str, Any]] = []
+    for row in rows:
+        queue = str(row.get("queue") or "").strip()
+        if queue:
+            for prev in pending:
+                prev["queue"] = queue
+            pending = []
+            last = queue
+            continue
+        if last:
+            row["queue"] = last
+        else:
+            pending.append(row)
+    if pending and last:
+        for prev in pending:
+            prev["queue"] = last
+
+
+def _queue_from_step(step: str) -> str:
+    """Dosył bez kroku osi: FŻ gdy nazwa jest z katalogu Form Życia."""
+    text = str(step or "").strip().lower()
+    if not text:
+        return "buildings"
+    try:
+        from backend.bot.data.lifeforms.catalog import BUILDINGS, TECHNOLOGIES
+    except Exception:
+        return "buildings"
+    for catalog in (BUILDINGS, TECHNOLOGIES):
+        for meta in (catalog or {}).values():
+            name = str((meta or {}).get("name_pl") or (meta or {}).get("name_en") or "").strip().lower()
+            if name and name in text:
+                return "lf_buildings" if catalog is BUILDINGS else "lf_research"
+    return "buildings"
+
+
 def _is_sat(row: dict[str, Any] | None) -> bool:
     item = row or {}
     return _kind_of(item) == "ship" or _int(item.get("item_id")) == _SAT
@@ -457,7 +513,7 @@ def build_plan_list(
                 start_at=start,
                 end_at=end,
                 progress=_progress(start, end, moment),
-                queue=str(item.get("queue") or ""),
+                queue=_queue_of(item),
                 **remain,
             )
         )
@@ -565,6 +621,7 @@ def build_plan_list(
                             "step": str(pack.get("step") or _label(order)),
                         },
                         impact=impact,
+                        queue=_queue_of(order),
                         **remain,
                     )
                 )
@@ -590,6 +647,7 @@ def build_plan_list(
                     start_at=gap_from,
                     end_at=gap_to,
                     gap_reason=reason,
+                    queue=_queue_of(order),
                     **remain,
                 )
             )
@@ -633,6 +691,7 @@ def build_plan_list(
                             "step": str(pack.get("step") or _label(order)),
                         },
                         impact=impact,
+                        queue=_queue_of(order),
                         **remain,
                     )
                 )
@@ -660,7 +719,7 @@ def build_plan_list(
                 end_at=end,
                 cost=_cost(order),
                 source=source,
-                queue=str(order.get("queue") or ""),
+                queue=_queue_of(order),
                 **remain,
             )
         )
@@ -698,9 +757,12 @@ def build_plan_list(
                     "status": status,
                     "step": str(pack.get("step") or ""),
                 },
+                queue=_queue_from_step(str(pack.get("step") or "")),
                 **remain,
             )
         )
+
+    _fill_plan_row_queues(rows)
 
     flying_n = 0
     planned_n = 0

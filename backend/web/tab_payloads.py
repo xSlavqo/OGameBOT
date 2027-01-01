@@ -547,3 +547,243 @@ def research_tab_extra(account: Any, board: dict[str, Any]) -> dict[str, Any]:
         "hub_enabled": bool(getattr(settings, "research_hub_enabled", False)),
     }
     return board
+
+
+_LF_QUEUES = ("lf_buildings", "lf_research")
+_PLANET_SUBTABS = ("overview", "build", "lf", "lf-research")
+_MISSING_LF = "brak danych (skan FŻ)"
+
+
+def plan_row_lane(row: dict[str, Any] | None) -> str:
+    """Wiersz planu: lf albo eco (budowa, stocznia, badania konta)."""
+    item = row if isinstance(row, dict) else {}
+    queue = str(item.get("queue") or "").strip()
+    kind = str(item.get("kind") or "").strip()
+    if queue in _LF_QUEUES or kind in ("lf_building", "lf_research", "lf"):
+        return "lf"
+    what = str(item.get("what") or item.get("step") or "").strip().lower()
+    if what:
+        try:
+            from backend.bot.data.lifeforms.catalog import BUILDINGS, TECHNOLOGIES
+
+            for catalog in (BUILDINGS, TECHNOLOGIES):
+                for meta in (catalog or {}).values():
+                    name = str((meta or {}).get("name_pl") or "").strip().lower()
+                    if name and name in what:
+                        return "lf"
+        except Exception:
+            pass
+    return "eco"
+
+
+def split_plan_rows(plan_list: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """Ta sama lista planu: eko osobno, FŻ osobno."""
+    rows = []
+    if isinstance(plan_list, dict):
+        rows = [row for row in (plan_list.get("rows") or []) if isinstance(row, dict)]
+    eco: list[dict[str, Any]] = []
+    lf: list[dict[str, Any]] = []
+    last_lane = "eco"
+    pending: list[dict[str, Any]] = []
+    for row in rows:
+        lane = plan_row_lane(row)
+        queue = str(row.get("queue") or "").strip()
+        if not queue and str(row.get("kind") or "") in ("gap", "merged", "dispatch"):
+            pending.append(row)
+            continue
+        if pending:
+            for prev in pending:
+                (lf if lane == "lf" else eco).append(prev)
+            pending = []
+        last_lane = lane
+        (lf if lane == "lf" else eco).append(row)
+    for prev in pending:
+        (lf if last_lane == "lf" else eco).append(prev)
+    return {"eco": eco, "lf": lf}
+
+
+def planet_subtabs(*, is_moon: bool = False) -> list[str]:
+    if is_moon:
+        return ["overview"]
+    return list(_PLANET_SUBTABS)
+
+
+def lf_food_housing_status(planet: dict[str, Any] | None) -> dict[str, Any]:
+    """Żywność ma być o 1 poziom wyżej niż Mieszkania. Bez skanu — brak danych."""
+    row = planet if isinstance(planet, dict) else {}
+    scanned = _float(row.get("lf_scanned_at")) > 0
+    race = str(row.get("lf_race") or "").strip()
+    buildings = row.get("lf_buildings") if isinstance(row.get("lf_buildings"), dict) else {}
+    if not scanned or not race:
+        return {
+            "ok": False,
+            "missing": True,
+            "food": None,
+            "housing": None,
+            "text": _MISSING_LF,
+        }
+    try:
+        from backend.bot.data.lifeforms import building_id_for_slot
+    except Exception:
+        return {
+            "ok": False,
+            "missing": True,
+            "food": None,
+            "housing": None,
+            "text": _MISSING_LF,
+        }
+    housing_id = building_id_for_slot(race, 1)
+    food_id = building_id_for_slot(race, 2)
+    if not housing_id or not food_id:
+        return {
+            "ok": False,
+            "missing": True,
+            "food": None,
+            "housing": None,
+            "text": _MISSING_LF,
+        }
+    housing = _int(buildings.get(str(housing_id), buildings.get(housing_id)))
+    food = _int(buildings.get(str(food_id), buildings.get(food_id)))
+    ok = food == housing + 1
+    mark = "✓" if ok else "⚠"
+    text = f"Żywność {food} / Mieszkania {housing} {mark}"
+    if not ok:
+        text = f"Żywność {food} / Mieszkania {housing} — powinno być Żywność = Mieszkania + 1"
+    return {
+        "ok": ok,
+        "missing": False,
+        "food": food,
+        "housing": housing,
+        "text": text,
+    }
+
+
+def _lf_level(buildings: dict[str, Any], tech_id: int) -> int:
+    if str(tech_id) in buildings:
+        return _int(buildings.get(str(tech_id)))
+    return _int(buildings.get(tech_id))
+
+
+def planet_lf_view(planet: dict[str, Any] | None) -> dict[str, Any]:
+    """FŻ planety z cache konta. Puste pole po skanie ≠ zgadywanie."""
+    row = planet if isinstance(planet, dict) else {}
+    scanned = _float(row.get("lf_scanned_at")) > 0
+    race = str(row.get("lf_race") or "").strip()
+    buildings = row.get("lf_buildings") if isinstance(row.get("lf_buildings"), dict) else {}
+    building_rows = [item for item in (row.get("lf_building_rows") or []) if isinstance(item, dict)]
+    tech_rows = [item for item in (row.get("lf_tech_rows") or []) if isinstance(item, dict)]
+    queue = row.get("lf_building_queue")
+    research_queue = row.get("lf_research_queue")
+    missing: list[str] = []
+    if not scanned:
+        missing.extend(["queue", "buildings", "research", "food_housing", "gather"])
+    food = lf_food_housing_status(row)
+    lab_id = 0
+    lab_level = None
+    if scanned and race:
+        try:
+            from backend.bot.data.lifeforms import building_id_for_slot
+
+            lab_id = building_id_for_slot(race, 3)
+            lab_level = _lf_level(buildings, lab_id) if lab_id else None
+        except Exception:
+            lab_level = None
+    elif not scanned:
+        lab_level = None
+    research_levels = []
+    if scanned:
+        for item in tech_rows:
+            if str(item.get("state") or "selected") != "selected":
+                continue
+            if _int(item.get("tech_id") or item.get("id")) <= 0:
+                continue
+            research_levels.append(
+                {
+                    "slot": _int(item.get("slot")),
+                    "tech_id": _int(item.get("tech_id") or item.get("id")),
+                    "name": str(item.get("name") or ""),
+                    "level": _int(item.get("level")),
+                    "race": str(item.get("race") or ""),
+                }
+            )
+    # None po skanie = kolejka wolna (bot tak zapisuje pustą kolejkę).
+    queue_rows = queue if isinstance(queue, list) else []
+    research_queue_rows = research_queue if isinstance(research_queue, list) else []
+    buildings_missing = (not scanned) or (scanned and race and not buildings and not building_rows)
+    research_missing = not scanned
+    return {
+        "scanned": scanned,
+        "scanned_at": _float(row.get("lf_scanned_at")) or None,
+        "race": race,
+        "race_name": str(row.get("lf_race_name") or ""),
+        "queue": queue_rows,
+        "queue_idle": scanned and not queue_rows,
+        "queue_missing": (not scanned),
+        "research_queue": research_queue_rows,
+        "research_queue_missing": (not scanned),
+        "buildings": building_rows,
+        "buildings_missing": buildings_missing,
+        "research": research_levels,
+        "research_missing": research_missing,
+        "food_housing": food,
+        "lab_level": lab_level,
+        "lab_target": _int(row.get("lf_target_lab")) if row.get("lf_target_lab") is not None else None,
+        "autobuild": bool(row.get("lf_autobuild")),
+        "missing": missing,
+        "missing_text": _MISSING_LF,
+    }
+
+
+def planet_subtab_badge(
+    *,
+    lane: str,
+    plan_rows: list[dict[str, Any]] | None = None,
+    queue: list[dict[str, Any]] | None = None,
+) -> str:
+    """Krótki stan na podzakładce: W TOKU / czeka na dosył / …"""
+    live = [row for row in (queue or []) if isinstance(row, dict)]
+    if live:
+        return "W TOKU"
+    rows = [row for row in (plan_rows or []) if isinstance(row, dict)]
+    for row in rows:
+        if str(row.get("kind") or "") == "running" or str(row.get("state") or "") == "W TOKU":
+            return "W TOKU"
+    for row in rows:
+        state = str(row.get("state") or "")
+        status = str((row.get("dispatch") or {}).get("status") or "")
+        if state == "CZEKA NA DOSYŁ" or status == "planowany":
+            return "czeka na dosył"
+        if state == "DOSYŁ LECI" or status == "leci":
+            return "leci"
+        if "bez pokrycia" in str(row.get("gap_reason") or row.get("what") or ""):
+            return "bez pokrycia"
+    if lane == "lf" and not rows:
+        return ""
+    return ""
+
+
+def attach_planet_panel(data: dict[str, Any], account: Any = None) -> dict[str, Any]:
+    """Dopisz widok podzakładek z już wczytanego konta. Bez nowego skanu."""
+    planets = data.get("planets") if isinstance(data.get("planets"), dict) else {}
+    moons = data.get("moons") if isinstance(data.get("moons"), dict) else {}
+    panel: dict[str, Any] = {}
+    for pid, row in planets.items():
+        if not isinstance(row, dict):
+            continue
+        view = planet_lf_view(row)
+        view["id"] = str(pid)
+        view["name"] = str(row.get("name") or "")
+        view["subtabs"] = planet_subtabs(is_moon=False)
+        view["is_moon"] = False
+        panel[str(pid)] = view
+    moon_panel: dict[str, Any] = {}
+    for mid, row in moons.items():
+        moon_panel[str(mid)] = {
+            "id": str(mid),
+            "is_moon": True,
+            "subtabs": planet_subtabs(is_moon=True),
+            "name": str((row or {}).get("name") or "") if isinstance(row, dict) else "",
+        }
+    data["planet_panel"] = panel
+    data["moon_panel"] = moon_panel
+    return data

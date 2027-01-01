@@ -150,12 +150,26 @@
               <span id="planets-limit" class="planets-limit">—</span>
               <span id="planets-source" class="pill">—</span>
             </div>
-            <label class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
-              Nanity gdy eko &gt;
-              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-              min
-            </label>
           </header>
+          <div class="planets-subhead">
+            <button type="button" id="charts-all-btn" class="charts-all-btn" data-planets-id="__all__" title="Suma wszystkich planet">
+              Razem (suma planet)
+            </button>
+            <div id="planet-subtabs" class="chrome-tabs chrome-subtabs planet-subtabs" role="tablist" aria-label="Podzakładki planety">
+              <button type="button" class="chrome-tab planet-subtab is-active" role="tab" data-planet-subtab="overview" aria-selected="true">
+                Przegląd
+              </button>
+              <button type="button" class="chrome-tab planet-subtab" role="tab" data-planet-subtab="build" aria-selected="false">
+                Budowa <span class="planet-subtab-badge" data-subtab-badge="build" hidden></span>
+              </button>
+              <button type="button" class="chrome-tab planet-subtab" role="tab" data-planet-subtab="lf" aria-selected="false">
+                Budowa FŻ <span class="planet-subtab-badge" data-subtab-badge="lf" hidden></span>
+              </button>
+              <button type="button" class="chrome-tab planet-subtab" role="tab" data-planet-subtab="lf-research" aria-selected="false">
+                Badania FŻ <span class="planet-subtab-badge" data-subtab-badge="lf-research" hidden></span>
+              </button>
+            </div>
+          </div>
           <p class="hint">Szczegóły wybranej planety albo księżyca z prawego paska.</p>
           <div class="planets-objects-layout">
             <div id="planets-list" class="planets-list planets-list-wide" hidden aria-hidden="true" aria-label="Lista planet">
@@ -165,12 +179,14 @@
               <p class="fleets-empty">Wybierz planetę</p>
             </div>
           </div>
-          <section class="planets-charts-section planets-panel" aria-label="Wykresy">
+          <label id="planet-nanite-setting" class="planets-roi-setting" hidden title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
+            Nanity gdy eko &gt;
+            <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+            min
+          </label>
+          <section class="planets-charts-section planets-panel" id="planets-plan-section" aria-label="Wykresy" hidden>
             <header class="settings-head pane-head">
               <h2 id="planets-title">Plan budów</h2>
-              <button type="button" id="charts-all-btn" class="charts-all-btn" data-planets-id="__all__" title="Suma wszystkich planet">
-                Razem (suma planet)
-              </button>
             </header>
             <p id="planets-note" class="hint">Lista planu z osi bota. Surowce z paska aktywnej planety (co 5 s).</p>
             <div id="planets-body" class="stats-body planets-body">
@@ -744,9 +760,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/icons.js?v=tabs6"></script>
-  <script src="/js/clock.js?v=tabs6"></script>
-  <script src="/js/store.js?v=tabs6"></script>
+  <script src="/js/icons.js?v=tabs7"></script>
+  <script src="/js/clock.js?v=tabs7"></script>
+  <script src="/js/store.js?v=tabs7"></script>
   <script src="/js/panel.js?v=tabs7"></script>
 </body>
 </html>
