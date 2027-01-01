@@ -123,6 +123,8 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_use_cargo_cap": True,
     # zapas, gdy ranking TOP1 jeszcze nieodczytany
     "expedition_top1_points": 100000000,
+    # Skan rankingu TOP1. Wyłączone = cel ładowni z najwyższego progu.
+    "expedition_top1_scan": False,
     "expedition_lf_resource_bonus_pct": 0.0,
     # jednorazowy skan zakładki Badania — po skanie bot wyłącza
     "research_scan_now": False,

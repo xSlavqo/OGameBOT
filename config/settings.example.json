@@ -64,6 +64,7 @@
   "expedition_scan_messages_now": false,
   "expedition_use_cargo_cap": true,
   "expedition_top1_points": 100000000,
+  "expedition_top1_scan": false,
   "expedition_lf_resource_bonus_pct": 0.0,
   "eventbox_interval_min_m": 10.0,
   "eventbox_interval_max_m": 15.0,

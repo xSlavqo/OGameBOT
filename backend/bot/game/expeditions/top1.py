@@ -29,6 +29,8 @@ _NAME_RE = re.compile(
 )
 
 _retry_at = 0.0
+# Najwyższy próg cargo_base_from_top1 (znaleziska 5 mln).
+TOP1_MAX_POINTS = 100_000_000
 
 
 def top1_path() -> Path:
@@ -83,8 +85,22 @@ def fallback_top1_points() -> int:
         return 0
 
 
+def top1_scan_enabled() -> bool:
+    from backend.bot.core.state.settings import as_bool
+
+    return as_bool(getattr(settings, "expedition_top1_scan", False), False)
+
+
 def effective_top1() -> dict[str, Any]:
-    """Ranking z pliku; gdy brak — ręczna wartość z ustawień."""
+    """Ranking z pliku; gdy skan wyłączony — najwyższy próg."""
+    if not top1_scan_enabled():
+        return {
+            "points": TOP1_MAX_POINTS,
+            "at": 0.0,
+            "date": "",
+            "name": "",
+            "source": "najwyższy próg (ręcznie)",
+        }
     row = load_top1()
     points = 0
     try:
@@ -138,6 +154,8 @@ def remember_top1(points: int, *, name: str = "", now: float | None = None) -> d
 def tick_top1_scan(context) -> dict[str, Any]:
     """Raz na dobę: Statystyki → punkty gracza nr 1."""
     global _retry_at
+    if not top1_scan_enabled():
+        return {"ok": True, "reason": "off"}
     now = time.time()
     if top1_fresh_today():
         return {"ok": True, "reason": "fresh"}

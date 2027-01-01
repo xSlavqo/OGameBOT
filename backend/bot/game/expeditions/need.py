@@ -320,6 +320,7 @@ def need_inputs(account: Any) -> dict[str, Any]:
                 getattr(settings, "expedition_lf_resource_bonus_pct", 0.0) or 0.0
             ),
             "continuous_fs_expo_moon_id": str(getattr(settings, "continuous_fs_expo_moon_id", "") or ""),
+            "expedition_top1_scan": bool(getattr(settings, "expedition_top1_scan", False)),
         },
     }
 

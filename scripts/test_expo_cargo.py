@@ -27,7 +27,13 @@ from backend.bot.game.expeditions.compose import (
 )
 from backend.bot.game.expeditions.found import add_found_ships, load_found, on_fs_depart
 from backend.bot.game.expeditions.need import fs_keep_from_gap, refresh_expo_need
-from backend.bot.game.expeditions.top1 import parse_top1_from_html, remember_top1
+from backend.bot.game.expeditions.top1 import (
+    TOP1_MAX_POINTS,
+    effective_top1,
+    parse_top1_from_html,
+    remember_top1,
+    tick_top1_scan,
+)
 from backend.bot.game.fleet_watch import store as fleet_store
 
 EXPO = "moon-expo"
@@ -257,6 +263,42 @@ def test_found_dt_return_reduces_missing() -> None:
     assert int((after.get("keep") or {}).get(203) or 0) < int((before.get("keep") or {}).get(203) or 0)
 
 
+def test_top1_scan_off_uses_max_threshold() -> None:
+    from unittest.mock import patch
+
+    settings.expedition_top1_scan = False
+    remember_top1(12_000, name="Mały", now=time.time())
+    row = effective_top1()
+    assert int(row.get("points") or 0) == TOP1_MAX_POINTS, row
+    assert str(row.get("source") or "") == "najwyższy próg (ręcznie)", row
+    with_pf = fleet_cargo_target(
+        top1_points=int(row.get("points") or 0),
+        player_class=CLASS,
+        economy_speed=ECO,
+        has_pathfinder=True,
+        lf_bonus_pct=0.0,
+    )
+    without = fleet_cargo_target(
+        top1_points=int(row.get("points") or 0),
+        player_class=CLASS,
+        economy_speed=ECO,
+        has_pathfinder=False,
+        lf_bonus_pct=0.0,
+    )
+    assert with_pf == 150_000_000, with_pf
+    assert without == 75_000_000, without
+    called = {"n": 0}
+
+    def _boom(*_args, **_kwargs):
+        called["n"] += 1
+        raise AssertionError("skan TOP1 wyłączony — nie wchodzimy w ranking")
+
+    with patch("backend.bot.game.nav.left.go_to_highscore", side_effect=_boom):
+        out = tick_top1_scan(None)
+    assert out.get("reason") == "off", out
+    assert called["n"] == 0
+
+
 def test_top1_from_ranking_html() -> None:
     html = """
     <table id="ranks">
@@ -385,6 +427,7 @@ def main() -> None:
     test_expo_need_is_wave_target_not_last_flight()
     test_missing_capacity_example_1800_dt()
     test_found_dt_return_reduces_missing()
+    test_top1_scan_off_uses_max_threshold()
     test_top1_from_ranking_html()
     test_found_counter_sums_and_resets_only_on_expo_moon()
     test_pathfinders_from_fs_make_full_wave_target()

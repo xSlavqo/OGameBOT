@@ -50,6 +50,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_between_min_s",
     "expedition_between_max_s",
     "expedition_scan_messages_now",
+    "expedition_top1_scan",
     "research_scan_now",
     "research_hub_enabled",
     "research_lab_planet_id",
@@ -150,6 +151,7 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_between_min_s": float(settings.expedition_between_min_s or 2),
         "expedition_between_max_s": float(settings.expedition_between_max_s or 2),
         "expedition_scan_messages_now": bool(settings.expedition_scan_messages_now),
+        "expedition_top1_scan": bool(getattr(settings, "expedition_top1_scan", False)),
         "research_scan_now": bool(settings.research_scan_now),
         "research_hub_enabled": bool(getattr(settings, "research_hub_enabled", False)),
         "research_lab_planet_id": str(getattr(settings, "research_lab_planet_id", "") or ""),
@@ -302,6 +304,9 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "expedition_scan_messages_now":
         settings.expedition_scan_messages_now = as_bool(raw, False)
+        return
+    if key == "expedition_top1_scan":
+        settings.expedition_top1_scan = as_bool(raw, False)
         return
     if key == "research_scan_now":
         settings.research_scan_now = as_bool(raw, False)

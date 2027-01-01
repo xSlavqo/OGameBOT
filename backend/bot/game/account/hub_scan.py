@@ -8,6 +8,9 @@ from typing import Any
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account.hub_resolve import get_active_hub_id, own_moon_index, pid_is_own_moon
 from backend.bot.log import logger
+
+_BAR_LOG_GAP_S = 60.0
+_bar_log_at: dict[str, float] = {}
 from backend.bot.game.account.model import (
     Account,
     copy_hub_stock,
@@ -218,13 +221,11 @@ def save_from_bar(data: dict[str, Any] | None, *, source: str = "pasek") -> bool
         at=scan_at,
         source=source,
     )
-    from backend.bot.game.account.freshness import log_hub_scan
-
-    log_hub_scan(
+    _log_bar_or_hub(
         pid,
         scan_at,
         accepted=bool(ok),
-        reason=f"moduł {source}" if ok else f"zapis odrzucony ({source})",
+        source=source,
     )
     try:
         from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
@@ -235,6 +236,43 @@ def save_from_bar(data: dict[str, Any] | None, *, source: str = "pasek") -> bool
     if ok:
         _clear_needs_sync_after_bar(pid)
     return ok
+
+
+def _log_bar_or_hub(pid: str, scan_at: float, *, accepted: bool, source: str) -> None:
+    """Pasek: raz na minutę. „skan huba” tylko gdy id = aktualny hub FS."""
+    now = time.time()
+    last = float(_bar_log_at.get(pid) or 0)
+    if now - last < _BAR_LOG_GAP_S:
+        return
+    _bar_log_at[pid] = now
+    hub = ""
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+        if continuous_fs_on():
+            hub = str(current_fs_hub_id() or "")
+    except Exception:
+        hub = ""
+    if hub and pid == hub:
+        from backend.bot.game.account.freshness import log_hub_scan
+
+        log_hub_scan(
+            pid,
+            scan_at,
+            accepted=accepted,
+            reason=f"moduł {source}" if accepted else f"zapis odrzucony ({source})",
+        )
+        return
+    name = pid
+    try:
+        from backend.bot.game.account.store import load_account
+
+        moon = load_account().moon(pid)
+        if moon is not None:
+            name = str(getattr(moon, "name", "") or pid)
+    except Exception:
+        name = pid
+    logger.info("pasek księżyca %s %s", name, pid)
 
 
 def _clear_needs_sync_after_bar(pid: str) -> None:

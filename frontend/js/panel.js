@@ -3429,8 +3429,12 @@ function renderExpoNeed(need) {
     </section>
     <section class="expo-need-card panel-card">
       <h3>Cel ładowni</h3>
-      <p>TOP1: <b>${esc(String(data.top1_points || 0))}</b>
-        <span class="expo-need-meta">(${esc(data.top1_date || data.top1_source || "zapas")})</span></p>
+      <p>${
+        String(data.top1_source || "") === "najwyższy próg (ręcznie)"
+          ? "TOP1: najwyższy próg (ręcznie)"
+          : `TOP1: <b>${esc(String(data.top1_points || 0))}</b>
+        <span class="expo-need-meta">(${esc(data.top1_date || data.top1_source || "zapas")})</span>`
+      }</p>
       <p>Z Pionierem: ${esc(fmtMln(data.target_with_pathfinder))} mln ·
          bez Pioniera: ${esc(fmtMln(data.target_without_pathfinder))} mln</p>
       <p>Ostatnia fala: ${esc(fmtMln(data.last_wave_cargo))} mln ·

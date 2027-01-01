@@ -157,17 +157,65 @@ def hub_stock(account: Account, hub: Any | None) -> dict[str, int]:
     }
 
 
-def hub_reserve() -> dict[str, int]:
-    return {
-        "metal": max(0, int(getattr(settings, "dispatch_reserve_metal", 0) or 0)),
-        "crystal": max(0, int(getattr(settings, "dispatch_reserve_crystal", 0) or 0)),
-        "deuterium": max(0, int(getattr(settings, "dispatch_reserve_deuterium", 0) or 0)),
-    }
+def _fs_keep_deuterium(hub_id: str, account: Any | None = None) -> int:
+    """Deuter, który ma zostać na księżycu huba przy ciągłym FS."""
+    hid = str(hub_id or "").strip()
+    if not hid:
+        return 0
+    from backend.bot.game.fleet.continuous_fs import (
+        EXPO_MOON_DEUT_FALLBACK,
+        EXPO_WAVE_KEEP,
+        SECOND_MOON_DEUT,
+        continuous_fs_on,
+        estimate_wave_deut_info,
+    )
+
+    if not continuous_fs_on():
+        return 0
+    expo = str(getattr(settings, "continuous_fs_expo_moon_id", "") or "").strip()
+    if hid != expo:
+        return SECOND_MOON_DEUT
+    wave = 0
+    try:
+        from backend.bot.game.expeditions.need import load_expo_need
+
+        wave = int((load_expo_need() or {}).get("wave_d") or 0)
+    except Exception:
+        wave = 0
+    if wave <= 0 and account is not None:
+        slots = int(getattr(settings, "expedition_slots_limit", 0) or 0) or 16
+        try:
+            wave, _src = estimate_wave_deut_info(account, expo, slots)
+        except Exception:
+            wave = 0
+    if wave <= 0:
+        return EXPO_MOON_DEUT_FALLBACK
+    return max(0, int(wave)) * EXPO_WAVE_KEEP
+
+
+def hub_reserve(hub_id: str = "", account: Any | None = None) -> dict[str, int]:
+    metal = max(0, int(getattr(settings, "dispatch_reserve_metal", 0) or 0))
+    crystal = max(0, int(getattr(settings, "dispatch_reserve_crystal", 0) or 0))
+    deuterium = max(0, int(getattr(settings, "dispatch_reserve_deuterium", 0) or 0))
+    hid = str(hub_id or "").strip()
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+        if continuous_fs_on():
+            if not hid:
+                hid = current_fs_hub_id(account)
+            keep = _fs_keep_deuterium(hid, account)
+            if keep > 0:
+                deuterium = keep
+    except Exception:
+        pass
+    return {"metal": metal, "crystal": crystal, "deuterium": deuterium}
 
 
 def hub_pool(account: Account, hub: Any | None) -> dict[str, int]:
     stock = hub_stock(account, hub)
-    reserve = hub_reserve()
+    hid = str(getattr(hub, "id", "") or "") if hub is not None else ""
+    reserve = hub_reserve(hid, account=account)
     return {key: max(0, int(stock[key]) - int(reserve[key])) for key in _RES}
 
 

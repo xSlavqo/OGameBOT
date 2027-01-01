@@ -20,7 +20,8 @@ from backend.bot.log import logger
 
 _WINDOW_S = 120 * 60
 _FILL_GUARD = 24
-_REFRESH_S = 180.0
+_REFRESH_S = 60.0
+_fallback_logged = ""
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -575,18 +576,18 @@ def demand_inputs(account: Any) -> dict[str, Any]:
     """Godziny i stan wejścia, z którego liczono plan."""
     planets: dict[str, Any] = {}
     for pid, planet in (getattr(account, "planets", None) or {}).items():
+        goals = []
+        for goal in getattr(planet, "build_goals", None) or []:
+            if isinstance(goal, dict):
+                goals.append({"id": goal.get("id"), "to": goal.get("to")})
         planets[str(pid)] = {
-            "resources_at": float(getattr(planet, "resources_at", 0) or 0),
-            "bar_at": float(getattr(planet, "bar_at", 0) or 0),
             "supplies_at": float(getattr(planet, "supplies_at", 0) or 0),
             "lf_scanned_at": float(getattr(planet, "lf_scanned_at", 0) or 0),
-            "metal": int(getattr(planet, "metal", 0) or 0),
-            "crystal": int(getattr(planet, "crystal", 0) or 0),
-            "deuterium": int(getattr(planet, "deuterium", 0) or 0),
             "buildings": {
                 str(key): int(value or 0)
                 for key, value in (getattr(planet, "buildings", None) or {}).items()
             },
+            "build_goals": goals,
             "build_queue": _queue_sig(getattr(planet, "build_queue", None)),
             "ship_queue": _queue_sig(getattr(planet, "ship_queue", None)),
             "lf_building_queue": _queue_sig(getattr(planet, "lf_building_queue", None)),
@@ -623,45 +624,85 @@ def demand_inputs(account: Any) -> dict[str, Any]:
     }
 
 
+def hub_snapshot(account: Any) -> dict[str, Any]:
+    """Hub i pula jak na karcie Dosył: w locie cel FS + ładunek, minus rezerwa."""
+    empty = {
+        "id": "",
+        "flying": False,
+        "available_at": 0.0,
+        "stock": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "pool": {"metal": 0, "crystal": 0, "deuterium": 0},
+    }
+    try:
+        from backend.bot.game.account.dispatch import plan_hub
+        from backend.bot.game.account.hub_queue import hub_pool, hub_stock
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+
+        hub = plan_hub(account)
+        hid = ""
+        if continuous_fs_on():
+            hid = current_fs_hub_id(account)
+        if hub is not None:
+            hid = str(getattr(hub, "id", "") or hid)
+        if not hid:
+            return empty
+        stock = hub_stock(account, hub)
+        pool = hub_pool(account, hub)
+        flying = bool(getattr(hub, "flying", False)) if hub is not None else False
+        land_at = float(getattr(hub, "land_at", 0) or 0) if hub is not None else 0.0
+        return {
+            "id": hid,
+            "flying": flying,
+            "available_at": land_at if flying else 0.0,
+            "stock": {key: int(stock.get(key) or 0) for key in _RES},
+            "pool": {key: int(pool.get(key) or 0) for key in _RES},
+        }
+    except Exception:
+        return empty
+
+
 def _fs_hub_inputs(account: Any) -> dict[str, Any]:
-    """Confirm FS i kupka księżyca huba — plan sprzed confirm jest stary."""
+    """Stan FS i hub (w locie = cel lotu). Kupka z paska nie unieważnia planu."""
     empty = {
         "phase": "",
         "standing_id": "",
+        "dest_id": "",
+        "fleet_id": "",
         "ships_confirmed": False,
         "confirmed_at": 0.0,
         "landed_at": 0.0,
+        "eta": 0.0,
         "hub_id": "",
-        "metal": 0,
-        "crystal": 0,
-        "deuterium": 0,
-        "at": 0.0,
-        "ships_at": 0.0,
+        "flying": False,
+        "available_at": 0.0,
     }
     try:
-        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
+        from backend.bot.game.fleet.continuous_fs import (
+            continuous_fs_on,
+            current_fs_hub_id,
+            cycle_state,
+        )
 
         if not continuous_fs_on():
             return empty
         state = cycle_state()
     except Exception:
         return empty
-    standing = str(state.get("standing_id") or "")
-    moon = None
-    if standing and hasattr(account, "moon"):
-        moon = account.moon(standing)
+    snap = hub_snapshot(account)
+    flying = str(state.get("phase") or "") == "flying"
+    eta = float(state.get("eta") or 0)
     return {
         "phase": str(state.get("phase") or ""),
-        "standing_id": standing,
+        "standing_id": str(state.get("standing_id") or ""),
+        "dest_id": str(state.get("dest_id") or state.get("sent_dest_id") or ""),
+        "fleet_id": str(state.get("fleet_id") or state.get("cargo_fleet_id") or ""),
         "ships_confirmed": bool(state.get("ships_confirmed")),
         "confirmed_at": float(state.get("confirmed_at") or 0),
         "landed_at": float(state.get("landed_at") or 0),
-        "hub_id": standing,
-        "metal": int(getattr(moon, "metal", 0) or 0) if moon is not None else 0,
-        "crystal": int(getattr(moon, "crystal", 0) or 0) if moon is not None else 0,
-        "deuterium": int(getattr(moon, "deuterium", 0) or 0) if moon is not None else 0,
-        "at": float(getattr(moon, "at", 0) or 0) if moon is not None else 0.0,
-        "ships_at": float(getattr(moon, "ships_at", 0) or 0) if moon is not None else 0.0,
+        "eta": eta,
+        "hub_id": str(snap.get("id") or current_fs_hub_id(account) or ""),
+        "flying": flying,
+        "available_at": eta if flying else 0.0,
     }
 
 
@@ -791,6 +832,7 @@ def build_demand_file(
         "limit": int(limit),
         "include_lf": bool(include_lf),
         "inputs": demand_inputs(account),
+        "hub": hub_snapshot(account),
         "planets": planets_out,
         "painted": _json_safe(painted),
     }
@@ -827,6 +869,8 @@ def demand_stale_reason(
     current = demand_inputs(account)
     if stored != current:
         return "wejście nowsze niż plik"
+    if time.time() - computed_at > _REFRESH_S:
+        return "plik starszy niż 60 s"
     try:
         from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
 
@@ -897,6 +941,7 @@ def painted_from_file_or_plan(
     include_lf: bool = True,
 ) -> dict[str, Any]:
     """Dosył i panel: najpierw plik, przy braku/starości stary plan_account()."""
+    global _fallback_logged
     from backend.bot.game.account.orchestrator import plan_account
 
     data = load_planet_demand()
@@ -904,9 +949,13 @@ def painted_from_file_or_plan(
     if not reason:
         painted = data.get("painted")
         if isinstance(painted, dict):
+            _fallback_logged = ""
             return painted
         reason = "brak planu w pliku"
-    logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
+    key = f"{who}|{reason}"
+    if key != _fallback_logged:
+        logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
+        _fallback_logged = key
     return plan_account(
         account,
         limit=limit,

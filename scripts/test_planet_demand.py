@@ -21,6 +21,7 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.demand import (
     demand_path,
+    demand_stale_reason,
     load_planet_demand,
     painted_from_file_or_plan,
     planet_demand_line,
@@ -181,8 +182,7 @@ def test_stale_file_falls_back_with_log() -> None:
     refresh_planet_demand(live, trips=[], now=now)
     planet = live.planet(PLANET)
     assert planet is not None
-    planet.resources_at = now + 30
-    planet.metal = int(planet.metal) + 50_000
+    planet.build_queue = [{"id": 1, "to": 12, "end": now + 600}]
     logs: list[str] = []
 
     def _catch(message, *args, **_kwargs):
@@ -190,10 +190,36 @@ def test_stale_file_falls_back_with_log() -> None:
         logs.append(text)
 
     with patch("backend.bot.game.account.demand.logger.info", side_effect=_catch):
-        painted = painted_from_file_or_plan(live, who="dosył", trips=[], now=now + 31)
+        painted = painted_from_file_or_plan(live, who="dosył", trips=[], now=now + 1)
+        painted_from_file_or_plan(live, who="dosył", trips=[], now=now + 2)
     assert painted.get("dispatch") is not None
-    assert any("fallback plan_account" in row and "dosył" in row for row in logs), logs
+    fallbacks = [row for row in logs if "fallback plan_account" in row and "dosył" in row]
+    assert len(fallbacks) == 1, logs
     assert any("wejście nowsze niż plik" in row for row in logs), logs
+
+
+def test_catch_up_and_bar_do_not_stale_file() -> None:
+    _use_temp()
+    live = store.load_account()
+    now = time.time()
+    refresh_planet_demand(live, trips=[], now=now)
+    planet = live.planet(PLANET)
+    assert planet is not None
+    planet.resources_at = now + 30
+    planet.bar_at = now + 30
+    planet.metal = int(planet.metal) + 50_000
+    planet.crystal = int(planet.crystal) + 10_000
+    assert demand_stale_reason(load_planet_demand(), live) == ""
+    logs: list[str] = []
+
+    def _catch(message, *args, **_kwargs):
+        text = str(message) % args if args else str(message)
+        logs.append(text)
+
+    with patch("backend.bot.game.account.demand.logger.info", side_effect=_catch):
+        painted = painted_from_file_or_plan(live, who="panel", trips=[], now=now + 31)
+    assert painted.get("dispatch") is not None
+    assert not any("fallback plan_account" in row for row in logs), logs
 
 
 def test_tick_refreshes_when_input_changes() -> None:
@@ -517,6 +543,7 @@ def main() -> None:
     test_file_matches_plan_account()
     test_dispatch_reads_file()
     test_stale_file_falls_back_with_log()
+    test_catch_up_and_bar_do_not_stale_file()
     test_tick_refreshes_when_input_changes()
     test_long_mine_pack_includes_sats()
     test_kielbaskowo_topup_not_storage_clip()

@@ -19,7 +19,10 @@ begin_test_settings()
 from backend.bot.core.state.settings import settings
 from backend.bot.game.account import store
 from backend.bot.game.account.dispatch import dispatch_board, find_dispatch_origin
-from backend.bot.game.account.hub_queue import hub_pool, hub_stock
+from backend.bot.game.account.demand import hub_snapshot, refresh_planet_demand
+from backend.bot.game.account.hub_queue import hub_pool, hub_reserve, hub_stock
+from backend.bot.game.account.hub_scan import save_from_bar
+from backend.bot.game.fleet.continuous_fs import SECOND_MOON_DEUT
 from backend.bot.game.account.orchestrator import plan_account
 from backend.bot.game.fleet import continuous_fs as cont_fs
 from backend.bot.game.fleet.continuous_fs import (
@@ -276,13 +279,26 @@ def test_flying_pool_is_cargo_plus_dest_moon() -> None:
         assert stock["crystal"] == CARGO_K + DEST_K, stock
         assert stock["deuterium"] == CARGO_D + DEST_D, stock
         pool = hub_pool(live, hub)
+        reserve = hub_reserve(hub.id, account=live)
         assert pool["metal"] == stock["metal"]
+        assert int(reserve["deuterium"]) == SECOND_MOON_DEUT, reserve
+        assert pool["deuterium"] == max(0, stock["deuterium"] - SECOND_MOON_DEUT), pool
         board = dispatch_board(live, trips=[], painted=plan_account(live, trips=[]))
         shown = board.get("hub") or {}
         assert shown.get("flying") is True
         assert int(shown.get("metal") or 0) == CARGO_M + DEST_M
+        assert int(shown.get("pool_deuterium") or 0) == pool["deuterium"]
         assert "ładunek FS + kupka" in str(shown.get("pool_label") or "")
         assert str(shown.get("cargo_source") or "") == "eventlista"
+        data = refresh_planet_demand(live, trips=[], now=time.time())
+        hub_row = data.get("hub") or hub_snapshot(live)
+        assert str(hub_row.get("id") or "") == MOON_002, hub_row
+        assert bool(hub_row.get("flying")) is True
+        assert abs(float(hub_row.get("available_at") or 0) - float(shown.get("land_at") or 0)) < 1.0
+        assert int((hub_row.get("pool") or {}).get("metal") or 0) == int(shown.get("pool_metal") or 0)
+        assert int((hub_row.get("pool") or {}).get("deuterium") or 0) == int(shown.get("pool_deuterium") or 0)
+        fs_hub = ((data.get("inputs") or {}).get("fs_hub") or {})
+        assert str(fs_hub.get("hub_id") or "") == MOON_002, fs_hub
     finally:
         _restore_settings(snap)
 
@@ -440,6 +456,35 @@ def test_two_stacjonuj_rows_use_fs_cargo_only() -> None:
         _restore_settings(snap)
 
 
+def test_bar_of_other_moon_is_not_hub_scan() -> None:
+    begin_test_settings()
+    snap = _save_settings()
+    logs: list[str] = []
+
+    def _catch(message, *args, **_kwargs):
+        text = str(message) % args if args else str(message)
+        logs.append(text)
+
+    try:
+        _use_temp(_account_raw())
+        _enable()
+        live = store.load_account()
+        cont_fs._ram_state = dict(live.continuous_fs_state or {})
+        from unittest.mock import patch
+
+        with patch("backend.bot.game.account.hub_scan.logger.info", side_effect=_catch), patch(
+            "backend.bot.game.account.freshness.logger.info", side_effect=_catch
+        ):
+            assert save_from_bar(
+                {"id": MOON_005, "metal": 0, "crystal": 0, "deuterium": 500_000},
+                source="pasek",
+            )
+        assert any("pasek księżyca" in row and MOON_005 in row for row in logs), logs
+        assert not any("skan huba" in row for row in logs), logs
+    finally:
+        _restore_settings(snap)
+
+
 def test_dispatch_does_not_send_before_landing() -> None:
     begin_test_settings()
     snap = _save_settings()
@@ -460,6 +505,7 @@ def main() -> None:
     try:
         test_parse_fs_delivery_from_eventlist_html()
         test_flying_pool_is_cargo_plus_dest_moon()
+        test_bar_of_other_moon_is_not_hub_scan()
         test_004_waits_for_fs_landing()
         test_form_cargo_saved_and_beats_eventlist()
         test_dispatch_does_not_send_before_landing()
