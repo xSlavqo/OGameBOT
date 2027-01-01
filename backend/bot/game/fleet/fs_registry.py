@@ -450,6 +450,12 @@ def boot_fs_registry() -> dict[str, Any]:
     reset_registry_memory()
     load_registry()
     try:
+        from backend.bot.game.account.fleet_stock import migrate_fleet_positions
+
+        migrate_fleet_positions()
+    except Exception as exc:
+        logger.debug("migracja fleet_positions: %s", exc)
+    try:
         from backend.bot.game.fleet.continuous_fs import cycle_state
 
         state = cycle_state()

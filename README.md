@@ -55,13 +55,12 @@ python scripts/install_startup.py
 | `runtime/expo_reports.json` | raporty ekspo (statystyki) |
 | `runtime/lf_discovery_reports.json` | raporty odkryć Form Życia (statystyki) |
 | `runtime/daily_summary.json` | dzień ostatniego podsumowania na Discord |
-| `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety) |
+| `runtime/account.json` | obiekty planet (Origin + pasek; panel → Planety). Statki stojące: `ships` + `ships_at` |
 | `runtime/planet_demand.json` | plan osi i linia dosyłu planet (właściciel: demand) |
 | `runtime/expo_need.json` | cel fali ekspo: ładowność, statki, brak dla FS (właściciel: ekspedycje) |
 | `runtime/expo_top1.json` | punkty gracza TOP1 z rankingu (odczyt raz na dobę) |
 | `runtime/expo_found.json` | statki znalezione przez ekspo od ostatniego odlotu FS |
 | `runtime/fs_registry.json` | rejestr lotów FS (wiodący; później zbiórka) |
-| `runtime/fleet_positions.json` | żywy skan statków i deuteru na planetach i księżycach |
 | `runtime/fs_gather_plan.json` | plan zbiórki FS na sucho (bez wysyłki) |
 
 ## Ciągły FS

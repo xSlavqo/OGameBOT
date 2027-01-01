@@ -108,6 +108,9 @@ class Planet:
         self.build_goals = normalize_goals(raw.get("build_goals"))
         prune_done(self)
         self.ships = {str(key): _int(value) for key, value in (raw.get("ships") or {}).items()}
+        # Ostatni odczyt Floty (fleetdispatch). 0 = jeszcze nie było odczytu.
+        self.ships_at = _float(raw.get("ships_at"))
+        self.ships_ver = max(0, _int(raw.get("ships_ver")))
         species = raw.get("speciesBuildings") or {}
         if not isinstance(species, dict):
             species = {}
@@ -839,6 +842,8 @@ class Planet:
             "fields": {"used": self.fields_used, "total": self.fields_total},
             "buildings": dict(self.buildings),
             "ships": dict(self.ships),
+            "ships_at": float(self.ships_at or 0),
+            "ships_ver": int(self.ships_ver or 0),
             "speciesBuildings": dict(self.species_buildings),
             "resources": {
                 "metal": self.metal,

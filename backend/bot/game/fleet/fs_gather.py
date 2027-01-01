@@ -1,5 +1,5 @@
 """
-Zbiórka FS na sucho: rezerwy, pozycje flot, plan lotów.
+Zbiórka FS na sucho: rezerwy i plan lotów z obiektów planet.
 
 Bot na tym etapie niczego nie wysyła. Plan ląduje w runtime/fs_gather_plan.json.
 """
@@ -27,17 +27,12 @@ FUEL_PAD = 1.05
 FS_FLIGHT_MISSION = "peaceful"  # misja 4 Stacjonuj = prędkość flot przyjaznych
 
 _PLAN_RAM: dict[str, Any] = {}
-_POS_RAM: dict[str, Any] = {}
 
 
 def _runtime_dir() -> Path:
     from backend.bot.game.account.store import ACCOUNT_PATH
 
     return Path(ACCOUNT_PATH).resolve().parent
-
-
-def positions_path() -> Path:
-    return _runtime_dir() / "fleet_positions.json"
 
 
 def plan_path() -> Path:
@@ -64,10 +59,6 @@ def ship_label(sid: int) -> str:
     return str(sid)
 
 
-def blank_positions() -> dict[str, Any]:
-    return {"at": 0.0, "ver": 0, "places": {}}
-
-
 def blank_plan() -> dict[str, Any]:
     return {
         "at": 0.0,
@@ -80,39 +71,9 @@ def blank_plan() -> dict[str, Any]:
     }
 
 
-def load_positions() -> dict[str, Any]:
-    global _POS_RAM
-    disk = load_file(positions_path())
-    if isinstance(disk, dict) and (disk.get("ver") or disk.get("places") or disk.get("at")):
-        _POS_RAM = disk
-        return dict(disk)
-    if _POS_RAM:
-        return dict(_POS_RAM)
-    return blank_positions()
-
-
-def save_positions(data: dict[str, Any]) -> dict[str, Any]:
-    global _POS_RAM
-    body = blank_positions()
-    body["places"] = dict(data.get("places") or {})
-    stamp_at_ver(body, prev_ver=data.get("ver") or 0)
-    save_file_atomic(positions_path(), body)
-    _POS_RAM = dict(body)
-    return dict(body)
-
-
-def save_place_scan(place_id: str, row: dict[str, Any]) -> dict[str, Any]:
-    data = load_positions()
-    places = dict(data.get("places") or {})
-    places[str(place_id)] = dict(row)
-    data["places"] = places
-    return save_positions(data)
-
-
 def reset_gather_memory() -> None:
-    global _PLAN_RAM, _POS_RAM
+    global _PLAN_RAM
     _PLAN_RAM = {}
-    _POS_RAM = {}
 
 
 def load_plan() -> dict[str, Any]:
@@ -277,6 +238,7 @@ def list_places(account: Any) -> list[dict[str, Any]]:
                 "coords": coords,
                 "ships": copy_ships(planet.ships),
                 "deuterium": int(planet.deuterium or 0),
+                "ships_at": float(getattr(planet, "ships_at", 0) or 0),
             }
         )
     for mid, moon in (account.moons or {}).items():
@@ -289,31 +251,27 @@ def list_places(account: Any) -> list[dict[str, Any]]:
                 "coords": coords,
                 "ships": copy_ships(moon.ships),
                 "deuterium": int(moon.deuterium or 0),
+                "ships_at": float(getattr(moon, "ships_at", 0) or 0),
             }
         )
     return rows
 
 
-def _scan_row(place_id: str, positions: dict[str, Any]) -> dict[str, Any] | None:
-    places = positions.get("places") if isinstance(positions, dict) else {}
-    row = (places or {}).get(str(place_id))
-    return row if isinstance(row, dict) else None
-
-
-def place_stock(place: dict[str, Any], positions: dict[str, Any]) -> dict[str, Any]:
-    scan = _scan_row(place["id"], positions)
-    if scan and float(scan.get("at") or 0) > 0:
+def place_stock(place: dict[str, Any]) -> dict[str, Any]:
+    """Statki z obiektu. Brak odczytu = pusto, nic do zabrania."""
+    at = float(place.get("ships_at") or 0)
+    if at <= 0:
         return {
-            "ships": copy_ships(scan.get("ships")),
-            "deuterium": max(0, int(scan.get("deuterium") or 0)),
-            "scanned_at": float(scan.get("at") or 0),
-            "from_scan": True,
+            "ships": {},
+            "deuterium": 0,
+            "scanned_at": 0.0,
+            "from_scan": False,
         }
     return {
         "ships": copy_ships(place.get("ships")),
         "deuterium": max(0, int(place.get("deuterium") or 0)),
-        "scanned_at": 0.0,
-        "from_scan": False,
+        "scanned_at": at,
+        "from_scan": True,
     }
 
 
@@ -726,12 +684,10 @@ def build_gather_plan(
     state: dict[str, Any] | None = None,
     *,
     now: float | None = None,
-    positions: dict[str, Any] | None = None,
     reserves: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Plan zbiórki na sucho. Nic nie wysyła."""
+    """Plan zbiórki na sucho. Nic nie wysyła. Dane z obiektów planet."""
     moment = time.time() if now is None else float(now)
-    pos = positions if isinstance(positions, dict) else load_positions()
     res = reserves if reserves is not None else load_reserves()
     state = state if isinstance(state, dict) else {}
     places_out = []
@@ -752,7 +708,7 @@ def build_gather_plan(
 
     candidates = []
     for place in list_places(account):
-        stock = place_stock(place, pos)
+        stock = place_stock(place)
         scan_age = (moment - stock["scanned_at"]) if stock["scanned_at"] > 0 else None
         status = "OK"
         note = ""
@@ -760,8 +716,8 @@ def build_gather_plan(
             status = "wyprawy"
             note = "wyprawy – nie bierze udziału"
         elif not stock["from_scan"]:
-            status = "brak danych"
-            note = "brak żywego skanu floty"
+            status = "nic do zabrania"
+            note = "brak odczytu floty"
         else:
             reserve = reserve_for(place["id"], res)
             _stand, _keep, fly = split_take(stock["ships"], reserve)
@@ -889,15 +845,14 @@ def build_gather_plan(
                     warnings_row.append("nie zdąży na żaden cel wiodącego")
             moon_have = 0
             if len(legs) > 1:
+                moon = account.moon(hop["id"]) if hasattr(account, "moon") else None
                 moon_stock = place_stock(
                     {
                         "id": hop["id"],
                         "ships": {},
-                        "deuterium": int(
-                            getattr(account.moon(hop["id"]), "deuterium", 0) or 0
-                        ),
-                    },
-                    pos,
+                        "deuterium": int(getattr(moon, "deuterium", 0) or 0) if moon else 0,
+                        "ships_at": float(getattr(moon, "ships_at", 0) or 0) if moon else 0,
+                    }
                 )
                 moon_have = int(moon_stock["deuterium"] or 0)
             fuel_rows.append(_fuel_split(legs, int(stock["deuterium"] or 0), moon_have))

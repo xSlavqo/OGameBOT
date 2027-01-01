@@ -220,6 +220,13 @@ def scan_fleetdispatch(page) -> dict[str, Any]:
         return dict(_SCAN_EMPTY)
     out = dict(_SCAN_EMPTY)
     out.update(raw)
+    # Każde wejście na Flotę zapisuje skład i deuter na obiekcie planety/księżyca.
+    try:
+        from backend.bot.game.account.fleet_stock import save_body_fleet
+
+        save_body_fleet(out, source="flota")
+    except Exception:
+        pass
     return out
 
 

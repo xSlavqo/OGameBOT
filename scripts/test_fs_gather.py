@@ -160,18 +160,19 @@ def _use_temp() -> Path:
     return path
 
 
-def _seed_scans(account) -> dict:
+def _seed_scans(account) -> None:
+    """Odczyt floty = ships_at na obiekcie. Plan czyta tylko konto."""
     now = time.time()
-    places = {}
-    for row in gather.list_places(account):
-        places[row["id"]] = {
-            "id": row["id"],
-            "ships": dict(row["ships"]),
-            "deuterium": int(row["deuterium"]),
-            "at": now,
-        }
-    gather.save_positions({"places": places, "ver": 0})
-    return gather.load_positions()
+
+    def _apply(live) -> bool:
+        for planet in (live.planets or {}).values():
+            planet.ships_at = now
+        for moon in (live.moons or {}).values():
+            if float(getattr(moon, "ships_at", 0) or 0) <= 0:
+                moon.ships_at = now
+        return True
+
+    store.mutate_account(_apply, save=True)
 
 
 def test_reserves_and_never_take() -> None:
@@ -245,7 +246,8 @@ def test_fuel_two_legs_and_missing_d() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     # Planeta 005 ma prawie zero D — paliwo ma iść z księżyca po dolocie.
     lead = {
         "status": "flying",
@@ -254,7 +256,7 @@ def test_fuel_two_legs_and_missing_d() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}
     )
     row = next((r for r in plan["rows"] if r["place_id"] == PLANET_B), None)
     assert row is not None, plan["rows"]
@@ -279,7 +281,8 @@ def test_expo_moon_skipped_and_slots() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     lead = {
         "status": "flying",
         "dest_id": EXPO,
@@ -287,7 +290,7 @@ def test_expo_moon_skipped_and_slots() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}
     )
     expo_place = next(p for p in plan["places"] if p["id"] == EXPO)
     assert expo_place["status"] == "wyprawy", expo_place
@@ -310,7 +313,8 @@ def test_one_leg_when_moon_is_lead_dest() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     now = time.time()
     lead = {
         "status": "flying",
@@ -319,7 +323,7 @@ def test_one_leg_when_moon_is_lead_dest() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, now=now
     )
     _no_same_place_legs(plan)
     row = next(r for r in plan["rows"] if r["place_id"] == PLANET_A)
@@ -338,7 +342,8 @@ def test_two_legs_times_and_stop() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     now = time.time()
     lead_eta = now + 5 * 3600
     lead = {
@@ -348,7 +353,7 @@ def test_two_legs_times_and_stop() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, now=now
     )
     row = next(r for r in plan["rows"] if r["place_id"] == PLANET_B)
     legs = row.get("legs") or []
@@ -370,7 +375,8 @@ def test_switch_next_target_in_plan() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     now = time.time()
     lead = {
         "status": "flying",
@@ -379,7 +385,7 @@ def test_switch_next_target_in_plan() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, now=now
     )
     _no_same_place_legs(plan)
     row = next(r for r in plan["rows"] if r["place_id"] == PLANET_C)
@@ -394,7 +400,8 @@ def test_slot_peak() -> None:
     begin_test_settings()
     _use_temp()
     acc = store.load_account()
-    pos = _seed_scans(acc)
+    _seed_scans(acc)
+    acc = store.load_account()
     now = time.time()
     lead = {
         "status": "flying",
@@ -403,7 +410,7 @@ def test_slot_peak() -> None:
         "ships": {"202": 10, "203": 20, "210": 5},
     }
     plan = gather.build_gather_plan(
-        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, positions=pos, now=now
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, now=now
     )
     slots = plan.get("slots") or {}
     peak = int(slots.get("peak") or 0)
@@ -422,6 +429,97 @@ def test_slot_peak() -> None:
     assert int(got.get("peak") or 0) == 2, got
     assert int(got.get("now") or 0) == 1, got
     assert int(got.get("later") or 0) == 2, got
+
+
+def test_scan_writes_planet_object() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.account.fleet_stock import save_body_fleet
+
+    now = time.time()
+    ok = save_body_fleet(
+        {
+            "originPlanetId": PLANET_A,
+            "shipsOnPlanet": [{"id": 203, "number": 12}, {"id": 210, "number": 40}],
+            "deuteriumOnPlanet": 12345,
+            "scanned_at": now,
+        },
+        source="test",
+        at=now,
+    )
+    assert ok
+    planet = store.load_account().planet(PLANET_A)
+    assert planet is not None
+    assert int(planet.ships.get("203") or 0) == 12, planet.ships
+    assert int(planet.ships.get("210") or 0) == 40, planet.ships
+    assert int(planet.deuterium or 0) == 12345
+    assert abs(float(planet.ships_at or 0) - now) < 0.01
+    send_src = (ROOT / "backend/bot/game/fleet/send.py").read_text(encoding="utf-8")
+    assert "save_body_fleet" in send_src
+    assert "def scan_fleetdispatch" in send_src
+
+
+def test_no_read_means_empty() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    # Statki z Origin bez ships_at — plan ma uznać miejsce za puste.
+    planet = acc.planet(PLANET_A)
+    assert planet is not None
+    planet.ships_at = 0
+    place = next(p for p in gather.list_places(acc) if p["id"] == PLANET_A)
+    place["ships_at"] = 0
+    stock = gather.place_stock(place)
+    assert stock["from_scan"] is False
+    assert stock["ships"] == {}
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": time.time() + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER})
+    row = next(p for p in plan["places"] if p["id"] == PLANET_A)
+    assert row["status"] == "nic do zabrania", row
+    assert "brak odczytu" in str(row.get("note") or "")
+    assert all(r["place_id"] != PLANET_A for r in plan["rows"])
+
+
+def test_plan_reads_account_objects() -> None:
+    begin_test_settings()
+    path = _use_temp()
+    _seed_scans(store.load_account())
+    acc = store.load_account()
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": time.time() + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER})
+    assert any(r["place_id"] == PLANET_A for r in plan["rows"]), plan["rows"]
+    assert not (path.parent / "fleet_positions.json").exists()
+    gather_src = (ROOT / "backend/bot/game/fleet/fs_gather.py").read_text(encoding="utf-8")
+    assert "fleet_positions" not in gather_src
+
+
+def test_subtract_and_add_ships() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.account.fleet_stock import add_ships_on_land, subtract_ships_on_depart
+
+    _seed_scans(store.load_account())
+    before = int(store.load_account().planet(PLANET_A).ships.get("204") or 0)
+    assert before == 50
+    assert subtract_ships_on_depart(PLANET_A, {"204": 20})
+    mid = int(store.load_account().planet(PLANET_A).ships.get("204") or 0)
+    assert mid == 30, mid
+    assert add_ships_on_land(MOON_C, {"204": 20})
+    landed = int(store.load_account().moon(MOON_C).ships.get("204") or 0)
+    assert landed == 32, landed
+    gather_src = (ROOT / "backend/bot/game/fleet/fs_gather.py").read_text(encoding="utf-8")
+    assert "subtract_ships_on_depart" not in gather_src
+    assert "add_ships_on_land" not in gather_src
 
 
 def test_next_target_when_too_late() -> None:
@@ -449,6 +547,10 @@ def main() -> None:
     test_two_legs_times_and_stop()
     test_switch_next_target_in_plan()
     test_slot_peak()
+    test_scan_writes_planet_object()
+    test_no_read_means_empty()
+    test_plan_reads_account_objects()
+    test_subtract_and_add_ships()
     print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty")
 
 

@@ -2,7 +2,7 @@
 Żywy skan flot: fleetdispatch na każdej planecie i księżycu.
 
 Nie wysyła flot. Czeka na ciszę FS oraz koniec wysyłki wypraw / dosyłu.
-Wynik: runtime/fleet_positions.json.
+Przycisk tylko wymusza odczyt. Skład ląduje w obiekcie planety/księżyca.
 """
 
 from __future__ import annotations
@@ -10,12 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from backend.bot.game.expeditions.compose import stock_by_id
-from backend.bot.game.fleet.fs_gather import (
-    list_places,
-    load_positions,
-    save_place_scan,
-)
+from backend.bot.game.fleet.fs_gather import list_places
 from backend.bot.log import logger
 
 _want_scan = False
@@ -26,6 +21,7 @@ _total = 0
 _wait_reason = ""
 _last_error = ""
 _current_id = ""
+_last_scan_at = 0.0
 
 
 def request_fleet_scan() -> dict[str, Any]:
@@ -67,8 +63,30 @@ def _block_reason() -> str:
     return ""
 
 
+def _places_from_account() -> tuple[float, dict[str, Any]]:
+    try:
+        from backend.bot.game.account.store import load_account
+
+        account = load_account()
+    except Exception:
+        return 0.0, {}
+    places: dict[str, Any] = {}
+    latest = 0.0
+    for row in list_places(account):
+        at = float(row.get("ships_at") or 0)
+        places[str(row["id"])] = {
+            "id": str(row["id"]),
+            "ships": dict(row.get("ships") or {}),
+            "deuterium": int(row.get("deuterium") or 0),
+            "at": at,
+        }
+        if at > latest:
+            latest = at
+    return latest, places
+
+
 def scan_status_payload() -> dict[str, Any]:
-    pos = load_positions()
+    latest, places = _places_from_account()
     reason = _block_reason() if _want_scan or _busy else ""
     waiting = bool((_want_scan or _busy) and (reason or _wait_reason))
     text = ""
@@ -82,7 +100,7 @@ def scan_status_payload() -> dict[str, Any]:
         text = "czekam na wolną chwilę"
     elif _last_error:
         text = _last_error
-    elif float(pos.get("at") or 0) > 0:
+    elif latest > 0 or _last_scan_at > 0:
         text = "ostatni skan zapisany"
     return {
         "queued": bool(_want_scan),
@@ -93,9 +111,9 @@ def scan_status_payload() -> dict[str, Any]:
         "done": int(_done),
         "total": int(_total),
         "current_id": _current_id,
-        "at": float(pos.get("at") or 0),
-        "ver": int(pos.get("ver") or 0),
-        "places": dict(pos.get("places") or {}),
+        "at": float(latest or _last_scan_at or 0),
+        "ver": 0,
+        "places": places,
         "error": _last_error,
     }
 
@@ -106,20 +124,8 @@ def _read_one(page, place_id: str) -> dict[str, Any]:
 
     switch_home_planet(page, place_id)
     open_fleet_page(page)
+    # scan_fleetdispatch sam zapisuje skład i deuter na obiekcie.
     scan = scan_fleetdispatch(page)
-    ships = stock_by_id(scan.get("shipsOnPlanet") or [])
-    deuterium = max(0, int(scan.get("deuteriumOnPlanet") or 0))
-    row = {
-        "id": str(place_id),
-        "ships": {str(k): int(v) for k, v in ships.items() if int(v) > 0},
-        "deuterium": deuterium,
-        "metal": max(0, int(scan.get("metalOnPlanet") or 0)),
-        "crystal": max(0, int(scan.get("crystalOnPlanet") or 0)),
-        "at": time.time(),
-        "fleet_used": int(scan.get("fleetCount") or 0),
-        "fleet_max": int(scan.get("maxFleetCount") or 0),
-    }
-    save_place_scan(place_id, row)
     try:
         from backend.bot.game.fleet_watch.store import save_fleet_slots
 
@@ -129,12 +135,13 @@ def _read_one(page, place_id: str) -> dict[str, Any]:
         )
     except Exception:
         pass
-    return row
+    return scan
 
 
 def tick_fleet_scan(context) -> dict[str, Any]:
     """Jedno miejsce na tick — reszta w kolejnych pętlach, gdy jest wolna chwila."""
     global _want_scan, _busy, _queue, _done, _total, _wait_reason, _last_error, _current_id
+    global _last_scan_at
 
     if not _want_scan and not _busy:
         return {"ok": True, "reason": "idle"}
@@ -185,6 +192,7 @@ def tick_fleet_scan(context) -> dict[str, Any]:
         _read_one(page, place_id)
         _queue.pop(0)
         _done += 1
+        _last_scan_at = time.time()
         logger.info("Skan flot: %s (%s/%s)", place_id, _done, _total)
     except StopRequested:
         _busy = False
@@ -205,6 +213,7 @@ def tick_fleet_scan(context) -> dict[str, Any]:
 
 def reset_fleet_scan_memory() -> None:
     global _want_scan, _busy, _queue, _done, _total, _wait_reason, _last_error, _current_id
+    global _last_scan_at
     _want_scan = False
     _busy = False
     _queue = []
@@ -213,3 +222,4 @@ def reset_fleet_scan_memory() -> None:
     _wait_reason = ""
     _last_error = ""
     _current_id = ""
+    _last_scan_at = 0.0

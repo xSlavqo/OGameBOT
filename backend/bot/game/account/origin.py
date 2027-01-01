@@ -44,6 +44,11 @@ def apply_origin(export: dict[str, Any], previous: Account | None = None) -> Acc
         if previous is not None:
             old = previous.planet(pid)
             if old is not None:
+                # Flota stojąca pochodzi z odczytu Floty, nie z eksportu Origin.
+                if float(getattr(old, "ships_at", 0) or 0) > 0:
+                    body["ships"] = dict(old.ships or {})
+                    body["ships_at"] = float(old.ships_at or 0)
+                    body["ships_ver"] = int(getattr(old, "ships_ver", 0) or 0)
                 body["build_goals"] = [dict(row) for row in (old.build_goals or [])]
                 # Origin nie niesie skanu FŻ — zostaw ostatni odczyt z gry.
                 body["lf_race"] = old.lf_race
