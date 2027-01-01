@@ -4,5 +4,7 @@
   "log_channel_id": 1580247656763236403,
   "mail_channel_id": 0,
   "min_level": "INFO",
-  "allowed_user_ids": []
+  "allowed_user_ids": [],
+  "logs_target": "channel",
+  "logs_dm_user_id": 0
 }

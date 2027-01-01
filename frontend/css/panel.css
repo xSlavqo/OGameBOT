@@ -3040,12 +3040,27 @@ dd.alert {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
   flex-shrink: 0;
   margin: 0.15rem 0 0;
   padding: 0.35rem 0.45rem;
   background: #161b28;
   border: 1px solid #2a3144;
   border-radius: 10px;
+}
+
+.logs-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.logs-send-status {
+  color: #9aabc4;
+  font-size: 0.72rem;
+  max-width: 16rem;
+  line-height: 1.2;
 }
 
 .logs-mode-toggle {

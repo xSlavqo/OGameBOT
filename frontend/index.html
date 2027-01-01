@@ -658,7 +658,17 @@
                   <label class="span-2">ID kanału powiadomień
                     <input type="text" data-setting="discord_log_channel_id" inputmode="numeric" autocomplete="off" />
                   </label>
+                  <label class="span-2">Cel wysyłki logów
+                    <select data-setting="discord_logs_target">
+                      <option value="channel">Kanał powiadomień</option>
+                      <option value="dm">Prywatna wiadomość</option>
+                    </select>
+                  </label>
+                  <label class="span-2" id="discord-dm-row" hidden>ID użytkownika (prywatna wiadomość)
+                    <input type="text" data-setting="discord_logs_dm_user_id" inputmode="numeric" autocomplete="off" />
+                  </label>
                 </div>
+                <p class="hint" id="discord-dm-hint" hidden>Prywatna wiadomość: bot i Ty musicie być na wspólnym serwerze, a PW włączone.</p>
                 <div class="discord-notify-list">
                   <label class="discord-notify-row">
                     <input type="checkbox" data-setting="discord_notify_expeditions" checked />
@@ -754,7 +764,11 @@
         <button type="button" class="logs-mode-btn" data-logs-mode="errors">Błędy</button>
         <button type="button" class="logs-mode-btn" data-logs-mode="debug">Debug</button>
       </div>
-      <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+      <div class="logs-toolbar-actions">
+        <span id="logs-send-status" class="logs-send-status"></span>
+        <button type="button" id="logs-send" class="btn" title="Wyślij ZIP logów na Discord">Wyślij logi</button>
+        <button type="button" id="logs-clear-view" class="btn" title="Wyczyść widok">Wyczyść widok</button>
+      </div>
     </div>
     <pre id="logs-body" class="logs-body" aria-live="polite"></pre>
   </div>

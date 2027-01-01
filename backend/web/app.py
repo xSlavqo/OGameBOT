@@ -149,6 +149,13 @@ def create_app(runner: Any) -> FastAPI:
             "mode": kind,
         }
 
+    @app.post("/api/logs/send")
+    def logs_send() -> dict[str, Any]:
+        """ZIP logów na Discord — kanał albo prywatna wiadomość."""
+        from backend.integrations.discord import send_logs_to_discord
+
+        return send_logs_to_discord()
+
     @app.post("/api/control/start")
     def start(request: Request) -> dict[str, Any]:
         ok, message = request.app.state.runner.start()

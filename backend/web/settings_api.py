@@ -80,6 +80,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "discord_notify_errors",
     "discord_token",
     "discord_log_channel_id",
+    "discord_logs_target",
+    "discord_logs_dm_user_id",
 )
 
 
@@ -436,5 +438,15 @@ def _apply_one(key: str, raw: Any) -> None:
         from backend.integrations.discord import save_discord_settings
 
         save_discord_settings(channel_id=str(raw if raw is not None else ""))
+        return
+    if key == "discord_logs_target":
+        from backend.integrations.discord import save_discord_settings
+
+        save_discord_settings(logs_target=str(raw if raw is not None else "channel"))
+        return
+    if key == "discord_logs_dm_user_id":
+        from backend.integrations.discord import save_discord_settings
+
+        save_discord_settings(logs_dm_user_id=str(raw if raw is not None else ""))
         return
     raise ValueError("nieobsługiwany klucz")

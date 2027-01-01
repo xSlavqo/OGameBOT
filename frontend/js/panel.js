@@ -4293,6 +4293,30 @@ document.getElementById("logs-clear-view").addEventListener("click", () => {
   if (body) body.innerHTML = "";
 });
 
+function syncDiscordLogsTarget() {
+  const dm = String(store.settings.discord_logs_target || "channel") === "dm";
+  const row = document.getElementById("discord-dm-row");
+  const hint = document.getElementById("discord-dm-hint");
+  if (row) row.hidden = !dm;
+  if (hint) hint.hidden = !dm;
+}
+
+const logsSendBtn = document.getElementById("logs-send");
+if (logsSendBtn) {
+  logsSendBtn.addEventListener("click", async () => {
+    const status = document.getElementById("logs-send-status");
+    logsSendBtn.disabled = true;
+    if (status) status.textContent = "wysyłam…";
+    try {
+      const data = await (await fetch("/api/logs/send", { method: "POST" })).json();
+      if (status) status.textContent = String(data.message || (data.ok ? "wysłano" : "błąd"));
+    } catch (_) {
+      if (status) status.textContent = "nie udało się wysłać";
+    }
+    logsSendBtn.disabled = false;
+  });
+}
+
 document.querySelectorAll(".logs-mode-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     setLogsMode(btn.getAttribute("data-logs-mode"));
@@ -11139,6 +11163,7 @@ store._saveHint = settingsHint;
   researchPlanetId = String(store.settings.research_lab_planet_id || researchPlanetId || "");
   fillResearchLabSelect();
   syncContinuousFsUi();
+  syncDiscordLogsTarget();
   fillContinuousFsMoonSelects();
   if (isOverviewTab()) {
     overviewGridSig = "";
