@@ -794,6 +794,8 @@ def test_fuel_priority_and_wait() -> None:
 
 def test_wait_when_moon_is_next_lead_target() -> None:
     begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet import fs_gather_send as send
     from backend.bot.game.fleet.fs_gather_send import wait_fs_reason
 
     targets = {
@@ -809,6 +811,24 @@ def test_wait_when_moon_is_next_lead_target() -> None:
     text2 = wait_fs_reason(EXPO, targets, can_make_hop=False, moon_name="002 (k)")
     assert "czeka na FS na 002 (k)" in text2, text2
     assert wait_fs_reason(MOON_C, targets, can_make_hop=True, moon_name="006 (k)") == ""
+    # Księżyc z flotą bez odcinka (już na następnym celu) też dostaje komunikat.
+    acc = store.load_account()
+
+    def _put_partner(live) -> bool:
+        moon = live.moon(PARTNER)
+        moon.ships = {"203": 12}
+        moon.ships_at = time.time()
+        return True
+
+    store.mutate_account(_put_partner, save=True)
+    acc = store.load_account()
+    now = time.time()
+    lead = _lead_flying(now)
+    state = {"partner_id": PARTNER, "standing_id": EXPO}
+    plan = gather.build_gather_plan(acc, lead, state, now=now)
+    send.choose_ready_jobs(acc, plan, lead, state, now=now)
+    waits = plan.get("waits") or []
+    assert any("czeka na FS" in str(w.get("text") or "") for w in waits), (waits, plan.get("rows"))
 
 
 def test_slots_expo_then_dispatch_then_gather() -> None:
@@ -866,6 +886,21 @@ def test_registry_gather_survives_restart() -> None:
     assert len(flying) == 1, flying
     assert flying[0].get("fleet_id") == "g-101", flying
     assert flying[0].get("role") == "zbiórka", flying
+    from backend.bot.game.fleet.fs_registry import refresh_gather_flights, load_registry as _load_reg
+
+    # Po oznaczeniu postoju wpis zostaje, aż tick zapisze lądowanie.
+    data = _load_reg()
+    for row in data.get("flights") or []:
+        if row.get("fleet_id") == "g-101":
+            row["status"] = "standing"
+            row["eta"] = time.time() - 10
+    from backend.bot.game.fleet.fs_registry import save_registry
+
+    save_registry(data)
+    standing = refresh_gather_flights([])
+    assert any(r.get("fleet_id") == "g-101" for r in standing), standing
+    kept = [r for r in _load_reg().get("flights") or [] if r.get("fleet_id") == "g-101"]
+    assert kept, _load_reg()
     disk = load_registry()
     roles = [r.get("role") for r in disk.get("flights") or []]
     assert "zbiórka" in roles, disk

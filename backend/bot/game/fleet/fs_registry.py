@@ -564,7 +564,9 @@ def refresh_gather_flights(fleets: list | None = None) -> list[dict[str, Any]]:
             kept.append(item)
             continue
         if str(item.get("status") or "") != STATUS_FLYING:
-            changed = True
+            kept.append(item)
+            if str(item.get("status") or "") == STATUS_STANDING:
+                landed.append(copy_flight(item))
             continue
         found = _fleet_by_id(live, str(item.get("fleet_id") or ""))
         if found is not None:

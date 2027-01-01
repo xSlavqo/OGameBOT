@@ -216,9 +216,21 @@ def choose_ready_jobs(
         place_id = str(row.get("place_id") or "")
         kind = str(row.get("kind") or "")
         legs = list(row.get("legs") or [])
-        if not legs:
-            continue
         if place_id in flying_places:
+            continue
+        if not legs:
+            from_id = str(row.get("place_id") or "")
+            if _place_kind(account, from_id) == "moon" and (row.get("ships_fly") or {}):
+                moon_name = str(row.get("place_name") or from_id)
+                wait = wait_fs_reason(
+                    from_id,
+                    targets,
+                    can_make_hop=False,
+                    moon_name=moon_name,
+                )
+                if wait:
+                    waits.append({"place_id": place_id, "from_id": from_id, "text": wait})
+                    row["wait"] = wait
             continue
         # Odcinek z planety: od razu. Z księżyca: o depart_at.
         for index, leg in enumerate(legs):
@@ -527,7 +539,10 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
     )
     fleet_id = str(found.get("fleet_id") or "")
     eta = float(found.get("arrival_time") or 0) or expect_eta
-    lead_eta = float((lead or {}).get("eta") or 0)
+    targets = _lead_targets(account, lead, state)
+    lead_eta = float(targets.get("dest_eta") or (lead or {}).get("eta") or 0)
+    if str(to_id) == str(targets.get("next_id") or ""):
+        lead_eta = float(targets.get("next_eta") or lead_eta)
     before_s = max(0.0, lead_eta - eta) if lead_eta > 0 else float(leg.get("before_lead_s") or 0)
     before_min = round(before_s / 60.0, 1) if before_s else 0
     flight = {
