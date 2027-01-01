@@ -64,14 +64,6 @@
             <span class="side-task-label">Dosył</span>
             <input type="checkbox" data-setting="dispatch_enabled" />
           </label>
-          <label class="side-task" data-tip="Włączone: bot sam wybiera hub według floty i planu. Wyłączone: hub zostaje ten, który ustawisz ręcznie.">
-            <span class="side-task-label">Auto-hub</span>
-            <input type="checkbox" id="hub-mode-side" data-setting="hub_mode" checked />
-          </label>
-          <label class="side-task" id="hub-sweep-side" data-tip="Włączone: surowce z nieaktywnych księżyców wracają na hub. Wyłączone: księżyce zostają z tym, co mają.">
-            <span class="side-task-label">Zwózka na hub</span>
-            <input type="checkbox" id="hub-auto-sweep-side" data-setting="hub_auto_sweep_enabled" checked />
-          </label>
         </div>
 
         <div class="side-task-group">
@@ -421,22 +413,9 @@
         <section id="pane-dispatch" class="tab-pane expo-panel dispatch-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
           <header class="settings-head pane-head dispatch-toolbar">
             <h2>Dosył</h2>
-            <label class="dispatch-inline">
+            <label class="dispatch-inline" data-tip="Hub zawsze idzie za ciągłym FS.">
               Hub
-              <select id="dispatch-hub-select" data-setting="dispatch_hub_id">
-                <option value="">— wybierz —</option>
-              </select>
-            </label>
-            <label class="dispatch-inline">
-              Tryb huba
-              <select id="hub-mode-select" data-setting="hub_mode">
-                <option value="auto">auto</option>
-                <option value="manual">ręczny</option>
-              </select>
-            </label>
-            <label class="dispatch-check">
-              <input type="checkbox" id="hub-auto-sweep" data-setting="hub_auto_sweep_enabled" checked />
-              zwózka na hub
+              <span id="dispatch-hub-label">ruchomy (FS)</span>
             </label>
             <label class="dispatch-check">
               <input type="checkbox" data-setting="dispatch_enabled" />
@@ -687,21 +666,13 @@
 
               <section class="quick-card panel-card" aria-label="Hub i Dosył">
                 <h3>
-                  <span data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ.">Hub i Dosył</span>
-                  <button type="button" class="quick-help" data-tip="Dosył z huba, wybór huba, zwózka, zapas surowców i budżet FŻ." aria-label="Opis: Hub i Dosył">?</button>
+                  <span data-tip="Dosył z huba FS, zapas surowców i budżet FŻ.">Hub i Dosył</span>
+                  <button type="button" class="quick-help" data-tip="Dosył z huba FS, zapas surowców i budżet FŻ." aria-label="Opis: Hub i Dosył">?</button>
                 </h3>
                 <div class="quick-toggle-grid">
                   <label class="quick-toggle" data-tip="Włączone: hub wysyła paczki surowców na planety, które ich potrzebują. Wyłączone: paczki nie lecą, kolejka zostaje tylko do podglądu.">
                     <span>Dosył</span>
                     <input type="checkbox" data-setting="dispatch_enabled" />
-                  </label>
-                  <label class="quick-toggle" data-tip="Włączone: bot sam wybiera hub według floty i planu. Wyłączone: hub zostaje ten, który ustawisz ręcznie.">
-                    <span>Auto-hub</span>
-                    <input type="checkbox" data-setting="hub_mode" checked />
-                  </label>
-                  <label class="quick-toggle" data-tip="Włączone: surowce z nieaktywnych księżyców wracają na hub. Wyłączone: księżyce zostają z tym, co mają.">
-                    <span>Zwózka na hub</span>
-                    <input type="checkbox" data-setting="hub_auto_sweep_enabled" checked />
                   </label>
                 </div>
                 <div class="quick-fields quick-fields-5">

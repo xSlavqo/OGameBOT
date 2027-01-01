@@ -40,11 +40,9 @@ MOONS = {
 }
 
 _SETTING_KEYS = (
-    "hub_mode",
-    "hub_auto_sweep_enabled",
-    "dispatch_hub_id",
     "expedition_home_planet_id",
     "alarm_fs_enabled",
+    "continuous_fs_enabled",
 )
 
 
@@ -165,8 +163,7 @@ def test_expo_return_then_sweep() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         _use_temp()
         now = time.time()
         observe_expo_returns([_expo_return(arrival=now + 30)], now=now, moons=MOONS)
@@ -192,17 +189,13 @@ def test_expo_return_then_sweep() -> None:
         reset_hub_sweep_state()
 
 
-def test_no_sweep_manual_or_disabled() -> None:
+def test_no_sweep_when_continuous_fs_on() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
         _use_temp()
         live = store.load_account()
-        settings.hub_auto_sweep_enabled = True
-        settings.hub_mode = "manual"
-        assert _plan(live) == []
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = False
+        settings.continuous_fs_enabled = True
         assert _plan(live) == []
     finally:
         _restore_settings(snap)
@@ -212,8 +205,7 @@ def test_no_sweep_when_hub_in_flight() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         _use_temp()
 
         def _fly(account: Account) -> bool:
@@ -232,8 +224,7 @@ def test_no_sweep_when_alarm_on_moon() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         settings.alarm_fs_enabled = True
         _use_temp()
         now = int(time.time())
@@ -276,8 +267,7 @@ def test_no_duplicate_deploy() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         _use_temp()
         live = store.load_account()
         sends = _send_plans(_plan(live, [_deploy_a_to_b()]))
@@ -291,8 +281,7 @@ def test_empty_moon_not_rescanned_every_tick() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         _use_temp()
         now = time.time()
 
@@ -368,8 +357,7 @@ def test_keep_one_fleet_slot() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.hub_auto_sweep_enabled = True
+        settings.continuous_fs_enabled = False
         _use_temp()
         live = store.load_account()
         sends = _send_plans(_plan(live, fleet_max=5, fleet_used=4))
@@ -382,7 +370,7 @@ def test_keep_one_fleet_slot() -> None:
 
 def main() -> None:
     test_expo_return_then_sweep()
-    test_no_sweep_manual_or_disabled()
+    test_no_sweep_when_continuous_fs_on()
     test_no_sweep_when_hub_in_flight()
     test_no_sweep_when_alarm_on_moon()
     test_no_duplicate_deploy()

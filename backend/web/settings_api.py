@@ -33,9 +33,6 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "expedition_resend_max_m",
     "expedition_home_planet_id",
     "dispatch_enabled",
-    "dispatch_hub_id",
-    "hub_mode",
-    "hub_auto_sweep_enabled",
     "dispatch_paused_planets",
     "dispatch_reserve_metal",
     "dispatch_reserve_crystal",
@@ -137,9 +134,6 @@ def get_settings_payload() -> dict[str, Any]:
         "expedition_resend_max_m": float(settings.expedition_resend_max_m or 2),
         "expedition_home_planet_id": str(settings.expedition_home_planet_id or ""),
         "dispatch_enabled": bool(settings.dispatch_enabled),
-        "dispatch_hub_id": str(settings.dispatch_hub_id or ""),
-        "hub_mode": str(getattr(settings, "hub_mode", "auto") or "auto"),
-        "hub_auto_sweep_enabled": bool(getattr(settings, "hub_auto_sweep_enabled", True)),
         "dispatch_paused_planets": [
             str(x) for x in (settings.dispatch_paused_planets or []) if str(x).strip()
         ],
@@ -431,17 +425,9 @@ def _apply_one(key: str, raw: Any) -> None:
         "preferred_player",
         "universe_host",
         "expedition_home_planet_id",
-        "dispatch_hub_id",
         "research_lab_planet_id",
     ):
         setattr(settings, key, str(raw if raw is not None else ""))
-        return
-    if key == "hub_mode":
-        mode = str(raw if raw is not None else "auto").strip().lower()
-        settings.hub_mode = "manual" if mode == "manual" else "auto"
-        return
-    if key == "hub_auto_sweep_enabled":
-        settings.hub_auto_sweep_enabled = as_bool(raw, True)
         return
     if key in (
         "discord_notify_expeditions",

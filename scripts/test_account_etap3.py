@@ -267,17 +267,9 @@ def test_restore_respects_needs_sync() -> None:
 
 def test_hub_choice_goes_through_helper() -> None:
     begin_test_settings()
-    class Fake:
-        dispatch_hub_id = "abc-hub"
-        hub_mode = "manual"
-
-    assert get_active_hub_id(None, Fake()) == "abc-hub"
-    old_mode = str(getattr(settings, "hub_mode", "auto") or "auto")
-    settings.hub_mode = "manual"
-    try:
-        assert get_active_hub_id(None, settings) == str(settings.dispatch_hub_id or "").strip()
-    finally:
-        settings.hub_mode = old_mode
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = "abc-hub"
+    assert get_active_hub_id(None, settings) == "abc-hub"
     _restore_hub()
     assert hub_id() == get_active_hub_id(None, settings)
 

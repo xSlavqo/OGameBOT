@@ -344,8 +344,8 @@ def test_shipyard_queue_delays_nanite_and_yard() -> None:
     begin_test_settings()
     from backend.bot.core.state.settings import settings
 
-    settings.hub_mode = "manual"
-    settings.dispatch_hub_id = "hub"
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = "hub"
     settings.dispatch_enabled = True
     settings.autobuild_enabled = True
     now = time.time()

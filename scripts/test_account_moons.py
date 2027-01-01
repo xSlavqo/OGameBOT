@@ -177,17 +177,14 @@ def test_hub_after_restart_empty_watch() -> None:
     assert index[MOON_A]["coords"] == COORDS
     assert index[MOON_A]["parent_id"] == PLANET_A
 
-    old_mode = settings.hub_mode
-    settings.hub_mode = "auto"
-    try:
-        hub = find_hub(live)
-        assert hub is not None, "find_hub po restarcie bez paska"
-        assert hub.id == MOON_A
-        assert hub.is_moon is True
-        assert hub.planet_id == PLANET_A
-        assert f"{hub.galaxy}:{hub.system}:{hub.position}" == COORDS
-    finally:
-        settings.hub_mode = old_mode
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = MOON_A
+    hub = find_hub(live)
+    assert hub is not None, "find_hub po restarcie bez paska"
+    assert hub.id == MOON_A
+    assert hub.is_moon is True
+    assert hub.planet_id == PLANET_A
+    assert f"{hub.galaxy}:{hub.system}:{hub.position}" == COORDS
 
     landed_at = time.time() - 5
     fleet_store._landed_transports = [

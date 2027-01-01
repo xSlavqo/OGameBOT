@@ -1,7 +1,7 @@
 """
 Zwózka na aktywny hub: z nieaktywnego księżyca Stacjonuj 100% ze statkami i surką.
 
-Działa tylko w hub_mode=auto, gdy hub nie jest w locie FS.
+Gdy ciągły FS jest wyłączony, hub i tak bierze current_fs_hub_id().
 Zawsze zostaje min. 1 wolny slot floty na Alarmowy FS.
 """
 
@@ -18,7 +18,6 @@ from backend.bot.core.state.settings import settings
 from backend.bot.game.account.hub_resolve import (
     get_active_hub_id,
     hub_in_flight,
-    hub_mode_of,
     moon_id_at_coords,
     own_moon_index,
 )
@@ -246,10 +245,6 @@ def plan_hub_sweeps(
     from backend.bot.game.fleet.continuous_fs import continuous_fs_on
 
     if continuous_fs_on(settings_obj):
-        return []
-    if hub_mode_of(settings_obj) != "auto":
-        return []
-    if not bool(getattr(settings_obj, "hub_auto_sweep_enabled", True)):
         return []
     if hub_in_flight(account, moment):
         return []
@@ -519,10 +514,6 @@ def tick_hub_sweep(context) -> None:
     from backend.bot.game.fleet.continuous_fs import continuous_fs_on
 
     if continuous_fs_on(settings):
-        return
-    if hub_mode_of(settings) != "auto":
-        return
-    if not bool(getattr(settings, "hub_auto_sweep_enabled", True)):
         return
     if _busy:
         return

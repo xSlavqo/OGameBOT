@@ -1,4 +1,4 @@
-"""Auto-hub: moon_stocks, migracja, FS, fallback 3:2:1, tryb manual."""
+"""Hub zawsze z ciągłego FS: current_fs_hub_id, zapis active_hub_id."""
 
 from __future__ import annotations
 
@@ -21,13 +21,11 @@ from backend.bot.game.account import store
 from backend.bot.game.account.hub_resolve import (
     get_active_expedition_home_id,
     get_active_hub_id,
-    hub_in_flight,
-    observe_hub_fs_from_fleets,
     reconcile_active_hub,
-    remember_hub_fs,
 )
 from backend.bot.game.account.hub_scan import save_hub_bar
-from backend.bot.game.account.model import Account
+from backend.bot.game.fleet import continuous_fs as cont_fs
+from backend.bot.game.fleet.continuous_fs import blank_cycle_state, reset_continuous_fs_state
 from backend.bot.game.fleet_watch import store as fleet_store
 
 MOON_A = "moon-a"
@@ -36,8 +34,8 @@ PLANET_A = "11"
 PLANET_B = "22"
 
 _SETTING_KEYS = (
-    "hub_mode",
-    "dispatch_hub_id",
+    "continuous_fs_enabled",
+    "continuous_fs_expo_moon_id",
     "expedition_home_planet_id",
 )
 
@@ -138,203 +136,73 @@ def test_save_two_moon_stocks() -> None:
     assert str(live.hub_stock.get("id") or "") == MOON_A
 
 
-def test_alarm_fs_in_flight_then_switch() -> None:
+def _enable_fs(moon_id: str) -> None:
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = moon_id
+    reset_continuous_fs_state()
+
+
+def _park_fs(moon_id: str, *, flying_to: str = "") -> None:
+    state = blank_cycle_state()
+    if flying_to:
+        state["phase"] = "flying"
+        state["standing_id"] = moon_id
+        state["dest_id"] = flying_to
+        state["sent_dest_id"] = flying_to
+        state["eta"] = time.time() + 600
+    else:
+        state["phase"] = "landed"
+        state["standing_id"] = moon_id
+        state["dest_id"] = moon_id
+        state["window_open"] = True
+        state["ships_confirmed"] = True
+    cont_fs._save_state(state)
+
+
+def test_hub_follows_fs_cycle() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.dispatch_hub_id = MOON_A
-        _use_temp()
-        store.load_account()
-        save_hub_bar(MOON_A, 100, 100, 100)
-        save_hub_bar(MOON_B, 50, 50, 50)
-
-        def _set_active(account: Account) -> bool:
-            account.active_hub_id = MOON_A
-            return True
-
-        store.mutate_account(_set_active, save=True)
-        eta = time.time() + 120
-        remember_hub_fs(MOON_B, eta)
-        live = store.load_account()
-        assert live.hub_fs_target_id == MOON_B
-        assert hub_in_flight(live) is True
-        hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, hid
-        live = store.load_account()
-        assert live.active_hub_id == MOON_A
-        assert hub_in_flight(live) is True
-
-        def _land(account: Account) -> bool:
-            account.hub_fs_eta_ts = time.time() - 1
-            return True
-
-        store.mutate_account(_land, save=True)
-        save_hub_bar(MOON_B, 8_000_000, 2_000_000, 1_000_000)
+        _use_temp(
+            {
+                "player_name": "Tester",
+                "planets": {
+                    PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
+                    PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
+                },
+                "moons": {
+                    MOON_A: {
+                        "planet_id": MOON_A,
+                        "name": "A (k)",
+                        "coords": "1:10:8",
+                        "parent_planet_id": PLANET_A,
+                    },
+                    MOON_B: {
+                        "planet_id": MOON_B,
+                        "name": "B (k)",
+                        "coords": "1:20:4",
+                        "parent_planet_id": PLANET_B,
+                    },
+                },
+                "active_hub_id": MOON_A,
+            }
+        )
+        _enable_fs(MOON_A)
+        _park_fs(MOON_A)
         live = store.load_account()
         hid = get_active_hub_id(live, settings)
         assert hid == MOON_A, hid
+        home = get_active_expedition_home_id(live, settings)
+        assert home == MOON_A, home
+
+        _park_fs(MOON_A, flying_to=MOON_B)
+        live = store.load_account()
+        hid = get_active_hub_id(live, settings)
+        assert hid == MOON_B, hid
         hid = reconcile_active_hub(settings)
         assert hid == MOON_B, hid
         live = store.load_account()
-        assert live.active_hub_id == MOON_B
-        assert not live.hub_fs_target_id
-        assert live.hub_fs_eta_ts in (None, 0, 0.0)
-        assert hub_in_flight(live) is False
-        assert str(live.hub_stock.get("id") or "") == MOON_B
-        assert MOON_B in ((live.pending_transports or {}).get("needs_sync") or [])
-        home = get_active_expedition_home_id(live, settings)
-        assert home == MOON_B, home
-    finally:
-        _restore_settings(snap)
-
-
-def test_manual_deploy_from_eventlist() -> None:
-    begin_test_settings()
-    snap = _save_settings()
-    try:
-        settings.hub_mode = "auto"
-        settings.dispatch_hub_id = MOON_A
-        _use_temp()
-        _patch_moons()
-        store.load_account()
-        arrival = time.time() + 90
-        ok = observe_hub_fs_from_fleets(
-            [
-                {
-                    "is_own": True,
-                    "mission_type": 4,
-                    "return_flight": False,
-                    "origin_moon": True,
-                    "dest_moon": True,
-                    "origin_coords": "1:10:8",
-                    "dest_coords": "1:20:4",
-                    "arrival_time": arrival,
-                }
-            ]
-        )
-        assert ok is True
-        live = store.load_account()
-        assert live.hub_fs_target_id == MOON_B
-        assert abs(float(live.hub_fs_eta_ts or 0) - arrival) < 1.0
-        hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, hid
-        assert hub_in_flight(store.load_account()) is True
-    finally:
-        _restore_settings(snap)
-
-
-def test_fallback_321_hysteresis() -> None:
-    begin_test_settings()
-    snap = _save_settings()
-    try:
-        settings.hub_mode = "auto"
-        settings.dispatch_hub_id = MOON_A
-        _use_temp(
-            {
-                "player_name": "Tester",
-                "planets": {
-                    PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
-                    PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
-                },
-                "moon_stocks": {
-                    MOON_A: {
-                        "id": MOON_A,
-                        "metal": 2_000_000,
-                        "crystal": 0,
-                        "deuterium": 0,
-                        "ships": {"202": 1, "203": 1},
-                    },
-                    MOON_B: {
-                        "id": MOON_B,
-                        "metal": 3_000_000,
-                        "crystal": 0,
-                        "deuterium": 0,
-                        "ships": {"202": 8, "203": 8},
-                    },
-                },
-                "hub_stock": {"id": MOON_A, "metal": 2_000_000, "crystal": 0, "deuterium": 0},
-                "active_hub_id": MOON_A,
-            }
-        )
-        live = store.load_account()
-        hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, f"histereza: 3M < 2×2M, zostaje A, jest {hid}"
-        hid = reconcile_active_hub(settings)
-        assert hid == MOON_A, f"reconcile histereza zostaje A, jest {hid}"
-
-        def _rich_b(account: Account) -> bool:
-            row = dict(account.moon_stocks.get(MOON_B) or {})
-            row["metal"] = 5_000_000
-            account.moon_stocks[MOON_B] = row
-            return True
-
-        store.mutate_account(_rich_b, save=True)
-        live = store.load_account()
-        hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, f"getter nie przełącza sam, jest {hid}"
-        hid = reconcile_active_hub(settings)
-        assert hid == MOON_B, f"B ma ≥2× więcej 3:2:1, jest {hid}"
-
-        def _empty_a(account: Account) -> bool:
-            account.active_hub_id = MOON_A
-            account.moon_stocks[MOON_A] = {
-                "id": MOON_A,
-                "metal": 1000,
-                "crystal": 0,
-                "deuterium": 0,
-                "ships": {"203": 1},
-            }
-            account.moon_stocks[MOON_B] = {
-                "id": MOON_B,
-                "metal": 2_000_000,
-                "crystal": 0,
-                "deuterium": 0,
-                "ships": {"203": 4},
-            }
-            account.hub_stock = dict(account.moon_stocks[MOON_A])
-            return True
-
-        store.mutate_account(_empty_a, save=True)
-        live = store.load_account()
-        hid = reconcile_active_hub(settings)
-        assert hid == MOON_B, f"pusty hub <1M, drugi ma zasoby, jest {hid}"
-    finally:
-        _restore_settings(snap)
-
-
-def test_manual_mode_does_not_switch() -> None:
-    begin_test_settings()
-    snap = _save_settings()
-    try:
-        settings.hub_mode = "manual"
-        settings.dispatch_hub_id = MOON_A
-        settings.expedition_home_planet_id = MOON_A
-        _use_temp(
-            {
-                "player_name": "Tester",
-                "planets": {
-                    PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
-                    PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
-                },
-                "moon_stocks": {
-                    MOON_A: {"id": MOON_A, "metal": 1000, "crystal": 0, "deuterium": 0},
-                    MOON_B: {"id": MOON_B, "metal": 9_000_000, "crystal": 0, "deuterium": 0},
-                },
-                "hub_stock": {"id": MOON_A, "metal": 1000, "crystal": 0, "deuterium": 0},
-                "active_hub_id": MOON_A,
-            }
-        )
-        live = store.load_account()
-        hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, hid
-        live = store.load_account()
-        assert live.active_hub_id == MOON_A
-        home = get_active_expedition_home_id(live, settings)
-        assert home == MOON_A, home
-        remember_hub_fs(MOON_B, time.time() - 1)
-        hid = get_active_hub_id(store.load_account(), settings)
-        assert hid == MOON_A, hid
+        assert str(live.active_hub_id or "") == MOON_B
     finally:
         _restore_settings(snap)
 
@@ -343,8 +211,6 @@ def test_getter_does_not_write_reconcile_writes_on_change() -> None:
     begin_test_settings()
     snap = _save_settings()
     try:
-        settings.hub_mode = "auto"
-        settings.dispatch_hub_id = MOON_A
         path = _use_temp(
             {
                 "player_name": "Tester",
@@ -352,31 +218,30 @@ def test_getter_does_not_write_reconcile_writes_on_change() -> None:
                     PLANET_A: _planet(PLANET_A, "A", 1, 10, 8),
                     PLANET_B: _planet(PLANET_B, "B", 1, 20, 4),
                 },
-                "moon_stocks": {
+                "moons": {
                     MOON_A: {
-                        "id": MOON_A,
-                        "metal": 2_000_000,
-                        "crystal": 0,
-                        "deuterium": 0,
-                        "ships": {"203": 2},
+                        "planet_id": MOON_A,
+                        "name": "A (k)",
+                        "coords": "1:10:8",
+                        "parent_planet_id": PLANET_A,
                     },
                     MOON_B: {
-                        "id": MOON_B,
-                        "metal": 5_000_000,
-                        "crystal": 0,
-                        "deuterium": 0,
-                        "ships": {"203": 8},
+                        "planet_id": MOON_B,
+                        "name": "B (k)",
+                        "coords": "1:20:4",
+                        "parent_planet_id": PLANET_B,
                     },
                 },
-                "hub_stock": {"id": MOON_A, "metal": 2_000_000, "crystal": 0, "deuterium": 0},
                 "active_hub_id": MOON_A,
             }
         )
+        _enable_fs(MOON_A)
+        _park_fs(MOON_B)
         store.load_account()
         before = path.read_text(encoding="utf-8")
         live = store.load_account()
         hid = get_active_hub_id(live, settings)
-        assert hid == MOON_A, hid
+        assert hid == MOON_B, hid
         after_get = path.read_text(encoding="utf-8")
         assert after_get == before, "get_active_hub_id zapisał account.json"
 
@@ -398,12 +263,9 @@ def test_getter_does_not_write_reconcile_writes_on_change() -> None:
 def main() -> None:
     test_migrate_hub_stock_to_moon_stocks()
     test_save_two_moon_stocks()
-    test_alarm_fs_in_flight_then_switch()
-    test_manual_deploy_from_eventlist()
-    test_fallback_321_hysteresis()
-    test_manual_mode_does_not_switch()
+    test_hub_follows_fs_cycle()
     test_getter_does_not_write_reconcile_writes_on_change()
-    print("OK: migracja moon_stocks, 2 księżyce, FS in_flight/ETA, Stacjonuj, 3:2:1, manual, czysty getter")
+    print("OK: hub z FS, czysty getter, reconcile zapisuje active_hub_id")
 
 
 if __name__ == "__main__":

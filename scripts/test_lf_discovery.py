@@ -52,8 +52,6 @@ def _cfg(**extra) -> SimpleNamespace:
         "lf_discovery_origin_id": "auto",
         "lf_discovery_max_slots": 15,
         "lf_discovery_dispatch_reserve_pct": 50,
-        "hub_mode": "auto",
-        "dispatch_hub_id": "",
         "alarm_fs_enabled": True,
     }
     data.update(extra)
@@ -340,15 +338,37 @@ def test_resolve_origin_auto_and_manual() -> None:
     raw = _account_raw(2, moons=moons, hub=HUB)
     raw["planets"][PLANET_A]["ships"] = {"219": 2}
     _use_temp(raw)
+    from backend.bot.core.state.settings import settings
+    from backend.bot.game.fleet import continuous_fs as cont_fs
+    from backend.bot.game.fleet.continuous_fs import blank_cycle_state, reset_continuous_fs_state
+
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = HUB
+    reset_continuous_fs_state()
+    landed = blank_cycle_state()
+    landed["phase"] = "landed"
+    landed["standing_id"] = HUB
+    landed["dest_id"] = HUB
+    landed["ships_confirmed"] = True
+    cont_fs._save_state(landed)
     live = store.load_account()
     cfg = _cfg()
     assert resolve_discovery_origin(live, cfg) == HUB
 
-    live.active_hub_id = HUB
+    flying = blank_cycle_state()
+    flying["phase"] = "flying"
+    flying["standing_id"] = HUB
+    flying["dest_id"] = OTHER_MOON
+    flying["sent_dest_id"] = OTHER_MOON
+    flying["eta"] = time.time() + 600
+    cont_fs._save_state(flying)
+    live = store.load_account()
     live.hub_fs_target_id = OTHER_MOON
     live.hub_fs_eta_ts = time.time() + 600
     assert resolve_discovery_origin(live, cfg) == OTHER_MOON
 
+    cont_fs._save_state(landed)
+    live = store.load_account()
     live.hub_fs_target_id = None
     live.hub_fs_eta_ts = None
     live.moons[HUB].ships["219"] = 0

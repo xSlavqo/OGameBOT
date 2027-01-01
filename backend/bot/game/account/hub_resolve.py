@@ -12,17 +12,6 @@ _HYSTERESIS = 2.0
 _last_hub_notify_id = ""
 
 
-def hub_mode_of(settings: Any) -> str:
-    mode = str(getattr(settings, "hub_mode", "auto") or "auto").strip().lower()
-    if mode == "manual":
-        return "manual"
-    return "auto"
-
-
-def _manual_hub_id(settings: Any) -> str:
-    return str(getattr(settings, "dispatch_hub_id", "") or "").strip()
-
-
 def _account_or_load(account: Any) -> Any:
     if account is not None:
         return account
@@ -352,7 +341,7 @@ def _pick_fallback_hub(account: Any, current: str, settings: Any) -> str:
     if cur and cur in {str(x) for x in sync}:
         return cur
     if not stocks:
-        return _manual_hub_id(settings) or current
+        return "" or current
 
     ranked: list[tuple[float, int, str]] = []
     for mid, row in stocks.items():
@@ -361,13 +350,13 @@ def _pick_fallback_hub(account: Any, current: str, settings: Any) -> str:
             continue
         ranked.append((stock_value_321(row), _cargo_ships(row), pid))
     if not ranked:
-        return _manual_hub_id(settings) or current
+        return "" or current
     ranked.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
     best_val, best_ships, best_id = ranked[0]
 
     cur = str(current or "").strip()
     if not cur or cur not in stocks:
-        return best_id or _manual_hub_id(settings)
+        return best_id or ""
 
     cur_row = stocks.get(cur) if isinstance(stocks.get(cur), dict) else {}
     cur_val = stock_value_321(cur_row)
@@ -388,7 +377,7 @@ def _stored_hub_id(account: Any, settings: Any) -> str:
     if not current:
         current = str((getattr(account, "hub_stock", None) or {}).get("id") or "").strip()
     if not current:
-        current = _manual_hub_id(settings)
+        current = ""
     return current
 
 
@@ -426,7 +415,7 @@ def _apply_resolve(live: Any, settings: Any, now: float, *, notify: bool = True)
 
     picked = _pick_fallback_hub(live, current, settings)
     if not picked:
-        picked = _manual_hub_id(settings)
+        picked = ""
     old = str(getattr(live, "active_hub_id", "") or "").strip()
     if picked and picked != old:
         if old:
@@ -443,76 +432,36 @@ def _apply_resolve(live: Any, settings: Any, now: float, *, notify: bool = True)
 
 
 def get_active_hub_id(account: Any, settings: Any) -> str:
-    """
-    Czysty odczyt id huba. Nigdy nie zapisuje account.json.
-    manual: dispatch_hub_id z ustawień.
-    auto: zapisany active_hub_id; gdy pusty — fallback 3:2:1 bez zapisu.
-    Przełączenie po FS / histerezie robi reconcile_active_hub.
-    Ciągły FS: hub = księżyc, na którym właśnie ląduje albo stoi FS.
-    """
-    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
+    """Czysty odczyt id huba. Hub = zawsze current_fs_hub_id(). Bez zapisu."""
+    del settings
+    from backend.bot.game.fleet.continuous_fs import current_fs_hub_id
 
-    if continuous_fs_on(settings):
-        hid = current_fs_hub_id(account)
-        if hid:
-            return hid
-    if hub_mode_of(settings) == "manual":
-        return _manual_hub_id(settings)
-    acc = _account_or_load(account)
-    current = _stored_hub_id(acc, settings)
-    if hub_in_flight(acc):
-        return current
-    if current:
-        return current
-    picked = _pick_fallback_hub(acc, current, settings)
-    return picked or _manual_hub_id(settings)
+    return str(current_fs_hub_id(account) or "")
 
 
 def reconcile_active_hub(settings: Any, now: float | None = None) -> str:
     """
-    Jedno miejsce zapisu active_hub_id: lądowanie FS albo histereza 3:2:1.
+    Jedno miejsce zapisu active_hub_id: wynik current_fs_hub_id().
     mutate_account(..., save=True) tylko gdy stan faktycznie się zmienił.
     """
-    from backend.bot.game.fleet.continuous_fs import continuous_fs_on, current_fs_hub_id
-
-    if continuous_fs_on(settings):
-        from backend.bot.game.account.store import load_account, mutate_account
-
-        live = load_account()
-        hid = current_fs_hub_id(live)
-        if not hid:
-            return ""
-        live_id = str(getattr(live, "active_hub_id", "") or "").strip()
-        fs_left = str(getattr(live, "hub_fs_target_id", "") or "").strip()
-        if live_id == hid and not fs_left:
-            return hid
-
-        def _follow(account: Any) -> str:
-            account.active_hub_id = hid
-            account.hub_fs_target_id = None
-            account.hub_fs_eta_ts = None
-            return hid
-
-        return str(mutate_account(_follow, save=True) or hid)
-    if hub_mode_of(settings) == "manual":
-        return _manual_hub_id(settings)
-    moment = time.time() if now is None else float(now)
-    observe_hub_fs_from_fleets(_live_fleets())
-
-    from backend.bot.game.account.model import Account
+    del settings, now
     from backend.bot.game.account.store import load_account, mutate_account
+    from backend.bot.game.fleet.continuous_fs import current_fs_hub_id
 
     live = load_account()
-    probe = Account.from_dict(live.to_dict())
-    hid, changed = _apply_resolve(probe, settings, moment, notify=False)
-    if not changed:
-        return hid or get_active_hub_id(live, settings)
+    hid = str(current_fs_hub_id(live) or "")
+    live_id = str(getattr(live, "active_hub_id", "") or "").strip()
+    fs_left = str(getattr(live, "hub_fs_target_id", "") or "").strip()
+    if live_id == hid and not fs_left:
+        return hid
 
-    def _apply(account: Any) -> str:
-        new_id, _did = _apply_resolve(account, settings, moment)
-        return str(new_id or "")
+    def _follow(account: Any) -> str:
+        account.active_hub_id = hid or None
+        account.hub_fs_target_id = None
+        account.hub_fs_eta_ts = None
+        return hid
 
-    return str(mutate_account(_apply, save=True) or "")
+    return str(mutate_account(_follow, save=True) or hid)
 
 
 def _id_is_moon(hub_id: str, account: Any) -> bool:
@@ -531,19 +480,13 @@ def _id_is_moon(hub_id: str, account: Any) -> bool:
 
 
 def get_active_expedition_home_id(account: Any, settings: Any) -> str:
-    """W auto: aktywny hub gdy to księżyc. W manual: expedition_home_planet_id."""
+    """Dom ekspo: księżyc ciągłego FS, inaczej expedition_home_planet_id."""
     from backend.bot.game.fleet.continuous_fs import continuous_fs_on, expo_moon_id
 
     if continuous_fs_on(settings):
         pinned = expo_moon_id(settings, account)
         if pinned:
             return pinned
-    if hub_mode_of(settings) == "manual":
-        return str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
-    acc = _account_or_load(account)
-    hub = get_active_hub_id(acc, settings)
-    if hub and _id_is_moon(hub, acc):
-        return hub
     return str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
 
 

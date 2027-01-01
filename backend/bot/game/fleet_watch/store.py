@@ -550,14 +550,13 @@ def _expo_home_moon_coords(coords: str) -> bool:
 
     hid = str(getattr(settings, "expedition_home_planet_id", "") or "").strip()
     try:
-        from backend.bot.game.account.hub_resolve import hub_mode_of
+        from backend.bot.game.account.hub_resolve import get_active_expedition_home_id
         from backend.bot.game.account.store import load_account
 
-        if hub_mode_of(settings) == "auto":
-            live = load_account()
-            auto_id = str(getattr(live, "active_hub_id", "") or "").strip()
-            if auto_id:
-                hid = auto_id
+        live = load_account()
+        home = str(get_active_expedition_home_id(live, settings) or "").strip()
+        if home:
+            hid = home
     except Exception:
         pass
     if not hid or not coords:

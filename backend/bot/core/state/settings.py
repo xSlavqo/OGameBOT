@@ -78,13 +78,8 @@ _DEFAULTS: dict[str, Any] = {
     "expedition_resend_min_m": 1.0,
     "expedition_resend_max_m": 2.0,
     "expedition_home_planet_id": "",
-    # Dosył: hub (id planety albo księżyca z paska) + włącznik
+    # Dosył: włącznik. Hub zawsze z ciągłego FS (current_fs_hub_id).
     "dispatch_enabled": False,
-    "dispatch_hub_id": "",
-    # auto = hub idzie za flotą / 3:2:1; manual = dispatch_hub_id jak dotychczas
-    "hub_mode": "auto",
-    # auto: zwózka z nieaktywnych księżyców na hub (Stacjonuj)
-    "hub_auto_sweep_enabled": True,
     # Id planet: bez dosyłu (ptaszek na karcie Dosył).
     "dispatch_paused_planets": [],
     "dispatch_reserve_metal": 0,

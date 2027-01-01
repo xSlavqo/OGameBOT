@@ -85,12 +85,9 @@ _SETTING_KEYS = (
     "continuous_fs_enabled",
     "continuous_fs_expo_moon_id",
     "alarm_fs_enabled",
-    "hub_mode",
-    "hub_auto_sweep_enabled",
     "dispatch_enabled",
     "expedition_enabled",
     "expedition_home_planet_id",
-    "dispatch_hub_id",
 )
 
 
@@ -194,8 +191,6 @@ def _enable_continuous() -> None:
     settings.continuous_fs_expo_moon_id = EXPO
     settings.expedition_home_planet_id = EXPO
     settings.alarm_fs_enabled = True
-    settings.hub_mode = "auto"
-    settings.hub_auto_sweep_enabled = True
     settings.dispatch_enabled = True
     settings.expedition_enabled = True
 

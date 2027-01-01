@@ -49,7 +49,8 @@ _SETTING_KEYS = (
     "auto_research_max_levels",
     "autoresearch_enabled",
     "dispatch_enabled",
-    "dispatch_hub_id",
+    "continuous_fs_enabled",
+    "continuous_fs_expo_moon_id",
     "research_lab_planet_id",
     "research_hub_enabled",
     "autobuild_enabled",
@@ -296,7 +297,8 @@ def test_lab_priority_holds_research_and_dispatch() -> None:
     settings.auto_research_max_hours = 24.0
     settings.auto_research_max_levels = _only_levels(**{"111": 18})
     settings.dispatch_enabled = True
-    settings.dispatch_hub_id = HUB_ID
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = HUB_ID
     settings.research_lab_planet_id = LAB_PID
     settings.research_hub_enabled = True
     settings.autobuild_enabled = False
@@ -431,7 +433,8 @@ def test_lab_research_dispatch_before_build() -> None:
     settings.auto_research_enabled = False
     settings.autoresearch_enabled = True
     settings.dispatch_enabled = True
-    settings.dispatch_hub_id = HUB_ID
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = HUB_ID
     settings.research_lab_planet_id = LAB_PID
     settings.research_hub_enabled = True
     settings.autobuild_enabled = True
@@ -866,7 +869,8 @@ def test_idle_build_dispatch_does_not_wait_for_lab() -> None:
     settings.auto_research_enabled = False
     settings.autoresearch_enabled = True
     settings.dispatch_enabled = True
-    settings.dispatch_hub_id = HUB_ID
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = HUB_ID
     settings.research_lab_planet_id = LAB_PID
     settings.research_hub_enabled = True
     settings.autobuild_enabled = True

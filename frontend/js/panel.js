@@ -1989,7 +1989,6 @@ async function refreshFleets() {
 }
 
 let expoHomePlanetId = "";
-let dispatchHubPlanetId = "";
 
 function fillPlanetMoonSelect(selId, currentId, planets) {
   const sel = document.getElementById(selId);
@@ -2082,31 +2081,6 @@ function syncContinuousFsUi() {
   });
 }
 
-let dispatchHubSavePending = false;
-
-function liveActiveHubId() {
-  return String(
-    (rightRailAccount && rightRailAccount.active_hub_id) ||
-      (overviewAccount && overviewAccount.active_hub_id) ||
-      (planetsAccount && planetsAccount.active_hub_id) ||
-      ""
-  );
-}
-
-function dispatchHubSelectValue() {
-  const userBusy =
-    dispatchHubSavePending || settingsDebounce.has("dispatch_hub_id");
-  if (hubModeNow() === "auto" && !userBusy) {
-    const live = liveActiveHubId();
-    if (live) return live;
-  }
-  return String(dispatchHubPlanetId || "");
-}
-
-function continuousFsHubOn() {
-  return Boolean(panelSettings && panelSettings.continuous_fs_enabled);
-}
-
 function dispatchHubUiLabel() {
   const hub = lastDispatchData && lastDispatchData.hub;
   if (hub && hub.select_label) return String(hub.select_label);
@@ -2116,53 +2090,17 @@ function dispatchHubUiLabel() {
 }
 
 function syncContinuousFsHubUi() {
-  const on = continuousFsHubOn();
-  const hubSel = document.getElementById("dispatch-hub-select");
-  const modeSel = document.getElementById("hub-mode-select");
-  if (hubSel) {
-    hubSel.disabled = on;
-    if (on) {
-      const label = dispatchHubUiLabel();
-      hubSel.innerHTML = `<option value="fs">${esc(label)}</option>`;
-      hubSel.value = "fs";
-    }
-  }
-  if (modeSel) {
-    modeSel.disabled = on;
-    if (on) {
-      const label = dispatchHubUiLabel();
-      modeSel.innerHTML = `<option value="fs">${esc(label)}</option>`;
-      modeSel.value = "fs";
-    } else if (![...modeSel.options].some((o) => o.value === "auto")) {
-      modeSel.innerHTML =
-        '<option value="auto">auto</option><option value="manual">ręczny</option>';
-      modeSel.value = hubModeNow() === "manual" ? "manual" : "auto";
-    }
-  }
+  const label = dispatchHubUiLabel();
+  const hubLab = document.getElementById("dispatch-hub-label");
+  if (hubLab) hubLab.textContent = label;
 }
 
 function syncDispatchHubSelect() {
-  if (continuousFsHubOn()) {
-    syncContinuousFsHubUi();
-    return;
-  }
-  const sel = document.getElementById("dispatch-hub-select");
-  if (!sel || document.activeElement === sel) return;
-  const want = dispatchHubSelectValue();
-  if (!want) return;
-  if ([...sel.options].some((o) => o.value === want) && sel.value !== want) {
-    sel.value = want;
-  }
+  syncContinuousFsHubUi();
 }
 
-function fillDispatchHubSelect(planets) {
-  if (continuousFsHubOn()) {
-    syncContinuousFsHubUi();
-    return;
-  }
-  const sel = document.getElementById("dispatch-hub-select");
-  if (sel && document.activeElement === sel) return;
-  fillPlanetMoonSelect("dispatch-hub-select", dispatchHubSelectValue(), planets);
+function fillDispatchHubSelect(_planets) {
+  syncContinuousFsHubUi();
 }
 
 let lfDiscoveryOriginId = "auto";
@@ -3656,22 +3594,15 @@ function setExpoEnabledUi(on) {
   setSettingUi("expedition_enabled", Boolean(on));
 }
 
-function hubModeIsAuto(value) {
-  return String(value || "auto").trim().toLowerCase() !== "manual";
-}
-
 function setSettingUi(key, value) {
   if (!key) return;
   for (const el of document.querySelectorAll(`[data-setting="${key}"]`)) {
     if (el === document.activeElement) continue;
     if (el.type === "checkbox") {
-      el.checked = key === "hub_mode" ? hubModeIsAuto(value) : Boolean(value);
+      el.checked = Boolean(value);
     } else if (value != null && typeof value !== "object") {
       el.value = String(value);
     }
-  }
-  if (key === "hub_mode" || key === "hub_auto_sweep_enabled") {
-    syncHubSweepUi();
   }
   if (key === "continuous_fs_enabled") {
     panelSettings.continuous_fs_enabled = Boolean(value);
@@ -3906,7 +3837,7 @@ function fillSettingsForm(values) {
     if (!key || !(key in v)) continue;
     if (el === document.activeElement) continue;
     if (el.type === "checkbox") {
-      el.checked = key === "hub_mode" ? hubModeIsAuto(v[key]) : Boolean(v[key]);
+      el.checked = Boolean(v[key]);
     } else if (v[key] != null && typeof v[key] === "object") {
       continue;
     } else {
@@ -3914,7 +3845,6 @@ function fillSettingsForm(values) {
     }
   }
   expoHomePlanetId = String(v.expedition_home_planet_id || "");
-  dispatchHubPlanetId = String(v.dispatch_hub_id || "");
   lfDiscoveryOriginId = String(v.lf_discovery_origin_id || "auto");
   const lfSel = document.getElementById("lf-discovery-origin-select");
   if (lfSel && lfDiscoveryOriginId) lfSel.value = lfDiscoveryOriginId;
@@ -3934,38 +3864,8 @@ function fillSettingsForm(values) {
   setExpoEnabledUi(v.expedition_enabled !== false);
   const sel = document.getElementById("expo-home-select");
   if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
-  const hubSel = document.getElementById("dispatch-hub-select");
-  const shownHub = dispatchHubSelectValue();
-  if (!continuousFsHubOn() && hubSel && shownHub && document.activeElement !== hubSel) {
-    hubSel.value = shownHub;
-  }
-  const hubModeSel = document.getElementById("hub-mode-select");
-  if (hubModeSel && document.activeElement === hubModeSel) {
-    /* zostaw wybór użytkownika w trakcie edycji */
-  }
-  syncHubSweepUi();
   syncContinuousFsUi();
   syncContinuousFsHubUi();
-}
-
-function hubModeNow() {
-  if (continuousFsHubOn()) {
-    return hubModeIsAuto(panelSettings && panelSettings.hub_mode) ? "auto" : "manual";
-  }
-  const sel = document.getElementById("hub-mode-select");
-  if (sel && sel.value) return String(sel.value);
-  const side = document.getElementById("hub-mode-side");
-  if (side) return side.checked ? "auto" : "manual";
-  return "auto";
-}
-
-function syncHubSweepUi() {
-  const manual = hubModeNow() === "manual";
-  document.querySelectorAll('[data-setting="hub_auto_sweep_enabled"]').forEach((box) => {
-    box.disabled = Boolean(manual);
-    const row = box.closest(".side-task, .quick-toggle, label");
-    if (row) row.classList.toggle("is-disabled", Boolean(manual));
-  });
 }
 
 async function patchSettings(patch) {
@@ -3988,9 +3888,6 @@ async function patchSettings(patch) {
       if ("expedition_home_planet_id" in patch) {
         expoHomePlanetId = String(patch.expedition_home_planet_id || "");
       }
-      if ("dispatch_hub_id" in patch) {
-        dispatchHubPlanetId = String(patch.dispatch_hub_id || "");
-      }
       if ("lf_discovery_origin_id" in patch) {
         lfDiscoveryOriginId = String(patch.lf_discovery_origin_id || "auto");
       }
@@ -4004,8 +3901,7 @@ async function patchSettings(patch) {
       if (activeTab === "quick") renderQuickPlanetViews();
       if (
         "autobuild_paused_planets" in patch ||
-        "dispatch_paused_planets" in patch ||
-        "dispatch_hub_id" in patch
+        "dispatch_paused_planets" in patch
       ) {
         refreshRightPlanetsRail();
       }
@@ -4035,9 +3931,6 @@ function readSettingValue(el) {
   const key = el.getAttribute("data-setting");
   if (!key) return null;
   if (el.type === "checkbox") {
-    if (key === "hub_mode") {
-      return { key, value: el.checked ? "auto" : "manual" };
-    }
     return { key, value: Boolean(el.checked) };
   }
   if (el.type === "number") {
@@ -4051,9 +3944,6 @@ function scheduleSettingSave(el) {
   const parsed = readSettingValue(el);
   if (!parsed) return;
   const { key, value } = parsed;
-  if (continuousFsHubOn() && (key === "dispatch_hub_id" || key === "hub_mode") && String(value) === "fs") {
-    return;
-  }
   const prev = settingsDebounce.get(key);
   if (prev) clearTimeout(prev);
   setSettingUi(key, value);
@@ -4071,18 +3961,7 @@ function scheduleSettingSave(el) {
     if (key === "continuous_fs_expo_moon_id") {
       panelSettings.continuous_fs_expo_moon_id = String(value || "");
     }
-    if (key === "dispatch_hub_id") {
-      dispatchHubPlanetId = String(value || "");
-      // W auto ręczny wybór z listy znaczy: użytkownik chce ten hub na stałe.
-      if (hubModeNow() === "auto") body.hub_mode = "manual";
-      dispatchHubSavePending = true;
-    }
     const save = patchSettings(body);
-    if (key === "dispatch_hub_id") {
-      save.finally(() => {
-        dispatchHubSavePending = false;
-      });
-    }
   }, delay);
   settingsDebounce.set(key, timer);
 }
@@ -4147,11 +4026,6 @@ function openSettings() {
   } else {
     const sel = document.getElementById("expo-home-select");
     if (sel && expoHomePlanetId && document.activeElement !== sel) sel.value = expoHomePlanetId;
-    const hubSel = document.getElementById("dispatch-hub-select");
-    const shownHub = dispatchHubSelectValue();
-    if (!continuousFsHubOn() && hubSel && shownHub && document.activeElement !== hubSel) {
-      hubSel.value = shownHub;
-    }
     syncContinuousFsHubUi();
   }
 }
@@ -4257,7 +4131,6 @@ function renderQuickPlanetTable() {
         `<td class="quick-col-check"><input type="checkbox" data-planet-build="${esc(pid)}"${planetBuildOn(pid) ? " checked" : ""} /></td>` +
         `<td class="quick-col-check"><input type="checkbox" data-planet-dispatch="${esc(pid)}"${planetDispatchOn(pid) ? " checked" : ""} /></td>` +
         `<td class="quick-col-check"><input type="checkbox" data-quick-lf-auto="${esc(pid)}"${planet.lf_autobuild ? " checked" : ""} /></td>` +
-        `<td class="quick-col-check"><input type="checkbox" data-quick-hub="${esc(pid)}"${quickIdMatches(dispatchHubPlanetId, pid) ? " checked" : ""} /></td>` +
         `<td class="quick-col-check"><input type="checkbox" data-quick-expo="${esc(pid)}"${quickIdMatches(expoHomePlanetId, pid) ? " checked" : ""} /></td>` +
         `<td class="quick-col-check"><input type="checkbox" data-quick-lab="${esc(pid)}"${String(researchPlanetId || "") === pid ? " checked" : ""} /></td>` +
         `<td class="quick-col-check"><input type="checkbox" data-quick-origin="${esc(pid)}"${quickIdMatches(lfDiscoveryOriginId, pid) ? " checked" : ""} /></td>` +
@@ -4273,7 +4146,6 @@ function renderQuickPlanetTable() {
     `<th class="quick-col-check" data-tip="Włączone: bot dokłada budowy na tej planecie. Wyłączone: pauza budowy.">Budowa</th>` +
     `<th class="quick-col-check" data-tip="Włączone: planeta dostaje paczki z huba. Wyłączone: pauza dosyłu.">Dosył</th>` +
     `<th class="quick-col-check" data-tip="Włączone: bot buduje Formy Życia na tej planecie. Wyłączone: bez kolejki FŻ.">FŻ</th>` +
-    `<th class="quick-col-check" data-tip="Zaznaczenie ustawia hub na księżyc tej planety, a gdy księżyca nie ma — na planetę.">Hub</th>` +
     `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę albo jej księżyc jako start ekspedycji.">Ekspo</th>` +
     `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę jako lab badań.">Lab</th>` +
     `<th class="quick-col-check" data-tip="Zaznaczenie ustawia tę planetę albo jej księżyc jako źródło odkryć FŻ.">Źródło</th>` +
@@ -4324,7 +4196,6 @@ function bindQuickLfList() {
     const pid =
       String(el.getAttribute("data-quick-lf-auto") || "") ||
       String(el.getAttribute("data-quick-lf-tier") || "") ||
-      String(el.getAttribute("data-quick-hub") || "") ||
       String(el.getAttribute("data-quick-expo") || "") ||
       String(el.getAttribute("data-quick-lab") || "") ||
       String(el.getAttribute("data-quick-origin") || "");
@@ -4334,14 +4205,6 @@ function bindQuickLfList() {
     }
     if (el.hasAttribute("data-quick-lf-tier") && pid) {
       patchLfGoals({ action: "save", planet_id: pid, lf_target_tier: String(el.value || "") });
-      return;
-    }
-    if (el.hasAttribute("data-quick-hub") && pid) {
-      if (!el.checked) {
-        el.checked = true;
-        return;
-      }
-      patchSettings({ dispatch_hub_id: quickPreferredBodyId(pid) });
       return;
     }
     if (el.hasAttribute("data-quick-expo") && pid) {

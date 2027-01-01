@@ -37,8 +37,8 @@ _SETTING_KEYS = (
     "lf_build_enabled",
     "lf_budget_pct",
     "dispatch_enabled",
-    "dispatch_hub_id",
-    "hub_mode",
+    "continuous_fs_enabled",
+    "continuous_fs_expo_moon_id",
     "dispatch_paused_planets",
     "dispatch_reserve_metal",
     "dispatch_reserve_crystal",
@@ -155,8 +155,8 @@ def _use_temp(account: Account) -> None:
 
 def _base_settings() -> None:
     settings.dispatch_enabled = True
-    settings.dispatch_hub_id = HUB_ID
-    settings.hub_mode = "manual"
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = HUB_ID
     settings.dispatch_paused_planets = []
     settings.dispatch_reserve_metal = 0
     settings.dispatch_reserve_crystal = 0

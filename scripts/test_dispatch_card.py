@@ -38,8 +38,6 @@ _SETTING_KEYS = (
     "dispatch_enabled",
     "autobuild_enabled",
     "expedition_enabled",
-    "hub_mode",
-    "dispatch_hub_id",
     "research_lab_planet_id",
     "research_hub_enabled",
     "autoresearch_enabled",
@@ -255,8 +253,6 @@ def _enable() -> None:
     settings.dispatch_enabled = True
     settings.autobuild_enabled = True
     settings.expedition_enabled = False
-    settings.hub_mode = "manual"
-    settings.dispatch_hub_id = MOON_HUB
     settings.research_lab_planet_id = PLANET_LAB
     settings.research_hub_enabled = True
     settings.autoresearch_enabled = True

@@ -408,6 +408,27 @@ def test_lead_fs_only_from_cycle() -> None:
     assert abs(float(payload.get("fs_eta") or 0) - float(state.get("eta") or 0)) < 1.0, payload
 
 
+def test_hub_only_from_fs() -> None:
+    """Brak ustawień huba; hub = current_fs_hub_id()."""
+    begin_test_settings()
+    from backend.bot.core.state.settings import _DEFAULTS, settings
+    from backend.bot.game.account.hub_resolve import get_active_hub_id
+    from backend.bot.game.fleet.continuous_fs import current_fs_hub_id
+
+    assert "dispatch_hub_id" not in _DEFAULTS
+    assert "hub_mode" not in _DEFAULTS
+    assert "hub_auto_sweep_enabled" not in _DEFAULTS
+    html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
+    assert "dispatch_hub_id" not in html
+    assert "hub_mode" not in html
+    assert "hub_auto_sweep" not in html
+    settings.continuous_fs_enabled = True
+    settings.continuous_fs_expo_moon_id = MOON_A
+    _use_temp()
+    live = store.load_account()
+    assert get_active_hub_id(live, settings) == current_fs_hub_id(live)
+
+
 if __name__ == "__main__":
     test_decision_uses_object_not_scan()
     test_failed_save_blocks_click()
@@ -416,4 +437,5 @@ if __name__ == "__main__":
     test_dispatch_live_stock_from_object()
     test_send_paths_read_object()
     test_lead_fs_only_from_cycle()
+    test_hub_only_from_fs()
     print("ok")
