@@ -767,54 +767,6 @@ function aggregateReports(reports) {
   };
 }
 
-function foundItemsOf(r) {
-  const parts = [];
-  const res = r.resources || {};
-  if (Number(res.metal) > 0) parts.push({ kind: "metal", label: "Metal", n: Number(res.metal) });
-  if (Number(res.crystal) > 0) parts.push({ kind: "crystal", label: "Kryształ", n: Number(res.crystal) });
-  if (Number(res.deuterium) > 0) parts.push({ kind: "deuterium", label: "Deuter", n: Number(res.deuterium) });
-  if (Number(r.dark_matter) > 0) parts.push({ kind: "am", label: "AM", n: Number(r.dark_matter) });
-  const nav = r.navigation;
-  if (nav && typeof nav === "object") {
-    const mult = Number(nav.returnTimeMultiplier);
-    const hours = Number(nav.returnTimeAbsoluteIncreaseHours) || 0;
-    if (hours > 0 || (Number.isFinite(mult) && mult > 1)) {
-      parts.push({ kind: "nav-slow", label: "Nawig. wolniej", n: hours > 0 ? `+${hours}h` : `×${mult}` });
-    } else if (Number.isFinite(mult) && mult < 1) {
-      parts.push({ kind: "nav-fast", label: "Nawig. szybciej", n: `×${mult.toFixed(2)}` });
-    }
-  }
-  return parts;
-}
-
-function shipsOf(r) {
-  const names = r.ship_names || {};
-  return Object.entries(r.ships || {})
-    .map(([sid, n]) => ({ sid, label: shipLabel(sid, names), n: Number(n) || 0 }))
-    .filter((x) => x.n > 0)
-    .sort((a, b) => a.sid.localeCompare(b.sid, undefined, { numeric: true }));
-}
-
-function foundHtml(items, empty = "—") {
-  if (!items.length) return `<span class="stats-empty">${esc(empty)}</span>`;
-  return items
-    .map((it) => {
-      const val = typeof it.n === "number" ? fmtNum(it.n) : String(it.n);
-      return `<span class="stats-chip kind-${esc(it.kind)}"><span class="stats-chip-label">${esc(it.label)}</span><span class="stats-chip-val">${esc(val)}</span></span>`;
-    })
-    .join("");
-}
-
-function statsShipsChipsHtml(ships, empty = "—") {
-  if (!ships.length) return `<span class="stats-empty">${esc(empty)}</span>`;
-  return ships
-    .map(
-      (s) =>
-        `<span class="stats-chip kind-ship"><span class="stats-chip-label">${esc(s.label)}</span><span class="stats-chip-val">+${esc(fmtNum(s.n))}</span></span>`
-    )
-    .join("");
-}
-
 function formatReportDate(ts) {
   const n = Number(ts) || 0;
   if (!n) return "—";
@@ -1186,45 +1138,6 @@ function renderStatsSummary(reports) {
         </section>
       </div>
       ${lfCard}
-    </div>`;
-}
-
-function renderStatsHistory(reports) {
-  const box = document.getElementById("stats-history-body");
-  if (!box) return;
-  const rows = filterReportsByPeriod(reports, _statsPeriod).slice(0, 120);
-  if (!rows.length) {
-    box.innerHTML = '<p class="fleets-empty">Brak raportów w tym okresie.</p>';
-    return;
-  }
-  const body = rows
-    .map((r) => {
-      const found = foundItemsOf(r);
-      const ships = shipsOf(r);
-      return `
-        <tr>
-          <td class="stats-td-date">${esc(formatReportDate(r.ts))}</td>
-          <td class="stats-td-coords">[${esc(r.coords || "?")}]</td>
-          <td><span class="stats-badge result-${esc(String(r.result || "unknown").toLowerCase())}">${esc(resultLabel(r.result))}</span></td>
-          <td class="stats-td-found">${foundHtml(found)}</td>
-          <td class="stats-td-ships">${statsShipsChipsHtml(ships)}</td>
-        </tr>`;
-    })
-    .join("");
-  box.innerHTML = `
-    <div class="stats-history-wrap">
-      <table class="stats-history-table">
-        <thead>
-          <tr>
-            <th>Data</th>
-            <th>Cel</th>
-            <th>Wynik</th>
-            <th>Znaleziono</th>
-            <th>Statki</th>
-          </tr>
-        </thead>
-        <tbody>${body}</tbody>
-      </table>
     </div>`;
 }
 
@@ -3194,14 +3107,6 @@ function fsShipsText(ships) {
   return parts.length ? parts.join(" · ") : "—";
 }
 
-function fsMoonLine(row) {
-  if (!row) return "—";
-  const name = String(row.name || row.moon_name || "").trim();
-  const coords = String(row.coords || "").trim();
-  if (name && coords) return `${name} [${coords}]`;
-  return name || coords || "—";
-}
-
 function renderFsLead(data) {
   const box = document.getElementById("fs-lead-card");
   const pill = document.getElementById("fs-card-status");
@@ -3252,41 +3157,6 @@ function renderFsLead(data) {
     </div>`;
 }
 
-function renderFsPlan(data) {
-  const box = document.getElementById("fs-plan-card");
-  if (!box) return;
-  const next = (data && data.next_flight) || {};
-  const expo = (data && data.expo_moon) || {};
-  const partner = (data && data.partner_moon) || {};
-  const hub = (data && data.hub) || {};
-  const slots = (data && data.slots) || {};
-  const flying = Boolean(hub.flying);
-  const landAt = Number(hub.land_at) || 0;
-  const dest = String(hub.dest_name || "").trim();
-  let hubWait = "—";
-  if (flying && landAt > 0) {
-    const left = Math.max(0, landAt - Date.now() / 1000);
-    hubWait = `${fmtDuration(left)} (lądowanie ${formatClockHm(landAt)}, ${dest || "—"})`;
-  } else if (flying) {
-    hubWait = dest ? `— (lądowanie —, ${dest})` : "—";
-  } else {
-    hubWait = "hub na miejscu";
-  }
-  const pool = hub.pool || {};
-  box.innerHTML = `
-    <h3>Plan wokół wiodącego</h3>
-    <div class="fs-kv">
-      <div class="fs-span"><span class="k">Następny wylot</span><span class="v">${esc(next.from_name || "—")} → ${esc(next.dest_name || "—")} · ${esc(String(next.speed_percent || 10))}% · ${esc(fmtDuration(next.seconds || 0))} · ${esc(fmtNum(next.deuterium || 0))} D</span></div>
-      <div><span class="k">Księżyc wypraw</span><span class="v">${esc(fsMoonLine(expo))}</span></div>
-      <div><span class="k">D wypraw teraz / zostawi</span><span class="v">${esc(fmtNum(expo.deuterium || 0))} / ${esc(fmtNum(expo.keep_deuterium || 0))} (${esc(String(expo.waves_keep || 4))} fale)</span></div>
-      <div><span class="k">Księżyc-partner</span><span class="v">${esc(fsMoonLine(partner))}</span></div>
-      <div><span class="k">D partner teraz / zostawi</span><span class="v">${esc(fmtNum(partner.deuterium || 0))} / ${esc(fmtNum(partner.keep_deuterium || 0))}</span></div>
-      <div class="fs-span"><span class="k">HUB dostępny za</span><span class="v" data-fs-hub-eta="${landAt}">${esc(hubWait)}</span></div>
-      <div class="fs-span"><span class="k">Pula huba</span><span class="v">${esc(fmtMKD(pool.metal, pool.crystal, pool.deuterium))} <small>ładunek FS + kupka celu − rezerwa</small></span></div>
-      <div><span class="k">Sloty flot</span><span class="v">${esc(String(slots.fleet_used || 0))}/${esc(String(slots.fleet_max || 0))}</span></div>
-      <div><span class="k">Sloty wypraw</span><span class="v">${esc(String(slots.expo_used || 0))}/${esc(String(slots.expo_max || 0))}</span></div>
-    </div>`;
-}
 
 function fsScanAgeText(ageS) {
   if (ageS == null || ageS === "") return "nigdy";
@@ -3459,32 +3329,6 @@ async function saveFsReserves() {
     });
     await refreshFsCard();
   } catch (_) {}
-}
-
-function renderFsFlights(data) {
-  const box = document.getElementById("fs-flights-card");
-  if (!box) return;
-  const rows = Array.isArray(data && data.flights) ? data.flights : [];
-  if (!rows.length) {
-    box.innerHTML = `<h3>Loty FS</h3><p class="fleets-empty">Brak lotów w rejestrze. Miejsce na loty zbiórki jest gotowe.</p>`;
-    return;
-  }
-  const items = rows
-    .map((row) => {
-      const role = String(row.role || "wiodący");
-      const flying = String(row.status || "") === "flying";
-      const status = flying ? "w locie" : "stoi";
-      const eta = flying && Number(row.eta) > 0 ? ` · lądowanie ${formatClockPl(row.eta)}` : "";
-      const speed = Number(row.speed_percent) > 0 ? ` · ${esc(String(row.speed_percent))}%` : "";
-      return `<div class="fs-flight-row">
-        <b>${esc(role)}</b> · ${esc(status)} · ${esc(row.origin_name || "—")} → ${esc(row.dest_name || "—")}${speed}${eta}
-        · id ${esc(row.fleet_id || "—")}
-        · ${esc(fmtMKD(row.cargo_metal, row.cargo_crystal, row.cargo_deuterium))}
-        · ${esc(fmtNum(Math.round(row.value_total || 0)))} metal_eq
-      </div>`;
-    })
-    .join("");
-  box.innerHTML = `<h3>Loty FS</h3>${items}<p class="hint">Wiodący i loty zbiórki w locie.</p>`;
 }
 
 function tickFsCardEtas() {
@@ -4035,7 +3879,12 @@ function bindSettingsAutosave() {
     const el = ev.target;
     if (!(el instanceof HTMLInputElement)) return;
     if (!el.hasAttribute("data-auto-level")) return;
-    patchSettings({ auto_research_max_levels: collectAutoResearchLevels() }).then(() => {
+    const id = String(el.getAttribute("data-auto-level") || "");
+    if (!id || id === "123") return;
+    const n = Number(el.value);
+    const level = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+    autoResearchLevels[id] = level;
+    patchSettings({ auto_research_max_levels: { [id]: level } }).then(() => {
       refreshResearchBoard();
     });
   });
@@ -4046,6 +3895,7 @@ async function loadSettings() {
     const data = await store.load();
     const values = (data && data.values) || store.settings || {};
     fillSettingsForm(values);
+    if (values.msbn_cap != null) autoResearchMsbnCap = Number(values.msbn_cap) || 0;
     renderAutoResearchLevels(values.auto_research_max_levels || {});
     if (!expoShipsBusy()) {
       renderExpoShips((data && data.ship_catalog) || store.shipCatalog || [], values.expedition_ships || {});
@@ -8694,8 +8544,9 @@ function researchAfford(stock, steps) {
   return { can1, can5 };
 }
 
-const AUTO_RESEARCH_IDS = [113, 120, 121, 114, 122, 115, 117, 118, 106, 108, 124, 123, 199, 109, 110, 111];
+const AUTO_RESEARCH_IDS = [113, 120, 121, 114, 122, 115, 117, 118, 106, 108, 124, 199, 109, 110, 111];
 let autoResearchLevels = {};
+let autoResearchMsbnCap = 0;
 
 function autoResearchLevelsBusy() {
   const box = document.getElementById("research-auto-levels");
@@ -8708,7 +8559,7 @@ function renderAutoResearchLevels(levels) {
   if (!box) return;
   if (levels && typeof levels === "object") autoResearchLevels = { ...levels };
   if (autoResearchLevelsBusy()) return;
-  box.innerHTML = AUTO_RESEARCH_IDS.map((id) => {
+  const rows = AUTO_RESEARCH_IDS.map((id) => {
     const cap = autoResearchLevels[String(id)];
     const val = cap == null ? 0 : Number(cap);
     return (
@@ -8716,13 +8567,18 @@ function renderAutoResearchLevels(levels) {
       `<input type="number" min="0" max="99" step="1" data-auto-level="${id}" value="${escText(val)}" title="0 = wyłączone" />` +
       `</label>`
     );
-  }).join("");
+  });
+  rows.push(
+    `<p class="muted research-msbn-cap">Międzygalaktyczna sieć badań: limit auto: ${escText(autoResearchMsbnCap)} (planety − 1)</p>`
+  );
+  box.innerHTML = rows.join("");
 }
 
 function renderAutoResearchStatus(data) {
   const el = document.getElementById("research-auto-status");
   if (!el) return;
   const auto = (data && data.auto) || {};
+  if (auto.msbn_cap != null) autoResearchMsbnCap = Number(auto.msbn_cap) || 0;
   if (auto.max_levels) renderAutoResearchLevels(auto.max_levels);
   const wait = String(auto.wait || "");
   const nxt = auto.next;
@@ -8741,18 +8597,6 @@ function renderAutoResearchStatus(data) {
     return;
   }
   el.textContent = wait || "—";
-}
-
-function collectAutoResearchLevels() {
-  const out = { ...autoResearchLevels };
-  document.querySelectorAll("[data-auto-level]").forEach((el) => {
-    const id = String(el.getAttribute("data-auto-level") || "");
-    if (!id) return;
-    const n = Number(el.value);
-    out[id] = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
-  });
-  autoResearchLevels = out;
-  return out;
 }
 
 function researchLabMetaText(planet) {

@@ -407,6 +407,11 @@ def test_future_planned_arrival_on_axis_and_charts() -> None:
         assert start_at < arrive + 6 * 3600, (start_at, arrive, later[0])
         assert idle_h < 24, (idle_h, later[0])
 
+        # Panel czyta oś z planet_demand.json, nie liczy planu na żywo.
+        from backend.bot.game.account.demand import refresh_planet_demand
+
+        refresh_planet_demand(live, trips=[], now=now)
+
         from backend.web.app import create_app
         import uvicorn
 

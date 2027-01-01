@@ -310,7 +310,11 @@ def test_dispatch_id_among_many_fleets() -> None:
 def test_lab_reason_not_blank() -> None:
     settings.auto_research_enabled = True
     settings.auto_research_max_hours = 24
-    settings.auto_research_max_levels = {"113": 18}
+    from backend.bot.game.account.research_plan import default_auto_levels
+
+    levels = {str(key): 0 for key in default_auto_levels()}
+    levels["113"] = 18
+    settings.auto_research_max_levels = levels
     acc = _account()
     acc.researches = {str(i): 10 for i in range(106, 125)}
     acc.researches["113"] = 17

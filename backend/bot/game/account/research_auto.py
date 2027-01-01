@@ -37,7 +37,6 @@ from backend.bot.log import logger
 
 _retry_at = 0.0
 _LAB = 31
-_IRN = 123
 _block_log_why = ""
 _block_log_until = 0.0
 _block_log_at = 0.0
@@ -189,11 +188,9 @@ def preview_auto_candidates(account: Any, limit: int = 5) -> list[dict[str, Any]
     for _ in range(max(0, int(limit))):
         best: tuple[float, int, int, dict[str, Any], dict[str, int]] | None = None
         for item_id in RESEARCH:
-            cap = int(caps.get(int(item_id), 0) or 0)
+            cap = msbn_cap if int(item_id) == 123 else int(caps.get(int(item_id), 0) or 0)
             current = int(levels.get(int(item_id), 0) or 0)
             if cap <= 0 or current >= cap:
-                continue
-            if int(item_id) == _IRN and current >= msbn_cap:
                 continue
             if not research_reqs_ok(account, int(item_id), levels=levels):
                 continue

@@ -467,16 +467,17 @@ def research_tab_extra(account: Any, board: dict[str, Any]) -> dict[str, Any]:
     """Poziomy z limitem, lab, następne badanie z powodem."""
     from backend.bot.core.state.settings import settings
     from backend.bot.game.account.place_names import planet_label
-    from backend.bot.game.account.research_plan import auto_max_levels, lab_id, research_remain_s
+    from backend.bot.game.account.research_plan import auto_max_levels, lab_id, msbn_auto_cap, research_remain_s
     from backend.bot.game.calc.data import RESEARCH
 
     lid = lab_id(account)
     planet = account.planet(lid) if lid and hasattr(account, "planet") else None
     lab_name = planet_label(planet) if planet is not None else ""
     caps = auto_max_levels()
+    msbn_cap = msbn_auto_cap(account)
     levels = []
     for item_id, meta in RESEARCH.items():
-        cap = int(caps.get(int(item_id), 0) or 0)
+        cap = msbn_cap if int(item_id) == 123 else int(caps.get(int(item_id), 0) or 0)
         if cap <= 0:
             cap = int(account.research(item_id) or 0)
         levels.append(

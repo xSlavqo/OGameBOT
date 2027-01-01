@@ -2680,6 +2680,12 @@ dd.alert {
   font-size: 0.75rem;
 }
 
+.research-msbn-cap {
+  grid-column: 1 / -1;
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+}
+
 .research-plan-list {
   display: flex;
   flex-direction: column;

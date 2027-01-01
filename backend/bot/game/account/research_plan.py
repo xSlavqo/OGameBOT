@@ -247,13 +247,11 @@ def next_job_at_levels(account: Any, levels: dict[int, int]) -> dict[str, Any] |
     msbn_cap = msbn_auto_cap(account)
     best: tuple[float, int, int, dict[str, Any]] | None = None
     for item_id in RESEARCH:
-        cap = int(caps.get(int(item_id), 0) or 0)
+        cap = msbn_cap if int(item_id) == _IRN else int(caps.get(int(item_id), 0) or 0)
         if cap <= 0:
             continue
         current = _level_at(account, levels, int(item_id))
         if current >= cap:
-            continue
-        if int(item_id) == _IRN and current >= msbn_cap:
             continue
         if not research_reqs_ok(account, int(item_id), levels=levels):
             continue
@@ -291,12 +289,19 @@ def default_auto_levels() -> dict[str, int]:
     raw = _DEFAULTS.get("auto_research_max_levels") or {}
     out: dict[str, int] = {}
     for key, value in raw.items():
+        if _int(key) == _IRN:
+            continue
         out[str(key)] = max(0, _int(value))
     return out
 
 
+def manual_level_ids() -> list[str]:
+    """Id badań z ręcznym limitem. MSBN (123) tu nie wchodzi."""
+    return [str(item_id) for item_id in RESEARCH if int(item_id) != _IRN]
+
+
 def auto_max_levels() -> dict[int, int]:
-    """Limity z settings, brakujące id biorą domyślne."""
+    """Limity z settings, brakujące id biorą domyślne. MSBN nie ma wpisu."""
     from backend.bot.core.state.settings import settings
 
     merged = default_auto_levels()
@@ -304,10 +309,63 @@ def auto_max_levels() -> dict[int, int]:
     if isinstance(raw, dict):
         for key, value in raw.items():
             item_id = _int(key)
-            if item_id not in RESEARCH:
+            if item_id not in RESEARCH or item_id == _IRN:
                 continue
             merged[str(item_id)] = max(0, _int(value))
     return {int(key): int(val) for key, val in merged.items()}
+
+
+def stored_auto_levels() -> dict[str, int]:
+    """Aktualne limity bez MSBN — baza pod zapis jednego klucza."""
+    return {str(key): int(val) for key, val in auto_max_levels().items()}
+
+
+def merge_auto_levels_patch(raw: Any) -> dict[str, int]:
+    """
+    Zapis limitów z panelu.
+    Pusta lista nic nie zmienia. Brakujące klucze zostają.
+    Wpis 123 jest ignorowany i nie wraca do pliku.
+    """
+    from backend.bot.log import logger
+
+    current = stored_auto_levels()
+    expected = manual_level_ids()
+    if not isinstance(raw, dict) or not raw:
+        got = 0 if not isinstance(raw, dict) else len(raw)
+        logger.error(
+            "Limity badań: pusta lista z panelu (przyszło %s kluczy, jest %s) — nic nie zapisuję",
+            got,
+            len(current),
+        )
+        raise ValueError("pusta lista limitów")
+    incoming: dict[str, int] = {}
+    for key_id, value in raw.items():
+        item_id = _int(key_id)
+        if item_id == _IRN:
+            continue
+        if item_id not in RESEARCH:
+            continue
+        incoming[str(item_id)] = max(0, _int(value))
+    if not incoming:
+        logger.error(
+            "Limity badań: pusta lista z panelu (przyszło %s kluczy, jest %s) — nic nie zapisuję",
+            len(raw),
+            len(current),
+        )
+        raise ValueError("pusta lista limitów")
+    missing = [key for key in expected if key not in incoming]
+    if len(incoming) > 1 and missing:
+        logger.error(
+            "Limity badań: niepełna lista (przyszło %s, brakuje %s, oczekiwane %s) — brakujące bez zmian",
+            len(incoming),
+            len(missing),
+            len(expected),
+        )
+    merged = dict(current)
+    for key, value in incoming.items():
+        merged[key] = int(value)
+    merged.pop("123", None)
+    return merged
 
 
 def auto_max_hours() -> float:
@@ -393,13 +451,11 @@ def pick_auto_job(account: Any) -> dict[str, Any] | None:
     after = researches_after_queue(account)
     best: tuple[float, int, int, dict[str, Any]] | None = None
     for item_id in RESEARCH:
-        cap = int(caps.get(int(item_id), 0) or 0)
+        cap = msbn_cap if int(item_id) == _IRN else int(caps.get(int(item_id), 0) or 0)
         if cap <= 0:
             continue
         current = int(after.get(int(item_id), 0) or 0)
         if current >= cap:
-            continue
-        if int(item_id) == _IRN and current >= msbn_cap:
             continue
         if not research_reqs_ok(account, int(item_id), levels=after):
             continue
@@ -455,13 +511,11 @@ def auto_idle_why(account: Any) -> str:
     req_block = ""
     open_n = 0
     for item_id in RESEARCH:
-        cap = int(caps.get(int(item_id), 0) or 0)
+        cap = msbn_cap if int(item_id) == _IRN else int(caps.get(int(item_id), 0) or 0)
         current = int(after.get(int(item_id), 0) or 0)
         if cap <= 0 or current >= cap:
             continue
         open_n += 1
-        if int(item_id) == _IRN and current >= msbn_cap:
-            continue
         if not research_reqs_ok(account, int(item_id), levels=after):
             if not req_block:
                 req_block = f"{RESEARCH[item_id][1]}: brak wymagań"

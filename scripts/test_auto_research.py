@@ -200,8 +200,9 @@ def test_default_caps_drives_laser_ion_energy_graviton() -> None:
     assert caps["115"] == 0 and caps["117"] == 0 and caps["118"] == 0, caps
     assert caps["120"] == 12, caps
     assert caps["121"] == 5, caps
-    assert caps["113"] == 12, caps
+    assert caps["113"] == 18, caps
     assert caps["199"] == 0, caps
+    assert "123" not in caps, caps
 
     settings.auto_research_enabled = True
     settings.auto_research_max_hours = 24.0
@@ -209,7 +210,7 @@ def test_default_caps_drives_laser_ion_energy_graviton() -> None:
     acc = _account(
         {LAB_PID: _planet(LAB_PID, name="Lab", lab=12, energy=400_000)},
         researches={
-            "113": 12,
+            "113": 18,
             "120": 12,
             "121": 5,
             "115": 0,
@@ -252,6 +253,12 @@ def test_msbn_cap_is_planets_minus_one() -> None:
     job = pick_auto_job(three)
     assert job is not None and int(job["id"]) == 123, job
     assert int(job["to"]) == 2, job
+
+    # Wpis 123 w ustawieniach nic nie zmienia — limit to zawsze planety − 1.
+    settings.auto_research_max_levels = _only_levels(**{"123": 0})
+    assert msbn_auto_cap(three) == 2
+    job0 = pick_auto_job(three)
+    assert job0 is not None and int(job0["id"]) == 123, job0
 
 
 def test_max_hours_ceiling() -> None:
@@ -499,8 +506,10 @@ def test_lab_research_dispatch_before_build() -> None:
     eta_s = float(research_row.get("eta_s") or row.get("eta_s") or 0)
     remain_r = 1800.0
     remain_b = 7200.0
-    research_wait = max(0.0, remain_r - eta_s - 60)
-    build_wait = max(0.0, remain_b - eta_s - 60)
+    # Okno wczesnego przylotu: dispatch_early_arrival_max_s (domyślnie 300 s).
+    early_s = 300
+    research_wait = max(0.0, remain_r - eta_s - early_s)
+    build_wait = max(0.0, remain_b - eta_s - early_s)
     expect = now + research_wait
     # Start wg badania (od razu, gdy lot dłuższy niż resztka badania), nie wg końca budowy.
     assert abs(send_at - expect) < 8 or (research_wait <= 1 and send_at <= now + 5), (
@@ -781,9 +790,12 @@ def test_web_panel_starts_on_free_port() -> None:
         assert "auto_research_enabled" in values
         assert "auto_research_max_hours" in values
         assert "auto_research_max_levels" in values
+        assert "123" not in (values.get("auto_research_max_levels") or {})
+        assert "msbn_cap" in values
         html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
-        assert "Autobadanie (3:2:1)" in html
-        assert "Max czas (h)" in html
+        assert "Dobór 3:2:1" in html
+        assert "Limity poziomów (3:2:1)" in html
+        assert "Max h" in html
     finally:
         server.should_exit = True
         thread.join(timeout=5)
@@ -970,6 +982,54 @@ def test_build_does_not_wait_for_research() -> None:
     assert why_lab == "trwa badanie", (until_lab, why_lab)
 
 
+def test_empty_levels_patch_keeps_caps() -> None:
+    """Pusta lista z panelu nie zeruje limitów."""
+    begin_test_settings()
+    from backend.web.settings_api import apply_settings_patch
+
+    settings.auto_research_max_levels = dict(default_auto_levels())
+    before = dict(settings.auto_research_max_levels)
+    out = apply_settings_patch({"auto_research_max_levels": {}})
+    assert out.get("ok") is False, out
+    after = dict(settings.auto_research_max_levels)
+    assert after == before, (before, after)
+    assert after["106"] == 16, after
+
+
+def test_one_level_patch_changes_one_key() -> None:
+    """Zmiana jednego limitu rusza tylko ten klucz."""
+    begin_test_settings()
+    from backend.web.settings_api import apply_settings_patch
+
+    settings.auto_research_max_levels = dict(default_auto_levels())
+    before = dict(settings.auto_research_max_levels)
+    out = apply_settings_patch({"auto_research_max_levels": {"106": 12}})
+    assert out.get("ok") is True, out
+    after = dict(settings.auto_research_max_levels)
+    assert int(after["106"]) == 12, after
+    for key, value in before.items():
+        if key == "106":
+            continue
+        assert int(after[key]) == int(value), (key, before, after)
+    assert "123" not in after, after
+
+
+def test_partial_levels_patch_keeps_missing() -> None:
+    """Niepełna lista zmienia tylko podane klucze."""
+    begin_test_settings()
+    from backend.web.settings_api import apply_settings_patch
+
+    settings.auto_research_max_levels = dict(default_auto_levels())
+    before = dict(settings.auto_research_max_levels)
+    out = apply_settings_patch({"auto_research_max_levels": {"106": 10, "108": 20}})
+    assert out.get("ok") is True, out
+    after = dict(settings.auto_research_max_levels)
+    assert int(after["106"]) == 10, after
+    assert int(after["108"]) == 20, after
+    assert int(after["113"]) == int(before["113"]), after
+    assert int(after["124"]) == int(before["124"]), after
+
+
 def test_plan_does_not_mutate_account() -> None:
     """Oś i plan konta nie zmieniają poziomów ani kolejek stanu."""
     begin_test_settings()
@@ -1027,6 +1087,9 @@ def main() -> None:
         test_research_queue_drops_duplicate_scan()
         test_click_starts_tk16_not_tk17()
         test_build_does_not_wait_for_research()
+        test_empty_levels_patch_keeps_caps()
+        test_one_level_patch_changes_one_key()
+        test_partial_levels_patch_keeps_missing()
         test_plan_does_not_mutate_account()
         test_web_panel_starts_on_free_port()
         print("OK: autobadanie 3:2:1, limity, MSBN, sufit czasu, Laby w planie, dosył badań przed budową, podgląd kolejki, panel WWW")

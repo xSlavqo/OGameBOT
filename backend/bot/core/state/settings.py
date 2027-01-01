@@ -46,14 +46,14 @@ _DEFAULTS: dict[str, Any] = {
     # Autobadanie 3:2:1, gdy ręczna kolejka badań jest pusta
     "auto_research_enabled": False,
     "auto_research_max_hours": 24.0,
-    # 0 = wyłączone. Napędy domyślnie 0 (deuter). MSBN i tak tnie liczba_planet-1.
+    # 0 = wyłączone. Napędy domyślnie 0 (deuter). MSBN (123) nie ma ręcznego limitu.
     "auto_research_max_levels": {
         "106": 16,
         "108": 99,
         "109": 18,
         "110": 18,
         "111": 18,
-        "113": 12,
+        "113": 18,
         "114": 99,
         "115": 0,
         "117": 0,
@@ -61,7 +61,6 @@ _DEFAULTS: dict[str, Any] = {
         "120": 12,
         "121": 5,
         "122": 99,
-        "123": 99,
         "124": 99,
         "199": 0,
     },
@@ -228,6 +227,11 @@ def _ensure_config_file() -> Path:
             send_probe=bool(raw.get("expedition_send_probe", True)),
             send_explorer=bool(raw.get("expedition_send_explorer", False)),
         )
+    levels = merged.get("auto_research_max_levels")
+    if isinstance(levels, dict) and "123" in levels:
+        levels = dict(levels)
+        levels.pop("123", None)
+        merged["auto_research_max_levels"] = levels
     cleaned = {k: v for k, v in merged.items() if k in _DEFAULTS}
     if raw != cleaned:
         save_file_atomic(CONFIG_PATH, cleaned)

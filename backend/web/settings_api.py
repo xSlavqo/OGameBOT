@@ -89,6 +89,16 @@ def _auto_research_levels_payload() -> dict[str, int]:
     return {str(key): int(val) for key, val in auto_max_levels().items()}
 
 
+def _msbn_cap_payload() -> int:
+    from backend.bot.game.account.research_plan import msbn_auto_cap
+    from backend.bot.game.account.store import load_account
+
+    try:
+        return int(msbn_auto_cap(load_account()) or 0)
+    except Exception:
+        return 0
+
+
 def _roi_nanite_eco_min_m() -> int:
     from backend.bot.game.calc.roi import clamp_nanite_eco_min_m
 
@@ -121,6 +131,7 @@ def get_settings_payload() -> dict[str, Any]:
         "auto_research_enabled": bool(getattr(settings, "auto_research_enabled", False)),
         "auto_research_max_hours": float(getattr(settings, "auto_research_max_hours", 24.0) or 0),
         "auto_research_max_levels": _auto_research_levels_payload(),
+        "msbn_cap": _msbn_cap_payload(),
         "roi_nanite_eco_min_m": _roi_nanite_eco_min_m(),
         "autobuild_paused_planets": [
             str(x) for x in (settings.autobuild_paused_planets or []) if str(x).strip()
@@ -252,26 +263,9 @@ def _apply_one(key: str, raw: Any) -> None:
         settings.auto_research_max_hours = max(0.0, float(raw or 0))
         return
     if key == "auto_research_max_levels":
-        from backend.bot.game.account.research_plan import auto_max_levels, default_auto_levels
-        from backend.bot.game.calc.data import RESEARCH
+        from backend.bot.game.account.research_plan import merge_auto_levels_patch
 
-        merged = default_auto_levels()
-        current = auto_max_levels()
-        for item_id, value in current.items():
-            merged[str(item_id)] = int(value)
-        rows = raw if isinstance(raw, dict) else {}
-        for key_id, value in rows.items():
-            try:
-                item_id = int(key_id)
-            except (TypeError, ValueError):
-                continue
-            if item_id not in RESEARCH:
-                continue
-            try:
-                merged[str(item_id)] = max(0, int(value))
-            except (TypeError, ValueError):
-                continue
-        settings.auto_research_max_levels = merged
+        settings.auto_research_max_levels = merge_auto_levels_patch(raw)
         return
     if key == "roi_nanite_eco_min_m":
         from backend.bot.game.calc.roi import clamp_nanite_eco_min_m
