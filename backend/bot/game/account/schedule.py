@@ -22,6 +22,7 @@ import copy
 import math
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from backend.bot.game.account.constants import FACILITY_IDS, SUPPLY_IDS
@@ -1827,6 +1828,33 @@ _SUPPLY_IDS = SUPPLY_IDS
 _FACILITY_IDS = FACILITY_IDS
 
 
+def _dispatch_holds_stock(planet: Planet) -> bool:
+    """Paczka w locie albo linia dosyłu już odjęła kupkę — satelity czekają."""
+    account = planet.account
+    if account is not None:
+        from backend.bot.game.account.incoming import incoming_stock_for_planet
+
+        incoming = incoming_stock_for_planet(account, planet)
+        if any(int(incoming.get(key) or 0) > 0 for key in _RES):
+            return True
+    try:
+        from backend.bot.core.state.settings import PROJECT_DIR, test_settings_active
+        from backend.bot.game.account.demand import load_planet_demand
+        from backend.bot.game.account.store import ACCOUNT_PATH
+
+        live_account = (PROJECT_DIR / "runtime" / "account.json").resolve()
+        if test_settings_active() and Path(ACCOUNT_PATH).resolve() == live_account:
+            return False
+        data = load_planet_demand()
+        row = ((data or {}).get("planets") or {}).get(str(planet.id)) or {}
+        line = row.get("line") if isinstance(row, dict) else {}
+        if isinstance(line, dict) and any(int(line.get(key) or 0) > 0 for key in _RES):
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:
     """
     Osobna reguła: energia na minusie → saty z kupki (choć 1), aż 0+.
@@ -2027,6 +2055,8 @@ def pick_visit_batch(
     }
 
     def _patch_batch(stock: dict[str, int]) -> dict[str, Any] | None:
+        if _dispatch_holds_stock(planet):
+            return None
         yard_until, _yard_why = shipyard_blocked_until(planet, moment)
         if yard_until > moment + 1e-6:
             return None
@@ -2188,9 +2218,10 @@ def pick_visit_batch(
         return empty
 
     sat_qty = sat_qty_for(kept)
-    patch = _energy_patch_sat_qty(planet, free_stock)
-    if patch > sat_qty:
-        sat_qty = patch
+    if not _dispatch_holds_stock(planet):
+        patch = _energy_patch_sat_qty(planet, free_stock)
+        if patch > sat_qty:
+            sat_qty = patch
     yard_until, _yard_why = shipyard_blocked_until(planet, moment)
     if yard_until > moment + 1e-6:
         sat_qty = 0

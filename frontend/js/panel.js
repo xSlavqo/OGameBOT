@@ -6184,9 +6184,65 @@ function capStepSeries(name, color, data) {
   };
 }
 
+function satBelongsToMine(building, sat) {
+  if (!building || !sat) return false;
+  const mine = Number(building.item_id);
+  if (mine !== 1 && mine !== 2 && mine !== 3) return false;
+  if (orderKind(sat) !== "ship") return false;
+  const bWait = orderWaitsDispatch(building);
+  const sWait = orderWaitsDispatch(sat);
+  if (bWait && sWait) return true;
+  const bStart = Number(building.start_at);
+  const sStart = Number(sat.start_at);
+  if (!Number.isFinite(bStart) || !Number.isFinite(sStart)) return false;
+  return Math.abs(sStart - bStart) <= 2;
+}
+
+function mergeMineSatOrders(orders) {
+  const list = Array.isArray(orders) ? orders : [];
+  const used = new Set();
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    if (used.has(i)) continue;
+    const order = list[i];
+    if (orderKind(order) !== "building") {
+      out.push(order);
+      continue;
+    }
+    const sats = [];
+    for (let j = 0; j < list.length; j++) {
+      if (j === i || used.has(j)) continue;
+      if (!satBelongsToMine(order, list[j])) continue;
+      sats.push(list[j]);
+      used.add(j);
+    }
+    if (!sats.length) {
+      out.push(order);
+      continue;
+    }
+    const qty = sats.reduce((sum, sat) => sum + Math.max(1, Number(sat.quantity) || 1), 0);
+    const metal = Number(order.metal) || 0;
+    const crystal =
+      (Number(order.crystal) || 0) + sats.reduce((sum, sat) => sum + (Number(sat.crystal) || 0), 0);
+    const deuterium =
+      (Number(order.deuterium) || 0) + sats.reduce((sum, sat) => sum + (Number(sat.deuterium) || 0), 0);
+    const title = String(order.label || order.name || shortBuildTag(order));
+    out.push({
+      ...order,
+      sat_qty: qty,
+      metal,
+      crystal,
+      deuterium,
+      label: title.includes("Satelita") ? title : `${title} + Satelita słoneczny ×${qty}`,
+    });
+  }
+  return out;
+}
+
 function renderBuildPlanList(orders, stop) {
   const box = document.getElementById("planet-build-plan");
   if (!box) return;
+  orders = mergeMineSatOrders(orders);
   const sig = buildPlanSignature(orders, stop);
   if (sig === planetsPlanSig && box.querySelector(".build-plan-list")) return;
   planetsPlanSig = sig;

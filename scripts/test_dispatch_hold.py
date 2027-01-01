@@ -157,6 +157,26 @@ def _dispatch_row() -> dict:
     return row
 
 
+def test_local_at_eta_keeps_stock_over_cap() -> None:
+    begin_test_settings()
+    stock = {"metal": 163_340_000, "crystal": 81_590_000, "deuterium": 4_000_000}
+    rates = {"metal": 200_000, "crystal": 160_000, "deuterium": 80_000}
+    caps = {"metal": 110_925_000, "crystal": 33_005_000, "deuterium": 18_005_000}
+    local = _local_at_eta(stock, rates, caps, 3600)
+    # Kupka ponad magazyn zostaje; produkcja nic nie dokłada.
+    assert local["metal"] == 163_340_000, local
+    assert local["crystal"] == 81_590_000, local
+    # Pod capem produkcja dochodzi najwyżej do magazynu.
+    low = _local_at_eta(
+        {"metal": 1000, "crystal": 1000, "deuterium": 1000},
+        rates,
+        {"metal": 1500, "crystal": 1500, "deuterium": 1500},
+        3600,
+    )
+    assert low["metal"] == 1500, low
+    assert low["crystal"] == 1500, low
+
+
 def test_local_at_eta_adds_incoming() -> None:
     begin_test_settings()
     stock = {"metal": 1_000, "crystal": 200, "deuterium": 50}
@@ -394,6 +414,7 @@ def test_large_send_blocked_on_stale_scan() -> None:
 
 
 def main() -> None:
+    test_local_at_eta_keeps_stock_over_cap()
     test_local_at_eta_adds_incoming()
     test_dispatch_counts_pending_flight()
     test_late_bar_after_land_keeps_hold()

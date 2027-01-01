@@ -23,9 +23,14 @@ from backend.bot.game.account.demand import (
     demand_path,
     load_planet_demand,
     painted_from_file_or_plan,
+    planet_demand_line,
     refresh_planet_demand,
     tick_planet_demand,
+    window_steps,
 )
+from backend.bot.game.account.dispatch import _local_at_eta
+from backend.bot.game.account.schedule import pick_visit_batch
+from backend.bot.game.calc.costs import upgrade
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.orchestrator import plan_account, plan_for_readers
 from backend.bot.game.fleet_watch import store as fleet_store
@@ -205,12 +210,283 @@ def test_tick_refreshes_when_input_changes() -> None:
     assert tick_planet_demand(live, now=now + 3) is False
 
 
+def _mine_planet(pid: str, *, metal: int, crystal: int, deuterium: int, crystal_lvl: int) -> dict:
+    now = time.time()
+    return {
+        "id": pid,
+        "name": pid,
+        "galaxy": 1,
+        "system": 7,
+        "position": 6,
+        "buildings": {
+            "1": 31,
+            "2": crystal_lvl,
+            "3": 32,
+            "4": 13,
+            "12": 0,
+            "14": 10,
+            "15": 6,
+            "21": 9,
+            "22": 15,
+            "23": 14,
+            "24": 13,
+        },
+        "ships": {"212": 700},
+        "resources": {"metal": metal, "crystal": crystal, "deuterium": deuterium, "energy": 13},
+        "temperature_max": 64,
+        "resources_at": now,
+        "supplies_scanned": True,
+        "facilities_scanned": True,
+        "hourly": {"metal": 0, "crystal": 0, "deuterium": 0},
+        "storage": {"metal": 110_925_000, "crystal": 60_510_000, "deuterium": 33_005_000},
+        "build_queue": [],
+        "ship_queue": [],
+    }
+
+
+def test_long_mine_pack_includes_sats() -> None:
+    begin_test_settings()
+    now = time.time()
+    body = _mine_planet("kiel", metal=1_000, crystal=1_000, deuterium=1_000, crystal_lvl=33)
+    acc = Account.from_dict(
+        {
+            "player_name": "SatPack",
+            "economy_speed": 8,
+            "planets": {"kiel": body},
+            "pending_transports": {"transports": {}, "needs_sync": []},
+        }
+    )
+    planet = acc.planet("kiel")
+    assert planet is not None
+    cost = upgrade(2, 33, 34, robotics=10, nanite=6, speed=8)
+    axis = {
+        "buildings": [
+            {
+                "item_id": 2,
+                "kind": "building",
+                "from_level": 33,
+                "to_level": 34,
+                "metal": int(cost["metal"]),
+                "crystal": int(cost["crystal"]),
+                "deuterium": 0,
+                "seconds": 130 * 60,
+                "start_at": None,
+                "wait_for": "czeka na dosył",
+                "label": "Kopalnia kryształu 34",
+                "name": "Kopalnia kryształu",
+            }
+        ],
+        "shipyard": [
+            {
+                "item_id": 212,
+                "kind": "ship",
+                "quantity": 34,
+                "metal": 0,
+                "crystal": 68_000,
+                "deuterium": 17_000,
+                "seconds": 68,
+                "start_at": None,
+                "label": "Satelita słoneczny ×34",
+            }
+        ],
+        "lf_buildings": [],
+        "lf_research": [],
+        "research": [],
+    }
+    packed = window_steps(axis["buildings"] + axis["shipyard"], 120 * 60)
+    assert any(int(row.get("item_id") or 0) == 212 for row in packed), packed
+    line = planet_demand_line(planet, axis, now, include_build=True, include_lf=False)
+    steps = line.get("steps") or []
+    assert len(steps) == 1, steps
+    step = steps[0]
+    assert int(step.get("sat_qty") or 0) == 34, step
+    assert "Kopalnia kryształu 34 + Satelita słoneczny ×34" in str(step.get("label") or step.get("name") or ""), step
+    assert int(line["cost"]["crystal"]) == int(cost["crystal"]) + 68_000, line
+    assert int(line["cost"]["deuterium"]) == 17_000, line
+    assert int(line["seconds"]) >= 120 * 60, line
+
+
+def test_kielbaskowo_topup_not_storage_clip() -> None:
+    begin_test_settings()
+    now = time.time()
+    body = _mine_planet(
+        "kiel",
+        metal=261_341_560,
+        crystal=130_650_030,
+        deuterium=3_737_267,
+        crystal_lvl=33,
+    )
+    acc = Account.from_dict(
+        {
+            "player_name": "Kiel",
+            "economy_speed": 8,
+            "planets": {"kiel": body},
+            "pending_transports": {"transports": {}, "needs_sync": []},
+        }
+    )
+    planet = acc.planet("kiel")
+    assert planet is not None
+    planet.storage = {"metal": 110_925_000, "crystal": 60_510_000, "deuterium": 33_005_000}
+    local = _local_at_eta(
+        {"metal": planet.metal, "crystal": planet.crystal, "deuterium": planet.deuterium},
+        {"metal": 0, "crystal": 0, "deuterium": 0},
+        planet.storage,
+        1800,
+    )
+    assert local["crystal"] == 130_650_030, local
+    axis = {
+        "buildings": [
+            {
+                "item_id": 2,
+                "kind": "building",
+                "to_level": 34,
+                "metal": 261_336_857,
+                "crystal": 130_668_428,
+                "deuterium": 0,
+                "seconds": 80_183,
+                "start_at": None,
+                "wait_for": "czeka na dosył",
+                "label": "Kopalnia kryształu 34",
+            }
+        ],
+        "shipyard": [
+            {
+                "item_id": 212,
+                "kind": "ship",
+                "quantity": 34,
+                "metal": 0,
+                "crystal": 68_000,
+                "deuterium": 17_000,
+                "seconds": 68,
+                "start_at": None,
+            }
+        ],
+    }
+    line = planet_demand_line(planet, axis, now, include_build=True, include_lf=False)
+    lack_k = max(0, int(line["cost"]["crystal"]) - local["crystal"])
+    assert lack_k < 1_000_000, (lack_k, line)
+    assert lack_k != 70_000_000
+    assert int(line["cost"]["crystal"]) >= 130_668_428 + 68_000, line
+    assert lack_k == int(line["cost"]["crystal"]) - 130_650_030, (lack_k, line)
+
+
+def test_005_topup_crystal_not_second_pack() -> None:
+    begin_test_settings()
+    stock = {"metal": 163_340_000, "crystal": 81_590_000, "deuterium": 3_900_000}
+    caps = {"metal": 110_925_000, "crystal": 33_005_000, "deuterium": 18_005_000}
+    local = _local_at_eta(stock, {"metal": 0, "crystal": 0, "deuterium": 0}, caps, 1200)
+    assert local["crystal"] == 81_590_000, local
+    lack = max(0, 81_667_768 - local["crystal"])
+    assert 70_000 <= lack <= 90_000, lack
+    clipped = min(local["crystal"], caps["crystal"])
+    assert 81_667_768 - clipped > 40_000_000
+
+
+def test_energy_patch_waits_when_pack_flies() -> None:
+    begin_test_settings()
+    folder = Path(tempfile.mkdtemp(prefix="ogame-sat-hold-"))
+    path = folder / "account.json"
+    now = time.time()
+    body = _mine_planet("p-sat", metal=2_000_000, crystal=2_000_000, deuterium=2_000_000, crystal_lvl=20)
+    body["resources"]["energy"] = -40
+    acc = Account.from_dict(
+        {
+            "player_name": "Hold",
+            "economy_speed": 1,
+            "planets": {"p-sat": body},
+            "pending_transports": {
+                "transports": {
+                    "e:fly": {
+                        "key": "e:fly",
+                        "planet_id": "p-sat",
+                        "coords": "1:7:6",
+                        "eta": now + 600,
+                        "metal": 10_000_000,
+                        "crystal": 5_000_000,
+                        "deuterium": 0,
+                    }
+                },
+                "needs_sync": [],
+            },
+        }
+    )
+    path.write_text(json.dumps(acc.to_dict(), indent=2), encoding="utf-8")
+    store.ACCOUNT_PATH = path
+    store.reset_account_memory()
+    planet = acc.planet("p-sat")
+    assert planet is not None
+    planet.energy_left = -40
+    planet.temperature_max = 64
+    batch = pick_visit_batch(planet, [], now=now)
+    assert str(batch.get("reason") or "") != "energy_patch", batch
+    assert int(batch.get("sat_qty") or 0) == 0, batch
+
+
+def test_autobuild_sats_with_building_same_visit() -> None:
+    begin_test_settings()
+    now = time.time()
+    cost = upgrade(2, 20, 21, robotics=10, nanite=6, speed=1)
+    body = _mine_planet(
+        "p-go",
+        metal=int(cost["metal"]) + 10_000,
+        crystal=int(cost["crystal"]) + 20_000,
+        deuterium=20_000,
+        crystal_lvl=20,
+    )
+    body["resources"]["energy"] = 40
+    acc = Account.from_dict(
+        {
+            "player_name": "Visit",
+            "economy_speed": 1,
+            "planets": {"p-go": body},
+            "pending_transports": {"transports": {}, "needs_sync": []},
+        }
+    )
+    planet = acc.planet("p-go")
+    assert planet is not None
+    planet.energy_left = 40
+    orders = [
+        {
+            "item_id": 2,
+            "kind": "building",
+            "to_level": 21,
+            "metal": int(cost["metal"]),
+            "crystal": int(cost["crystal"]),
+            "deuterium": 0,
+            "seconds": int(cost["seconds"]),
+            "start_at": now,
+            "complete_at": now + int(cost["seconds"]),
+        },
+        {
+            "item_id": 212,
+            "kind": "ship",
+            "quantity": 5,
+            "metal": 0,
+            "crystal": 10_000,
+            "deuterium": 2_500,
+            "seconds": 20,
+            "start_at": now,
+            "complete_at": now + 20,
+        },
+    ]
+    batch = pick_visit_batch(planet, orders, now=now)
+    assert batch.get("ok") is True, batch
+    assert int(batch.get("sat_qty") or 0) == 5, batch
+    built = batch.get("buildings") or []
+    assert built and int(built[0].get("item_id") or 0) == 2, batch
+
+
 def main() -> None:
     test_file_writes_atomic_with_computed_at_ver()
     test_file_matches_plan_account()
     test_dispatch_reads_file()
     test_stale_file_falls_back_with_log()
     test_tick_refreshes_when_input_changes()
+    test_long_mine_pack_includes_sats()
+    test_kielbaskowo_topup_not_storage_clip()
+    test_005_topup_crystal_not_second_pack()
+    test_energy_patch_waits_when_pack_flies()
+    test_autobuild_sats_with_building_same_visit()
     print("OK: planet_demand.json atomowo, dosył z pliku, fallback, zgodność z plan_account")
 
 

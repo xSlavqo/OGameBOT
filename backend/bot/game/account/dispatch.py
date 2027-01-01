@@ -241,6 +241,10 @@ def _order_label(step: dict[str, Any]) -> str:
             return f"{name} ×{qty}"
         return name
     label = str(step.get("label") or step.get("name") or "").strip()
+    sat_qty = int(step.get("sat_qty") or 0)
+    if sat_qty > 0 and "Satelita" not in label:
+        base = label if label and not label.startswith("Budynek ") else _item_name(item_id, to_level)
+        return f"{base} + Satelita słoneczny ×{sat_qty}"
     if label and not label.startswith("Budynek "):
         return label
     return _item_name(item_id, to_level)
@@ -515,10 +519,16 @@ def _local_at_eta(
     hours = max(0.0, float(eta_s)) / 3600.0
     fly = incoming or {}
     for key in _RES:
-        grown = int(stock.get(key) or 0) + int(rates.get(key) or 0) * hours
+        have = int(stock.get(key) or 0)
         cap = int(caps.get(key) or 0)
-        if cap > 0:
-            grown = min(grown, cap)
+        rate = int(rates.get(key) or 0)
+        # Cap tnie tylko przyrost z produkcji. Kupka ponad magazyn zostaje.
+        if cap > 0 and have >= cap:
+            grown = have
+        else:
+            grown = have + int(rate * hours)
+            if cap > 0:
+                grown = min(grown, cap)
         # Lot w drodze nie znika przez sufit magazynu — i tak wyląduje.
         grown += int(fly.get(key) or 0)
         out[key] = max(0, int(grown))
@@ -1373,6 +1383,7 @@ def apply_planet_demand_line(
             "role": _role(step) if int(step.get("item_id") or 0) else str(step.get("kind") or "eco"),
             "quantity": int(step.get("quantity") or 1),
             "queue": str(step.get("queue") or ""),
+            "sat_qty": int(step.get("sat_qty") or 0),
         }
         for step in steps
     ]

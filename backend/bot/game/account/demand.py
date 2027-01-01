@@ -39,26 +39,112 @@ def _add(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     return {key: int(a.get(key) or 0) + int(b.get(key) or 0) for key in _RES}
 
 
+_MINE_IDS = {1, 2, 3}
+_SAT_ID = 212
+
+
+def _is_sat_step(row: dict[str, Any] | None) -> bool:
+    if not isinstance(row, dict):
+        return False
+    return str(row.get("kind") or "") == "ship" or _int(row.get("item_id")) == _SAT_ID
+
+
 def _work_s(steps: list[dict[str, Any]]) -> int:
+    """Okno 120 min liczy tylko czas budynku. Satelity nie zamykają okna."""
     total = 0
     for row in steps or []:
+        if _is_sat_step(row):
+            continue
         total += max(1, _int(row.get("seconds"), 1))
     return total
 
 
+def _sat_belongs(building: dict[str, Any], sat: dict[str, Any]) -> bool:
+    if _int(building.get("item_id")) not in _MINE_IDS:
+        return False
+    b_start = building.get("start_at")
+    s_start = sat.get("start_at")
+    if b_start is None and s_start is None:
+        return True
+    if b_start is None or s_start is None:
+        return False
+    return abs(float(s_start) - float(b_start)) <= 2.0
+
+
+def _building_label(row: dict[str, Any]) -> str:
+    label = str(row.get("label") or row.get("name") or "").strip()
+    level = _int(row.get("to_level") or row.get("to"))
+    if label and "Satelita" in label:
+        return label
+    if label and level and not label.endswith(str(level)):
+        return f"{label} {level}"
+    if label:
+        return label
+    from backend.bot.game.calc.data import BUILDINGS
+
+    item_id = _int(row.get("item_id"))
+    name = str((BUILDINGS.get(item_id) or ("", ""))[1] or f"Budynek {item_id}")
+    return f"{name} {level}".strip()
+
+
+def _merge_sat_into(building: dict[str, Any], sats: list[dict[str, Any]]) -> dict[str, Any]:
+    row = dict(building)
+    qty = 0
+    for sat in sats:
+        qty += max(1, _int(sat.get("quantity"), 1))
+        cost = _cost_of(sat)
+        row["metal"] = _int(row.get("metal")) + cost["metal"]
+        row["crystal"] = _int(row.get("crystal")) + cost["crystal"]
+        row["deuterium"] = _int(row.get("deuterium")) + cost["deuterium"]
+    if qty < 1:
+        return row
+    row["sat_qty"] = qty
+    label = _building_label(building)
+    row["label"] = f"{label} + Satelita słoneczny ×{qty}"
+    row["name"] = row["label"]
+    return row
+
+
+def _merge_eco_sats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Satelity z osi doklejone do kopalni — jeden krok w linii dosyłu."""
+    buildings = [dict(row) for row in rows if not _is_sat_step(row)]
+    ships = [dict(row) for row in rows if _is_sat_step(row)]
+    unused = list(ships)
+    out: list[dict[str, Any]] = []
+    for building in buildings:
+        group: list[dict[str, Any]] = []
+        keep: list[dict[str, Any]] = []
+        for sat in unused:
+            if _sat_belongs(building, sat):
+                group.append(sat)
+            else:
+                keep.append(sat)
+        unused = keep
+        out.append(_merge_sat_into(building, group) if group else building)
+    out.extend(unused)
+    return out
+
+
 def window_steps(steps: list[dict[str, Any]], window_s: int = _WINDOW_S) -> list[dict[str, Any]]:
-    """Kolejne kroki kolejki, aż suma czasów ≥ okno. Jeden długi krok wystarczy."""
+    """Kolejne kroki kolejki, aż suma czasów budynków ≥ okno. Satelity idą z budynkiem."""
     out: list[dict[str, Any]] = []
     total = 0
     need = max(1, int(window_s))
-    for raw in steps or []:
-        if not isinstance(raw, dict):
-            continue
-        if raw.get("paid"):
-            continue
+    rows = [row for row in (steps or []) if isinstance(row, dict) and not row.get("paid")]
+    i = 0
+    while i < len(rows):
+        raw = rows[i]
         row = dict(raw)
+        if _is_sat_step(row):
+            out.append(row)
+            i += 1
+            continue
         out.append(row)
         total += max(1, _int(row.get("seconds"), 1))
+        i += 1
+        while i < len(rows) and _is_sat_step(rows[i]) and _sat_belongs(row, rows[i]):
+            out.append(dict(rows[i]))
+            i += 1
         if total >= need:
             break
     return out
@@ -78,6 +164,7 @@ def _queue_lists(axis: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             0 if str(row.get("kind") or "") != "ship" else 1,
         )
     )
+    eco = _merge_eco_sats(eco)
     return {
         "eco": eco,
         "lf_buildings": [row for row in (axis.get("lf_buildings") or []) if isinstance(row, dict)],
@@ -149,18 +236,121 @@ def _fill_eco(planet: Planet, picked: list[dict[str, Any]], window_s: int, momen
         row = dict(cand)
         row["start_at"] = None
         row["queue"] = "buildings" if str(row.get("kind") or "") != "ship" else "shipyard"
+        if sats_rows:
+            row = _merge_sat_into(row, [dict(sat) for sat in sats_rows])
         out.append(row)
         item_id = _int(row.get("item_id"))
         to_level = _int(row.get("to_level"))
         if item_id and to_level:
             levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
-        for sat in sats_rows:
-            if _work_s(out) >= window_s:
-                break
-            sat_row = dict(sat)
-            sat_row["start_at"] = None
-            sat_row["queue"] = "shipyard"
-            out.append(sat_row)
+        sats += sum(max(1, _int(sat.get("quantity"), 1)) for sat in sats_rows)
+    return out
+
+
+def _sats_from_roi(planet: Planet, building: dict[str, Any], levels: dict[int, int]) -> list[dict[str, Any]]:
+    """Gdy oś zaparkowała kopalnię, dolicz satelity pod energię tej kopalni."""
+    item_id = _int(building.get("item_id"))
+    to_level = _int(building.get("to_level"))
+    if item_id not in _MINE_IDS or to_level < 1:
+        return []
+    from backend.bot.game.account.axis import _sat_energy_each
+    from backend.bot.game.calc.costs import unit_cost
+    from backend.bot.game.calc.production import (
+        crawler_energy_used,
+        energy_production_factor,
+        mine_energy,
+        total_energy_produced,
+    )
+
+    future = dict(levels)
+    future[item_id] = max(int(future.get(item_id) or 0), to_level)
+    sats = int(planet.ships.get("212") or 0)
+    pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
+    account = planet.account
+    factor = energy_production_factor(
+        collector=bool(account and account.player_class == "collector"),
+        engineer=bool(account and account.officer("engineer")),
+        commanding_staff=bool(account and account.commanding_staff),
+        alliance_merchant=bool(account and account.alliance_trader),
+    )
+    tmax = int(planet.temperature_max or 0)
+    energy_tech = int(account.research(113) or 0) if account is not None else 0
+    produced = total_energy_produced(
+        solar=int(future.get(4) or 0),
+        sats=sats + pending,
+        tmax=tmax,
+        fusion=int(future.get(12) or 0),
+        energy_tech=energy_tech,
+        factor=factor,
+    )
+    used = sum(mine_energy(mine, int(future.get(mine) or 0)) for mine in (1, 2, 3))
+    used += crawler_energy_used(
+        int(future.get(217) or 0),
+        int(future.get(1) or 0),
+        int(future.get(2) or 0),
+        int(future.get(3) or 0),
+    )
+    hole = max(0, int(used) - int(produced))
+    if hole < 1:
+        return []
+    per = _sat_energy_each(planet)
+    qty = max(1, int((hole + per - 1) // per))
+    cost = unit_cost(_SAT_ID, qty)
+    return [
+        {
+            "item_id": _SAT_ID,
+            "kind": "ship",
+            "quantity": qty,
+            "metal": int(cost["metal"]),
+            "crystal": int(cost["crystal"]),
+            "deuterium": int(cost["deuterium"]),
+            "seconds": 1,
+            "why": "energia pod kopalnię — satelity tańsze od słońca",
+        }
+    ]
+
+
+def _attach_axis_sats(
+    planet: Planet,
+    picked: list[dict[str, Any]],
+    axis: dict[str, Any],
+    moment: float,
+) -> list[dict[str, Any]]:
+    """Nawet po pełnym oknie 120 min kopalnia zabiera swoje satelity."""
+    ships = [dict(row) for row in (axis.get("shipyard") or []) if isinstance(row, dict)]
+    if hasattr(planet, "levels_after_paid_queue"):
+        levels = dict(planet.levels_after_paid_queue())
+    else:
+        from backend.bot.game.account.axis import _levels_of
+
+        levels = _levels_of(planet)
+    out: list[dict[str, Any]] = []
+    for raw in picked:
+        row = dict(raw)
+        if _is_sat_step(row) or _int(row.get("sat_qty")) > 0:
+            if not _is_sat_step(row):
+                item_id = _int(row.get("item_id"))
+                to_level = _int(row.get("to_level"))
+                if item_id and to_level:
+                    levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+            out.append(row)
+            continue
+        group = [sat for sat in ships if _sat_belongs(row, sat)]
+        if group:
+            used = {id(sat) for sat in group}
+            ships = [sat for sat in ships if id(sat) not in used]
+        else:
+            group = _sats_from_roi(planet, row, levels)
+        if group:
+            row = _merge_sat_into(row, group)
+        elif not str(row.get("label") or "").strip():
+            row["label"] = _building_label(row)
+            row["name"] = row["label"]
+        item_id = _int(row.get("item_id"))
+        to_level = _int(row.get("to_level"))
+        if item_id and to_level:
+            levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
+        out.append(row)
     return out
 
 
@@ -282,6 +472,7 @@ def planet_demand_line(
     if include_build:
         eco = window_steps(queues["eco"], window_s)
         picked.extend(_fill_eco(planet, eco, window_s, moment))
+        picked = _attach_axis_sats(planet, picked, axis, moment)
     if include_lf:
         lf_b = window_steps(queues["lf_buildings"], window_s)
         picked.extend(_fill_lf(planet, lf_b, window_s, research=False))
@@ -490,6 +681,10 @@ def _step_status(row: dict[str, Any]) -> str:
 
 def _step_row(row: dict[str, Any]) -> dict[str, Any]:
     name = str(row.get("label") or row.get("name") or "").strip()
+    sat_qty = _int(row.get("sat_qty"))
+    if sat_qty > 0 and "Satelita" not in name:
+        base = name or _building_label(row)
+        name = f"{base} + Satelita słoneczny ×{sat_qty}"
     level = row.get("to_level")
     if level is None:
         level = row.get("to")
