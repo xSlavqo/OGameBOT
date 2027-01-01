@@ -470,11 +470,11 @@ def simulate_planet_axis(
         "deuterium": int(planet.storage.get("deuterium") or 0),
     }
     if not any(caps.values()):
-        _, caps = _refresh_rates(planet, _levels_of(planet), int(planet.ships.get("212") or 0))
+        _, caps = _refresh_rates(planet, _levels_of(planet), int(planet.effective_sats()))
     clock = Clock(stock, _potential(planet), caps, _planet_drops(planet, moment), t=moment)
     view = _LfView(planet)
     levels = _levels_of(planet)
-    sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)
+    sats = int(planet.effective_sats())
     pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
     energy_left = planet.energy_left
     per_sat = _sat_energy_each(planet)

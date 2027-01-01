@@ -201,7 +201,7 @@ def _fill_eco(planet: Planet, picked: list[dict[str, Any]], window_s: int, momen
         to_level = _int(row.get("to_level"))
         if item_id and to_level:
             levels[item_id] = max(int(levels.get(item_id) or 0), to_level)
-    sats = int(planet.ships.get("212") or 0)
+    sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)
     pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
     caps = {
         "metal": int(planet.storage.get("metal") or 0),
@@ -266,7 +266,7 @@ def _sats_from_roi(planet: Planet, building: dict[str, Any], levels: dict[int, i
 
     future = dict(levels)
     future[item_id] = max(int(future.get(item_id) or 0), to_level)
-    sats = int(planet.ships.get("212") or 0)
+    sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)
     pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
     account = planet.account
     factor = energy_production_factor(
@@ -506,7 +506,7 @@ def planet_demand_line(
             _, caps = _rates(
                 planet,
                 _levels(planet),
-                int(planet.ships.get("212") or 0),
+                int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0),
             )
     clock = Clock(stock, _potential(planet), caps, _planet_drops(planet, moment), t=moment)
 

@@ -343,7 +343,7 @@ class _Sim:
         self.horizon = self.ceiling
         self.speed = float(planet.account.economy_speed) or 1.0
         self.levels = _levels(planet)
-        self.sats = int(planet.ships.get("212") or 0)
+        self.sats = int(planet.effective_sats())
         self.pending_sats = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
         self.building_free = moment
         self.ship_free = moment

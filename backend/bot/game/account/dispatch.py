@@ -419,7 +419,7 @@ def _pending_from_orders(
 ) -> list[dict[str, Any]]:
     """Nieopłacone kliknięcia z wyniku schedule — dispatch sam nie liczy osi."""
     levels = _complete_paid(planet)
-    sats = int(planet.ships.get("212") or 0)
+    sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)
     out: list[dict[str, Any]] = []
     moment = time.time() if now is None else float(now)
     for raw in orders or []:

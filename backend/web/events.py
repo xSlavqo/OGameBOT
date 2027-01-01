@@ -55,6 +55,59 @@ def _event(at: float, kind: str, place: str, what: str, goal: str) -> dict[str, 
     }
 
 
+def _step_label(row: dict[str, Any] | None) -> str:
+    item = row if isinstance(row, dict) else {}
+    text = str(item.get("label") or item.get("name") or "").strip()
+    level = int(item.get("to_level") or item.get("to") or item.get("level") or 0)
+    if text and level and str(level) not in text:
+        return f"{text} {level}".strip()
+    return text
+
+
+def _next_plan_goal(planet_row: dict[str, Any] | None, *, after: float) -> str:
+    row = planet_row if isinstance(planet_row, dict) else {}
+    plan = row.get("plan_list") if isinstance(row.get("plan_list"), dict) else {}
+    for item in plan.get("rows") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "")
+        start = float(item.get("start_at") or 0)
+        if kind == "gap" and start + 1 >= after:
+            reason = str(item.get("gap_reason") or item.get("what") or "przerwa")
+            return f"przerwa: {reason}"
+        if kind in ("plan", "merged") and (start <= 0 or start + 1 >= after):
+            label = str(item.get("what") or "").strip()
+            if label:
+                return f"start {label}"
+    orders = []
+    for key in ("orders", "lf_buildings", "lf_research", "research", "steps"):
+        orders.extend([item for item in (row.get(key) or []) if isinstance(item, dict)])
+    future = []
+    for item in orders:
+        if item.get("paid"):
+            continue
+        start = item.get("start_at")
+        wait = str(item.get("wait_for") or "")
+        future.append((float(start) if start else 10**12, item, wait))
+    future.sort(key=lambda pack: pack[0])
+    for start, item, wait in future:
+        if start + 1 < after and start < 10**12:
+            continue
+        if wait:
+            reason = {
+                "metal": "brak metalu",
+                "crystal": "brak kryształu",
+                "deuterium": "brak deuteru",
+                "czeka na dosył": "czeka na dosył",
+            }.get(wait, wait)
+            if start > after + 30 or start >= 10**12:
+                return f"przerwa: {reason}"
+        label = _step_label(item)
+        if label:
+            return f"start {label}"
+    return ""
+
+
 def _queue_end_events(
     rows: list,
     *,
@@ -62,6 +115,8 @@ def _queue_end_events(
     place: str,
     now: float,
     horizon: float,
+    planet_row: dict[str, Any] | None = None,
+    next_research: str = "",
 ) -> list[dict[str, Any]]:
     from backend.bot.game.account.times import queue_times
 
@@ -80,6 +135,10 @@ def _queue_end_events(
             n2 = str(nxt.get("name") or "").strip()
             l2 = int(nxt.get("to") or 0)
             goal = f"start {n2} {l2}".strip() if l2 else (f"start {n2}" if n2 else "")
+        elif kind == "badanie" and next_research:
+            goal = f"start {next_research}"
+        else:
+            goal = _next_plan_goal(planet_row, after=end_at)
         what = f"{place}: koniec {label}".strip()
         items.append(_event(end_at, kind, place, what, goal))
     return items
@@ -202,14 +261,15 @@ def _dispatch_events(account: Any, *, now: float, horizon: float) -> list[dict[s
         dep = float(pack.get("dep_at") or 0)
         arr = float(pack.get("arr_at") or 0)
         place = str(pack.get("place") or "")
-        step = str(pack.get("step") or "")
+        step = str(pack.get("step") or "").strip()
+        goal = step if step and step != "paczka" else ""
         if dep > now and dep <= horizon:
             items.append(
-                _event(dep, "dosył", place, f"Dosył na {place} wylot", step or "paczka")
+                _event(dep, "dosył", place, f"Dosył na {place} wylot", goal)
             )
         elif arr > now and arr <= horizon:
             items.append(
-                _event(arr, "dosył", place, f"Dosył ląduje na {place}", step or "paczka")
+                _event(arr, "dosył", place, f"Dosył ląduje na {place}", goal)
             )
     return items
 
@@ -223,6 +283,8 @@ def _expo_events(
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     last_ret = 0.0
+    flying = 0
+    first_ret = 0.0
     for trip in trips or []:
         if not isinstance(trip, dict):
             continue
@@ -234,17 +296,22 @@ def _expo_events(
         ret_at = float((ret or {}).get("arrival_time") or trip.get("ret_at") or 0)
         if ret_at <= now:
             continue
+        flying += 1
         last_ret = max(last_ret, ret_at)
-        if ret_at <= horizon:
-            dest = str(trip.get("dest_coords") or "")
-            items.append(
-                _event(ret_at, "ekspedycja", dest, f"Ekspedycja wraca {dest}".strip(), "powrót")
-            )
+        if first_ret <= 0 or ret_at < first_ret:
+            first_ret = ret_at
     state = getattr(account, "expedition_state", None) or {}
+    returned = int(state.get("returned") or 0)
+    sent = int(state.get("sent") or 0)
+    total = sent if sent > 0 else returned + flying
+    if flying and last_ret > now and first_ret <= horizon:
+        from datetime import datetime
+
+        clock = datetime.fromtimestamp(last_ret).strftime("%H:%M")
+        what = f"Ekspedycje wracają ({returned}/{total}) · ostatnia {clock} · potem start fali"
+        items.append(_event(first_ret, "ekspedycja", "", what, "powrót"))
     next_wave = float(state.get("next_wave_at") or state.get("resend_ready_at") or 0)
-    if next_wave <= 0 and last_ret > 0:
-        next_wave = last_ret
-    if next_wave > now and next_wave <= horizon:
+    if next_wave > now and next_wave <= horizon and (last_ret <= 0 or next_wave > last_ret + 1):
         items.append(_event(next_wave, "ekspedycja", "", "Następna fala ekspo", "start fali"))
     return items
 
@@ -261,8 +328,38 @@ def build_events(
     horizon = moment + max(1.0, float(horizon_h)) * 3600.0
     items: list[dict[str, Any]] = []
     planets = getattr(account, "planets", None) or {}
+    painted_planets: dict[str, Any] = {}
+    try:
+        from backend.bot.game.account.demand import load_planet_demand
+
+        demand = load_planet_demand()
+        painted_planets = demand.get("planets") if isinstance(demand, dict) else {}
+        if not isinstance(painted_planets, dict):
+            painted_planets = {}
+    except Exception:
+        painted_planets = {}
+    next_research = ""
+    try:
+        from backend.bot.game.account.research_plan import next_job
+
+        job = next_job(account)
+        if isinstance(job, dict):
+            name = str(job.get("name") or "").strip()
+            level = int(job.get("to") or 0)
+            current = list(getattr(account, "research_queue", None) or [])
+            cur_to = int((current[0] or {}).get("to") or 0) if current else 0
+            if name and (not current or level != cur_to or str((current[0] or {}).get("name") or "") != name):
+                next_research = f"{name} {level}".strip() if level else name
+            elif name and current:
+                nxt = int(cur_to) + 1
+                plan_to = int((account.research_plan or [{}])[0].get("to") or 0) if getattr(account, "research_plan", None) else 0
+                if plan_to > cur_to:
+                    next_research = f"{name} {nxt}"
+    except Exception:
+        next_research = ""
     for planet in planets.values():
         place = _pos(planet)
+        prow = painted_planets.get(str(getattr(planet, "id", "") or "")) or {}
         items.extend(
             _queue_end_events(
                 list(getattr(planet, "build_queue", None) or []),
@@ -270,6 +367,7 @@ def build_events(
                 place=place,
                 now=moment,
                 horizon=horizon,
+                planet_row=prow if isinstance(prow, dict) else {},
             )
         )
         items.extend(
@@ -279,6 +377,7 @@ def build_events(
                 place=place,
                 now=moment,
                 horizon=horizon,
+                planet_row=prow if isinstance(prow, dict) else {},
             )
         )
         items.extend(
@@ -288,6 +387,7 @@ def build_events(
                 place=place,
                 now=moment,
                 horizon=horizon,
+                planet_row=prow if isinstance(prow, dict) else {},
             )
         )
         items.extend(_store_events(planet, now=moment, horizon=horizon))
@@ -298,6 +398,7 @@ def build_events(
             place="lab",
             now=moment,
             horizon=horizon,
+            next_research=next_research,
         )
     )
     items.extend(_fs_events(account, now=moment, horizon=horizon))

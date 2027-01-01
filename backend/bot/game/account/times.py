@@ -220,10 +220,12 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
                 place = str(getattr(planet, "name", "") or pid)
         elif row.get("coords"):
             place = str(row.get("coords") or pid)
+        origin = str(row.get("origin_name") or row.get("from_name") or row.get("hub_name") or "")
         packs.append(
             {
                 "planet_id": pid,
                 "place": place or str(pid),
+                "origin": origin,
                 "metal": int(row.get("metal") or 0),
                 "crystal": int(row.get("crystal") or 0),
                 "deuterium": int(row.get("deuterium") or 0),
@@ -251,6 +253,7 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
                 {
                     "planet_id": pid,
                     "place": str(row.get("name") or pid),
+                    "origin": str(row.get("hub_name") or row.get("from_name") or "hub"),
                     "metal": int(row.get("metal") or 0),
                     "crystal": int(row.get("crystal") or 0),
                     "deuterium": int(row.get("deuterium") or 0),
@@ -291,6 +294,7 @@ def build_dispatch_packs(account: Any, painted: dict[str, Any] | None = None) ->
             {
                 "planet_id": str(pid),
                 "place": place,
+                "origin": "hub",
                 "metal": int((row.get("cost") or {}).get("metal") or 0),
                 "crystal": int((row.get("cost") or {}).get("crystal") or 0),
                 "deuterium": int((row.get("cost") or {}).get("deuterium") or 0),

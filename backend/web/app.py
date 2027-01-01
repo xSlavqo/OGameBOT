@@ -282,12 +282,25 @@ def create_app(runner: Any) -> FastAPI:
 
         account = apply_landed_cargo()
         trips = (get_live_snapshot() or {}).get("trips") or []
-        return plan_with_hub(
+        painted = plan_with_hub(
             account,
             limit=max(1, int(limit)),
             trips=trips,
             include_lf=bool(include_lf),
         )
+        try:
+            from backend.bot.game.account.plan_list import attach_plan_lists
+            from backend.bot.game.account.times import build_dispatch_packs
+
+            attach_plan_lists(
+                painted,
+                account,
+                packs=build_dispatch_packs(account, painted),
+                include_lf=bool(include_lf),
+            )
+        except Exception:
+            pass
+        return painted
 
     @app.get("/api/events")
     def events_view(limit: int = 30) -> dict[str, Any]:

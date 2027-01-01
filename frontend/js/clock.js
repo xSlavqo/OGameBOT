@@ -40,7 +40,9 @@ function clock(ts, sec) {
 }
 
 function dur(s) {
-  const total = Math.max(0, Math.round(Number(s) || 0));
+  const n = Number(s);
+  if (!Number.isFinite(n)) return "—";
+  const total = Math.max(0, Math.round(n));
   if (total <= 0) return "0s";
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);

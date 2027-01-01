@@ -61,7 +61,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v35_lf_shared_axis"
+_SCHED_LOGIC = "build_seq_v36_sats_from_energy_bar"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -494,7 +494,7 @@ def _scheme_fingerprint(planet: Planet, limit: int, now: float | None = None) ->
     return "|".join(
         [
             str(levels),
-            str(int(planet.ships.get("212") or 0)),
+            str(int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)),
             str(int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0),
             str(int(planet.ships.get("217") or 0)),
             str(float(account.economy_speed)),
@@ -773,7 +773,7 @@ def _simulate_orders(
 ) -> dict[str, Any]:
     """Narysuj oś dla gotowej listy zleceń (czasy absolutne już ustalone)."""
     levels = _levels_from_planet(planet)
-    sats = int(planet.ships.get("212") or 0)
+    sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)
     stock = {
         "metal": int(planet.metal),
         "crystal": int(planet.crystal),
@@ -1224,7 +1224,7 @@ def _schedule_fresh(
 ) -> list[dict[str, Any]]:
     """Jednorazowa symulacja czasów startu (bez locka) — tylko lista orders."""
     levels = _levels_from_planet(planet)
-    sats = int(planet.ships.get("212") or 0)
+    sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0)
     speed = float(planet.account.economy_speed) or 1.0
     stock = {
         "metal": int(planet.metal),
@@ -1830,7 +1830,7 @@ def request_and_schedule(
         pack = roi_next_pack(
             planet,
             _levels_from_planet(planet),
-            int(planet.ships.get("212") or 0),
+            int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or 0),
             int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0,
         )
         if pack:

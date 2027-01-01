@@ -11,6 +11,7 @@ Zmiana poziomu / temperatury → `recalc()` → hourly / potencjał.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
@@ -24,6 +25,7 @@ from backend.bot.game.calc.production import (
     energy_ratio,
     mine_energy,
     planned_hourly,
+    satellite_energy,
     storage_capacity,
     total_energy_produced,
 )
@@ -261,6 +263,48 @@ class Planet:
             if int(row.get("id") or 0) == 212:
                 total += max(0, int(row.get("quantity") or 0))
         return total
+
+    def scanned_sats(self) -> int:
+        return max(0, int(self.ships.get("212") or self.ships.get(212) or 0))
+
+    def effective_sats(self) -> int:
+        """Satelity do planu energii. Gdy skan Floty ich nie widzi, dolicz z paska energii."""
+        scanned = self.scanned_sats()
+        if "212" in (self.ships or {}) or 212 in (self.ships or {}):
+            return scanned
+        if self.energy_left is None or self._temperature_max is None or self.account is None:
+            return scanned
+        energy_tech = self.account.research(113)
+        factor = energy_production_factor(
+            collector=self.account.player_class == "collector",
+            engineer=self.account.officer("engineer"),
+            commanding_staff=self.account.commanding_staff,
+            alliance_merchant=self.account.alliance_trader,
+        )
+        tmax = int(self._temperature_max or 0)
+        produced_scan = total_energy_produced(
+            solar=self.level(4),
+            fusion=self.level(12),
+            energy_tech=energy_tech,
+            sats=scanned,
+            tmax=tmax,
+            factor=factor,
+        )
+        used = sum(mine_energy(mine, self.level(mine)) for mine in _MINES)
+        used += crawler_energy_used(
+            int(self.ships.get("217") or 0),
+            self.level(1),
+            self.level(2),
+            self.level(3),
+        )
+        produced_bar = int(used) + int(self.energy_left)
+        raw = satellite_energy(tmax)
+        per = math.floor(raw * factor + 1e-9) if abs(factor - 1.0) >= 1e-12 else int(raw)
+        per = max(1, int(per))
+        if produced_bar <= produced_scan + max(40, per // 2):
+            return scanned
+        extra = int(round((produced_bar - produced_scan) / float(per)))
+        return scanned + max(0, extra)
 
     def free_build_slots(self) -> int:
         """Wolne miejsca w kolejce budynków (max 5)."""
@@ -634,7 +678,7 @@ class Planet:
             solar=self.level(4),
             fusion=self.level(12),
             energy_tech=energy_tech,
-            sats=self.ships.get("212", 0),
+            sats=self.effective_sats(),
             tmax=self._temperature_max,
             factor=factor,
         )

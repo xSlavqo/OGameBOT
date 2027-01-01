@@ -1443,7 +1443,7 @@ def scheme_from_planet(
     """Planeta → best_scheme; ROI dokłada magazyny (24 h produkcji / overflow)."""
     account = planet.account
     tmax = int(planet.temperature_max or 0)
-    owned_sats = int(planet.ships.get("212") or planet.ships.get(212) or 0)
+    owned_sats = int(planet.effective_sats()) if hasattr(planet, "effective_sats") else int(planet.ships.get("212") or planet.ships.get(212) or 0)
     pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
     from backend.bot.core.state.settings import settings as bot_settings
 
