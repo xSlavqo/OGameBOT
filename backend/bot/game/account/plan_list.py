@@ -457,6 +457,10 @@ def build_plan_list(
         pack_arr = None
         if matched:
             pack_arr = _ts(matched[0][1].get("arr_at"))
+        # Krok z pokrytą paczką czeka na dosył, nawet gdy oś pisała „brak metalu”.
+        if matched:
+            waits = True
+            reason = "czeka na dosył"
         if waits:
             gap_to = pack_arr
         need_gap = False

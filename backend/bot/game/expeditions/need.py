@@ -373,7 +373,9 @@ def build_expo_need(
     top1 = effective_top1()
     found = load_found()
     moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
-    moon_name = str(getattr(moon, "name", "") or moon_id)
+    from backend.bot.game.account.place_names import moon_label
+
+    moon_name = moon_label(account, moon) if moon is not None else str(moon_id or "")
     keep = gap.get("keep") or {}
     ships_out = {str(sid): int(n) for sid, n in ships_need.items() if int(n or 0) > 0}
     keep_out = {str(sid): int(n) for sid, n in keep.items() if int(n or 0) > 0}

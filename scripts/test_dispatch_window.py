@@ -19,6 +19,7 @@ begin_test_settings()
 from backend.bot.game.account.dispatch import arrival_in_window
 from backend.bot.game.account.model import Account
 from backend.bot.game.account.plan_list import build_plan_list
+from backend.bot.game.account import store
 from backend.bot.game.account.store import ACCOUNT_PATH
 from backend.bot.game.account.times import build_dispatch_packs
 from backend.bot.log.logger import attach_file_handlers, logger
@@ -111,6 +112,10 @@ def test_planet_names_not_positions() -> None:
     saved, handlers = _swap_log_dir(folder / "logs")
     try:
         acc = _account()
+        path = folder / "account.json"
+        path.write_text(json.dumps(acc.to_dict(), indent=2), encoding="utf-8")
+        store.ACCOUNT_PATH = path
+        store.reset_account_memory()
         now = time.time()
         rows = build_events(acc, trips=[], now=now, limit=30)
         (folder / "events.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")

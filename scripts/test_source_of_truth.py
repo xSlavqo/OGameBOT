@@ -297,10 +297,10 @@ def test_dispatch_live_stock_from_object() -> None:
     live = store.load_account()
     refresh_planet_demand(live, trips=[], now=now)
     disk = json.loads((folder / "planet_demand.json").read_text(encoding="utf-8"))
-    assert "painted" not in disk
+    assert isinstance(disk.get("painted"), dict) and disk["painted"].get("planets")
     row = (disk.get("planets") or {}).get(PLANET_A) or {}
     assert "steps" in row and "cost" in row
-    assert "stock_metal" not in json.dumps(disk)
+    assert "stock_metal" not in json.dumps(disk.get("planets") or {})
 
     def _drop(account):
         planet = account.planet(PLANET_A)

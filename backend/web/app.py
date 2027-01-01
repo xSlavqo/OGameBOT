@@ -16,7 +16,13 @@ def _expo_need_payload() -> dict[str, Any]:
     try:
         from backend.bot.game.expeditions.need import expo_panel_payload
 
-        return expo_panel_payload()
+        from backend.bot.game.account.store import load_account
+        from backend.web.tab_payloads import expo_tab_payload
+
+        try:
+            return expo_tab_payload(load_account(), expo_panel_payload())
+        except Exception:
+            return expo_panel_payload()
     except Exception:
         return {}
 
@@ -288,6 +294,8 @@ def create_app(runner: Any) -> FastAPI:
             trips=trips,
             include_lf=bool(include_lf),
         )
+        if painted.get("plan_computing"):
+            return painted
         try:
             from backend.bot.game.account.plan_list import attach_plan_lists
             from backend.bot.game.account.times import build_dispatch_packs
@@ -312,9 +320,15 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/fs")
     def fs_card() -> dict[str, Any]:
         """Karta FS: wiodący lot, plan, rejestr, ustawienia."""
+        from backend.bot.game.account.store import load_account
         from backend.bot.game.fleet.fs_registry import fs_card_payload
+        from backend.web.tab_payloads import fs_tab_extra
 
-        return fs_card_payload()
+        payload = fs_card_payload()
+        try:
+            return fs_tab_extra(payload, load_account())
+        except Exception:
+            return payload
 
     @app.post("/api/fs/scan")
     def fs_scan_fleets() -> dict[str, Any]:
@@ -349,6 +363,15 @@ def create_app(runner: Any) -> FastAPI:
             data["packs"] = build_dispatch_packs(live)
         except Exception:
             data["packs"] = []
+        try:
+            from backend.bot.game.account.orchestrator import plan_for_readers
+            from backend.web.tab_payloads import dispatch_groups
+
+            painted = plan_for_readers(live, who="panel", trips=trips)
+            data["plan_computing"] = bool(painted.get("plan_computing"))
+            data["groups"] = dispatch_groups(live, data, painted)
+        except Exception:
+            data["groups"] = {"flying": [], "planned": [], "arrived": [], "uncovered": []}
         return data
 
     @app.post("/api/account/research-scan-now")
@@ -382,9 +405,15 @@ def create_app(runner: Any) -> FastAPI:
     @app.get("/api/account/research")
     def account_research() -> dict[str, Any]:
         """Badania konta: poziomy + koszt 5 kolejnych poziomów (ten poziom i suma)."""
+        from backend.bot.game.account.store import load_account
         from backend.web.calc_api import research_board
+        from backend.web.tab_payloads import research_tab_extra
 
-        return research_board()
+        board = research_board()
+        try:
+            return research_tab_extra(load_account(), board)
+        except Exception:
+            return board
 
     @app.post("/api/account/research-plan")
     async def account_research_plan(request: Request) -> dict[str, Any]:

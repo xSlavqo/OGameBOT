@@ -142,12 +142,19 @@ def wait_fs_reason(
     dest_eta = float(targets.get("dest_eta") or 0)
     next_eta = float(targets.get("next_eta") or 0)
     flying = bool(targets.get("flying"))
-    if stand and stand == nxt:
-        return f"czeka na FS na {moon_name} (następny cel, lądowanie {_clock(next_eta)})"
+    dest_name = str(targets.get("dest_name") or moon_name)
+    next_name = str(targets.get("next_name") or moon_name)
+    # Stoi na księżycu, dokąd FS właśnie leci — dołącza przy tym lądowaniu.
     if stand and stand == dest and flying:
-        return f"czeka na FS na {moon_name} (następny cel, lądowanie {_clock(dest_eta)})"
+        return f"dołącza przy lądowaniu FS na {dest_name} {_clock(dest_eta)}"
+    # Stoi na następnym celu: leci teraz, jeśli zdąży przed FS. Inaczej czeka na powrót FS.
+    if stand and stand == nxt:
+        if can_make_hop:
+            return ""
+        land = next_eta if next_eta > 0 else dest_eta
+        return f"czeka na FS na {next_name} (następny cel, lądowanie {_clock(land)})"
     if (not can_make_hop) and stand and stand == dest:
-        return f"czeka na FS na {moon_name} (następny cel, lądowanie {_clock(dest_eta)})"
+        return f"dołącza przy lądowaniu FS na {dest_name} {_clock(dest_eta)}"
     return ""
 
 
@@ -284,6 +291,7 @@ def choose_ready_jobs(
                 )
                 if wait:
                     waits.append({"place_id": place_id, "from_id": from_id, "text": wait})
+                    row["wait"] = wait
                     continue
             jobs.append(
                 {

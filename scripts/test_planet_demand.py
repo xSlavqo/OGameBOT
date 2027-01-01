@@ -134,11 +134,11 @@ def test_file_writes_atomic_with_computed_at_ver() -> None:
     assert int(row.get("ver") or 0) == int(disk.get("ver") or 0)
     assert "steps" in row and "cost" in row and "need_at" in row and "queues" in row
     assert "line" not in row
-    assert "painted" not in disk
+    assert isinstance(disk.get("painted"), dict) and disk["painted"].get("planets")
     assert "stock" not in (disk.get("hub") or {})
-    blob = json.dumps(disk)
-    assert "stock_metal" not in blob
-    assert "hourly" not in blob
+    planets_blob = json.dumps(disk.get("planets") or {})
+    assert "stock_metal" not in planets_blob
+    assert "hourly" not in planets_blob
     src = (ROOT / "backend/bot/game/account/demand.py").read_text(encoding="utf-8")
     assert "save_file_atomic" in src
     again = refresh_planet_demand(live, trips=[], now=now + 1)
@@ -168,7 +168,7 @@ def test_dispatch_reads_file() -> None:
     planet = live.planet(PLANET)
     assert planet is not None
     assert int(row.get("stock_metal") or 0) == int(planet.metal)
-    assert "painted" not in data
+    assert isinstance(data.get("painted"), dict) and data["painted"].get("planets")
     tick_src = (ROOT / "backend/bot/game/fleet/tick.py").read_text(encoding="utf-8")
     assert "plan_for_readers" in tick_src
     assert 'who="dosył"' in tick_src
@@ -192,9 +192,22 @@ def test_stale_file_falls_back_with_log() -> None:
         painted = painted_from_file_or_plan(live, who="dosył", trips=[], now=now + 1)
         painted_from_file_or_plan(live, who="dosył", trips=[], now=now + 2)
     assert painted.get("dispatch") is not None
-    fallbacks = [row for row in logs if "fallback plan_account" in row and "dosył" in row]
-    assert len(fallbacks) == 1, logs
-    assert any("wejście nowsze niż plik" in row for row in logs), logs
+    assert not painted.get("plan_computing")
+    fallbacks = [row for row in logs if "fallback plan_account" in row]
+    assert fallbacks == [], logs
+
+
+def test_missing_file_does_not_recompute() -> None:
+    _use_temp()
+    live = store.load_account()
+    from backend.bot.game.account.demand import demand_path
+
+    path = demand_path()
+    if path.is_file():
+        path.unlink()
+    painted = painted_from_file_or_plan(live, who="panel", trips=[], now=time.time(), include_lf=False)
+    assert painted.get("plan_computing") is True, painted
+    assert painted.get("planets") == {}
 
 
 def test_catch_up_and_bar_do_not_stale_file() -> None:
@@ -571,6 +584,7 @@ def main() -> None:
     test_file_matches_plan_account()
     test_dispatch_reads_file()
     test_stale_file_falls_back_with_log()
+    test_missing_file_does_not_recompute()
     test_catch_up_and_bar_do_not_stale_file()
     test_tick_refreshes_every_60s_without_panel_fallback()
     test_tick_refreshes_when_input_changes()
@@ -580,7 +594,7 @@ def main() -> None:
     test_energy_patch_waits_when_pack_flies()
     test_energy_patch_waits_when_mine_not_ready()
     test_autobuild_sats_with_building_same_visit()
-    print("OK: planet_demand.json atomowo, dosył z pliku, fallback, zgodność z plan_account")
+    print("OK: planet_demand.json atomowo, dosył z pliku, bez fallbacku, zgodność z plan_account")
 
 
 if __name__ == "__main__":

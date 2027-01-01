@@ -269,6 +269,16 @@ def plan_with_hub(
 def dispatch_board_view(account: Any, trips: list | None = None) -> dict[str, Any]:
     """Karta WWW Dosył: najpierw plik planet, potem kształt tablicy."""
     painted = plan_for_readers(account, who="panel", trips=trips)
+    if painted.get("plan_computing"):
+        return {
+            "ok": True,
+            "plan_computing": True,
+            "enabled": False,
+            "hub": None,
+            "rows": [],
+            "packs": [],
+            "groups": {"flying": [], "planned": [], "arrived": [], "uncovered": []},
+        }
     data = dispatch_board(account, trips, painted)
     try:
         from backend.bot.game.account.times import build_dispatch_packs

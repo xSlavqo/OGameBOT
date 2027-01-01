@@ -486,12 +486,16 @@ def _lead_targets(account: Any, lead: dict[str, Any] | None, state: dict[str, An
         )
         base = dest_eta if dest_eta > 0 else time.time()
         next_eta = base + int(hop.get("seconds") or 0)
+    dest_name, _dest_coords = _place_label(account, dest_id, "moon") if dest_id else ("", "")
+    next_name, _next_coords = _place_label(account, next_id, "moon") if next_id else ("", "")
     return {
         "flying": flying,
         "dest_id": dest_id,
         "dest_eta": dest_eta,
+        "dest_name": dest_name,
         "next_id": next_id,
         "next_eta": next_eta,
+        "next_name": next_name,
         "stand_id": stand_after,
         "dest_coords": _coords_of_moon(dest_moon, account) if dest_moon is not None else None,
         "next_coords": _coords_of_moon(next_moon, account) if next_moon is not None else None,
@@ -1221,6 +1225,13 @@ def gather_card_payload(account: Any, lead: dict[str, Any] | None, state: dict[s
     from backend.bot.game.fleet.fleet_scan import scan_status_payload
 
     plan = load_plan()
+    if account is not None:
+        try:
+            from backend.bot.game.fleet.fs_gather_send import choose_ready_jobs
+
+            choose_ready_jobs(account, plan, lead, state)
+        except Exception:
+            pass
     places = list_places(account) if account is not None else []
     reserves = load_reserves()
     reserve_view = []
@@ -1243,5 +1254,5 @@ def gather_card_payload(account: Any, lead: dict[str, Any] | None, state: dict[s
         "never_take": sorted(NEVER_TAKE),
         "default_probe_reserve": DEFAULT_PROBE_RESERVE,
         "fs_gather_auto": gather_auto_on(),
-        "gather_waits": list((_PLAN_RAM or {}).get("waits") or plan.get("waits") or []),
+        "gather_waits": list(plan.get("waits") or []),
     }

@@ -826,7 +826,18 @@ def build_demand_file(
         "inputs": demand_inputs(account),
         "hub": hub_snapshot(account),
         "planets": planets_out,
+        "painted": _json_painted(painted),
     }
+
+
+def _json_painted(painted: dict[str, Any] | None) -> dict[str, Any]:
+    """Kopia planu bota do pliku — panel czyta to samo, bez drugiego liczenia."""
+    if not isinstance(painted, dict):
+        return {}
+    try:
+        return json.loads(json.dumps(painted, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        return {}
 
 
 def load_planet_demand() -> dict[str, Any]:
@@ -922,6 +933,21 @@ def tick_planet_demand(account: Any | None = None, *, now: float | None = None) 
     return True
 
 
+def computing_painted() -> dict[str, Any]:
+    """Brak osi bota — czytelnik nie liczy planu po swojemu."""
+    return {
+        "plan_computing": True,
+        "planets": {},
+        "dispatch": {},
+        "research": {},
+        "lf": {},
+        "hub_id": "",
+        "incoming": [],
+        "planned_arrivals": {},
+        "queue_max": 5,
+    }
+
+
 def painted_from_file_or_plan(
     account: Any,
     *,
@@ -931,28 +957,19 @@ def painted_from_file_or_plan(
     now: float | None = None,
     include_lf: bool = True,
 ) -> dict[str, Any]:
-    """Dosył i panel: najpierw plik, przy braku/starości stary plan_account()."""
+    """Dosył i panel: tylko oś z pliku bota. Brak pliku = plan się liczy."""
+    del limit, trips, now, include_lf
     global _fallback_logged
-    from backend.bot.game.account.orchestrator import plan_account
-
     data = load_planet_demand()
-    reason = demand_stale_reason(data, account, limit=limit, include_lf=include_lf)
-    if reason:
-        key = f"{who}|{reason}"
+    painted = data.get("painted") if isinstance(data, dict) else None
+    if not isinstance(painted, dict) or not isinstance(painted.get("planets"), dict) or not painted.get("planets"):
+        key = f"{who}|brak osi"
         if key != _fallback_logged:
-            logger.info("planet_demand: fallback plan_account (%s) — %s", who, reason)
+            logger.info("planet_demand: plan się liczy (%s) — brak osi w pliku", who)
             _fallback_logged = key
-    else:
-        _fallback_logged = ""
-    # Kroki z pliku (gdy świeży); kupka i pula huba zawsze z obiektów w tej chwili.
-    painted = plan_account(
-        account,
-        limit=limit,
-        trips=trips,
-        now=now,
-        include_lf=include_lf,
-    )
-    return overlay_live_stocks(painted, account, data if not reason else None)
+        return computing_painted()
+    _fallback_logged = ""
+    return overlay_live_stocks(dict(painted), account, data)
 
 
 def overlay_live_stocks(

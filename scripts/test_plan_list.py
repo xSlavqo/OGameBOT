@@ -219,7 +219,8 @@ def test_plan_list_order_merge_states_impact() -> None:
         assert metal_plan and metal_plan[0]["source"] == "dispatch", metal_plan
         crystal_plan = [row for row in rows if row["kind"] == "plan" and "kryształu 34" in row["what"]]
         assert crystal_plan, rows
-        impact = merged[0].get("impact") or {}
+        crystal_merged = [row for row in merged if "kryształu 34" in str((row.get("dispatch") or {}).get("step") or row.get("what") or "")]
+        impact = (crystal_merged[0] if crystal_merged else merged[-1]).get("impact") or {}
         assert impact.get("without_late") is True, impact
         dispatch_rows = [row for row in rows if row["kind"] in ("dispatch", "merged")]
         assert len(dispatch_rows) == 2, dispatch_rows
@@ -236,8 +237,8 @@ def test_plan_list_order_merge_states_impact() -> None:
             now=now + 3500,
             starts_without={"Kopalnia metalu 32": now + 20_000, "Kopalnia kryształu 34": None},
         )
-        fly = [row for row in flying["rows"] if row["kind"] == "dispatch"]
-        assert fly and fly[0]["dispatch"]["status"] == "leci", flying["rows"]
+        fly = [row for row in flying["rows"] if (row.get("dispatch") or {}).get("status") == "leci"]
+        assert fly, flying["rows"]
         landed = build_plan_list(
             planet,
             schedule,
@@ -426,8 +427,74 @@ def test_sats_from_energy_bar_not_empty_scan() -> None:
         _restore_log_dir(saved, handlers)
 
 
+def test_004_gap_before_dispatch_merges() -> None:
+    """004: przerwa „brak metalu” przed krokiem z paczką ma się scalić z dosyłem."""
+    folder = Path(tempfile.mkdtemp(prefix="ogame-plan-004-"))
+    saved, handlers = _swap_log_dir(folder / "logs")
+    log_path = folder / "plan-004.log"
+    try:
+        now = 1_800_000_000.0
+        acc = _account(_planet_raw(now=now, name="004"))
+        planet = acc.planet(PLANET)
+        schedule = {
+            "orders": [
+                {
+                    "item_id": 3,
+                    "name": "Ekstraktor deuteru",
+                    "label": "Ekstraktor deuteru 31",
+                    "to_level": 31,
+                    "start_at": now - 1000,
+                    "complete_at": now + 2000,
+                    "paid": True,
+                    "metal": 0,
+                    "crystal": 0,
+                    "deuterium": 0,
+                    "queue": "buildings",
+                },
+                {
+                    "item_id": 1,
+                    "name": "Kopalnia metalu",
+                    "label": "Kopalnia metalu 32",
+                    "to_level": 32,
+                    "start_at": now + 8000,
+                    "complete_at": now + 12000,
+                    "metal": 17_300_000,
+                    "crystal": 4_300_000,
+                    "deuterium": 0,
+                    "wait_for": "metal",
+                    "queue": "buildings",
+                },
+            ]
+        }
+        packs = [
+            {
+                "planet_id": PLANET,
+                "origin": "002 (k)",
+                "metal": 10_000_000,
+                "crystal": 4_000_000,
+                "deuterium": 0,
+                "dep_at": now + 3000,
+                "arr_at": now + 5000,
+                "step": "Kopalnia metalu 32",
+                "flying": False,
+            }
+        ]
+        plan = build_plan_list(planet, schedule, packs, account=acc, now=now)
+        rows = plan["rows"]
+        log_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+        gaps = [row for row in rows if row.get("kind") == "gap"]
+        merged = [row for row in rows if row.get("kind") == "merged"]
+        assert not any(str(row.get("gap_reason") or "") == "brak metalu" for row in gaps), rows
+        assert merged, rows
+        assert merged[0].get("gap_reason") == "czeka na dosył", merged[0]
+        assert "runtime" not in str(folder)
+    finally:
+        _restore_log_dir(saved, handlers)
+
+
 if __name__ == "__main__":
     test_plan_list_order_merge_states_impact()
+    test_004_gap_before_dispatch_merges()
     test_events_grouped_and_goals()
     test_sats_from_energy_bar_not_empty_scan()
     print("test_plan_list: OK")

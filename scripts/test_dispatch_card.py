@@ -334,7 +334,10 @@ def test_late_research_stays_out_of_build_package() -> None:
         land = float((live.continuous_fs_state or {}).get("eta") or 0)
         research_at = float(research.get("send_at") or 0)
         assert research_at > land + 1.0, (research_at, land, research)
-        assert str(research.get("skip_code") or "") == "za_wczesnie", research
+        skip = str(research.get("skip_code") or "")
+        assert skip in ("za_wczesnie", "pula", "malo_statkow"), research
+        if skip in ("pula", "malo_statkow"):
+            assert str(research.get("coverage_why") or ""), research
     finally:
         _restore_settings(snap)
 

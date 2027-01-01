@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGameBOT</title>
-  <link rel="stylesheet" href="/css/panel.css?v=planlist2" />
+  <link rel="stylesheet" href="/css/panel.css?v=tabs5" />
 </head>
 <body>
   <div class="layout">
@@ -183,126 +183,102 @@
           <header class="settings-head pane-head">
             <h2>Badania</h2>
             <span id="research-queue-note" class="muted planets-bar-eta">lab wolny</span>
-          </header>
-          <div class="research-toolbar panel-card" id="research-auto-box">
-            <label class="research-lab-pick" title="Planeta labu. Przy dosyle jest pilne w kolejce huba. Zielony = stać na +1, złoty = stać na +5.">
-              Planeta docelowa
-              <select id="research-lab-select" data-setting="research_lab_planet_id" data-research-lab-pick></select>
-            </label>
-            <span id="research-lab-meta" class="research-lab-meta" title="Łączny lab i kupka wybranej planety">Lab: —</span>
             <button type="button" id="research-scan-now-tab" class="btn calc-btn planets-sync-btn research-scan-btn" title="W wolnej chwili: wejście w Badania i odczyt poziomów">
               Skan badań
             </button>
-            <label class="expo-enabled-wrap" title="Włączone: hub dosyła surowce na badania labu. Wyłączone: badania nie generują dosyłu.">
-              <input type="checkbox" data-setting="research_hub_enabled" />
-              dosył badań
-            </label>
-            <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
-              <input type="checkbox" data-setting="auto_research_enabled" />
-              Autobadanie (3:2:1)
-            </label>
-            <label class="research-auto-hours" title="Autobadanie pomija badania dłuższe niż ten czas">
-              Max czas (h)
-              <input type="number" min="0" step="0.5" data-setting="auto_research_max_hours" />
-            </label>
-            <span id="research-auto-status" class="muted">—</span>
-            <button type="button" id="research-auto-toggle" class="research-auto-toggle" aria-expanded="false" aria-controls="research-auto-levels" title="0 = wyłączone w doborze 3:2:1">Limity poziomów (3:2:1)</button>
-            <div id="research-auto-levels" class="research-auto-levels" hidden aria-label="Limity poziomu autobadań"></div>
+          </header>
+          <div id="research-now-card" class="card research-now-card" aria-label="Badanie w toku">
+            <p class="fleets-empty">Ładuję badania…</p>
           </div>
-          <div class="research-top-cols">
-            <div id="research-queue-card" class="research-queue-card panel-card" aria-label="Kolejka i plan badań">
-              <div class="research-queue-head">
-                <h3>Kolejka i plan badań</h3>
-                <div id="research-queue-status" class="research-queue-status">Lab wolny</div>
+          <div id="research-levels-card" class="card research-levels-card" aria-label="Poziomy badań">
+            <p class="fleets-empty">Ładuję poziomy…</p>
+          </div>
+          <details class="more" id="research-more">
+            <summary>▸ Więcej</summary>
+            <div class="research-toolbar panel-card" id="research-auto-box">
+              <label class="research-lab-pick" title="Planeta labu. Przy dosyle jest pilne w kolejce huba.">
+                Lab
+                <select id="research-lab-select" data-setting="research_lab_planet_id" data-research-lab-pick></select>
+              </label>
+              <span id="research-lab-meta" class="research-lab-meta">Lab: —</span>
+              <label class="expo-enabled-wrap" title="Włączone: hub dosyła surowce na badania labu.">
+                <input type="checkbox" data-setting="research_hub_enabled" />
+                Dosył badań
+              </label>
+              <label class="expo-enabled-wrap" title="Gdy ręczna kolejka jest pusta, bot bierze najtańsze badanie po koszcie 3:2:1">
+                <input type="checkbox" data-setting="auto_research_enabled" />
+                Dobór 3:2:1
+              </label>
+              <label class="research-auto-hours" title="Autobadanie pomija badania dłuższe niż ten czas">
+                Max h
+                <input type="number" min="0" step="0.5" data-setting="auto_research_max_hours" />
+              </label>
+              <span id="research-auto-status" class="muted">—</span>
+              <button type="button" id="research-auto-toggle" class="research-auto-toggle" aria-expanded="false" aria-controls="research-auto-levels" title="0 = wyłączone w doborze 3:2:1">Limity poziomów (3:2:1)</button>
+              <div id="research-auto-levels" class="research-auto-levels" hidden aria-label="Limity poziomu autobadań"></div>
+            </div>
+            <div class="research-top-cols">
+              <div id="research-queue-card" class="research-queue-card panel-card" aria-label="Kolejka i plan badań">
+                <div class="research-queue-head">
+                  <h3>Kolejka i plan badań</h3>
+                  <div id="research-queue-status" class="research-queue-status">Lab wolny</div>
+                </div>
+                <div id="research-lab-pills" class="research-lab-pills" hidden></div>
+                <div id="research-plan-table" class="research-plan-table"></div>
               </div>
-              <div id="research-lab-pills" class="research-lab-pills" hidden></div>
-              <div id="research-plan-table" class="research-plan-table"></div>
-            </div>
-            <div id="research-manual-plan" class="research-manual-plan panel-card" aria-label="Plan ręczny">
-              <div class="research-queue-head">
-                <h3>Plan ręczny</h3>
+              <div id="research-manual-plan" class="research-manual-plan panel-card" aria-label="Plan ręczny">
+                <div class="research-queue-head">
+                  <h3>Plan ręczny</h3>
+                </div>
+                <p class="research-plan-empty">Pusty — dodaj +1 albo +5 przy badaniu.</p>
               </div>
-              <p class="research-plan-empty">Pusty — dodaj +1 albo +5 przy badaniu.</p>
             </div>
-          </div>
-          <div class="research-layout">
-            <div id="research-planet-list" class="planets-list planets-list-wide" hidden aria-hidden="true" aria-label="Planeta do badań">
-              <p class="fleets-empty">Brak planet</p>
+            <div class="research-layout">
+              <div id="research-planet-list" class="planets-list planets-list-wide" hidden aria-hidden="true" aria-label="Planeta do badań">
+                <p class="fleets-empty">Brak planet</p>
+              </div>
+              <div id="research-board" class="research-board">
+                <p class="fleets-empty">Brak danych — zrób skan badań.</p>
+              </div>
             </div>
-            <div id="research-board" class="research-board">
-              <p class="fleets-empty">Brak danych — zrób skan badań.</p>
-            </div>
-          </div>
+          </details>
         </section>
 
         <section id="pane-fs" class="tab-pane expo-panel fs-panel fleets-panel" role="tabpanel" aria-labelledby="tab-fs" data-tab="fs" hidden>
           <header class="settings-head pane-head">
             <h2>FS i floty</h2>
             <span id="fs-card-status" class="pill">—</span>
+            <div class="fleet-mode" role="group" aria-label="Widok floty">
+              <span class="muted">Widok floty:</span>
+              <button type="button" class="fleet-mode-btn is-on" data-fleet-mode="klasyczny">klasyczny</button>
+              <button type="button" class="fleet-mode-btn" data-fleet-mode="minimalny">minimalny</button>
+            </div>
           </header>
-          <div id="fs-lead-card" class="panel-card fs-card card" aria-label="Wiodący FS">
+          <div id="fs-lead-card" class="card fs-card" aria-label="Wiodący FS">
             <p class="fleets-empty">Ładuję wiodący FS…</p>
           </div>
-          <div id="fs-plan-card" class="panel-card fs-card" aria-label="Plan wokół wiodącego">
-            <p class="fleets-empty">Ładuję plan FS…</p>
+          <div id="fs-gather-card" class="card fs-card" aria-label="Zbiórka do wiodącego">
+            <p class="fleets-empty">Ładuję zbiórkę…</p>
           </div>
-          <div id="fs-flights-card" class="panel-card fs-card" aria-label="Loty FS">
-            <p class="fleets-empty">Ładuję rejestr lotów…</p>
+          <div id="fs-own-flights" class="card fs-card" aria-label="Lista lotów">
+            <p class="fleets-empty">Ładuję loty…</p>
           </div>
-          <div id="fs-scan-card" class="panel-card fs-card" aria-label="Skan flot">
-            <p class="fleets-empty">Ładuję skan flot…</p>
-          </div>
-          <div id="fs-gather-card" class="panel-card fs-card" aria-label="Plan zbiórki">
-            <p class="fleets-empty">Ładuję plan zbiórki…</p>
-          </div>
-          <div id="fs-places-card" class="panel-card fs-card" aria-label="Miejsca zbiórki">
-            <p class="fleets-empty">Ładuję miejsca…</p>
-          </div>
-          <section class="panel-card fs-card fs-settings-card" aria-label="Ustawienia FS">
-            <h3>Ustawienia FS</h3>
-            <div class="fs-settings-grid">
-              <label>
-                Księżyc wypraw
-                <select id="continuous-fs-moon-card" data-setting="continuous_fs_expo_moon_id">
-                  <option value="">— wybierz —</option>
-                </select>
-              </label>
-              <label>
-                Prędkość %
-                <input type="number" data-setting="continuous_fs_speed_percent" min="10" max="100" step="10" />
-              </label>
-              <label title="Ile fal deuteru FS zostawia na księżycu wypraw">
-                Rezerwa D (fale)
-                <input type="number" data-setting="continuous_fs_expo_waves" min="1" max="20" step="1" />
-              </label>
-              <label title="Deuter zostawiany na księżycu-partnerze">
-                Rezerwa D partner
-                <input type="number" data-setting="continuous_fs_partner_deut" min="0" step="1" />
-              </label>
-            </div>
-          </section>
+          <div id="fs-plan-card" hidden></div>
+          <div id="fs-flights-card" hidden></div>
+          <div id="fs-scan-card" hidden></div>
+          <div id="fs-places-card" hidden></div>
+          <div id="fleets-list" hidden></div>
+          <div id="fleets-kinds" hidden></div>
+          <div id="fleets-hub" hidden></div>
+          <span id="fleets-source" hidden></span>
+          <span id="fleets-slots" hidden></span>
+          <span id="fleets-counts" hidden></span>
+          <select id="fleets-sort" hidden aria-hidden="true">
+            <option value="action">czas akcji</option>
+          </select>
 
-          <section class="fleets-block" aria-label="Ruch floty">
-            <header class="fleets-head">
-              <div class="fleets-title-row">
-                <h2>Ruch floty</h2>
-                <div id="fleets-kinds" class="fleets-kinds" aria-live="polite"></div>
-              </div>
-              <div class="fleets-meta">
-                <label class="fleets-sort">
-                  Sortuj
-                  <select id="fleets-sort" aria-label="Sortowanie ruchu floty">
-                    <option value="action">czas akcji</option>
-                    <option value="return">czas powrotu</option>
-                    <option value="kind">rodzaj misji</option>
-                  </select>
-                </label>
-                <span id="fleets-source" class="pill">—</span>
-                <span id="fleets-slots" class="fleets-slots">—</span>
-                <span id="fleets-counts" class="muted">0 flot</span>
-              </div>
-            </header>
-            <div id="fleets-hub" class="fleets-hub" hidden></div>
+          <details class="more" id="fs-more-lf">
+            <summary>▸ Odkrycia FŻ</summary>
             <section id="lf-discovery-card" class="lf-discovery-card" aria-label="Odkrycia Form Życia">
               <div class="lf-discovery-head">
                 <h3>Odkrycia Form Życia</h3>
@@ -330,13 +306,10 @@
               <p class="hint lf-discovery-hint">Przy 25 slotach 15 = cały układ w 1 fali. Bez dosyłu w 20 min rezerwa spada do 0 (zostaje 1 slot FS i niewysłane ekspo).</p>
               <div id="lf-discovery-live" class="lf-discovery-live">Odkrycia: —</div>
             </section>
-            <div id="fleets-list" class="fleets-list">
-              <p class="fleets-empty">Brak danych — uruchom bota na świecie z eventlistą.</p>
-            </div>
-          </section>
+          </details>
 
           <details class="more" id="fs-more-watch">
-            <summary>▸ Więcej…</summary>
+            <summary>▸ Eventbox i ping ataku</summary>
             <section class="settings-group" data-group="eventbox">
               <h3>Eventbox / lista lotów</h3>
               <p class="hint">Co ile minut bot sprawdza eventbox. Bez ataku rzadziej, przy ataku częściej. Domyślnie 10–15 i 1–3.</p>
@@ -358,10 +331,33 @@
                 </label>
               </div>
             </section>
+            <section class="panel-card fs-card fs-settings-card" aria-label="Ustawienia FS">
+              <h3>Ustawienia FS</h3>
+              <div class="fs-settings-grid">
+                <label>
+                  Księżyc wypraw
+                  <select id="continuous-fs-moon-card" data-setting="continuous_fs_expo_moon_id">
+                    <option value="">— wybierz —</option>
+                  </select>
+                </label>
+                <label>
+                  Prędkość %
+                  <input type="number" data-setting="continuous_fs_speed_percent" min="10" max="100" step="10" />
+                </label>
+                <label title="Ile fal deuteru FS zostawia na księżycu wypraw">
+                  Rezerwa D (fale)
+                  <input type="number" data-setting="continuous_fs_expo_waves" min="1" max="20" step="1" />
+                </label>
+                <label title="Deuter zostawiany na księżycu-partnerze">
+                  Rezerwa D partner
+                  <input type="number" data-setting="continuous_fs_partner_deut" min="0" step="1" />
+                </label>
+              </div>
+            </section>
           </details>
 
           <details class="more" id="calc-more">
-            <summary>▸ Więcej… Kalkulator</summary>
+            <summary>▸ Kalkulator lotów</summary>
             <div id="pane-calc" class="calc-panel">
               <header class="settings-head pane-head">
                 <h2 id="calc-title">Kalkulator</h2>
@@ -423,6 +419,9 @@
                       <input id="calc-from" type="text" placeholder="G:S:P" />
                     </label>
                     <label>Cel
+                      <select id="calc-to-body" aria-label="Cel lotu"></select>
+                    </label>
+                    <label>Współrzędne celu
                       <input id="calc-to" type="text" placeholder="G:S:P (16 = ekspedycja)" />
                     </label>
                     <label>Misja
@@ -493,15 +492,22 @@
         <section id="pane-expo" class="tab-pane expo-panel" role="tabpanel" aria-labelledby="tab-expo" data-tab="expo" hidden>
           <header class="settings-head pane-head expo-toolbar">
             <h2>Ekspedycje</h2>
+          </header>
+          <div id="expo-wave-card" class="card" aria-label="Fala wypraw">
+            <p class="fleets-empty">Ładuję falę…</p>
+          </div>
+          <div id="expo-tiles" class="expo-tiles" aria-label="Lecące ekspedycje"></div>
+          <div class="expo-two">
+            <div id="expo-cargo-card" class="card" aria-label="Ładownia na flotę"></div>
+            <div id="expo-moon-card" class="card" aria-label="Księżyc wypraw"></div>
+          </div>
+          <div id="expo-need-board" hidden></div>
+          <details class="more" id="expo-fields">
+            <summary>▸ Więcej</summary>
             <label class="expo-enabled-wrap" title="Włączone: bot raz na dobę czyta ranking. Wyłączone: cel ładowni z najwyższego progu TOP1.">
               <input type="checkbox" data-setting="expedition_top1_scan" />
               Skan TOP1 z rankingu
             </label>
-          </header>
-          <div id="expo-need-board" class="expo-need-board" aria-label="Cel ładowni i FS">
-            <p class="hint">Ładuję zapotrzebowanie ekspo…</p>
-          </div>
-          <div class="expo-layout">
             <section class="expo-fleet panel-card" aria-label="Skład floty">
               <div class="expo-card-head">
                 <h3>Skład floty</h3>
@@ -509,51 +515,63 @@
               </div>
               <div id="expo-ships" class="expo-ships" aria-label="Skład ekspo"></div>
             </section>
-            <div class="expo-side">
-              <section class="expo-params-card panel-card" aria-label="Parametry lotu">
-                <h3>Parametry lotu</h3>
-                <div class="expo-grid expo-params">
-                  <label>Prędkość %
-                    <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
-                  </label>
-                  <label>Długość h
-                    <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
-                  </label>
-                  <label title="Ile ekspo na ten sam układ :16 — potem najbliższy układ obok">Na układ
-                    <input type="number" data-setting="expedition_per_system" min="1" max="20" step="1" />
-                  </label>
-                </div>
-              </section>
-              <details class="more expo-advanced-card" id="expo-fields">
-                <summary>▸ Więcej… Zaawansowane</summary>
-                <div class="settings-grid expo-advanced">
-                  <label>Resend min (min)
-                    <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
-                  </label>
-                  <label>Resend max (min)
-                    <input type="number" data-setting="expedition_resend_max_m" min="0" step="0.1" />
-                  </label>
-                  <label>Wake min (s)
-                    <input type="number" data-setting="expedition_wake_min_s" min="0" step="0.1" />
-                  </label>
-                  <label>Wake max (s)
-                    <input type="number" data-setting="expedition_wake_max_s" min="0" step="0.1" />
-                  </label>
-                  <label>Między flotami min (s)
-                    <input type="number" data-setting="expedition_between_min_s" min="0" step="0.1" />
-                  </label>
-                  <label>Między flotami max (s)
-                    <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
-                  </label>
-                </div>
-              </details>
+            <div class="expo-grid expo-params">
+              <label>Prędkość %
+                <input type="number" data-setting="expedition_speed_percent" min="10" max="100" step="10" />
+              </label>
+              <label>Długość h
+                <input type="number" data-setting="expedition_duration_h" min="1" max="4" step="1" />
+              </label>
+              <label title="Ile ekspo na ten sam układ :16 — potem najbliższy układ obok">Na układ
+                <input type="number" data-setting="expedition_per_system" min="1" max="20" step="1" />
+              </label>
+              <label>Resend min (min)
+                <input type="number" data-setting="expedition_resend_min_m" min="0" step="0.1" />
+              </label>
+              <label>Resend max (min)
+                <input type="number" data-setting="expedition_resend_max_m" min="0" step="0.1" />
+              </label>
+              <label>Wake min (s)
+                <input type="number" data-setting="expedition_wake_min_s" min="0" step="0.1" />
+              </label>
+              <label>Wake max (s)
+                <input type="number" data-setting="expedition_wake_max_s" min="0" step="0.1" />
+              </label>
+              <label>Między flotami min (s)
+                <input type="number" data-setting="expedition_between_min_s" min="0" step="0.1" />
+              </label>
+              <label>Między flotami max (s)
+                <input type="number" data-setting="expedition_between_max_s" min="0" step="0.1" />
+              </label>
             </div>
-          </div>
+          </details>
         </section>
 
         <section id="pane-dispatch" class="tab-pane expo-panel dispatch-panel" role="tabpanel" aria-labelledby="tab-dispatch" data-tab="dispatch" hidden>
           <header class="settings-head pane-head dispatch-toolbar">
             <h2>Dosył</h2>
+          </header>
+          <div id="dispatch-hub-card" class="card" aria-label="Hub dosyłu">
+            <p class="fleets-empty">Ładuję hub…</p>
+          </div>
+          <div class="dispatch-summary" hidden>
+            <div class="dispatch-stat dispatch-hub-wait" id="dispatch-hub-wait-wrap" hidden>
+              <span class="k" id="dispatch-hub-wait-k"></span>
+              <span class="v" id="dispatch-hub-wait">—</span>
+            </div>
+            <div class="dispatch-stat">
+              <span class="k">W hubie</span>
+              <span class="v" id="dispatch-hub-stock">—</span>
+            </div>
+            <div class="dispatch-stat">
+              <span class="k" id="dispatch-hub-pool-k">Dostępna pula</span>
+              <span class="v" id="dispatch-hub-pool">—</span>
+            </div>
+          </div>
+          <p id="dispatch-fs-start" class="hint dispatch-fs-start" hidden></p>
+          <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
+          <details class="more" id="dispatch-more">
+            <summary>▸ Więcej</summary>
             <label class="dispatch-reserve">
               Zapas
               <span class="dispatch-reserve-inputs">
@@ -570,23 +588,8 @@
               Horyzont
               <input type="number" min="15" max="1440" step="1" data-setting="dispatch_pack_horizon_m" />
             </label>
-          </header>
-          <div class="dispatch-summary panel-card" title="Paczki do 2 h / 80% magazynu / max 5 budynków. Priorytet: badania → goniące → reszta.">
-            <div class="dispatch-stat dispatch-hub-wait" id="dispatch-hub-wait-wrap" hidden>
-              <span class="k" id="dispatch-hub-wait-k"></span>
-              <span class="v" id="dispatch-hub-wait">—</span>
-            </div>
-            <div class="dispatch-stat">
-              <span class="k">W hubie</span>
-              <span class="v" id="dispatch-hub-stock">—</span>
-            </div>
-            <div class="dispatch-stat">
-              <span class="k" id="dispatch-hub-pool-k">Dostępna pula</span>
-              <span class="v" id="dispatch-hub-pool">—</span>
-            </div>
-          </div>
-          <p id="dispatch-fs-start" class="hint dispatch-fs-start" hidden></p>
-          <div id="dispatch-board" class="dispatch-board" aria-label="Paczki dosyłu"></div>
+            <p class="hint">Okno przylotu: <span id="dispatch-early-window">5 min</span> (tylko odczyt)</p>
+          </details>
         </section>
 
         <section id="pane-stats" class="tab-pane stats-panel" role="tabpanel" aria-labelledby="tab-stats" data-tab="stats" hidden>
@@ -759,9 +762,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <script src="/js/icons.js?v=planlist2"></script>
-  <script src="/js/clock.js?v=planlist2"></script>
-  <script src="/js/store.js?v=planlist2"></script>
-  <script src="/js/panel.js?v=planlist2"></script>
+  <script src="/js/icons.js?v=tabs5"></script>
+  <script src="/js/clock.js?v=tabs5"></script>
+  <script src="/js/store.js?v=tabs5"></script>
+  <script src="/js/panel.js?v=tabs5"></script>
 </body>
 </html>

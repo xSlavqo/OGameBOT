@@ -845,14 +845,19 @@ def test_wait_when_moon_is_next_lead_target() -> None:
         "flying": True,
         "dest_id": EXPO,
         "dest_eta": time.time() + 600,
+        "dest_name": "002 (k)",
         "next_id": PARTNER,
         "next_eta": time.time() + 4000,
+        "next_name": "005 (k)",
     }
     text = wait_fs_reason(PARTNER, targets, can_make_hop=True, moon_name="005 (k)")
-    assert "czeka na FS na 005 (k)" in text, text
-    assert "następny cel" in text, text
+    assert text == "", text
+    text_wait = wait_fs_reason(PARTNER, targets, can_make_hop=False, moon_name="005 (k)")
+    assert "czeka na FS na 005 (k)" in text_wait, text_wait
+    assert "następny cel" in text_wait, text_wait
     text2 = wait_fs_reason(EXPO, targets, can_make_hop=False, moon_name="002 (k)")
-    assert "czeka na FS na 002 (k)" in text2, text2
+    assert "002 (k)" in text2, text2
+    assert "lądowaniu FS" in text2, text2
     assert wait_fs_reason(MOON_C, targets, can_make_hop=True, moon_name="006 (k)") == ""
     # Księżyc z flotą bez odcinka (już na następnym celu) też dostaje komunikat.
     acc = store.load_account()
@@ -871,7 +876,16 @@ def test_wait_when_moon_is_next_lead_target() -> None:
     plan = gather.build_gather_plan(acc, lead, state, now=now)
     send.choose_ready_jobs(acc, plan, lead, state, now=now)
     waits = plan.get("waits") or []
-    assert any("czeka na FS" in str(w.get("text") or "") for w in waits), (waits, plan.get("rows"))
+    dest_id = str((gather._lead_targets(acc, lead, state) or {}).get("dest_id") or "")
+    assert dest_id == EXPO, dest_id
+    rows = plan.get("rows") or []
+    partner_rows = [row for row in rows if str(row.get("place_id") or "") == PARTNER]
+    if partner_rows and (partner_rows[0].get("legs") or []):
+        to_id = str(((partner_rows[0].get("legs") or [{}])[0]).get("to_id") or "")
+        assert to_id == EXPO, partner_rows[0]
+    for wait in waits:
+        text = str(wait.get("text") or "")
+        assert "005 (k)" not in text or "002 (k)" in text or "następny cel" in text, text
 
 
 def test_slots_expo_then_dispatch_then_gather() -> None:

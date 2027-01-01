@@ -1548,8 +1548,9 @@ function renderCalcForms() {
   const options = (calcMeta.bodies || [])
     .map((b) => `<option value="${esc(b.id)}">${esc(b.name)} [${esc(b.coords)}]${b.moon ? " (k)" : ""}</option>`)
     .join("");
-  ["calc-from-body", "calc-build-body"].forEach((id) => {
+  ["calc-from-body", "calc-build-body", "calc-to-body"].forEach((id) => {
     const sel = document.getElementById(id);
+    if (!sel) return;
     const prev = sel.value;
     sel.innerHTML = options;
     if (prev) sel.value = prev;
@@ -1670,11 +1671,15 @@ function renderCalcFlight(data) {
       </tr>`
     )
     .join("");
+  const now = Date.now() / 1000;
+  const sec = Number(first.seconds) || 0;
   box.innerHTML = `
     <div class="calc-summary">
       <span><span class="muted">Odległość</span> ${fmtNum(first.distance)}</span>
-      <span><span class="muted">Prędkość floty</span> ${fmtNum(first.speed)}</span>
-      <span><span class="muted">Ładownia</span> ${fmtNum(first.cargo)}</span>
+      <span><span class="muted">Czas lotu</span> ${esc(dur(sec))}</span>
+      <span><span class="muted">Przylot</span> ${esc(clock(now + sec, true))}</span>
+      <span><span class="muted">Powrót</span> ${esc(clock(now + sec * 2, true))}</span>
+      <span><span class="muted">Deuter</span> ${fmtNum(first.deuterium)}</span>
     </div>
     <table>
       <thead><tr><th>Prędkość</th><th>W jedną stronę</th><th>Tam i z powrotem</th><th>Deuter</th></tr></thead>
@@ -3065,54 +3070,7 @@ function renderDispatchBoard(data) {
   const hub = data && data.hub;
   fillDispatchHubStock(hub);
   fillDispatchFsStart(data);
-  if (dispatchBoardBusy()) return;
-  const rows = Array.isArray(data && data.rows) ? data.rows.filter((row) => row && !row.is_hub) : [];
-  if (!rows.length) {
-    box.innerHTML = '<p class="hint">Brak planet na koncie.</p>';
-    return;
-  }
-  const flyRows = rows.filter((row) => dispatchSectionOf(row) === "fly");
-  const nowRows = rows.filter((row) => dispatchSectionOf(row) === "now");
-  const queueRows = rows.filter((row) => dispatchSectionOf(row) === "queue");
-  const holdRows = rows.filter((row) => dispatchSectionOf(row) === "hold" && String(row.skip_code || row.skip || "") === "pula");
-  const otherHold = rows.filter(
-    (row) => dispatchSectionOf(row) === "hold" && String(row.skip_code || row.skip || "") !== "pula"
-  );
-  const idleRows = rows.filter((row) => dispatchSectionOf(row) === "idle");
-  flyRows.sort(dispatchGroupSort);
-  nowRows.sort(dispatchGroupSort);
-  queueRows.sort(dispatchGroupSort);
-  holdRows.sort(dispatchGroupSort);
-  otherHold.sort(dispatchGroupSort);
-  idleRows.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pl"));
-
-  const parts = [];
-  if (!hub) parts.push(`<p class="hint">Brak huba — wybierz planetę albo księżyc.</p>`);
-  else if (!data.enabled) parts.push(`<p class="hint">Dosył wyłączony — kolejka tylko podgląd.</p>`);
-
-  const poolLeft = {
-    metal: Number(hub && hub.pool_metal) || 0,
-    crystal: Number(hub && hub.pool_crystal) || 0,
-    deuterium: Number(hub && hub.pool_deuterium) || 0,
-  };
-  for (const row of nowRows) {
-    poolLeft.metal = Math.max(0, poolLeft.metal - (Number(row.metal) || 0));
-    poolLeft.crystal = Math.max(0, poolLeft.crystal - (Number(row.crystal) || 0));
-    poolLeft.deuterium = Math.max(0, poolLeft.deuterium - (Number(row.deuterium) || 0));
-  }
-  const section = (title, list, idle) => {
-    if (!list.length) return;
-    parts.push(`<section class="dispatch-sec"><h3 class="dispatch-sec-title">${esc(title)}</h3>`);
-    for (const row of list) parts.push(idle ? dispatchIdleHtml(row) : dispatchCardHtml(row, hub, poolLeft));
-    parts.push(`</section>`);
-  };
-  section("Lecą", flyRows, false);
-  section("Wysyłka po lądowaniu", nowRows, false);
-  section("Brak w hubie", holdRows, false);
-  section("Zaplanowane", queueRows, false);
-  if (otherHold.length) section("Wstrzymane", otherHold, false);
-  section("Bez lotu (samodzielne)", idleRows, true);
-  box.innerHTML = parts.join("") || '<p class="hint">Brak paczek.</p>';
+  renderDispatchTab(data);
 }
 
 function formatClockPl(ts) {
@@ -3274,7 +3232,7 @@ function renderFsGather(data) {
     .map((w) => `<div class="fs-warn">${esc(w.text || w)}</div>`)
     .join("");
   const autoHtml = `<label class="dispatch-check" data-tip="Włączone: bot wysyła odcinki zbiórki. Wyłączone: plan się liczy, nic nie leci.">
-      <input type="checkbox" data-setting="fs_gather_auto" ${autoOn ? "checked" : ""} />
+      <input type="checkbox" ${autoOn ? "checked" : ""} />
       Zbiórka auto
     </label>`;
   const slotLine = `Sloty zbiórki: szczyt ${slots.peak || slots.needed || 0}, teraz ${slots.now || 0}, później ${slots.later || 0}, wolne ${slots.free || 0} (zajęte ${slots.fleet_used || 0}/${slots.fleet_max || 0}, niewysłane ekspo ${slots.unsent_expo || 0}, rezerwa dosyłu ${slots.dispatch_reserve || 0})`;
@@ -3380,7 +3338,7 @@ function renderFsPlaces(data) {
 
 async function saveFsReserves() {
   const reserves = {};
-  document.querySelectorAll("#fs-places-card [data-reserve-place]").forEach((inp) => {
+  document.querySelectorAll("#fs-gather-card [data-reserve-place], #fs-places-card [data-reserve-place]").forEach((inp) => {
     const pid = String(inp.getAttribute("data-reserve-place") || "");
     const sid = String(inp.getAttribute("data-reserve-ship") || "");
     if (!pid || !sid) return;
@@ -3425,6 +3383,7 @@ function renderFsFlights(data) {
 }
 
 function tickFsCardEtas() {
+  if (typeof tickTimebars === "function") tickTimebars();
   if (activeTab !== "fs" || !store.api.fs) return;
   const lead = store.api.fs.lead;
   const etaEl = document.querySelector("#fs-lead-card [data-fs-eta]");
@@ -3477,17 +3436,16 @@ async function refreshFsCard() {
     const editingGather =
       gatherBox &&
       gatherBox.contains(document.activeElement);
-    if (sig === fsCardSig && pane.querySelector("#fs-lead-card h3, #fs-lead-card .fleets-empty")) {
+    if (editingGather || editingReserves) {
+      tickFsCardEtas();
+      return;
+    }
+    if (sig === fsCardSig && pane.querySelector("#fs-lead-card h3, #fs-lead-card .card-title, #fs-lead-card .fleets-empty")) {
       tickFsCardEtas();
       return;
     }
     fsCardSig = sig;
-    renderFsLead(store.api.fs);
-    renderFsPlan(store.api.fs);
-    renderFsFlights(store.api.fs);
-    renderFsScan(store.api.fs);
-    if (!editingGather) renderFsGather(store.api.fs);
-    if (!editingReserves) renderFsPlaces(store.api.fs);
+    renderFsTab(store.api.fs);
     fillContinuousFsMoonSelects();
   } catch (_) {
     const box = document.getElementById("fs-lead-card");
@@ -3738,6 +3696,7 @@ function shipBits(map) {
 }
 
 function renderExpoNeed(need) {
+  renderExpoTab(need);
   const box = document.getElementById("expo-need-board");
   if (!box) return;
   const data = need && typeof need === "object" ? need : {};
@@ -4224,6 +4183,13 @@ document.getElementById("calc-from-body").addEventListener("change", () => {
   if (body) document.getElementById("calc-from").value = body.coords;
   updateCalcHave();
 });
+const calcToBody = document.getElementById("calc-to-body");
+if (calcToBody) {
+  calcToBody.addEventListener("change", () => {
+    const body = calcBody("calc-to-body");
+    if (body) document.getElementById("calc-to").value = body.coords;
+  });
+}
 
 document.getElementById("calc-build-body").addEventListener("change", () => {
   syncCalcLevels();
@@ -6352,14 +6318,7 @@ function renderPlanListFromApi(plan) {
           ` <span class="plan-src">${escText(src)}</span>`;
       }
       if ((kind === "dispatch" || kind === "merged") && row.dispatch) {
-        const d = row.dispatch;
-        what =
-          escText((d.from || "hub") + " → ") +
-          `<span class="res-m">${escText(fmtShortRes(d.metal))}</span> ` +
-          `<span class="res-k">${escText(fmtShortRes(d.crystal))}</span> ` +
-          `<span class="res-d">${escText(fmtShortRes(d.deuterium))}</span>` +
-          (d.dep_at ? ` · wylot ${escText(clock(d.dep_at))}` : "") +
-          ` · ${escText(d.status || "")}`;
+        what = dispatchRowBodyHtml(row.dispatch, row.what);
       }
       if (kind === "gap") what = escText(row.gap_reason || row.what || "przerwa");
       const progress =
@@ -6397,145 +6356,15 @@ function renderBuildPlanList(orders, stop, series) {
   const box = document.getElementById("planet-build-plan");
   if (!box) return;
   const plan = (series && series.plan_list) || null;
+  if (series && series.plan_computing) {
+    box.innerHTML = '<p class="hint">plan się liczy…</p>';
+    return;
+  }
   if (plan && Array.isArray(plan.rows)) {
     renderPlanListFromApi(plan);
     return;
   }
-  orders = mergeMineSatOrders(orders);
-  const sig = buildPlanSignature(orders, stop);
-  if (sig === planetsPlanSig && box.querySelector(".build-plan-list")) return;
-  planetsPlanSig = sig;
-  // Przeliczenie nie ma wyrzucać scrolla na górę listy.
-  const prevList = box.querySelector(".build-plan-list");
-  const keepScroll = prevList ? prevList.scrollTop : 0;
-  if ((!orders || !orders.length) && !(stop && stop.message)) {
-    box.innerHTML = '<p class="hint">Brak zaplanowanych budów</p>';
-    return;
-  }
-  const parts = [];
-  const gapTips = [];
-  const nowSec = Date.now() / 1000;
-  const queueRows = gameQueueBuildings(orders, nowSec);
-  const lastQueueEnd = queueRows.length
-    ? Math.max(...queueRows.map((row) => Number(row.complete_at) || 0))
-    : 0;
-  const slotDrop = queueDropToTwo(orders, nowSec);
-  let lastWaveStart = null;
-  let shownHead = false;
-  let waitFrom = nowSec;
-  // Kolejka dłuższa niż 2 — bot czeka, aż zejdą budynki i zostaną 2 sloty.
-  if (slotDrop && slotDrop.at > nowSec + 30) {
-    pushPlanGap(parts, gapTips, nowSec, slotDrop.at, slotWaitLabel(slotDrop.occupied), true);
-    waitFrom = slotDrop.at;
-    shownHead = true;
-  }
-  for (let i = 0; i < (orders || []).length; i++) {
-    const order = orders[i];
-    const kind = orderKind(order);
-    const waits = orderWaitsDispatch(order);
-    const start = waits ? Number.POSITIVE_INFINITY : Number(order.start_at);
-    // Już w kolejce gry (opłacone albo slot bez timera) — zostają na osi, nie na liście planu.
-    const inGameQueue = isGameQueueOrder(order);
-    const sameWave = !waits && lastWaveStart != null && Math.abs(start - lastWaveStart) <= 2;
-    if (!inGameQueue && !sameWave) {
-      // Przed krokiem: sloty już pokazane albo brak surowców.
-      // Start zaraz po schowanej kolejce to nie przerwa surowcowa.
-      if (!shownHead) {
-        shownHead = true;
-        const readyAt = Math.max(nowSec, lastQueueEnd);
-        if (start > readyAt + 30) {
-          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(waveCostOrder(orders, i), readyAt));
-        }
-      } else if (lastWaveStart == null) {
-        const readyAt = Math.max(waitFrom, lastQueueEnd);
-        if (start > readyAt + 30) {
-          pushPlanGap(parts, gapTips, readyAt, start, planGapReason(waveCostOrder(orders, i), readyAt));
-        }
-      } else if (start > waitFrom + 30) {
-        pushPlanGap(parts, gapTips, waitFrom, start, planGapReason(waveCostOrder(orders, i), waitFrom));
-      }
-    }
-    if (!inGameQueue) {
-      const title = order.label || order.name || shortBuildTag(order);
-      const endAt = waits ? null : Number(order.complete_at);
-      const dur = fmtDuration(order.seconds || (waits ? 0 : endAt - start));
-      const lack = planLackText(order);
-      const lackHtml = lack ? ` · ${escText(lack)}` : "";
-      const batch = Number(order.batch || 0);
-      const fromLvl = Number(order.from_level);
-      const lfBits =
-        kind === "lf"
-          ? `${
-              batch > 1 && !String(title).includes(`+${batch}`) ? ` +${batch}` : ""
-            }${Number.isFinite(fromLvl) ? ` · ${fromLvl}→${order.to_level || "?"}` : ""}`
-          : "";
-      const nameHtml =
-        kind === "lf"
-          ? `<span class="bp-badge-lf">FŻ</span>${escText(title)}${escText(lfBits)}`
-          : escText(title);
-      parts.push(
-        `<button type="button" class="build-plan-row kind-${kind}" data-build-idx="${i}">` +
-          `<span class="bp-name">${nameHtml}${lackHtml}</span>` +
-          `<span class="bp-start">${escText(waits ? "czeka na dosył" : planClock(start))}</span>` +
-          `<span class="bp-end">${escText(waits ? "czeka na dosył" : planClock(endAt))}</span>` +
-          `<span class="bp-dur">${escText(dur)}</span>` +
-          `<span class="bp-cost">${fmtNum(order.metal)} / ${fmtNum(order.crystal)} / ${fmtNum(order.deuterium)}</span>` +
-          `</button>`
-      );
-      lastWaveStart = waits ? lastWaveStart : start;
-      shownHead = true;
-      waitFrom = waits ? waitFrom : Number(order.complete_at);
-    }
-  }
-  if (stop && stop.message) {
-    const rateTxt =
-      stop.rate != null
-        ? `prod. ${waitForLabel(stop.resource) || stop.resource || "?"} ${fmtNum(stop.rate)}/h`
-        : "";
-    parts.push(
-      `<div class="build-plan-stop" title="${escText(stop.message)}">` +
-        `<span class="bp-name">${escText(stop.message)}</span>` +
-        `<span class="bp-start">stop</span>` +
-        `<span class="bp-end">—</span>` +
-        `<span class="bp-dur">—</span>` +
-        `<span class="bp-cost">${escText((stop.next_label || "") + (rateTxt ? " · " + rateTxt : ""))}</span>` +
-        `</div>`
-    );
-  }
-  box.innerHTML =
-    `<h4>Plan budów</h4>` +
-    `<div class="build-plan-list">` +
-    `<div class="build-plan-head" aria-hidden="true">` +
-    `<span class="bp-name">Co</span>` +
-    `<span class="bp-start">Start</span>` +
-    `<span class="bp-end">Koniec</span>` +
-    `<span class="bp-dur">Czas</span>` +
-    `<span class="bp-cost">M / K / D</span>` +
-    `</div>` +
-    `${parts.join("")}</div>` +
-    `<p class="hint">Niebieski = budynek, bursztyn = stocznia, fiolet = FŻ. Szary = przerwa. Czerwony = stop.</p>`;
-  const list = box.querySelector(".build-plan-list");
-  if (list && keepScroll > 0) list.scrollTop = keepScroll;
-  box.querySelectorAll(".build-plan-row").forEach((btn) => {
-    const idx = Number(btn.getAttribute("data-build-idx"));
-    const order = orders[idx];
-    if (!order) return;
-    btn.addEventListener("mouseenter", () => showBuildChartTip(order));
-    btn.addEventListener("mouseleave", () => clearBuildHighlight());
-    btn.addEventListener("focus", () => showBuildChartTip(order));
-    btn.addEventListener("blur", () => clearBuildHighlight());
-    btn.addEventListener("click", () => showBuildChartTip(order));
-  });
-  box.querySelectorAll(".build-plan-gap").forEach((btn) => {
-    const idx = Number(btn.getAttribute("data-gap-idx"));
-    const gap = gapTips[idx];
-    if (!gap) return;
-    btn.addEventListener("mouseenter", () => showBuildChartTip(gap));
-    btn.addEventListener("mouseleave", () => clearBuildHighlight());
-    btn.addEventListener("focus", () => showBuildChartTip(gap));
-    btn.addEventListener("blur", () => clearBuildHighlight());
-    btn.addEventListener("click", () => showBuildChartTip(gap));
-  });
+  box.innerHTML = '<p class="hint">plan się liczy…</p>';
 }
 
 function renderLaneOption({ title, color, orders, xMin, xMax, zoomWin }) {
@@ -9342,6 +9171,7 @@ function renderResearchBoard(data) {
   renderAutoResearchStatus(data);
   renderResearchQueueCard(data);
   renderResearchManualPlan(data);
+  renderResearchTab(data);
   startResearchTick();
   renderResearchPlanetList();
   const nextSig = researchBoardSignature(data);
@@ -11030,3 +10860,439 @@ if (calcMore) {
     if (calcMore.open) openCalc();
   });
 }
+
+function fleetViewMode() {
+  const saved = localStorage.getItem("ogame-fleet-view");
+  return saved === "minimalny" ? "minimalny" : "klasyczny";
+}
+
+function setFleetViewMode(mode) {
+  const next = mode === "minimalny" ? "minimalny" : "klasyczny";
+  localStorage.setItem("ogame-fleet-view", next);
+  document.querySelectorAll("[data-fleet-mode]").forEach((btn) => {
+    btn.classList.toggle("is-on", btn.getAttribute("data-fleet-mode") === next);
+  });
+  if (store.api.fs) renderFsTab(store.api.fs);
+}
+
+function hideMaxResearch() {
+  const raw = localStorage.getItem("ogame-hide-research-max");
+  if (raw == null) return true;
+  return raw !== "0";
+}
+
+function atHtml(ts, sec) {
+  const n = Number(ts);
+  if (!n) return "—";
+  const rem = n - Date.now() / 1000;
+  return `<b>${esc(clock(n, !!sec))}</b> <span class="muted">${rem > 0 ? "za " + esc(dur(rem)) : "już"}</span>`;
+}
+
+function readHtml(ts) {
+  const n = Number(ts);
+  if (!n) return `<span class="read-at">odczyt —</span>`;
+  const stale = Date.now() / 1000 - n > 3600;
+  return `<span class="read-at${stale ? " is-stale" : ""}">odczyt ${esc(clock(n))} · ${esc(ago(n))}</span>`;
+}
+
+function kvHtml(k, v) {
+  return `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`;
+}
+
+function resChipsHtml(m, k, d) {
+  return (
+    `<div class="res-chips">` +
+    `<span class="res-chip m"><b>M</b>${esc(fmtShortRes(m))}</span>` +
+    `<span class="res-chip k"><b>K</b>${esc(fmtShortRes(k))}</span>` +
+    `<span class="res-chip d"><b>D</b>${esc(fmtShortRes(d))}</span>` +
+    `</div>`
+  );
+}
+
+function miniResHtml(m, k, d) {
+  const bits = [];
+  if (Number(m) > 0) bits.push(`<span><b class="res-m">M</b> ${esc(fmtShortRes(m))}</span>`);
+  if (Number(k) > 0) bits.push(`<span><b class="res-k">K</b> ${esc(fmtShortRes(k))}</span>`);
+  if (Number(d) > 0) bits.push(`<span><b class="res-d">D</b> ${esc(fmtShortRes(d))}</span>`);
+  return `<span class="mini-res">${bits.join("")}</span>`;
+}
+
+function dispatchRowBodyHtml(d, fallbackWhat) {
+  const row = d || {};
+  return (
+    escText((row.from || "hub") + " → ") +
+    miniResHtml(row.metal, row.crystal, row.deuterium) +
+    (row.step || fallbackWhat ? ` · ${escText(row.step || fallbackWhat)}` : "") +
+    (row.dep_at ? ` · wylot ${escText(clock(row.dep_at))}` : "") +
+    (row.status ? ` · ${escText(row.status)}` : "")
+  );
+}
+
+function dispatchGroupRowHtml(row) {
+  const dep = Number(row.dep_at);
+  const arr = Number(row.arr_at);
+  const start = Number(row.step_start_at);
+  const status = String(row.status || "");
+  const tag =
+    status === "leci"
+      ? "DOSYŁ · leci"
+      : status === "doleciał"
+        ? "DOSYŁ · doleciał"
+        : status === "bez pokrycia"
+          ? "BEZ POKRYCIA"
+          : "DOSYŁ · planowany";
+  const countTo = status === "leci" ? arr : status === "planowany" ? dep : 0;
+  const rem = countTo > 0 ? countTo - Date.now() / 1000 : 0;
+  const body =
+    escText((row.planet || "") + " · ") +
+    dispatchRowBodyHtml(row, row.step || "dosył") +
+    (start > 0 ? ` · start kroku ${escText(clock(start))}` : "");
+  return (
+    `<div class="plan-row kind-dispatch">` +
+    `<div class="plan-line">` +
+    `<span class="pl-state">${escText(tag)}</span>` +
+    `<span class="pl-what">${body}</span>` +
+    `<span class="pl-start">${dep > 0 ? escText(clock(dep)) : "—"}</span>` +
+    `<span class="pl-end">${arr > 0 ? escText(clock(arr)) : "—"}</span>` +
+    `<span class="pl-rem">${rem > 0 ? "za " + escText(dur(rem)) : "—"}</span>` +
+    `</div>` +
+    (row.why ? `<div class="dispatch-why">${escText(row.why)}</div>` : "") +
+    `</div>`
+  );
+}
+
+function cargoMiniLine(lead) {
+  const ships = Number((lead && lead.ships_total) || 0);
+  return `${fmtNum(ships)} statków · M ${fmtShortRes(lead.cargo_metal)} · K ${fmtShortRes(lead.cargo_crystal)} · D ${fmtShortRes(lead.cargo_deuterium)}`;
+}
+
+function renderFsTab(data) {
+  const mode = fleetViewMode();
+  document.querySelectorAll("[data-fleet-mode]").forEach((btn) => {
+    btn.classList.toggle("is-on", btn.getAttribute("data-fleet-mode") === mode);
+  });
+  renderFsLeadCard(data, mode);
+  renderFsGatherCard(data);
+  renderFsOwnFlights(data, mode);
+}
+
+function renderFsLeadCard(data, mode) {
+  const box = document.getElementById("fs-lead-card");
+  const pill = document.getElementById("fs-card-status");
+  if (!box) return;
+  if (!data || data.lead_missing || !data.lead) {
+    const miss = String((data && data.lead_missing_text) || "brak wiodącego – szukam");
+    box.innerHTML = `<h3 class="card-title">Wiodący FS</h3><p class="fleets-empty">${esc(miss)}</p>`;
+    if (pill) pill.textContent = miss;
+    return;
+  }
+  const lead = data.lead;
+  const flying = String(lead.status || "") === "flying";
+  const dest = String(lead.dest_name || "—");
+  const origin = String(lead.origin_name || "—");
+  const badge = flying ? "w locie" : "na " + dest;
+  if (pill) pill.textContent = badge;
+  const dep = Number(lead.sent_at) || 0;
+  const arr = Number(lead.eta) || 0;
+  const now = Date.now() / 1000;
+  const pct = flying && arr > dep ? Math.max(0, Math.min(100, ((now - dep) / (arr - dep)) * 100)) : flying ? 0 : 100;
+  const next = data.next_flight || {};
+  const nextDep = flying ? 0 : next.seconds ? now : 0;
+  const nextArr = flying && arr && next.seconds ? arr + Number(next.seconds) : nextDep && next.seconds ? nextDep + Number(next.seconds) : 0;
+  const stopMin = flying ? "po lądowaniu" : "—";
+  let cargoHtml = "";
+  if (mode === "klasyczny") {
+    const ships = (lead.ships_view || [])
+      .map((row) => `<div class="ship-cell"><span>${esc(row.name)}</span><b>${esc(fmtNum(row.n))}</b></div>`)
+      .join("");
+    cargoHtml = resChipsHtml(lead.cargo_metal, lead.cargo_crystal, lead.cargo_deuterium) + `<div class="ship-grid">${ships}</div>`;
+  } else {
+    cargoHtml = `<div>${esc(cargoMiniLine(lead))}</div>`;
+  }
+  const legs = Array.isArray(data.legs) ? data.legs.slice().reverse() : [];
+  const hist = legs
+    .map((leg) => {
+      const land = Number(leg.arr_at) > now ? "ląduje " + clock(leg.arr_at) : "wylądował " + clock(leg.arr_at, true);
+      const cargo = `M ${fmtShortRes(leg.cargo_metal)} · K ${fmtShortRes(leg.cargo_crystal)} · D ${fmtShortRes(leg.cargo_deuterium)}`;
+      return kvHtml(
+        `${leg.fleet_id || "FS"} · ${leg.origin_name || "—"} → ${leg.dest_name || "—"}`,
+        `wylot ${clock(leg.dep_at)} · ${land} · ${cargo} · ${fmtNum(Math.round(leg.metal_eq || 0))} metal_eq`
+      );
+    })
+    .join("");
+  box.innerHTML =
+    `<div class="card-title" style="display:flex;gap:8px;align-items:center"><b>Wiodący FS ${esc(lead.fleet_id || "")}</b><span class="badge fs">${esc(badge)}</span></div>` +
+    `<div class="fs-route"><span>${esc(origin)}</span><div class="fs-route-track"><div class="fs-route-fill" style="width:${pct.toFixed(1)}%"></div></div><span>${esc(dest)}</span></div>` +
+    `<div class="fs-kv-grid">` +
+    kvHtml("Wylot z " + origin, dep ? clock(dep, true) : "—") +
+    kvHtml("Lądowanie na " + dest, flying && arr ? atHtml(arr, true) : "—") +
+    kvHtml("Planowany postój", stopMin) +
+    kvHtml("Następny cel", next.dest_name || "—") +
+    kvHtml("Następny wylot", flying ? "po lądowaniu" : nextDep ? atHtml(nextDep) : "—") +
+    kvHtml("Przylot tam", nextArr ? atHtml(nextArr) : "—") +
+    kvHtml("Prędkość · misja", `${next.speed_percent || 10}% · Stacjonuj`) +
+    kvHtml("Wartość", fmtNum(Math.round(lead.value_total || 0)) + " metal_eq") +
+    `</div>` +
+    cargoHtml +
+    `<details class="more"><summary>▸ Historia odcinków FS</summary>${hist || '<p class="hint">Brak zapisanych odcinków.</p>'}</details>`;
+}
+
+function gatherShipsShort(row) {
+  const text = String(row.ships_fly_text || row.ships_standing_text || "").trim();
+  return text || "—";
+}
+
+function renderFsGatherCard(data) {
+  const box = document.getElementById("fs-gather-card");
+  if (!box) return;
+  const plan = (data && data.gather_plan) || {};
+  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const waits = Array.isArray(data && data.gather_waits) ? data.gather_waits : plan.waits || [];
+  const autoOn = data && data.fs_gather_auto !== false;
+  const lead = (data && data.lead) || {};
+  const landAt = Number(lead.eta) || Number((data.hub || {}).land_at) || 0;
+  const flying = Array.isArray(data && data.flights) ? data.flights.filter((f) => String(f.role || "") !== "wiodący") : [];
+  const lines = [];
+  flying.forEach((f) => {
+    lines.push(
+      `<div class="gather-line"><div><span class="badge fs">leci</span> ${esc(f.fleet_id || "")} · ${esc(f.origin_name || "—")} → ${esc(f.dest_name || "—")} · ${esc(fsShipsText(f.ships))}</div>` +
+        timebarHtml(f.sent_at, f.eta, "var(--crystal)") +
+        `</div>`
+    );
+  });
+  rows.forEach((row) => {
+    const wait = String(row.wait || "");
+    const waitHit = waits.find((w) => String(w.place_id || "") === String(row.place_id || ""));
+    const waitText = wait || (waitHit && waitHit.text) || "";
+    const fuelMiss = Number((row.fuel || {}).missing || 0) > 0;
+    const badge = fuelMiss ? "czeka na deuter" : waitText ? "czeka" : "czeka";
+    const tone = "wait";
+    const leg = (row.legs || [])[0] || {};
+    const join =
+      landAt > 0
+        ? `dołącza przy lądowaniu FS ${clock(landAt)} (za ${dur(Math.max(0, landAt - Date.now() / 1000))})`
+        : "";
+    const note = waitText || join;
+    lines.push(
+      `<div class="gather-line"><div><span class="badge ${tone}">${esc(badge)}</span> ${esc(row.place_name || "—")} → ${esc(leg.to_name || lead.dest_name || "—")} · ${esc(gatherShipsShort(row))}</div>` +
+        (note ? `<div class="muted">${esc(note)}</div>` : "") +
+        `</div>`
+    );
+  });
+  const places = Array.isArray(plan.places) ? plan.places : [];
+  const placeHtml = places
+    .map((row) => {
+      const at = Number(row.scanned_at) || 0;
+      return `<div class="kv-row"><span class="k">${esc(row.name || row.id)}</span><span class="v">${readHtml(at)}</span></div>`;
+    })
+    .join("");
+  const reserves = Array.isArray(data && data.gather_reserves) ? data.gather_reserves : [];
+  const shipIds = Array.isArray(data && data.gather_ship_ids) ? data.gather_ship_ids : [];
+  const labels = (data && data.gather_ship_labels) || {};
+  const head = shipIds.map((sid) => `<th>${esc(labels[String(sid)] || sid)}</th>`).join("");
+  const body = reserves
+    .map((row) => {
+      const cells = shipIds
+        .map((sid) => {
+          const val = Number((row.reserve || {})[String(sid)] || 0);
+          return `<td><input type="number" min="0" step="1" data-reserve-place="${esc(row.id)}" data-reserve-ship="${esc(String(sid))}" value="${esc(String(val))}" /></td>`;
+        })
+        .join("");
+      return `<tr><th>${esc(row.name || row.id)}</th>${cells}</tr>`;
+    })
+    .join("");
+  box.innerHTML =
+    `<div class="card-title" style="display:flex;gap:8px;align-items:center"><b>Zbiórka do wiodącego</b>` +
+    `<label class="dispatch-check"><input type="checkbox" data-setting="fs_gather_auto" ${autoOn ? "checked" : ""} /> Zbiórka auto</label></div>` +
+    (lines.join("") || '<p class="fleets-empty">Brak flot do zbiórki.</p>') +
+    `<details class="more"><summary>▸ Rezerwy i skany</summary>` +
+    `<div class="fs-scan-row"><button type="button" class="btn" id="fs-scan-btn">Szukaj porzuconych flot</button><span class="pill" id="fs-scan-status">${esc(((data && data.fleet_scan) || {}).text || "")}</span></div>` +
+    placeHtml +
+    `<div class="fs-reserve-wrap"><table class="fs-reserve-table"><thead><tr><th>Miejsce</th>${head}</tr></thead><tbody>${body}</tbody></table></div>` +
+    `<button type="button" class="btn" id="fs-reserve-save">Zapisz</button></details>`;
+  bindGatherAuto();
+  const scanBtn = document.getElementById("fs-scan-btn");
+  if (scanBtn && scanBtn.dataset.bound !== "1") {
+    scanBtn.dataset.bound = "1";
+    scanBtn.addEventListener("click", async () => {
+      scanBtn.disabled = true;
+      try {
+        await fetch("/api/fs/scan", { method: "POST", cache: "no-store" });
+        await refreshFsCard();
+      } catch (_) {}
+      scanBtn.disabled = false;
+    });
+  }
+  const saveBtn = document.getElementById("fs-reserve-save");
+  if (saveBtn && saveBtn.dataset.bound !== "1") {
+    saveBtn.dataset.bound = "1";
+    saveBtn.addEventListener("click", saveFsReserves);
+  }
+}
+
+function renderFsOwnFlights(data, mode) {
+  const box = document.getElementById("fs-own-flights");
+  if (!box) return;
+  const rows = Array.isArray(data && data.own_flights) ? data.own_flights : [];
+  if (!rows.length) {
+    box.innerHTML = `<h3>Lista lotów</h3><p class="fleets-empty">Brak własnych lotów.</p>`;
+    return;
+  }
+  const html = rows
+    .map((row) => {
+      const role = String(row.role || "ręczny");
+      const cargo = row.cargo || {};
+      const extra =
+        mode === "klasyczny"
+          ? `${resChipsHtml(cargo.metal, cargo.crystal, cargo.deuterium)} ${esc(fsShipsText(row.ships))}`
+          : `${fmtNum(row.ships_total || 0)} statków · M ${fmtShortRes(cargo.metal)} · K ${fmtShortRes(cargo.crystal)} · D ${fmtShortRes(cargo.deuterium)}`;
+      const end = Number(row.ret_at) || Number(row.arr_at) || 0;
+      const rem = end > 0 ? end - Date.now() / 1000 : 0;
+      return (
+        `<div class="gather-line"><div><span class="role-badge role-${esc(role)}">${esc(role)}</span> ${esc(row.origin || "—")} → ${esc(row.dest || "—")} · ${extra}</div>` +
+        `<div class="muted">wylot ${esc(clock(row.dep_at))} · przylot ${esc(clock(row.arr_at))} · powrót ${esc(clock(row.ret_at))} · ${rem > 0 ? "za " + esc(dur(rem)) : "—"}</div></div>`
+      );
+    })
+    .join("");
+  box.innerHTML = `<h3>Lista lotów</h3>${html}`;
+}
+
+function renderExpoTab(need) {
+  const data = need && typeof need === "object" ? need : {};
+  const tab = data.tab || {};
+  const wave = tab.wave || {};
+  const waveBox = document.getElementById("expo-wave-card");
+  const tilesBox = document.getElementById("expo-tiles");
+  const cargoBox = document.getElementById("expo-cargo-card");
+  const moonBox = document.getElementById("expo-moon-card");
+  if (!waveBox) return;
+  const n = Number(wave.n) || 0;
+  const back = Number(wave.returned) || 0;
+  waveBox.innerHTML =
+    `<div class="card-title" style="display:flex;gap:8px;align-items:center"><b>Fala wypraw</b><span class="badge wait">wróciło ${back}/${n || "—"}</span></div>` +
+    `<div class="fs-kv-grid">` +
+    kvHtml("Poprzednia fala", `${wave.started_at ? clock(wave.started_at) : "—"} · ${wave.sent || 0} wysłane`) +
+    kvHtml("Czeka na ostatnią", wave.wait_last_at ? atHtml(wave.wait_last_at, true) : "—") +
+    kvHtml("Start nowej fali", wave.next_wave_at ? atHtml(wave.next_wave_at) : "—") +
+    kvHtml("Powrót nowej fali (szac.)", wave.est_return_at ? clock(wave.est_return_at) : "—") +
+    `</div>`;
+  const tiles = Array.isArray(tab.tiles) ? tab.tiles : [];
+  if (tilesBox) {
+    tilesBox.innerHTML = tiles
+      .map((tile) => {
+        const done = !!tile.returned;
+        const ret = Number(tile.return_at) || 0;
+        const rem = ret > 0 ? ret - Date.now() / 1000 : 0;
+        return `<div class="expo-tile${done ? " is-back" : ""}"><div>#${esc(tile.n)}</div><div>${ret ? esc(clock(ret)) : "—"}</div><div>${done ? "wróciła" : rem > 0 ? esc(dur(rem)) : "—"}</div></div>`;
+      })
+      .join("");
+  }
+  const cargo = tab.cargo || {};
+  if (cargoBox) {
+    cargoBox.innerHTML =
+      `<b>Ładownia na flotę</b>` +
+      kvHtml("Z Pionierem", fmtNum(cargo.with_pathfinder || data.target_with_pathfinder || 0)) +
+      kvHtml("Bez Pioniera", fmtNum(cargo.without_pathfinder || data.target_without_pathfinder || 0)) +
+      kvHtml("Pionierzy na koncie", fmtNum(cargo.pathfinders || 0));
+  }
+  const moon = tab.moon || {};
+  if (moonBox) {
+    moonBox.innerHTML =
+      `<div style="display:flex;justify-content:space-between;gap:8px"><b>Księżyc wypraw ${esc(moon.name || data.moon_name || "")}</b>${readHtml(moon.read_at)}</div>` +
+      kvHtml("Duży transporter", fmtNum(moon.dt || 0)) +
+      kvHtml("Mały transporter", fmtNum(moon.mt || 0)) +
+      kvHtml("Pionier", fmtNum(moon.pathfinder || 0)) +
+      kvHtml("Deuter", fmtShortRes(moon.deuterium || 0)) +
+      kvHtml("FS zabierze łup", moon.fs_pickup_at ? atHtml(moon.fs_pickup_at) : "—");
+  }
+}
+
+function renderDispatchTab(data) {
+  const hubBox = document.getElementById("dispatch-hub-card");
+  const board = document.getElementById("dispatch-board");
+  const early = document.getElementById("dispatch-early-window");
+  if (data && data.plan_computing) {
+    if (hubBox) hubBox.innerHTML = `<p class="hint">plan się liczy…</p>`;
+    if (board) board.innerHTML = `<p class="hint">plan się liczy…</p>`;
+    return;
+  }
+  const hub = (data && data.hub) || {};
+  const land = Number(hub.land_at) || 0;
+  if (hubBox) {
+    const dest = hub.dest_name || hub.name || "";
+    const title = hub.pool_label || (dest ? "Hub: ładunek FS + " + dest : hub.name || "Hub");
+    hubBox.innerHTML =
+      `<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(title)}</b>` +
+      `<span class="muted">${land > 0 ? "dostępny od " + atHtml(land) : "dostępny teraz"}</span></div>` +
+      resChipsHtml(hub.metal, hub.crystal, hub.deuterium);
+  }
+  const groups = (data && data.groups) || {};
+  if (early) {
+    const sec = Number(groups.early_arrival_max_s) || 300;
+    early.textContent = Math.round(sec / 60) + " min";
+  }
+  if (!board) return;
+  const blocks = [
+    ["Lecą", groups.flying, "fs"],
+    ["Planowane", groups.planned, "wait"],
+    ["Doleciały (ostatnie 24 h)", groups.arrived, "ok"],
+    ["Bez pokrycia", groups.uncovered, "err"],
+  ];
+  board.innerHTML = blocks
+    .map(([title, list, tone]) => {
+      const rows = Array.isArray(list) ? list : [];
+      const body = rows.length ? rows.map(dispatchGroupRowHtml).join("") : '<p class="hint">teraz żadnego</p>';
+      return `<section class="card dispatch-group"><div class="card-title"><b>${esc(title)} (${rows.length})</b> <span class="badge ${tone}">${rows.length}</span></div>${body}</section>`;
+    })
+    .join("");
+}
+
+function renderResearchTab(data) {
+  const nowBox = document.getElementById("research-now-card");
+  const lvlBox = document.getElementById("research-levels-card");
+  const tab = (data && data.tab) || {};
+  const lab = tab.lab_name || "lab";
+  if (nowBox) {
+    const cur = tab.current;
+    const nxt = tab.next || {};
+    let html = `<b>W toku (lab na ${esc(lab)})</b>`;
+    if (cur && cur.end_at) {
+      html += `<div>${esc(cur.name || "Badanie")} ${esc(cur.to || "")}</div>` + timebarHtml(cur.start_at, cur.end_at, "var(--energy)");
+    } else {
+      html += `<p class="hint">Lab wolny</p>`;
+    }
+    if (nxt && (nxt.name || nxt.reason)) {
+      html += `<div><span class="badge wait">następne</span> ${esc(nxt.name || "—")} ${nxt.to ? esc(nxt.to) : ""} · start ${nxt.start_at ? atHtml(nxt.start_at) : "—"} · ${esc(nxt.reason || "")}</div>`;
+    }
+    nowBox.innerHTML = html;
+  }
+  if (!lvlBox) return;
+  const hide = hideMaxResearch();
+  const levels = Array.isArray(tab.levels) ? tab.levels : [];
+  const rows = levels.filter((row) => !hide || Number(row.level) < Number(row.max));
+  lvlBox.innerHTML =
+    `<div style="display:flex;justify-content:space-between;gap:8px"><b>Poziomy</b>` +
+    `<label class="muted"><input type="checkbox" id="research-hide-max" ${hide ? "checked" : ""} /> ukryj te na max</label></div>` +
+    rows
+      .map((row) => {
+        const max = Math.max(1, Number(row.max) || 1);
+        const lvl = Number(row.level) || 0;
+        const done = lvl >= max;
+        const pct = Math.max(0, Math.min(100, (lvl / max) * 100));
+        return `<div class="research-level${done ? " is-max" : ""}"><span>${esc(row.name)}</span><div class="research-bar"><i style="width:${pct.toFixed(1)}%"></i></div><span>${lvl}/${max}</span></div>`;
+      })
+      .join("");
+  const chk = document.getElementById("research-hide-max");
+  if (chk && chk.dataset.bound !== "1") {
+    chk.dataset.bound = "1";
+    chk.addEventListener("change", () => {
+      localStorage.setItem("ogame-hide-research-max", chk.checked ? "1" : "0");
+      renderResearchTab(researchBoardData || data);
+    });
+  }
+}
+
+document.querySelectorAll("[data-fleet-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setFleetViewMode(btn.getAttribute("data-fleet-mode")));
+});
+setFleetViewMode(fleetViewMode());

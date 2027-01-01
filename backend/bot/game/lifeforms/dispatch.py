@@ -19,7 +19,6 @@ from backend.bot.game.lifeforms.planner import (
 )
 
 _RES = ("metal", "crystal", "deuterium")
-_ARRIVE_LEAD_S = 60
 _SAME_FLIGHT_S = 15 * 60
 _SAT = 212
 

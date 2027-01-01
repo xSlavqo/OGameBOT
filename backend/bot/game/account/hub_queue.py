@@ -531,6 +531,44 @@ def _row_skip(row: dict[str, Any]) -> str:
     return str(row.get("skip_code") or row.get("skip") or "")
 
 
+def _fmt_need(n: int) -> str:
+    value = max(0, int(n or 0))
+    if value >= 1_000_000:
+        text = f"{value / 1_000_000:.1f}".replace(".", ",")
+        return text + "M"
+    if value >= 1_000:
+        text = f"{value / 1_000:.1f}".replace(".", ",")
+        return text + "k"
+    return str(value)
+
+
+def coverage_why(
+    row: dict[str, Any],
+    pool: dict[str, int],
+    *,
+    first_names: list[str] | None = None,
+    ships_short: bool = False,
+) -> str:
+    """Powód „cała linia albo nic” na liczbach z tej samej puli co wysyłka."""
+    if ships_short:
+        cargo = _row_cargo_total(row)
+        return f"brak DT/MT w hubie na całą paczkę ({_fmt_need(cargo)})"
+    names = {"metal": "metalu", "crystal": "kryształu", "deuterium": "deuteru"}
+    bits = []
+    for key in _RES:
+        need = int(row.get(key) or 0)
+        have = int(pool.get(key) or 0)
+        if need > have:
+            bits.append(
+                f"brak {names[key]} w hubie: potrzeba {_fmt_need(need)}, zostaje {_fmt_need(have)}"
+            )
+    text = "; ".join(bits) if bits else "brak pokrycia w hubie"
+    first = [str(name) for name in (first_names or []) if str(name).strip()]
+    if first:
+        text += " (najpierw " + ", ".join(first) + ")"
+    return text
+
+
 def _row_send_total(row: dict[str, Any]) -> int:
     return int(row.get("metal") or 0) + int(row.get("crystal") or 0) + int(row.get("deuterium") or 0)
 
@@ -568,9 +606,26 @@ def _later_with_coverage(
         key=lambda item: _queue_rank_key(item[1], group3=True),
     )
     kept: list[tuple[str, dict[str, Any]]] = []
+    taken_names = [str(row.get("name") or pid) for pid, row in ready_rows]
     for pid, row in ranked:
+        pool_before = dict(pool)
+        ships_before = dict(ships)
         if _take_coverage(pool, ships, row):
             kept.append((pid, row))
+            taken_names.append(str(row.get("name") or pid))
+            continue
+        ships_short = bool(ships_before.get("known")) and transports_needed(
+            _row_cargo_total(row), ships_before
+        ) is None
+        row["skip_code"] = "malo_statkow" if ships_short else "pula"
+        row["skip"] = row["skip_code"]
+        row["can_send"] = False
+        row["coverage_why"] = coverage_why(
+            row,
+            pool_before,
+            first_names=taken_names,
+            ships_short=ships_short,
+        )
     return kept
 
 
@@ -723,6 +778,7 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             later_keep.append(row)
     now_rows.sort(key=_queue_rank_key)
     later_keep.sort(key=lambda row: _queue_rank_key(row, group3=True))
+    taken_names: list[str] = []
     for row in now_rows:
         if ships.get("known"):
             # Linia planety idzie w całości — bez przycinania paczki.
@@ -732,6 +788,7 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
                 row["skip"] = "malo_statkow"
                 row["can_send"] = False
                 row["send_at"] = 0.0
+                row["coverage_why"] = coverage_why(row, pool, first_names=taken_names, ships_short=True)
                 continue
         need = {key: int(row.get(key) or 0) for key in _RES}
         if need["metal"] + need["crystal"] + need["deuterium"] <= 0:
@@ -741,7 +798,9 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             row["skip"] = "pula"
             row["can_send"] = False
             row["send_at"] = 0.0
+            row["coverage_why"] = coverage_why(row, pool, first_names=taken_names)
             continue
+        taken_names.append(str(row.get("name") or row.get("planet_id") or ""))
         for key in _RES:
             pool[key] = int(pool[key]) - int(need[key])
         if ships.get("known"):

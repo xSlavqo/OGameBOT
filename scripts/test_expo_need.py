@@ -108,6 +108,7 @@ def test_file_has_at_ver_and_atomic_write() -> None:
     assert float(disk.get("at") or 0) == now
     assert int(disk.get("ver") or 0) >= 1
     assert disk.get("moon_id") == EXPO
+    assert str(disk.get("moon_name") or "").endswith("(k)"), disk.get("moon_name")
     assert int(disk.get("waves_keep") or 0) == EXPO_WAVE_KEEP
     assert int(disk.get("deut_need") or 0) == int(disk.get("wave_d") or 0) * EXPO_WAVE_KEEP
     assert disk.get("source") in ("pomiar", "wzór", "awaryjny")

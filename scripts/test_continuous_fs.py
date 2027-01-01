@@ -1586,8 +1586,8 @@ def test_plan_before_confirm_is_not_used() -> None:
 
         with patch("backend.bot.game.account.orchestrator.plan_account", side_effect=_count):
             painted = plan_for_readers(live, who="dosył", trips=[], now=now + 1)
-        assert painted.get("dispatch") is not None
-        assert called["n"] >= 1
+        assert painted.get("dispatch") is not None or painted.get("plan_computing")
+        assert called["n"] == 0
     finally:
         _restore_settings(snap)
 
