@@ -183,6 +183,13 @@ def observe_hub_fs_from_fleets(fleets: list[dict[str, Any]] | None) -> bool:
     Własny Stacjonuj (misja 4) między dwoma własnymi księżycami
     → hub_fs_target_id + hub_fs_eta_ts.
     """
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on
+
+        if continuous_fs_on():
+            return False
+    except Exception:
+        pass
     moons = own_moon_index()
     if not moons:
         return False

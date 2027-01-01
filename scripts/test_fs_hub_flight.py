@@ -385,6 +385,61 @@ def test_form_cargo_saved_and_beats_eventlist() -> None:
         _restore_settings(snap)
 
 
+def test_two_stacjonuj_rows_use_fs_cargo_only() -> None:
+    """Dwa Stacjonuj 005→002: pula i ładunek tylko z wiersza FS."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        raw = _account_raw()
+        raw["continuous_fs_state"]["fleet_id"] = "767017"
+        _use_temp(raw)
+        _enable()
+        live = store.load_account()
+        cont_fs._ram_state = dict(live.continuous_fs_state or {})
+        land_at = float((live.continuous_fs_state or {}).get("eta") or 0)
+        with fleet_store._lock:
+            fleet_store._snapshot["fleets"] = [
+                {
+                    "is_own": True,
+                    "mission_type": 4,
+                    "return_flight": False,
+                    "origin_moon": True,
+                    "dest_moon": True,
+                    "origin_coords": "3:100:10",
+                    "dest_coords": "3:100:8",
+                    "arrival_time": int(land_at + 90),
+                    "fleet_id": "111000",
+                    "ships_total": 40,
+                    "cargo": {"Metal": 11, "Kryształ": 22, "Deuter": 33},
+                },
+                {
+                    "is_own": True,
+                    "mission_type": 4,
+                    "return_flight": False,
+                    "origin_moon": True,
+                    "dest_moon": True,
+                    "origin_coords": "3:100:10",
+                    "dest_coords": "3:100:8",
+                    "arrival_time": int(land_at),
+                    "fleet_id": "767017",
+                    "ships_total": 197583,
+                    "cargo": {"Metal": CARGO_M, "Kryształ": CARGO_K, "Deuter": CARGO_D},
+                },
+            ]
+            fleet_store._snapshot["source"] = "live"
+        resolved = resolve_fs_cargo(cont_fs.cycle_state(), account=store.load_account())
+        assert str(resolved.get("fleet_id") or "") == "767017", resolved
+        assert int((resolved.get("cargo") or {}).get("metal") or 0) == CARGO_M, resolved
+        hub = find_dispatch_origin(store.load_account())
+        stock = hub_stock(store.load_account(), hub)
+        assert stock["metal"] == CARGO_M + DEST_M, stock
+        flying = cont_fs.refresh_cycle_from_world()
+        assert flying["phase"] == "flying", flying
+        assert str(flying.get("fleet_id") or flying.get("cargo_fleet_id") or "") == "767017"
+    finally:
+        _restore_settings(snap)
+
+
 def test_dispatch_does_not_send_before_landing() -> None:
     begin_test_settings()
     snap = _save_settings()
@@ -408,6 +463,7 @@ def main() -> None:
         test_004_waits_for_fs_landing()
         test_form_cargo_saved_and_beats_eventlist()
         test_dispatch_does_not_send_before_landing()
+        test_two_stacjonuj_rows_use_fs_cargo_only()
         print("OK: hub FS w locie, ładunek eventlista/formularz, pula, status 004, brak wysyłki przed lądowaniem")
     finally:
         _restore_settings(snap)

@@ -3058,11 +3058,25 @@ function restoreDispatchScroll(top) {
   if (pane) pane.scrollTop = top;
 }
 
+function fillDispatchFsStart(data) {
+  const el = document.getElementById("dispatch-fs-start");
+  if (!el) return;
+  const msg = String((data && data.fs_start && data.fs_start.message) || "").trim();
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = msg;
+}
+
 function renderDispatchBoard(data) {
   const box = document.getElementById("dispatch-board");
   if (!box) return;
   const hub = data && data.hub;
   fillDispatchHubStock(hub);
+  fillDispatchFsStart(data);
   if (dispatchBoardBusy()) return;
   const rows = Array.isArray(data && data.rows) ? data.rows.filter((row) => row && !row.is_hub) : [];
   if (!rows.length) {

@@ -46,6 +46,11 @@ from backend.bot.game.fleet.continuous_fs import (
     fs_landing_quiet,
     fs_ships_to_send,
     find_continuous_fs_flight,
+    fs_cargo_from_eventlist,
+    fs_panel_status,
+    last_fs_lookup_status,
+    FS_EMPTY_FLEET_MSG,
+    FS_NO_EXPO_MOON_MSG,
     keep_ships_for_fs_origin,
     nearest_partner_candidates,
     next_fs_dest_id,
@@ -226,6 +231,9 @@ def test_expo_independent_of_fs() -> None:
                 }
             ],
             moon_ships={EXPO: {"203": 10}, NEAR: {}},
+            origin_id=EXPO,
+            match_dest_id=NEAR,
+            eta=time.time() + 600,
         )
         assert flying["phase"] == "flying"
         # ekspo i tak mogą ruszyć: stan FS nie blokuje gotowości fali w domu
@@ -271,6 +279,9 @@ def test_dispatch_only_in_landing_window() -> None:
                 }
             ],
             moon_ships={EXPO: {"203": 8}, NEAR: {"203": 40}},
+            origin_id=EXPO,
+            match_dest_id=NEAR,
+            eta=now + 400,
             now=now,
         )
         assert flying["phase"] == "flying"
@@ -294,6 +305,7 @@ def test_dispatch_only_in_landing_window() -> None:
             fleets=[],
             moon_ships={EXPO: {"203": 10}, NEAR: {"203": 60, "214": 1}},
             partner_hint=NEAR,
+            dest_hint=NEAR,
             now=now,
         )
         assert landed_near["standing_id"] == NEAR
@@ -535,13 +547,13 @@ def test_hub_and_sweep_do_not_take_over() -> None:
         reset_continuous_fs_state()
         live = store.load_account()
         hid_near = get_active_hub_id(live, settings)
-        assert hid_near == NEAR, hid_near
+        assert hid_near == EXPO, hid_near
         home_still = get_active_expedition_home_id(live, settings)
         assert home_still == EXPO, home_still
         followed_near = reconcile_active_hub(settings)
-        assert followed_near == NEAR
+        assert followed_near == EXPO
         live = store.load_account()
-        assert str(live.active_hub_id or "") == NEAR
+        assert str(live.active_hub_id or "") == EXPO
         plans = plan_hub_sweeps(
             live,
             settings,
@@ -595,16 +607,39 @@ def test_restart_restores_from_fleets_and_moons() -> None:
             }
         ],
         moon_ships={EXPO: {"203": 8}, NEAR: {}},
+        origin_id=NEAR,
+        match_dest_id=EXPO,
+        eta=now + 200,
         now=now,
     )
     assert flying["phase"] == "flying"
     assert flying["partner_id"] == NEAR
     assert flying["dest_id"] == EXPO
+    cold = restore_cycle(
+        expo_id=EXPO,
+        moons=MOONS,
+        fleets=[
+            {
+                "is_own": True,
+                "mission_type": 4,
+                "origin_moon": True,
+                "dest_moon": True,
+                "origin_coords": "1:12:4",
+                "dest_coords": "1:10:8",
+                "arrival_time": now + 200,
+            }
+        ],
+        moon_ships={EXPO: {"203": 5}, NEAR: {"203": 70}},
+        now=now,
+    )
+    assert cold["phase"] == "landed"
+    assert cold["standing_id"] == EXPO
     landed = restore_cycle(
         expo_id=EXPO,
         moons=MOONS,
         fleets=[],
         moon_ships={EXPO: {"203": 5}, NEAR: {"203": 70}},
+        dest_hint=NEAR,
         now=now,
     )
     assert landed["phase"] == "landed"
@@ -829,6 +864,8 @@ def test_recalled_fs_return_flight_goes_home() -> None:
             fleets=[back_row],
             moon_ships={EXPO: {"203": 8}, NEAR: {}},
             partner_hint=NEAR,
+            origin_id=NEAR,
+            match_dest_id=EXPO,
             now=now,
         )
         assert flying_back["phase"] == "flying"
@@ -1568,6 +1605,370 @@ def test_fs_waits_for_dispatch_until_idle_or_limit() -> None:
         _restore_settings(snap)
 
 
+def _stacjonuj_row(
+    *,
+    origin: str,
+    dest: str,
+    eta: float,
+    fleet_id: str = "",
+    ships_total: int = 0,
+    cargo: dict | None = None,
+    returning: bool = False,
+) -> dict:
+    row = {
+        "is_own": True,
+        "mission_type": 4,
+        "return_flight": returning,
+        "origin_moon": True,
+        "dest_moon": True,
+        "origin_coords": origin,
+        "dest_coords": dest,
+        "arrival_time": eta,
+        "fleet_id": fleet_id,
+        "ships_total": ships_total,
+    }
+    if cargo:
+        row["cargo"] = cargo
+    return row
+
+
+def test_fs_cargo_uses_saved_fleet_id() -> None:
+    """Dwa Stacjonuj na tej samej trasie: ładunek tylko z zapisanego id FS."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        eta = now + 500
+        fs_row = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta,
+            fleet_id="fs-1",
+            ships_total=90000,
+            cargo={"Metal": 111, "Kryształ": 222, "Deuter": 333},
+        )
+        other = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta + 40,
+            fleet_id="man-9",
+            ships_total=12,
+            cargo={"Metal": 9, "Kryształ": 8, "Deuter": 7},
+        )
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        state["fleet_id"] = "fs-1"
+        state["cargo_fleet_id"] = "fs-1"
+        cont_fs._save_state(state)
+        _set_fleets([other, fs_row])
+        live = fs_cargo_from_eventlist([other, fs_row], store.load_account())
+        assert live.get("source") == "eventlista", live
+        assert str(live.get("fleet_id") or "") == "fs-1", live
+        cargo = live.get("cargo") or {}
+        assert int(cargo.get("metal") or 0) == 111, cargo
+        refreshed = refresh_cycle_from_world()
+        assert refreshed["phase"] == "flying", refreshed
+        assert str(refreshed.get("fleet_id") or "") == "fs-1", refreshed
+        assert int(refreshed.get("cargo_metal") or 0) == 111, refreshed
+        found = find_continuous_fs_flight(
+            [other, fs_row],
+            MOONS,
+            EXPO,
+            fleet_id="fs-1",
+        )
+        assert found is not None
+        assert str((found.get("fleet") or {}).get("fleet_id") or "") == "fs-1"
+    finally:
+        _restore_settings(snap)
+
+
+def test_manual_stacjonuj_does_not_land_fs() -> None:
+    """Ręczny Stacjonuj na księżyc huba nie uznaje lądowania FS i nie rusza stanu."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        eta = now + 400
+        fs_row = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta,
+            fleet_id="fs-1",
+            ships_total=80000,
+        )
+        manual = _stacjonuj_row(
+            origin="1:13:5",
+            dest="1:12:4",
+            eta=now + 80,
+            fleet_id="man-2",
+            ships_total=20,
+        )
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        state["fleet_id"] = "fs-1"
+        cont_fs._save_state(state)
+        _set_fleets([fs_row, manual])
+        flying = refresh_cycle_from_world()
+        assert flying["phase"] == "flying", flying
+        assert flying["dest_id"] == NEAR
+
+        _set_fleets([manual])
+        still = refresh_cycle_from_world()
+        assert still["phase"] == "flying", still
+        assert still["window_open"] is False
+        assert dispatch_window_open() is False
+
+        landed = blank_cycle_state()
+        landed["phase"] = "landed"
+        landed["standing_id"] = NEAR
+        landed["partner_id"] = NEAR
+        landed["dest_id"] = EXPO
+        landed["sent_dest_id"] = NEAR
+        landed["landed_at"] = now - 20
+        landed["ships_confirmed"] = True
+        landed["window_open"] = True
+        cont_fs._save_state(landed)
+        _set_fleets([manual])
+        stayed = refresh_cycle_from_world()
+        assert stayed["phase"] == "landed", stayed
+        assert stayed["standing_id"] == NEAR, stayed
+        assert abs(float(stayed.get("landed_at") or 0) - (now - 20)) < 0.01, stayed
+    finally:
+        _restore_settings(snap)
+
+
+def test_fallback_picks_fs_or_warns() -> None:
+    """Bez id: zapas bierze wiersz z trasą, ETA i większą flotą; remis = bez zgadywania."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        eta = now + 360
+        fs_row = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta,
+            fleet_id="fs-1",
+            ships_total=70000,
+            cargo={"Metal": 50, "Kryształ": 40, "Deuter": 30},
+        )
+        small = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta + 2,
+            fleet_id="man-3",
+            ships_total=15,
+            cargo={"Metal": 1, "Kryształ": 1, "Deuter": 1},
+        )
+        picked = find_continuous_fs_flight(
+            [small, fs_row],
+            MOONS,
+            EXPO,
+            origin_id=EXPO,
+            dest_id=NEAR,
+            eta=eta,
+            warn=True,
+        )
+        assert picked is not None
+        assert str((picked.get("fleet") or {}).get("fleet_id") or "") == "fs-1"
+        assert last_fs_lookup_status() == "ok"
+
+        twin = _stacjonuj_row(
+            origin="1:10:8",
+            dest="1:12:4",
+            eta=eta + 1,
+            fleet_id="man-4",
+            ships_total=70000,
+            cargo={"Metal": 2, "Kryształ": 2, "Deuter": 2},
+        )
+        missed = find_continuous_fs_flight(
+            [fs_row, twin],
+            MOONS,
+            EXPO,
+            origin_id=EXPO,
+            dest_id=NEAR,
+            eta=eta,
+            warn=True,
+        )
+        assert missed is None
+        assert last_fs_lookup_status() == "ambiguous"
+
+        state = blank_cycle_state()
+        state["phase"] = "flying"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = NEAR
+        state["eta"] = eta
+        cont_fs._save_state(state)
+        _set_fleets([fs_row, twin])
+        kept = refresh_cycle_from_world()
+        assert kept["phase"] == "flying", kept
+        assert kept["window_open"] is False
+        cargo = fs_cargo_from_eventlist([fs_row, twin], store.load_account())
+        assert str(cargo.get("source") or "") == "", cargo
+        assert dispatch_window_open() is False
+    finally:
+        _restore_settings(snap)
+
+
+def test_start_from_zero_sends_first_fs() -> None:
+    """Brak stanu FS i flota na księżycu ekspo: bot wysyła pierwszy FS i zapisuje fleet_id."""
+    from unittest.mock import MagicMock, patch
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        settings.expedition_enabled = False
+        settings.dispatch_enabled = False
+        now = time.time()
+        manual = [
+            _stacjonuj_row(origin="1:13:5", dest="1:12:4", eta=now + 90, fleet_id="man-1", ships_total=8),
+            _stacjonuj_row(origin="1:80:6", dest="1:10:8", eta=now + 120, fleet_id="man-2", ships_total=5),
+        ]
+        _set_fleets(manual)
+        started = refresh_cycle_from_world()
+        assert started["phase"] == "landed", started
+        assert started["standing_id"] == EXPO, started
+        assert str(started.get("fleet_id") or "") == ""
+
+        state = cont_fs.cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["ships_confirmed"] = True
+        state["window_open"] = True
+        state["dispatch_idle"] = True
+        state["depart_at"] = now - 1
+        cont_fs._save_state(state)
+
+        page = MagicMock()
+        page.url = "https://s1-pl.ogame.gameforge.com/game/index.php?page=ingame"
+        scan = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [
+                {"id": 202, "number": 20},
+                {"id": 203, "number": 80},
+                {"id": 204, "number": 10},
+            ],
+            "maxFleetCount": 10,
+            "maxExpeditionCount": 1,
+        }
+        sent = {}
+
+        def _fake_send(_page, **kwargs):
+            sent.update(kwargs)
+            dest = MOONS[NEAR]
+            ships = {int(k): int(v) for k, v in (kwargs.get("ships") or {}).items()}
+            eta = cont_fs.expected_fs_arrival(MOONS[EXPO], dest, ships, sent_at=time.time())
+            _set_fleets(
+                manual
+                + [
+                    _stacjonuj_row(
+                        origin="1:10:8",
+                        dest="1:12:4",
+                        eta=eta,
+                        fleet_id="fs-new",
+                        ships_total=sum(ships.values()),
+                    )
+                ]
+            )
+
+        with (
+            patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
+            patch("backend.bot.game.expeditions.ui.switch_home_planet"),
+            patch("backend.bot.game.expeditions.ui.refresh_fleet_page"),
+            patch("backend.bot.game.fleet.continuous_fs.scan_fleetdispatch", return_value=scan),
+            patch("backend.bot.game.fleet.continuous_fs.send_fleet", side_effect=_fake_send),
+            patch("backend.bot.game.fleet.continuous_fs.human_delay"),
+            patch("backend.bot.game.fleet_watch.watcher.refresh_eventlist_now"),
+            patch("backend.bot.game.fleet.continuous_fs._objects_moons", return_value=list(MOONS.values())),
+        ):
+            cont_fs.tick_continuous_fs(None)
+        after = cont_fs.cycle_state()
+        assert sent, "FS nie wystartował"
+        assert after["phase"] == "flying", after
+        assert str(after.get("fleet_id") or "") == "fs-new", after
+        assert after["standing_id"] == EXPO
+        assert after["dest_id"] == NEAR
+    finally:
+        _restore_settings(snap)
+
+
+def test_manual_stacjonuj_ignored_on_cold_start() -> None:
+    """Ręczne Stacjonuj przy starcie od zera nie stają się lotem FS."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        _set_fleets(
+            [
+                _stacjonuj_row(origin="1:10:8", dest="1:12:4", eta=now + 300, fleet_id="man-a", ships_total=40),
+                _stacjonuj_row(origin="1:12:4", dest="1:80:6", eta=now + 200, fleet_id="man-b", ships_total=12),
+            ]
+        )
+        refreshed = refresh_cycle_from_world()
+        assert refreshed["phase"] == "landed", refreshed
+        assert refreshed["standing_id"] == EXPO, refreshed
+        assert str(refreshed.get("fleet_id") or "") == ""
+        cargo = fs_cargo_from_eventlist(account=store.load_account())
+        assert str(cargo.get("source") or "") == "", cargo
+    finally:
+        _restore_settings(snap)
+
+
+def test_empty_expo_moon_blocks_fs_start() -> None:
+    """Pusty księżyc ekspo: komunikat w panelu i brak startu."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+
+        def _empty(account):
+            moon = account.moon(EXPO)
+            moon.ships = {"212": 4}
+            return True
+
+        store.mutate_account(_empty, save=True)
+        store.reset_account_memory()
+        cont_fs.tick_continuous_fs(None)
+        status = fs_panel_status()
+        assert status.get("message") == FS_EMPTY_FLEET_MSG, status
+        state = cont_fs.cycle_state()
+        assert str(state.get("phase") or "") != "flying", state
+        assert str(state.get("fleet_id") or "") == ""
+
+        settings.continuous_fs_expo_moon_id = ""
+        settings.expedition_home_planet_id = ""
+        cont_fs.tick_continuous_fs(None)
+        missing = fs_panel_status()
+        assert missing.get("message") == FS_NO_EXPO_MOON_MSG, missing
+    finally:
+        _restore_settings(snap)
+
+
 def test_empty_sent_ships_need_bigger_fleet_than_partner() -> None:
     """Bez składu z odlotu resztki na 002 nie przechodzą, gdy drugi księżyc ma flotę FS."""
     begin_test_settings()
@@ -1636,4 +2037,10 @@ if __name__ == "__main__":
     test_rejected_pool_does_not_close_dispatch_window()
     test_fs_waits_for_dispatch_until_idle_or_limit()
     test_empty_sent_ships_need_bigger_fleet_than_partner()
+    test_fs_cargo_uses_saved_fleet_id()
+    test_manual_stacjonuj_does_not_land_fs()
+    test_fallback_picks_fs_or_warns()
+    test_start_from_zero_sends_first_fs()
+    test_manual_stacjonuj_ignored_on_cold_start()
+    test_empty_expo_moon_blocks_fs_start()
     print("test_continuous_fs: ok")

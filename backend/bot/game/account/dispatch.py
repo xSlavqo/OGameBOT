@@ -1900,4 +1900,16 @@ def dispatch_board(
             ),
         },
         "rows": rows,
+        "fs_start": _fs_start_payload(),
     }
+
+
+def _fs_start_payload() -> dict[str, Any]:
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, fs_panel_status
+
+        if not continuous_fs_on():
+            return {"ok": True, "message": ""}
+        return fs_panel_status()
+    except Exception:
+        return {"ok": True, "message": ""}

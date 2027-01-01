@@ -3185,6 +3185,10 @@ dd.alert {
   flex: 1 1 100%;
 }
 
+.dispatch-fs-start {
+  margin: 0.45rem 0 0.2rem;
+}
+
 .dispatch-check {
   display: inline-flex;
   align-items: center;
