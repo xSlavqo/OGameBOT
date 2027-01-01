@@ -218,13 +218,53 @@ def apply_player_class(value: Any) -> str:
 BAR_GAP_S = 5.0
 _next_bar_at = 0.0
 
-# Poniżej tego (szt. surowca) różnica obiekt↔pasek traktowana jako szum.
-_BAR_DRIFT_MIN = 50
+# Gdy produkcja planety = 0, rozbieżność w Zdarzeniach dopiero powyżej tej sztuki.
+_BAR_DRIFT_ZERO_PROD = 1000
 # Pasek po dolocie bywa spóźniony. Hold aż zaksięguje ładunek,
 # albo minie 180 s i świeży odczyt tej planety potwierdzi stan.
 _LAND_HOLD_S = 180.0
 _LAND_HOLD_MAX_S = 900.0
 _LAND_RES = ("metal", "crystal", "deuterium")
+
+
+def _bar_minute_threshold(planet: Planet, key: str) -> float:
+    """Produkcja z 1 minuty; przy zerze próg 1000."""
+    hourly = 0
+    try:
+        hourly = int((planet.potential_hourly() or {}).get(key) or 0)
+    except Exception:
+        hourly = 0
+    if hourly <= 0:
+        return float(_BAR_DRIFT_ZERO_PROD)
+    return float(hourly) / 60.0
+
+
+def _bar_drift_for_events(planet: Planet, d_m: int, d_c: int, d_d: int) -> bool:
+    """Zdarzenia tylko gdy któryś surowiec odjechał bardziej niż 1 min produkcji."""
+    return (
+        abs(int(d_m)) > _bar_minute_threshold(planet, "metal")
+        or abs(int(d_c)) > _bar_minute_threshold(planet, "crystal")
+        or abs(int(d_d)) > _bar_minute_threshold(planet, "deuterium")
+    )
+
+
+def _storage_capacity_changed(
+    old: dict[str, int],
+    metal: int | None,
+    crystal: int | None,
+    deuterium: int | None,
+) -> bool:
+    incoming = {"metal": metal, "crystal": crystal, "deuterium": deuterium}
+    for key, raw in incoming.items():
+        if raw is None:
+            continue
+        try:
+            now_cap = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if now_cap > 0 and now_cap != int(old.get(key) or 0):
+            return True
+    return False
 
 
 def correct_planet_stocks(
@@ -253,6 +293,11 @@ def correct_planet_stocks(
         if planet is None:
             return False
         force_bar = planet_needs_sync_on(account, pid)
+        old_storage = {
+            "metal": int((planet.storage or {}).get("metal") or 0),
+            "crystal": int((planet.storage or {}).get("crystal") or 0),
+            "deuterium": int((planet.storage or {}).get("deuterium") or 0),
+        }
         if storage_metal or storage_crystal or storage_deuterium:
             planet.set_storage_seen(storage_metal, storage_crystal, storage_deuterium)
             planet.recalc()
@@ -276,22 +321,15 @@ def correct_planet_stocks(
         # Spadek ≈ koszt następnego wpisu albo aktywna budowa z paid=false → paid=True
         # w tej samej mutacji, zanim dispatch zobaczy niską kupkę.
         planet.mark_paid_if_bar_spent_queue(-d_m, -d_c, -d_d, now=moment)
-        drift = abs(d_m) >= _BAR_DRIFT_MIN or abs(d_c) >= _BAR_DRIFT_MIN or abs(d_d) >= _BAR_DRIFT_MIN
         name = planet.name or planet.id
-        if drift:
-            logger.info(
-                "Pasek sync %s: rozbieżność obiekt→gra  M %+d (%s→%s)  K %+d (%s→%s)  D %+d (%s→%s)",
-                name,
-                d_m,
-                had_m,
-                bar_m,
-                d_c,
-                had_c,
-                bar_c,
-                d_d,
-                had_d,
-                bar_d,
-            )
+        drift_msg = (
+            "Pasek sync %s: rozbieżność obiekt→gra  M %+d (%s→%s)  K %+d (%s→%s)  D %+d (%s→%s)"
+        )
+        drift_args = (name, d_m, had_m, bar_m, d_c, had_c, bar_c, d_d, had_d, bar_d)
+        if _bar_drift_for_events(planet, d_m, d_c, d_d):
+            logger.info(drift_msg, *drift_args)
+        elif d_m or d_c or d_d:
+            logger.debug(drift_msg, *drift_args)
         else:
             logger.debug(
                 "Pasek sync %s: OK (ΔM=%+d ΔK=%+d ΔD=%+d) → M=%s K=%s D=%s",
@@ -307,13 +345,22 @@ def correct_planet_stocks(
         planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
         planet.bar_at = moment
         if storage_metal or storage_crystal or storage_deuterium:
-            logger.info(
-                "Pasek sync %s: mag. M=%s K=%s D=%s",
+            mag_msg = "Pasek sync %s: mag. M=%s K=%s D=%s"
+            mag_args = (
                 name,
                 storage_metal if storage_metal else "—",
                 storage_crystal if storage_crystal else "—",
                 storage_deuterium if storage_deuterium else "—",
             )
+            if _storage_capacity_changed(
+                old_storage,
+                storage_metal,
+                storage_crystal,
+                storage_deuterium,
+            ):
+                logger.info(mag_msg, *mag_args)
+            else:
+                logger.debug(mag_msg, *mag_args)
         if energy is not None:
             try:
                 planet.energy_left = int(energy)

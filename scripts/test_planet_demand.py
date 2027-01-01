@@ -222,6 +222,35 @@ def test_catch_up_and_bar_do_not_stale_file() -> None:
     assert not any("fallback plan_account" in row for row in logs), logs
 
 
+def test_tick_refreshes_every_60s_without_panel_fallback() -> None:
+    _use_temp()
+    live = store.load_account()
+    now = time.time()
+    first = refresh_planet_demand(live, trips=[], now=now)
+    data = load_planet_demand()
+    data["computed_at"] = now - 61
+    from backend.bot.game.account.demand import save_planet_demand
+
+    save_planet_demand(data)
+    logs: list[str] = []
+
+    def _catch(message, *args, **_kwargs):
+        text = str(message) % args if args else str(message)
+        logs.append(text)
+
+    with patch("backend.bot.game.account.demand.logger.info", side_effect=_catch):
+        painted = painted_from_file_or_plan(live, who="panel", trips=[], now=now)
+    assert painted.get("dispatch") is not None
+    assert not any("fallback plan_account" in row for row in logs), logs
+    assert tick_planet_demand(live, now=now) is True
+    second = load_planet_demand()
+    assert int(second.get("ver") or 0) == int(first.get("ver") or 0) + 1
+    stale = load_planet_demand()
+    stale["computed_at"] = time.time() - 91
+    save_planet_demand(stale)
+    assert demand_stale_reason(load_planet_demand(), live) == "plik starszy niż 90 s"
+
+
 def test_tick_refreshes_when_input_changes() -> None:
     _use_temp()
     live = store.load_account()
@@ -544,6 +573,7 @@ def main() -> None:
     test_dispatch_reads_file()
     test_stale_file_falls_back_with_log()
     test_catch_up_and_bar_do_not_stale_file()
+    test_tick_refreshes_every_60s_without_panel_fallback()
     test_tick_refreshes_when_input_changes()
     test_long_mine_pack_includes_sats()
     test_kielbaskowo_topup_not_storage_clip()

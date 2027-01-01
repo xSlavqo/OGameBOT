@@ -21,6 +21,7 @@ from backend.bot.log import logger
 _WINDOW_S = 120 * 60
 _FILL_GUARD = 24
 _REFRESH_S = 60.0
+_READER_STALE_S = 90.0
 _fallback_logged = ""
 
 
@@ -869,8 +870,8 @@ def demand_stale_reason(
     current = demand_inputs(account)
     if stored != current:
         return "wejście nowsze niż plik"
-    if time.time() - computed_at > _REFRESH_S:
-        return "plik starszy niż 60 s"
+    if time.time() - computed_at > _READER_STALE_S:
+        return "plik starszy niż 90 s"
     try:
         from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
 
@@ -917,7 +918,7 @@ def refresh_planet_demand(
 
 
 def tick_planet_demand(account: Any | None = None, *, now: float | None = None) -> bool:
-    """Przelicz gdy zmieniło się wejście albo minęło kilka minut."""
+    """Przelicz od razu przy zmianie wejścia albo co 60 s."""
     from backend.bot.game.account.store import load_account
 
     moment = time.time() if now is None else float(now)

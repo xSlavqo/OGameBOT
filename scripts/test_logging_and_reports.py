@@ -100,7 +100,7 @@ def _planet() -> dict:
         "galaxy": 1,
         "system": 10,
         "position": 8,
-        "buildings": {"1": 10},
+        "buildings": {"1": 30, "2": 28, "3": 24, "4": 22, "12": 8},
         "resources": {"metal": 1000, "crystal": 800, "deuterium": 400, "energy": 50},
         "temperature_max": 20,
         "resources_at": time.time(),
@@ -297,6 +297,120 @@ def test_lf_reports_ignored_keep_position_16() -> None:
     assert all(str(r.get("coords") or "").endswith(":16") for r in kept)
 
 
+def test_bar_storage_and_small_drift_stay_out_of_events() -> None:
+    from unittest.mock import patch
+
+    begin_test_settings()
+    _use_temp_account()
+    live = store.load_account()
+    planet = live.planet(PLANET_A)
+    assert planet is not None
+    planet.recalc()
+    info_logs: list[str] = []
+    debug_logs: list[str] = []
+
+    def _info(message, *args, **_kwargs):
+        info_logs.append(str(message) % args if args else str(message))
+
+    def _debug(message, *args, **_kwargs):
+        debug_logs.append(str(message) % args if args else str(message))
+
+    now = time.time()
+    metal = int(planet.metal)
+    crystal = int(planet.crystal)
+    deuterium = int(planet.deuterium)
+    cap_m = int((planet.storage or {}).get("metal") or 10_000)
+    cap_k = int((planet.storage or {}).get("crystal") or 10_000)
+    cap_d = int((planet.storage or {}).get("deuterium") or 10_000)
+
+    store.correct_planet_stocks(
+        PLANET_A,
+        metal,
+        crystal,
+        deuterium,
+        now=now,
+        storage_metal=cap_m,
+        storage_crystal=cap_k,
+        storage_deuterium=cap_d,
+    )
+    with patch("backend.bot.game.account.store.logger.info", side_effect=_info), patch(
+        "backend.bot.game.account.store.logger.debug", side_effect=_debug
+    ):
+        store.correct_planet_stocks(
+            PLANET_A,
+            metal,
+            crystal,
+            deuterium,
+            now=now,
+            storage_metal=cap_m,
+            storage_crystal=cap_k,
+            storage_deuterium=cap_d,
+        )
+    assert not any("mag." in row for row in info_logs), info_logs
+    assert any("mag." in row for row in debug_logs), debug_logs
+
+    info_logs.clear()
+    debug_logs.clear()
+    live = store.load_account()
+    planet = live.planet(PLANET_A)
+    assert planet is not None
+    planet.recalc()
+    hourly_m = int((planet.potential_hourly() or {}).get("metal") or 0)
+    small = max(1, int(hourly_m / 60.0) - 1) if hourly_m > 60 else 50
+    with patch("backend.bot.game.account.store.logger.info", side_effect=_info), patch(
+        "backend.bot.game.account.store.logger.debug", side_effect=_debug
+    ):
+        store.correct_planet_stocks(
+            PLANET_A,
+            int(planet.metal) + small,
+            int(planet.crystal),
+            int(planet.deuterium),
+            now=now,
+            storage_metal=cap_m,
+            storage_crystal=cap_k,
+            storage_deuterium=cap_d,
+        )
+    assert not any("rozbieżność" in row for row in info_logs), info_logs
+    assert any("rozbieżność" in row for row in debug_logs), debug_logs
+    after = store.load_account().planet(PLANET_A)
+    assert after is not None
+    assert int(after.metal) == metal + small
+
+    info_logs.clear()
+    debug_logs.clear()
+    live = store.load_account()
+    planet = live.planet(PLANET_A)
+    assert planet is not None
+    planet.recalc()
+    hourly_m = int((planet.potential_hourly() or {}).get("metal") or 0)
+    big = int(hourly_m / 60.0) + 50 if hourly_m > 0 else 2_000
+    with patch("backend.bot.game.account.store.logger.info", side_effect=_info), patch(
+        "backend.bot.game.account.store.logger.debug", side_effect=_debug
+    ):
+        store.correct_planet_stocks(
+            PLANET_A,
+            int(planet.metal) + big,
+            int(planet.crystal),
+            int(planet.deuterium),
+            now=now,
+            storage_metal=cap_m,
+            storage_crystal=cap_k,
+            storage_deuterium=cap_d,
+        )
+        store.correct_planet_stocks(
+            PLANET_A,
+            int(store.load_account().planet(PLANET_A).metal),
+            int(planet.crystal),
+            int(planet.deuterium),
+            now=now,
+            storage_metal=cap_m * 2,
+            storage_crystal=cap_k,
+            storage_deuterium=cap_d,
+        )
+    assert any("rozbieżność" in row for row in info_logs), info_logs
+    assert any("mag." in row for row in info_logs), info_logs
+
+
 def test_wave_started_at_survives_account_roundtrip() -> None:
     begin_test_settings()
     path = _use_temp_account()
@@ -330,6 +444,7 @@ def main() -> None:
     test_log_files_split_levels_and_traceback()
     test_hub_notify_dedup_and_quiet_ui()
     test_lf_reports_ignored_keep_position_16()
+    test_bar_storage_and_small_drift_stay_out_of_events()
     test_wave_started_at_survives_account_roundtrip()
     print("OK: logi bot/ui/errors, hub bez spamu, raporty :16, wave_started_at")
 
