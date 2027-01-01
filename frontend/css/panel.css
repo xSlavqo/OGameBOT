@@ -5779,6 +5779,22 @@ dd.alert {
   color: var(--muted);
 }
 
+.fs-settings-grid > label.dispatch-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  justify-self: start;
+  grid-column: 1 / -1;
+  width: auto;
+}
+
+.fs-settings-grid input,
+.fs-settings-grid select {
+  width: 100%;
+  min-width: 0;
+}
+
 .fs-flight-row {
   padding: 0.28rem 0;
   border-top: 1px solid #2a3144;
