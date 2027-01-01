@@ -278,6 +278,23 @@ def create_app(runner: Any) -> FastAPI:
 
         return fs_card_payload()
 
+    @app.post("/api/fs/scan")
+    def fs_scan_fleets() -> dict[str, Any]:
+        """Kolejka żywego skanu flot — bot zrobi to w wolnej chwili."""
+        from backend.bot.game.fleet.fleet_scan import request_fleet_scan
+
+        return request_fleet_scan()
+
+    @app.post("/api/fs/reserves")
+    async def fs_save_reserves(request: Request) -> dict[str, Any]:
+        """Zapis rezerw zbiórki z karty FS."""
+        from backend.bot.game.fleet.fs_gather import save_reserves
+
+        body = await request.json()
+        raw = body.get("reserves") if isinstance(body, dict) else {}
+        saved = save_reserves(raw if isinstance(raw, dict) else {})
+        return {"ok": True, "reserves": saved}
+
     @app.get("/api/account/dispatch")
     def account_dispatch() -> dict[str, Any]:
         """Karta Dosył: hub, ranking, paczki i powód skip."""

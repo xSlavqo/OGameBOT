@@ -61,6 +61,8 @@ python scripts/install_startup.py
 | `runtime/expo_top1.json` | punkty gracza TOP1 z rankingu (odczyt raz na dobę) |
 | `runtime/expo_found.json` | statki znalezione przez ekspo od ostatniego odlotu FS |
 | `runtime/fs_registry.json` | rejestr lotów FS (wiodący; później zbiórka) |
+| `runtime/fleet_positions.json` | żywy skan statków i deuteru na planetach i księżycach |
+| `runtime/fs_gather_plan.json` | plan zbiórki FS na sucho (bez wysyłki) |
 
 ## Ciągły FS
 

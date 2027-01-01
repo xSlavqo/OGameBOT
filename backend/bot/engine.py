@@ -250,6 +250,12 @@ def _loop_until_stop(context) -> None:
             logger.debug("ciągły FS — %s", exc)
         if not fs_quiet:
             try:
+                from backend.bot.game.fleet.fleet_scan import tick_fleet_scan
+
+                context = _safe_tick(context, "fleet_scan", tick_fleet_scan)
+            except Exception as exc:
+                logger.debug("skan flot — %s", exc)
+            try:
                 from backend.bot.game.fleet.lf_discovery import tick_lf_discovery
 
                 context = _safe_tick(context, "lf_discovery", tick_lf_discovery)

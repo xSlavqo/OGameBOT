@@ -473,33 +473,211 @@ def after_eventlist_scan(fleets: list | None = None) -> None:
         logger.debug("fs_registry po skanie: %s", exc)
 
 
+def _name_to_ship_id() -> dict[str, int]:
+    from backend.bot.game.expeditions.compose import SHIP_META
+
+    out: dict[str, int] = {}
+    for sid, meta in SHIP_META.items():
+        out[str(meta.get("label") or "")] = int(sid)
+        out[str(meta.get("short") or "")] = int(sid)
+        out[str(sid)] = int(sid)
+    out["Satelita słoneczny"] = 212
+    out["Pełzacz"] = 217
+    return out
+
+
+def ships_from_fleet_row(raw: Any) -> dict[str, int]:
+    """Statki z eventlisty: klucze-ID albo polskie nazwy."""
+    if not isinstance(raw, dict):
+        return {}
+    names = _name_to_ship_id()
+    out: dict[str, int] = {}
+    for key, value in raw.items():
+        try:
+            n = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if n <= 0:
+            continue
+        sid = 0
+        try:
+            sid = int(key)
+        except (TypeError, ValueError):
+            sid = int(names.get(str(key), 0) or 0)
+        if sid > 0:
+            out[str(sid)] = out.get(str(sid), 0) + n
+    return out
+
+
+def cargo_from_fleet_row(raw: Any) -> tuple[int, int, int]:
+    cargo = raw if isinstance(raw, dict) else {}
+    metal = int(cargo.get("metal") or cargo.get("Metal") or cargo.get("M") or 0)
+    crystal = int(cargo.get("crystal") or cargo.get("Kryształ") or cargo.get("K") or 0)
+    deuterium = int(
+        cargo.get("deuterium") or cargo.get("Deuter") or cargo.get("D") or 0
+    )
+    return max(0, metal), max(0, crystal), max(0, deuterium)
+
+
+def _body_coords(body: Any, account: Any, *, moon: bool) -> str:
+    if moon:
+        raw = str(getattr(body, "coords", "") or "").strip()
+        if raw:
+            return raw.replace("[", "").replace("]", "")
+        pid = str(getattr(body, "parent_planet_id", "") or "")
+        parent = account.planet(pid) if pid and hasattr(account, "planet") else None
+        if parent is not None:
+            return f"{int(parent.galaxy)}:{int(parent.system)}:{int(parent.position)}"
+        return ""
+    return f"{int(body.galaxy)}:{int(body.system)}:{int(body.position)}"
+
+
+def _find_origin_body(account: Any, coords: str, is_moon: bool) -> tuple[Any, str]:
+    want = str(coords or "").replace("[", "").replace("]", "").strip()
+    if not want or account is None:
+        return None, ""
+    if is_moon:
+        for mid, moon in (getattr(account, "moons", None) or {}).items():
+            if _body_coords(moon, account, moon=True) == want:
+                return moon, str(mid)
+        return None, ""
+    for pid, planet in (getattr(account, "planets", None) or {}).items():
+        if _body_coords(planet, account, moon=False) == want:
+            return planet, str(pid)
+    return None, ""
+
+
+def _origin_scan_at(body: Any, *, moon: bool) -> float:
+    if body is None:
+        return 0.0
+    if moon:
+        return float(getattr(body, "ships_at", 0) or getattr(body, "scanned_at", 0) or 0)
+    return float(getattr(body, "resources_at", 0) or 0)
+
+
+def _subtract_ships(have: dict[str, int], gone: dict[str, int]) -> dict[str, int]:
+    out = dict(have)
+    for sid, n in gone.items():
+        left = max(0, int(out.get(sid, 0) or 0) - int(n or 0))
+        if left > 0:
+            out[sid] = left
+        elif sid in out:
+            del out[sid]
+    return out
+
+
+def _ships_cover(have: dict[str, int], need: dict[str, int]) -> bool:
+    if not need:
+        return False
+    for sid, n in need.items():
+        if int(have.get(sid, 0) or 0) < int(n or 0):
+            return False
+    return True
+
+
+def _live_own_flying_fleets() -> list[dict[str, Any]]:
+    try:
+        from backend.bot.game.fleet_watch.store import get_live_snapshot
+
+        rows = list((get_live_snapshot() or {}).get("fleets") or [])
+    except Exception:
+        rows = []
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("is_own") is False:
+            continue
+        if str(row.get("status") or "flight") == "done":
+            continue
+        eta = float(row.get("arrival_time") or row.get("eta") or 0)
+        if eta > 0 and eta <= time.time():
+            continue
+        out.append(row)
+    return out
+
+
 def account_metal_eq(account: Any, registry: dict[str, Any] | None = None) -> float:
-    """Surowce + statki na planetach i księżycach; w locie dolicza ładunek i statki FS."""
-    total = 0.0
+    """
+    Mianownik % konta:
+    statki + surowce na planetach i księżycach + wszystkie własne floty w locie.
+    Ładunek liczony raz. Budynków nie ma. Gdy skan miejsca jest starszy niż wylot,
+    statki odlotu nie siedzą drugi raz na księżycu/planecie.
+    """
     if account is None:
         return 0.0
-    for planet in (getattr(account, "planets", None) or {}).values():
+    standing_ships: dict[str, dict[str, int]] = {}
+    total = 0.0
+    for pid, planet in (getattr(account, "planets", None) or {}).items():
         total += cargo_metal_eq(
             getattr(planet, "metal", 0),
             getattr(planet, "crystal", 0),
             getattr(planet, "deuterium", 0),
         )
-        total += ships_metal_eq(getattr(planet, "ships", None) or {})
-    flying_ids: set[str] = set()
-    data = registry if isinstance(registry, dict) else load_registry()
-    for flight in data.get("flights") or []:
-        if str(flight.get("status") or "") == STATUS_FLYING:
-            fid = str(flight.get("fleet_id") or "")
-            if fid:
-                flying_ids.add(fid)
-            total += float(flight.get("value_total") or 0)
-    for moon in (getattr(account, "moons", None) or {}).values():
+        standing_ships[f"p:{pid}"] = copy_ships(getattr(planet, "ships", None) or {})
+    for mid, moon in (getattr(account, "moons", None) or {}).items():
         total += cargo_metal_eq(
             getattr(moon, "metal", 0),
             getattr(moon, "crystal", 0),
             getattr(moon, "deuterium", 0),
         )
-        total += ships_metal_eq(getattr(moon, "ships", None) or {})
+        standing_ships[f"m:{mid}"] = copy_ships(getattr(moon, "ships", None) or {})
+
+    live = _live_own_flying_fleets()
+    flying_rows: list[dict[str, Any]] = []
+    if live:
+        flying_rows = live
+    else:
+        data = registry if isinstance(registry, dict) else load_registry()
+        for flight in data.get("flights") or []:
+            if str(flight.get("status") or "") == STATUS_FLYING:
+                flying_rows.append(flight)
+
+    seen_ids: set[str] = set()
+    for flight in flying_rows:
+        fid = str(flight.get("fleet_id") or flight.get("id") or "")
+        if fid and fid in seen_ids:
+            continue
+        if fid:
+            seen_ids.add(fid)
+        ships = ships_from_fleet_row(flight.get("ships"))
+        metal, crystal, deuterium = cargo_from_fleet_row(flight.get("cargo"))
+        if metal + crystal + deuterium <= 0:
+            metal = max(0, int(flight.get("cargo_metal") or 0))
+            crystal = max(0, int(flight.get("cargo_crystal") or 0))
+            deuterium = max(0, int(flight.get("cargo_deuterium") or 0))
+        total += ships_metal_eq(ships)
+        total += cargo_metal_eq(metal, crystal, deuterium)
+
+        origin_moon = bool(flight.get("origin_moon"))
+        origin_coords = str(flight.get("origin_coords") or "")
+        if not origin_coords:
+            origin_id = str(flight.get("origin_id") or "")
+            if origin_id and hasattr(account, "moon") and account.moon(origin_id) is not None:
+                origin_moon = True
+                body = account.moon(origin_id)
+                key = f"m:{origin_id}"
+            elif origin_id and hasattr(account, "planet") and account.planet(origin_id) is not None:
+                origin_moon = False
+                body = account.planet(origin_id)
+                key = f"p:{origin_id}"
+            else:
+                continue
+        else:
+            body, bid = _find_origin_body(account, origin_coords, origin_moon)
+            if body is None:
+                continue
+            key = f"{'m' if origin_moon else 'p'}:{bid}"
+        have = standing_ships.get(key) or {}
+        scan_at = _origin_scan_at(body, moon=origin_moon)
+        sent_at = float(flight.get("sent_at") or 0)
+        stale = bool(sent_at > 0 and scan_at > 0 and scan_at < sent_at)
+        same_as_fleet = _ships_cover(have, ships) and ships_metal_eq(have) <= ships_metal_eq(ships) + 1.0
+        if stale or same_as_fleet:
+            standing_ships[key] = _subtract_ships(have, ships)
+
+    for ships in standing_ships.values():
+        total += ships_metal_eq(ships)
     return total
 
 
@@ -592,6 +770,8 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
             params = flight_params()
             oc = _coords_tuple(origin, account)
             dc = _coords_tuple(dest, account)
+            # Misja 4 „Stacjonuj” w grze idzie prędkością flot przyjaznych,
+            # nie prędkością obrońców (`holding`). Inaczej czas wychodzi ×2.
             info = flight(
                 oc,
                 dc,
@@ -599,7 +779,7 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
                 uni=params.get("uni"),
                 drives=params.get("drives"),
                 percent=fs_speed_percent(),
-                mission="holding",
+                mission="peaceful",
                 player_class=str(params.get("player_class") or "none"),
                 hyperspace_tech=int(params.get("hyperspace_tech") or 0),
             )
@@ -769,7 +949,7 @@ def fs_card_payload() -> dict[str, Any]:
     account_value = account_metal_eq(account, registry)
     lead_value = float((lead or {}).get("value_total") or 0)
     pct = (100.0 * lead_value / account_value) if account_value > 0 else 0.0
-    return {
+    payload = {
         "ok": True,
         "at": float(registry.get("at") or 0),
         "ver": int(registry.get("ver") or 0),
@@ -807,3 +987,12 @@ def fs_card_payload() -> dict[str, Any]:
         },
         "now": time.time(),
     }
+    try:
+        from backend.bot.game.fleet.fs_gather import gather_card_payload
+
+        payload.update(gather_card_payload(account, lead, state))
+    except Exception as exc:
+        logger.debug("karta FS zbiórka: %s", exc)
+        payload["gather_plan"] = {"dry_run": True, "rows": [], "places": [], "slots": {}}
+        payload["fleet_scan"] = {"text": "błąd planu zbiórki"}
+    return payload

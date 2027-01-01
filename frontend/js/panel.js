@@ -3229,6 +3229,139 @@ function renderFsPlan(data) {
     </div>`;
 }
 
+function fsScanAgeText(ageS) {
+  if (ageS == null || ageS === "") return "nigdy";
+  const s = Math.max(0, Math.round(Number(ageS) || 0));
+  if (s < 90) return `${s} s temu`;
+  if (s < 3600) return `${Math.round(s / 60)} min temu`;
+  return `${(s / 3600).toLocaleString("pl-PL", { maximumFractionDigits: 1 })} h temu`;
+}
+
+function renderFsScan(data) {
+  const box = document.getElementById("fs-scan-card");
+  if (!box) return;
+  const scan = (data && data.fleet_scan) || {};
+  const text = String(scan.text || "brak skanu");
+  box.innerHTML = `
+    <h3>Skan flot</h3>
+    <p class="hint">Żywy odczyt statków i deuteru z zakładki Flota. Bot nic nie wysyła. W ciszy FS albo przy wysyłce wypraw/dosyłu skan czeka.</p>
+    <div class="fs-scan-row">
+      <button type="button" class="btn" id="fs-scan-btn">Szukaj porzuconych flot</button>
+      <span class="pill" id="fs-scan-status">${esc(text)}</span>
+    </div>`;
+  const btn = document.getElementById("fs-scan-btn");
+  if (btn && btn.dataset.bound !== "1") {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await fetch("/api/fs/scan", { method: "POST", cache: "no-store" });
+        await refreshFsCard();
+      } catch (_) {
+        const pill = document.getElementById("fs-scan-status");
+        if (pill) pill.textContent = "nie udało się zlecić skanu";
+      }
+      btn.disabled = false;
+    });
+  }
+}
+
+function renderFsGather(data) {
+  const box = document.getElementById("fs-gather-card");
+  if (!box) return;
+  const plan = (data && data.gather_plan) || {};
+  const slots = plan.slots || {};
+  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const slotLine = `Sloty zbiórki: potrzeba ${slots.needed || 0}, wolne ${slots.free || 0} (zajęte ${slots.fleet_used || 0}/${slots.fleet_max || 0}, niewysłane ekspo ${slots.unsent_expo || 0}, rezerwa dosyłu ${slots.dispatch_reserve || 0})`;
+  if (!rows.length) {
+    box.innerHTML = `<h3>Plan zbiórki (na sucho)</h3><p class="hint">${esc(slotLine)}</p><p class="fleets-empty">Brak miejsc z flotą ponad rezerwę. Najpierw zrób skan.</p>`;
+    return;
+  }
+  const items = rows
+    .map((row) => {
+      const legs = (row.legs || [])
+        .map((leg) => `${leg.from_name || "—"} → ${leg.to_name || "—"} ${leg.speed_percent || 0}%`)
+        .join(" · ");
+      const fuel = row.fuel || {};
+      const warn = (row.warnings || []).join(", ");
+      return `<div class="fs-gather-row">
+        <div><b>${esc(row.place_name || "—")}</b> · ${esc(legs || "—")}</div>
+        <div>prędkość ${esc(String(row.speed_percent || 0))}% · wylot ${esc(formatClockPl(row.depart_at))} · lądowanie ${esc(formatClockPl(row.land_at))} · ${esc(String(row.before_lead_min || 0))} min przed wiodącym</div>
+        <div>stoi: ${esc(row.ships_standing_text || "—")}</div>
+        <div>rezerwa: ${esc(row.ships_reserve_text || "—")}</div>
+        <div>leci: ${esc(row.ships_fly_text || "—")}</div>
+        <div>paliwo D: trzeba ${esc(fmtNum(fuel.need || 0))} (odc.1 ${esc(fmtNum(fuel.leg1 || 0))} + odc.2 ${esc(fmtNum(fuel.leg2 || 0))} + 5%) · z planety ${esc(fmtNum(fuel.from_planet || 0))} · z księżyca ${esc(fmtNum(fuel.from_moon || 0))}${
+          fuel.missing ? ` · brak ${esc(fmtNum(fuel.missing))}` : ""
+        }</div>
+        ${warn ? `<div class="fs-warn">${esc(warn)}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+  box.innerHTML = `<h3>Plan zbiórki (na sucho)</h3><p class="hint">${esc(slotLine)}. Bot na tym etapie nic nie wysyła.</p>${items}`;
+}
+
+function renderFsPlaces(data) {
+  const box = document.getElementById("fs-places-card");
+  if (!box) return;
+  const plan = (data && data.gather_plan) || {};
+  const places = Array.isArray(plan.places) ? plan.places : [];
+  const reserves = Array.isArray(data && data.gather_reserves) ? data.gather_reserves : [];
+  const shipIds = Array.isArray(data && data.gather_ship_ids) ? data.gather_ship_ids : [];
+  const labels = (data && data.gather_ship_labels) || {};
+  const placeLines = places
+    .map((row) => {
+      const age = row.scan_age_s == null ? "nigdy" : fsScanAgeText(row.scan_age_s);
+      const note = row.note ? ` · ${row.note}` : "";
+      return `<div class="fs-place-row"><b>${esc(row.name || row.id)}</b> · ${esc(row.status || "—")}${esc(note)} · skan ${esc(age)}</div>`;
+    })
+    .join("");
+  const head = shipIds.map((sid) => `<th>${esc(labels[String(sid)] || sid)}</th>`).join("");
+  const body = reserves
+    .map((row) => {
+      const cells = shipIds
+        .map((sid) => {
+          const val = Number((row.reserve || {})[String(sid)] || 0);
+          return `<td><input type="number" min="0" step="1" data-reserve-place="${esc(row.id)}" data-reserve-ship="${esc(String(sid))}" value="${esc(String(val))}" /></td>`;
+        })
+        .join("");
+      return `<tr><th>${esc(row.name || row.id)}</th>${cells}</tr>`;
+    })
+    .join("");
+  box.innerHTML = `
+    <h3>Miejsca i rezerwy</h3>
+    <p class="hint">Domyślnie 200 sond na każdym miejscu. Satelity, pełzacze i kolonizatory zostają zawsze. Księżyc wypraw nie bierze udziału.</p>
+    ${placeLines || `<p class="fleets-empty">Brak miejsc.</p>`}
+    <div class="fs-reserve-wrap">
+      <table class="fs-reserve-table"><thead><tr><th>Miejsce</th>${head}</tr></thead><tbody>${body}</tbody></table>
+    </div>
+    <button type="button" class="btn" id="fs-reserve-save">Zapisz rezerwy</button>`;
+  const saveBtn = document.getElementById("fs-reserve-save");
+  if (saveBtn && saveBtn.dataset.bound !== "1") {
+    saveBtn.dataset.bound = "1";
+    saveBtn.addEventListener("click", saveFsReserves);
+  }
+}
+
+async function saveFsReserves() {
+  const reserves = {};
+  document.querySelectorAll("#fs-places-card [data-reserve-place]").forEach((inp) => {
+    const pid = String(inp.getAttribute("data-reserve-place") || "");
+    const sid = String(inp.getAttribute("data-reserve-ship") || "");
+    if (!pid || !sid) return;
+    if (!reserves[pid]) reserves[pid] = {};
+    reserves[pid][sid] = Math.max(0, parseInt(inp.value, 10) || 0);
+  });
+  try {
+    await fetch("/api/fs/reserves", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reserves }),
+    });
+    await refreshFsCard();
+  } catch (_) {}
+}
+
 function renderFsFlights(data) {
   const box = document.getElementById("fs-flights-card");
   if (!box) return;
@@ -3284,6 +3417,15 @@ async function refreshFsCard() {
     renderFsLead(lastFsCard);
     renderFsPlan(lastFsCard);
     renderFsFlights(lastFsCard);
+    renderFsScan(lastFsCard);
+    renderFsGather(lastFsCard);
+    const placesBox = document.getElementById("fs-places-card");
+    const editingReserves =
+      placesBox &&
+      placesBox.contains(document.activeElement) &&
+      document.activeElement &&
+      document.activeElement.matches("input");
+    if (!editingReserves) renderFsPlaces(lastFsCard);
     fillContinuousFsMoonSelects();
   } catch (_) {
     const box = document.getElementById("fs-lead-card");

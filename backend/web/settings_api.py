@@ -69,6 +69,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "continuous_fs_speed_percent",
     "continuous_fs_expo_waves",
     "continuous_fs_partner_deut",
+    "fs_gather_reserves",
     "alarm_fs_enabled",
     "alarm_fs_lead_min_m",
     "alarm_fs_lead_max_m",
@@ -175,6 +176,7 @@ def get_settings_payload() -> dict[str, Any]:
         "continuous_fs_speed_percent": int(getattr(settings, "continuous_fs_speed_percent", 10) or 10),
         "continuous_fs_expo_waves": int(getattr(settings, "continuous_fs_expo_waves", 4) or 4),
         "continuous_fs_partner_deut": int(getattr(settings, "continuous_fs_partner_deut", 500000) or 500000),
+        "fs_gather_reserves": dict(getattr(settings, "fs_gather_reserves", None) or {}),
         "alarm_fs_enabled": bool(settings.alarm_fs_enabled),
         "alarm_fs_lead_min_m": float(settings.alarm_fs_lead_min_m or 3),
         "alarm_fs_lead_max_m": float(settings.alarm_fs_lead_max_m or 7),
@@ -352,6 +354,11 @@ def _apply_one(key: str, raw: Any) -> None:
         return
     if key == "continuous_fs_partner_deut":
         settings.continuous_fs_partner_deut = max(0, int(raw or 0))
+        return
+    if key == "fs_gather_reserves":
+        from backend.bot.game.fleet.fs_gather import save_reserves
+
+        save_reserves(raw if isinstance(raw, dict) else {})
         return
     if key == "alarm_fs_enabled":
         settings.alarm_fs_enabled = as_bool(raw, True)

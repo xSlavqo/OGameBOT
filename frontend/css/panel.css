@@ -5801,6 +5801,45 @@ dd.alert {
   font-size: 0.84rem;
 }
 
+.fs-scan-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.fs-gather-row,
+.fs-place-row {
+  padding: 0.4rem 0;
+  border-top: 1px solid #2a3144;
+  font-size: 0.84rem;
+}
+
+.fs-warn {
+  color: var(--warn);
+}
+
+.fs-reserve-wrap {
+  overflow: auto;
+  margin: 0.5rem 0;
+}
+
+.fs-reserve-table {
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.fs-reserve-table th,
+.fs-reserve-table td {
+  border: 1px solid #2a3144;
+  padding: 0.2rem 0.3rem;
+  white-space: nowrap;
+}
+
+.fs-reserve-table input {
+  width: 4.2rem;
+}
+
 .side-fs-link {
   width: 100%;
   border: 0;

@@ -80,6 +80,7 @@
   "continuous_fs_speed_percent": 10,
   "continuous_fs_expo_waves": 4,
   "continuous_fs_partner_deut": 500000,
+  "fs_gather_reserves": {},
   "alarm_fs_enabled": true,
   "alarm_fs_lead_min_m": 3,
   "alarm_fs_lead_max_m": 7,

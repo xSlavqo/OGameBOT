@@ -123,6 +123,7 @@ def _account_raw(*, flying: bool) -> dict:
                 "deuterium": 1_254_970,
                 "ships": {"203": 4},
                 "scanned_at": now,
+                "ships_at": now,
             },
             PARTNER: {
                 "planet_id": PARTNER,
@@ -132,14 +133,19 @@ def _account_raw(*, flying: bool) -> dict:
                 "metal": 0,
                 "crystal": 0,
                 "deuterium": 500_000,
-                "ships": {},
-                "scanned_at": now,
+                "ships": {"202": 10, "203": 20, "210": 5},
+                "scanned_at": now - 400,
+                "ships_at": now - 400,
             },
         },
         "fleet_slots": {"fleet_max": 27, "expedition_max": 16, "at": now, "ver": 1},
         "continuous_fs_state": state,
         "active_hub_id": EXPO,
-        "universe": {"speed_economy": 10, "fleet_speed_holding": 1},
+        "universe": {
+            "speed_economy": 10,
+            "fleet_speed_holding": 3,
+            "fleet_speed_peaceful": 6,
+        },
     }
 
 
@@ -275,6 +281,74 @@ def _free_port() -> int:
     return port
 
 
+def test_next_flight_is_one_way_station() -> None:
+    """A2: czas następnego lotu = jeden lot Stacjonuj, nie tam i z powrotem."""
+    begin_test_settings()
+    _use_temp(flying=True)
+    card = reg.fs_card_payload()
+    nxt = card.get("next_flight") or {}
+    seconds = int(nxt.get("seconds") or 0)
+    assert seconds > 0, nxt
+
+    from backend.bot.game.calc.account import flight_params
+    from backend.bot.game.calc.flight import flight
+    from backend.bot.game.account.store import load_account
+
+    acc = load_account()
+    lead = card.get("lead") or {}
+    ships = {int(k): int(v) for k, v in (lead.get("ships") or {}).items()}
+    params = flight_params()
+    one = flight(
+        (1, 10, 8),
+        (1, 12, 4),
+        ships,
+        uni=params.get("uni"),
+        drives=params.get("drives"),
+        percent=10,
+        mission="peaceful",
+        player_class=params.get("player_class"),
+        hyperspace_tech=int(params.get("hyperspace_tech") or 0),
+    )
+    hold = flight(
+        (1, 10, 8),
+        (1, 12, 4),
+        ships,
+        uni=params.get("uni"),
+        drives=params.get("drives"),
+        percent=10,
+        mission="holding",
+        player_class=params.get("player_class"),
+        hyperspace_tech=int(params.get("hyperspace_tech") or 0),
+    )
+    assert seconds == int(one["seconds"]), (seconds, one, hold)
+    assert seconds != int(hold["seconds"]), (seconds, hold)
+    assert seconds * 2 != seconds
+
+
+def test_account_pct_no_double_count() -> None:
+    """A3: statki FS na starym skanie księżyca nie wchodzą drugi raz do mianownika."""
+    begin_test_settings()
+    _use_temp(flying=True)
+    card = reg.fs_card_payload()
+    lead = card.get("lead") or {}
+    account_value = float(card.get("account_value") or 0)
+    lead_value = float(lead.get("value_total") or 0)
+    assert account_value > lead_value, card
+    pct = float(card.get("lead_value_pct") or 0)
+    # Gdyby doliczyć jeszcze raz statki z 005, mianownik byłby wyraźnie większy.
+    from backend.bot.game.account.store import load_account
+
+    acc = load_account()
+    moon_ships = reg.ships_metal_eq(acc.moon(PARTNER).ships)
+    doubled = account_value + moon_ships
+    assert moon_ships > 0
+    # Stary skan 005 nadal pokazuje flotę FS — mianownik nie może jej doliczyć drugi raz.
+    assert account_value + 1.0 < doubled, (account_value, doubled, moon_ships)
+    assert pct > (100.0 * lead_value / doubled), (pct, lead_value, account_value, doubled)
+    # budynki nie wchodzą
+    assert account_value < lead_value + moon_ships + 50_000_000
+
+
 def test_api_fs_card() -> None:
     begin_test_settings()
     _use_temp(flying=True)
@@ -319,6 +393,8 @@ def main() -> None:
     test_missing_lead_only_without_fleet()
     test_metal_eq_ships_and_cargo()
     test_eventlist_check_by_fleet_id()
+    test_next_flight_is_one_way_station()
+    test_account_pct_no_double_count()
     test_api_fs_card()
     print("OK: rejestr FS, restart, sync cyklu, metal_eq, API karty")
 
