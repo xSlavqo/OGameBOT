@@ -451,6 +451,37 @@ def test_cleanup_moons_cache_pathfinders() -> None:
     assert int(panel.get("pathfinders") or 0) == n
 
 
+def test_atomic_save_and_bak_restore() -> None:
+    """Zapis atomowy z .bak; uszkodzony account.json wraca z kopii."""
+    begin_test_settings()
+    from backend.bot.core.state.json_io import bak_path, save_file_atomic
+
+    path = _use_temp()
+    store.load_account()
+    store.mutate_account(lambda acc: True, save=True)
+    good = json.loads(path.read_text(encoding="utf-8"))
+    save_file_atomic(path, good)
+    assert bak_path(path).is_file(), "brak account.json.bak po drugim zapisie"
+    leftover = path.parent / "account.json.deadbeef.tmp"
+    leftover.write_text("{}", encoding="utf-8")
+    path.write_text("{nie-json", encoding="utf-8")
+    store.reset_account_memory()
+    notes: list[str] = []
+
+    def _catch(msg, *args, **_k):
+        notes.append(str(msg) % args if args else str(msg))
+
+    from unittest.mock import patch
+
+    with patch("backend.bot.game.account.store.logger.notify", side_effect=_catch):
+        live = store.load_account()
+    assert live.planet(PLANET_A) is not None
+    assert any("bak" in row for row in notes), notes
+    restored = json.loads(path.read_text(encoding="utf-8"))
+    assert restored.get("player_name") == "Tester", restored
+    assert not leftover.is_file()
+
+
 if __name__ == "__main__":
     test_decision_uses_object_not_scan()
     test_failed_save_blocks_click()
@@ -461,4 +492,5 @@ if __name__ == "__main__":
     test_lead_fs_only_from_cycle()
     test_hub_only_from_fs()
     test_cleanup_moons_cache_pathfinders()
+    test_atomic_save_and_bak_restore()
     print("ok")

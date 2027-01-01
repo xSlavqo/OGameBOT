@@ -8,7 +8,13 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, TypeVar
 
-from backend.bot.core.state.json_io import load_file, save_file_atomic
+from backend.bot.core.state.json_io import (
+    bak_path,
+    cleanup_orphan_tmps,
+    file_status,
+    load_file,
+    save_file_atomic,
+)
 from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.account.model import (
     Account,
@@ -40,7 +46,25 @@ _land_hold_scanned: set[str] = set()
 
 
 def _read_from_disk() -> Account:
+    cleanup_orphan_tmps(ACCOUNT_PATH.parent)
+    status = file_status(ACCOUNT_PATH)
     raw = load_file(ACCOUNT_PATH) or {}
+    if status == "bad":
+        bak = bak_path(ACCOUNT_PATH)
+        if file_status(bak) == "ok" and raw:
+            logger.notify(
+                "account.json uszkodzony — wczytałem account.json.bak",
+                kind="warn",
+            )
+            try:
+                save_file_atomic(ACCOUNT_PATH, raw)
+            except OSError as exc:
+                logger.error("nie zapisałem odtworzonego account.json: %s", exc)
+        else:
+            logger.notify(
+                "account.json uszkodzony i brak dobrej kopii .bak",
+                kind="error",
+            )
     account = Account.from_dict(raw) if raw else Account()
     from backend.bot.game.lifeforms.planner import expire_lf_queues
 

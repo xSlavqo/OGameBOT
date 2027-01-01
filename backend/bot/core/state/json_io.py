@@ -2,11 +2,14 @@
 Niski poziom: bezpieczny odczyt i zapis całego pliku JSON.
 
 Każde load_file czyta z dysku na świeżo (bez cache w pamięci).
+Zapis: .tmp → flush + fsync → kopia .bak → os.replace.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import threading
 import time
 import uuid
@@ -36,25 +39,65 @@ def _lock_for(path: Path) -> threading.Lock:
         return lock
 
 
-def _read_dict(path: Path) -> dict:
-    """Wczytaj JSON → dict. Bez locka — wołaj tylko z _lock_for."""
+def bak_path(path: Path) -> Path:
+    return path.with_name(path.name + ".bak")
+
+
+def _try_load(path: Path) -> tuple[dict | None, str]:
+    """(dane, ok|missing|bad)."""
     if not path.is_file():
-        return {}
+        return None, "missing"
     try:
         with path.open(encoding="utf-8") as f:
             data = json.load(f)
-    except (json.JSONDecodeError, OSError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError, UnicodeError):
+        return None, "bad"
+    if not isinstance(data, dict):
+        return None, "bad"
+    return data, "ok"
+
+
+def file_status(path: Path) -> str:
+    """ok / missing / bad — bez locka wołającego."""
+    _data, status = _try_load(path)
+    return status
+
+
+def _read_dict(path: Path) -> dict:
+    """Wczytaj JSON → dict. Uszkodzony plik → .bak, inaczej {}."""
+    data, status = _try_load(path)
+    if status == "ok" and data is not None:
+        return data
+    if status == "bad":
+        bak_data, bak_status = _try_load(bak_path(path))
+        if bak_status == "ok" and bak_data is not None:
+            return bak_data
+    return {}
+
+
+def _copy_last_good(path: Path) -> None:
+    """Przed podmianą: ostatnia dobra wersja → plik.bak."""
+    data, status = _try_load(path)
+    if status != "ok" or data is None:
+        return
+    dest = bak_path(path)
+    shutil.copy2(path, dest)
+    # Windows: fsync wymaga uchwytu do zapisu (r+b), nie samego odczytu.
+    with dest.open("r+b") as f:
+        os.fsync(f.fileno())
 
 
 def _write_dict(path: Path, data: dict) -> None:
-    """Zapisz dict przez plik .tmp. Bez locka — wołaj tylko z _lock_for."""
+    """Zapisz dict: tmp + fsync, kopia .bak, os.replace."""
     ensure_parent_dir(path)
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        _copy_last_good(path)
         _replace_with_retry(tmp, path)
     finally:
         if tmp.is_file():
@@ -69,7 +112,7 @@ def _replace_with_retry(tmp: Path, path: Path) -> None:
     last_error: BaseException | None = None
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
-            tmp.replace(path)
+            os.replace(tmp, path)
             return
         except PermissionError as exc:
             last_error = exc
@@ -84,8 +127,22 @@ def _replace_with_retry(tmp: Path, path: Path) -> None:
     raise last_error
 
 
+def cleanup_orphan_tmps(folder: Path) -> list[str]:
+    """Usuń osierocone *.tmp w katalogu. Zwraca nazwy skasowanych plików."""
+    removed: list[str] = []
+    if not folder.is_dir():
+        return removed
+    for path in folder.glob("*.tmp"):
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError:
+            pass
+    return removed
+
+
 def load_file(path: Path) -> dict:
-    """Wczytaj cały plik JSON z dysku (świeży odczyt). Brak / błąd → {}."""
+    """Wczytaj cały plik JSON z dysku (świeży odczyt). Brak / błąd → {} albo .bak."""
     with _lock_for(path):
         return _read_dict(path)
 
