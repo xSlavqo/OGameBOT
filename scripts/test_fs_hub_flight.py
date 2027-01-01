@@ -319,6 +319,24 @@ def test_004_waits_for_fs_landing() -> None:
         assert abs(float(build.get("send_at") or 0) - land_at) < 1.0, build
         assert build.get("can_send") is False
         assert str(build.get("skip_code") or "") != "pula"
+        arrivals = painted.get("planned_arrivals") or {}
+        assert PLANET_004 in arrivals, arrivals
+        hub = find_dispatch_origin(live)
+        assert hub is not None
+        assert hub.name.startswith("hub FS na "), hub.name
+        assert "(k)" in hub.name, hub.name
+        from backend.bot.game.account.plan_list import attach_plan_lists
+
+        attach_plan_lists(painted, live)
+        planet = (painted.get("planets") or {}).get(PLANET_004) or {}
+        rows = ((planet.get("plan_list") or {}).get("rows") or [])
+        sources = [
+            str((item.get("dispatch") or {}).get("from") or "")
+            for item in rows
+            if isinstance(item, dict) and item.get("kind") in ("dispatch", "merged")
+        ]
+        assert sources, rows
+        assert any(text.startswith("hub FS na ") and "(k)" in text for text in sources), sources
     finally:
         _restore_settings(snap)
 

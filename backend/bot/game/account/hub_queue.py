@@ -584,6 +584,8 @@ def planned_arrivals(
     """
     Zaplanowane dostawy → pik dolotu na osi.
     Gotowe teraz: now + lot TAM. Później (za_wczesnie): send_at + lot TAM.
+    Paczka po_ladowaniu / hub_w_drodze już zabrała pulę w apply_queue — wchodzi
+    na oś od send_at (lądowanie FS), żeby lista i start kroku widziały dosył.
     Bez pokrycia huba (pula / DT) paczka nie wchodzi.
     """
     moment = time.time() if now is None else float(now)
@@ -599,8 +601,6 @@ def planned_arrivals(
         "brak_huba",
         "brak_zadan",
         "brak_paczki",
-        "hub_w_drodze",
-        "po_ladowaniu",
     }
     ready_rows: list[tuple[str, dict[str, Any]]] = []
     later_rows: list[tuple[str, dict[str, Any]]] = []
@@ -621,10 +621,11 @@ def planned_arrivals(
         if _row_send_total(row) <= 0:
             continue
         send_at = float(row.get("send_at") or 0)
-        if row.get("can_send"):
+        reserved = skip in ("po_ladowaniu", "hub_w_drodze")
+        if row.get("can_send") or reserved:
             ready_rows.append((str(pid), row))
             continue
-        if skip in ("za_wczesnie", "hub_w_drodze", "po_ladowaniu") or send_at > moment + 1.0:
+        if skip in ("za_wczesnie",) or send_at > moment + 1.0:
             later_rows.append((str(pid), row))
     if account is not None and later_rows:
         later_rows = _later_with_coverage(later_rows, ready_rows, account, hub)

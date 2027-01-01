@@ -34,7 +34,7 @@ from backend.bot.game.calc.roi import _wait_to_afford_s
 _RES = ("metal", "crystal", "deuterium")
 _SOLAR = 4
 _SAT = 212
-# Przylot minutę przed zejściem ostatniego budynku z kolejki.
+# Przylot najwyżej 5 min przed zejściem ostatniego budynku z kolejki.
 def _early_arrival_max_s() -> float:
     try:
         value = float(getattr(settings, "dispatch_early_arrival_max_s", 300) or 300)
