@@ -19,6 +19,7 @@ _MT = 202
 _DT = 203
 
 _LAST_FORM_CARGO: dict[str, int] | None = None
+_LAST_FORM_FUEL: int = 0
 
 _SCAN_EMPTY: dict[str, Any] = {
     "shipsOnPlanet": [],
@@ -326,6 +327,7 @@ def send_fleet(
             pass
     _raise_if_no_deuterium(page, wave_count=wave_count)
     remember_form_cargo(read_form_cargo(page))
+    remember_form_fuel(int(status.get("consumption") or 0))
     click_send_fleet(page)
     _wait_fleet1(page)
 
@@ -747,6 +749,15 @@ def last_form_cargo() -> dict[str, int] | None:
     if _LAST_FORM_CARGO is None:
         return None
     return dict(_LAST_FORM_CARGO)
+
+
+def remember_form_fuel(fuel: int) -> None:
+    global _LAST_FORM_FUEL
+    _LAST_FORM_FUEL = max(0, int(fuel or 0))
+
+
+def last_form_fuel() -> int:
+    return max(0, int(_LAST_FORM_FUEL or 0))
 
 
 def cargo_field_needs_fill(amount: int, current: str) -> bool:

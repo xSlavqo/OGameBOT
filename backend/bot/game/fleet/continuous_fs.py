@@ -2344,6 +2344,18 @@ def _land_recalled_fs(state: dict[str, Any], home_id: str, expo_id: str) -> dict
     _stamp_game_landing(state)
     state["eta"] = 0.0
     state["dispatch_idle"] = not bool(settings.dispatch_enabled)
+    try:
+        from backend.bot.game.account.fleet_stock import add_ships_on_land
+        from backend.bot.game.account.store import load_account
+
+        home_moon = load_account().moon(home)
+        ships_at = float(getattr(home_moon, "ships_at", 0) or 0) if home_moon is not None else 0.0
+        landed_at = float(state.get("landed_at") or 0)
+        sent = copy_sent_ships(state.get("sent_ships"))
+        if home and sent and (landed_at <= 0 or ships_at + 0.001 < landed_at):
+            add_ships_on_land(home, sent)
+    except Exception as exc:
+        logger.debug("FS: dopisanie floty po powrocie — %s", exc)
     logger.info("Ciągły FS: zawrócony — flota z powrotem na %s", home)
     return _mark_ships_confirmed(state)
 
@@ -2361,6 +2373,18 @@ def _land_missing_fs_on_dest(state: dict[str, Any], dest_id: str, expo_id: str) 
     _stamp_game_landing(state)
     state["eta"] = 0.0
     state["dispatch_idle"] = not bool(settings.dispatch_enabled)
+    try:
+        from backend.bot.game.account.fleet_stock import add_ships_on_land
+        from backend.bot.game.account.store import load_account
+
+        dest_moon = load_account().moon(dest)
+        ships_at = float(getattr(dest_moon, "ships_at", 0) or 0) if dest_moon is not None else 0.0
+        landed_at = float(state.get("landed_at") or 0)
+        sent = copy_sent_ships(state.get("sent_ships"))
+        if dest and sent and (landed_at <= 0 or ships_at + 0.001 < landed_at):
+            add_ships_on_land(dest, sent)
+    except Exception as exc:
+        logger.debug("FS: dopisanie floty po lądowaniu — %s", exc)
     logger.info("Ciągły FS: landed na %s", dest)
     return _mark_ships_confirmed(state)
 
@@ -2641,6 +2665,19 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
         )
         logger.info("Ciągły FS: brak deuteru na %s — fuel_wait", standing)
         return False
+
+    try:
+        from backend.bot.game.account.fleet_stock import note_own_depart
+        from backend.bot.game.fleet.send import last_form_cargo, last_form_fuel
+
+        note_own_depart(
+            standing,
+            ships,
+            cargo=last_form_cargo(),
+            fuel=last_form_fuel(),
+        )
+    except Exception as exc:
+        logger.debug("FS: odjęcie floty z obiektu — %s", exc)
 
     sent_at = time.time()
     expect_eta = expected_fs_arrival(origin, dest, ships, sent_at=sent_at)

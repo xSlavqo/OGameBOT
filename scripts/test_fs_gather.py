@@ -106,7 +106,7 @@ def _account_raw() -> dict:
                 "metal": 0,
                 "crystal": 0,
                 "deuterium": 800_000,
-                "ships": {"202": 10, "203": 20, "210": 5},
+                "ships": {"210": 5},
                 "scanned_at": now,
                 "ships_at": now,
             },
@@ -118,7 +118,7 @@ def _account_raw() -> dict:
                 "metal": 0,
                 "crystal": 0,
                 "deuterium": 900_000,
-                "ships": {"204": 12, "210": 260, "212": 3},
+                "ships": {"210": 3, "212": 3},
                 "scanned_at": now,
                 "ships_at": now,
             },
@@ -144,6 +144,10 @@ def _use_temp() -> Path:
     store.PENDING_LEGACY_PATH = folder / "pending_transports.json"
     store.reset_account_memory()
     fleet_store._landed_transports = []
+    fleet_store._landed_own = []
+    from backend.bot.game.account.fleet_stock import reset_land_keys
+
+    reset_land_keys()
     with fleet_store._lock:
         fleet_store._snapshot["fleets"] = []
         fleet_store._snapshot["updated_at"] = time.time()
@@ -233,8 +237,16 @@ def test_speed_lands_before_lead() -> None:
     assert pick is not None, "powinien zdążyć"
     assert 10 <= int(pick["speed_percent"]) <= 100
     assert int(pick["speed_percent"]) % 10 == 0
+    assert abs(float(pick["depart_at"]) - now) < 0.01, pick
     assert pick["land_at"] < lead_eta
-    assert lead_eta - pick["land_at"] <= gather.LAND_WINDOW_S + 1.5
+    # Najwolniejsza, która jeszcze zdąży: 10% mniej nie może lądować przed FS.
+    slower = int(pick["speed_percent"]) - 10
+    if slower >= 10:
+        slow_info = gather._flight_info(origin, dest, ships, slower)
+        assert now + int(slow_info.get("seconds") or 0) >= lead_eta
+    if lead_eta - pick["land_at"] > gather.LAND_WINDOW_S + 1.5:
+        # Nawet 10% ląduje wcześniej niż 5 min — i tak lecimy od razu.
+        assert int(pick["speed_percent"]) == 10, pick
 
     too_soon = gather.pick_speed_to_land_before(
         origin, dest, ships, now=now, lead_eta=now + 5
@@ -361,10 +373,18 @@ def test_two_legs_times_and_stop() -> None:
     assert int(legs[0].get("speed") or 0) == 100, legs[0]
     assert abs(float(legs[0].get("depart_at") or 0) - now) < 1.0, legs[0]
     assert float(legs[0].get("arrive_at") or 0) > float(legs[0].get("depart_at") or 0)
-    assert float(legs[1].get("depart_at") or 0) >= float(legs[0].get("arrive_at") or 0)
-    assert float(row.get("stop_s") or 0) > 0, row
+    assert abs(float(legs[1].get("depart_at") or 0) - float(legs[0].get("arrive_at") or 0)) < 1.0
+    assert float(row.get("stop_s") or 0) < 1.0, row
     assert float(legs[1].get("arrive_at") or 0) < lead_eta
-    assert lead_eta - float(legs[1].get("arrive_at") or 0) <= gather.LAND_WINDOW_S + 1.5
+    before = lead_eta - float(legs[1].get("arrive_at") or 0)
+    if int(legs[1].get("speed") or 0) > 10:
+        assert before <= gather.LAND_WINDOW_S + 1.5, (before, legs[1])
+    slower = int(legs[1].get("speed") or 0) - 10
+    if slower >= 10:
+        moon_from = (1, 50, 8)
+        dest = (1, 10, 8)
+        slow_info = gather._flight_info(moon_from, dest, row.get("ships_fly") or {}, slower)
+        assert float(legs[1].get("depart_at") or 0) + int(slow_info.get("seconds") or 0) >= lead_eta
     assert 10 <= int(legs[1].get("speed") or 0) <= 100
     fuel = row.get("fuel") or {}
     assert int(fuel.get("leg1") or 0) == int(legs[0].get("fuel") or 0)
@@ -516,10 +536,159 @@ def test_subtract_and_add_ships() -> None:
     assert mid == 30, mid
     assert add_ships_on_land(MOON_C, {"204": 20})
     landed = int(store.load_account().moon(MOON_C).ships.get("204") or 0)
-    assert landed == 32, landed
+    assert landed == 20, landed
     gather_src = (ROOT / "backend/bot/game/fleet/fs_gather.py").read_text(encoding="utf-8")
     assert "subtract_ships_on_depart" not in gather_src
     assert "add_ships_on_land" not in gather_src
+    expo_src = (ROOT / "backend/bot/game/expeditions/tick.py").read_text(encoding="utf-8")
+    dispatch_src = (ROOT / "backend/bot/game/fleet/tick.py").read_text(encoding="utf-8")
+    fs_src = (ROOT / "backend/bot/game/fleet/continuous_fs.py").read_text(encoding="utf-8")
+    assert "note_own_depart" in expo_src
+    assert "note_own_depart" in dispatch_src
+    assert "note_own_depart" in fs_src
+    assert "add_ships_on_land" in fs_src
+
+
+def test_fs_depart_empties_moon() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.account.fleet_stock import note_own_depart
+
+    _seed_scans(store.load_account())
+
+    def _put(live) -> bool:
+        moon = live.moon(PARTNER)
+        moon.ships = {"202": 10, "203": 20, "210": 5}
+        moon.ships_at = time.time()
+        moon.deuterium = 800_000
+        return True
+
+    store.mutate_account(_put, save=True)
+    sent = {"202": 10, "203": 20, "210": 5}
+    assert note_own_depart(
+        PARTNER,
+        sent,
+        cargo={"metal": 100, "crystal": 50, "deuterium": 20},
+        fuel=30,
+    )
+    moon = store.load_account().moon(PARTNER)
+    assert moon is not None
+    assert not moon.ships, moon.ships
+    assert int(moon.deuterium or 0) == 800_000 - 20 - 30
+
+
+def test_land_and_return_add_ships() -> None:
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.account.fleet_stock import apply_landed_ships, subtract_ships_on_depart
+
+    _seed_scans(store.load_account())
+    now = time.time()
+
+    def _old_scan(live) -> bool:
+        moon = live.moon(MOON_C)
+        moon.ships_at = now - 60
+        planet = live.planet(PLANET_A)
+        planet.ships_at = now - 60
+        return True
+
+    store.mutate_account(_old_scan, save=True)
+    # Stacjonuj ląduje na 006 (k).
+    fleet_store._landed_own = [
+        {
+            "event_id": "fs-land-1",
+            "mission_type": 4,
+            "return_flight": False,
+            "relation": "own",
+            "is_own": True,
+            "origin_coords": "1:50:8",
+            "origin_moon": True,
+            "dest_coords": "1:30:8",
+            "dest_moon": True,
+            "arrival_time": now - 5,
+            "ships": {"203": 7},
+        }
+    ]
+    before = int(store.load_account().moon(MOON_C).ships.get("203") or 0)
+    assert apply_landed_ships(now=now) == 1
+    after = int(store.load_account().moon(MOON_C).ships.get("203") or 0)
+    assert after == before + 7, (before, after)
+    # Drugi raz ten sam lot — bez dubla.
+    assert apply_landed_ships(now=now) == 0
+
+    # Powrót transportu na planetę 002.
+    subtract_ships_on_depart(PLANET_A, {"204": 5})
+    mid = int(store.load_account().planet(PLANET_A).ships.get("204") or 0)
+
+    def _old_planet(live) -> bool:
+        live.planet(PLANET_A).ships_at = now - 60
+        return True
+
+    store.mutate_account(_old_planet, save=True)
+    fleet_store._landed_own.append(
+        {
+            "event_id": "tr-back-1",
+            "mission_type": 3,
+            "return_flight": True,
+            "relation": "own",
+            "is_own": True,
+            "origin_coords": "1:10:8",
+            "origin_moon": False,
+            "dest_coords": "1:50:8",
+            "dest_moon": False,
+            "arrival_time": now - 2,
+            "ships": {"204": 5},
+        }
+    )
+    apply_landed_ships(now=now)
+    back = int(store.load_account().planet(PLANET_A).ships.get("204") or 0)
+    assert back == mid + 5, (mid, back)
+
+
+def test_merge_same_moon() -> None:
+    begin_test_settings()
+    _use_temp()
+    acc = store.load_account()
+    _seed_scans(acc)
+
+    def _put(live) -> bool:
+        moon = live.moon(PARTNER)
+        moon.ships = {"203": 8, "210": 5}
+        moon.ships_at = time.time()
+        planet = live.planet(PLANET_C)
+        planet.galaxy, planet.system, planet.position = 1, 51, 8
+        planet.ships_at = time.time()
+        return True
+
+    store.mutate_account(_put, save=True)
+    acc = store.load_account()
+    now = time.time()
+    lead = {
+        "status": "flying",
+        "dest_id": EXPO,
+        "eta": now + 5 * 3600,
+        "ships": {"202": 10, "203": 20, "210": 5},
+    }
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER}, now=now
+    )
+    merged = [r for r in plan.get("rows") or [] if r.get("kind") == "merge"]
+    assert len(merged) == 1, plan.get("rows")
+    hop = merged[0]
+    assert hop.get("sources_text"), hop
+    legs = hop.get("legs") or []
+    assert len(legs) == 1, legs
+    assert str(legs[0].get("from")) == PARTNER, legs[0]
+    assert str(legs[0].get("to")) == EXPO, legs[0]
+    # Jeden slot na wspólny odcinek.
+    slots = plan.get("slots") or {}
+    peak = int(slots.get("peak") or 0)
+    flights = 0
+    for row in plan.get("rows") or []:
+        flights += len(row.get("legs") or [])
+    assert peak <= flights, (peak, flights)
+    row_b = next(r for r in plan["rows"] if r["place_id"] == PLANET_B)
+    assert all(str(leg.get("from")) != PARTNER or str(leg.get("to")) != EXPO for leg in (row_b.get("legs") or []))
 
 
 def test_next_target_when_too_late() -> None:
@@ -551,6 +720,9 @@ def main() -> None:
     test_no_read_means_empty()
     test_plan_reads_account_objects()
     test_subtract_and_add_ships()
+    test_fs_depart_empties_moon()
+    test_land_and_return_add_ships()
+    test_merge_same_moon()
     print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty")
 
 

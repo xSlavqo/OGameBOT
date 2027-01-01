@@ -994,6 +994,17 @@ def _run_wave(page) -> tuple[int, int]:
 
         if ok_send:
             sent += 1
+            try:
+                from backend.bot.game.account.fleet_stock import note_own_depart
+                from backend.bot.game.fleet.send import last_form_fuel
+
+                note_own_depart(
+                    origin_id,
+                    composition,
+                    fuel=last_form_fuel(),
+                )
+            except Exception as exc:
+                logger.debug("ekspo: odjęcie floty z obiektu — %s", exc)
             flight_id = register_sent(
                 composition=composition,
                 galaxy=galaxy,

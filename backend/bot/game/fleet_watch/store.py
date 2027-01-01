@@ -18,6 +18,7 @@ _forced_dispatch_starts: list[float] | None = None
 _DISPATCH_LOOKAHEAD_S = 20 * 60
 # Dolot już zszedł z eventlisty, a planeta jeszcze nie była odczytana.
 _landed_transports: list[dict[str, Any]] = []
+_landed_own: list[dict[str, Any]] = []
 _snapshot: dict[str, Any] = {
     "updated_at": 0.0,
     "source": "empty",
@@ -710,6 +711,29 @@ def incoming_transports(
     return out
 
 
+def _remember_landed_own(fleet: dict[str, Any], now: int) -> None:
+    """Własny lot po dolocie — statki do dopisania na obiekcie."""
+    own = bool(fleet.get("is_own")) or str(fleet.get("relation") or "") == "own"
+    if not own:
+        return
+    ships = fleet.get("ships") if isinstance(fleet.get("ships"), dict) else {}
+    if not ships and int(fleet.get("ships_total") or 0) <= 0:
+        return
+    key = _fleet_key(fleet)
+    if any(_fleet_key(row) == key for row in _landed_own):
+        return
+    _landed_own.append(dict(fleet))
+    keep_after = now - 6 * 3600
+    _landed_own[:] = [
+        row for row in _landed_own if int(row.get("arrival_time") or 0) > keep_after
+    ]
+
+
+def landed_own_fleets() -> list[dict[str, Any]]:
+    with _lock:
+        return [dict(row) for row in _landed_own]
+
+
 def landed_deliveries() -> list[dict[str, Any]]:
     """Ładunki, które już doleciały, a planeta mogła jeszcze nie dostać skanu paska."""
     with _lock:
@@ -769,6 +793,7 @@ def _drop_landed(fleets: list[dict[str, Any]], now: int) -> list[dict[str, Any]]
         arrival = int(f.get("arrival_time") or 0)
         if arrival > 0 and arrival <= now:
             _remember_landed_transport(f, now)
+            _remember_landed_own(f, now)
             continue
         out.append(f)
     return out

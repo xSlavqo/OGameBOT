@@ -854,6 +854,12 @@ def apply_landed_cargo(account: Account | None = None, now: float | None = None)
     changed = mutate_account(_apply, save=False)
     if changed:
         persist_account()
+    try:
+        from backend.bot.game.account.fleet_stock import apply_landed_ships
+
+        apply_landed_ships(now=moment)
+    except Exception as exc:
+        logger.debug("dolot statków: %s", exc)
     return load_account()
 
 

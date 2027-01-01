@@ -3296,10 +3296,14 @@ function renderFsGather(data) {
           : "";
       const fuel = row.fuel || {};
       const warn = (row.warnings || []).join(", ");
+      const sources = row.sources_text
+        ? `<div>skąd statki: ${esc(row.sources_text)}</div>`
+        : "";
       return `<div class="fs-gather-row">
         <div><b>${esc(row.place_name || "—")}</b></div>
         ${legHtml || "<div>—</div>"}
         ${stop}
+        ${sources}
         <div>stoi: ${esc(row.ships_standing_text || "—")}</div>
         <div>rezerwa: ${esc(row.ships_reserve_text || "—")}</div>
         <div>leci: ${esc(row.ships_fly_text || "—")}</div>

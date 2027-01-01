@@ -589,6 +589,19 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
 
         sent += 1
         remember_dispatch_pack(str(row.get("planet_id") or ""), row.get("orders"))
+        try:
+            from backend.bot.game.account.fleet_stock import note_own_depart
+            from backend.bot.game.fleet.send import last_form_fuel
+
+            # Ładunek M/K/D zdejmie record_sent_delivery — tu statki i paliwo.
+            note_own_depart(
+                origin_id,
+                ships,
+                fuel=last_form_fuel(),
+                cargo_already_taken=True,
+            )
+        except Exception as exc:
+            logger.debug("dosył: odjęcie floty z obiektu — %s", exc)
         from backend.bot.game.account.store import record_sent_delivery
 
         record_sent_delivery(
