@@ -46,6 +46,20 @@ def dispatch_busy() -> bool:
     return bool(_busy)
 
 
+def _dispatch_empty_reason(rows: list) -> str:
+    """Krótki powód, czemu w tej rundzie nie ma paczki."""
+    skips: list[str] = []
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("is_hub"):
+            continue
+        skip = str(row.get("skip_code") or row.get("skip") or "").strip()
+        if skip and skip not in skips:
+            skips.append(skip)
+    if not skips:
+        return "brak zapotrzebowania"
+    return ", ".join(skips[:4])
+
+
 def _log_skip(reason: str, *args: object) -> None:
     global _skip_log_at
     now = time.time()
@@ -211,8 +225,19 @@ def _run_dispatch(context) -> None:
     from backend.bot.game.account.incoming import flying_dests_from_pending
 
     flying |= flying_dests_from_pending(account)
+    from backend.bot.game.account.demand import (
+        demand_stale_reason,
+        load_planet_demand,
+        refresh_planet_demand,
+    )
     from backend.bot.game.account.orchestrator import plan_for_readers
 
+    demand = load_planet_demand()
+    stale = demand_stale_reason(demand, account)
+    if stale:
+        refresh_planet_demand(account)
+        if stale == "plan sprzed confirm":
+            logger.info("plan przeliczony po confirm")
     preview = (plan_for_readers(account, who="dosył") or {}).get("dispatch") or {}
     todo = []
     flat_rows = []
@@ -293,6 +318,20 @@ def _run_dispatch(context) -> None:
         ]
         if ready:
             audit("delay", why="can_send ale send_at jeszcze nie", rows=ready)
+        why = _dispatch_empty_reason(flat_rows)
+        if continuous:
+            from backend.bot.game.fleet.continuous_fs import (
+                hub_dispatch_data_fresh,
+                retry_hub_scan_for_dispatch,
+            )
+
+            fresh, fresh_why = hub_dispatch_data_fresh()
+            if not fresh:
+                logger.info("dosył: brak paczek (%s)", fresh_why or why)
+                retry_hub_scan_for_dispatch(page, hub)
+                _next_at = now + random.uniform(4.0, 8.0)
+                return
+        logger.info("dosył: brak paczek (%s)", why)
         _next_at = now + random.uniform(18.0, 28.0)
         if continuous:
             mark_dispatch_idle()
@@ -322,6 +361,7 @@ def _run_dispatch(context) -> None:
         else:
             _next_at = time.time() + random.uniform(60.0, 90.0)
         if sent:
+            logger.info("dosył: wysłano %s paczek", sent)
             logger.notify(
                 "Dosył: wysłano %s paczek z %s",
                 sent,
@@ -329,6 +369,8 @@ def _run_dispatch(context) -> None:
                 kind="dispatch",
                 fields={"Paczki": str(sent), "Hub": str(hub.name or hub.id)},
             )
+        else:
+            logger.info("dosył: brak paczek (wysyłka nieudana)")
 
 
 def _refresh_dest_if_stale(page, hub, row: dict[str, Any], cargo: dict[str, int]) -> bool:

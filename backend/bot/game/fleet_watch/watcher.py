@@ -20,6 +20,7 @@ from backend.bot.game.fleet_watch.store import (
     has_active_fleets,
     has_any_fleets,
     mark_memory,
+    remember_eventlist_time_delta,
     save_fleets,
     sync_live_fleets,
 )
@@ -66,6 +67,7 @@ def tick_fleet_watch(context) -> dict[str, Any]:
 
     ready = bool(parsed.get("ready"))
     fleets = list(parsed.get("fleets") or [])
+    remember_eventlist_time_delta(parsed.get("time_delta_ms"))
 
     # DOM jeszcze nie gotowy (reload) → pamięć
     if not ready:

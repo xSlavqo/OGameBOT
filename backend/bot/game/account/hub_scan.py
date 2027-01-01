@@ -206,6 +206,7 @@ def save_from_bar(data: dict[str, Any] | None, *, source: str = "pasek") -> bool
             return None
         return n if n > 0 else None
 
+    scan_at = float(data.get("scanned_at") or 0) or time.time()
     ok = save_hub_bar(
         pid,
         int(metal),
@@ -214,7 +215,16 @@ def save_from_bar(data: dict[str, Any] | None, *, source: str = "pasek") -> bool
         storage_metal=_cap("storage_metal"),
         storage_crystal=_cap("storage_crystal"),
         storage_deuterium=_cap("storage_deuterium"),
+        at=scan_at,
         source=source,
+    )
+    from backend.bot.game.account.freshness import log_hub_scan
+
+    log_hub_scan(
+        pid,
+        scan_at,
+        accepted=bool(ok),
+        reason=f"moduł {source}" if ok else f"zapis odrzucony ({source})",
     )
     try:
         from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait
@@ -255,12 +265,18 @@ def fleet_scan_may_update_hub(moon_id: str, scan_at: float, *, force: bool = Fal
             standing = str(state.get("standing_id") or "")
             landed_at = float(state.get("landed_at") or 0)
             phase = str(state.get("phase") or "")
-            if standing == mid and landed_at > 0 and moment < landed_at:
-                logger.info(
-                    "Odrzucono kupkę huba %s: skan %.3f starszy niż lądowanie FS %.3f",
+            from backend.bot.game.account.freshness import (
+                format_hms,
+                log_hub_scan,
+                scan_older_than_landing,
+            )
+
+            if standing == mid and scan_older_than_landing(moment, landed_at):
+                log_hub_scan(
                     mid,
                     moment,
-                    landed_at,
+                    accepted=False,
+                    reason=f"skan starszy niż lądowanie FS {format_hms(landed_at)}",
                 )
                 return False
             if (
@@ -306,7 +322,9 @@ def save_from_fleet_scan(
         return False
     scan_at = float(scan.get("scanned_at") or 0) or time.time()
     if not fleet_scan_may_update_hub(origin, scan_at, force=force):
-        logger.info("Odrzucono kupkę huba %s: próbował moduł %s", origin, source)
+        from backend.bot.game.account.freshness import log_hub_scan
+
+        log_hub_scan(origin, scan_at, accepted=False, reason=f"moduł {source}")
         return False
     deut = int(scan.get("deuteriumOnPlanet") or 0)
     ok = save_hub_bar(
@@ -316,6 +334,14 @@ def save_from_fleet_scan(
         deut,
         at=scan_at,
         source=source,
+    )
+    from backend.bot.game.account.freshness import log_hub_scan
+
+    log_hub_scan(
+        origin,
+        scan_at,
+        accepted=bool(ok),
+        reason=f"moduł {source}" if ok else f"zapis odrzucony ({source})",
     )
     try:
         from backend.bot.game.fleet.fuel_wait import maybe_clear_fuel_wait

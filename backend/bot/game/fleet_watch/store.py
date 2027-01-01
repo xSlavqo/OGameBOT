@@ -22,6 +22,7 @@ _snapshot: dict[str, Any] = {
     "updated_at": 0.0,
     "source": "empty",
     "fleets": [],
+    "time_delta_ms": 0,
 }
 
 
@@ -32,7 +33,23 @@ def get_snapshot() -> dict[str, Any]:
             "updated_at": float(_snapshot.get("updated_at") or 0),
             "source": str(_snapshot.get("source") or "empty"),
             "fleets": [dict(row) for row in (_snapshot.get("fleets") or [])],
+            "time_delta_ms": int(_snapshot.get("time_delta_ms") or 0),
         }
+
+
+def remember_eventlist_time_delta(time_delta_ms: Any) -> None:
+    """Zapisz timeDelta z eventlisty (ms): zegar gry minus zegar bota."""
+    try:
+        value = int(time_delta_ms or 0)
+    except (TypeError, ValueError):
+        value = 0
+    with _lock:
+        _snapshot["time_delta_ms"] = value
+
+
+def get_eventlist_time_delta_ms() -> int:
+    with _lock:
+        return int(_snapshot.get("time_delta_ms") or 0)
 
 
 def get_slots() -> dict[str, Any]:
@@ -481,6 +498,7 @@ def clear_fleets() -> None:
         _snapshot["updated_at"] = 0.0
         _snapshot["source"] = "empty"
         _snapshot["fleets"] = []
+        _snapshot["time_delta_ms"] = 0
 
 
 def _fleet_key(fleet: dict[str, Any]) -> str:

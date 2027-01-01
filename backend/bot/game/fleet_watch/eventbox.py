@@ -19,6 +19,7 @@ from backend.bot.game.fleet_watch.parser import parse_event_fleets_from_page
 from backend.bot.game.fleet_watch.store import (
     get_eventbox_state,
     has_any_fleets,
+    remember_eventlist_time_delta,
     save_eventbox_counters,
     save_fleets,
     sync_live_fleets,
@@ -142,6 +143,7 @@ def apply_eventbox_and_parse(page) -> dict[str, Any]:
         }
 
     fleets = list(parsed.get("fleets") or [])
+    remember_eventlist_time_delta(parsed.get("time_delta_ms"))
     if fleets and has_any_fleets():
         sync_live_fleets(fleets, page=page)
     else:

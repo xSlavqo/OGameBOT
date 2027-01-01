@@ -428,6 +428,49 @@ def demand_inputs(account: Any) -> dict[str, Any]:
         "needs_sync": [str(pid) for pid in (pending.get("needs_sync") or [])]
         if isinstance(pending, dict)
         else [],
+        "fs_hub": _fs_hub_inputs(account),
+    }
+
+
+def _fs_hub_inputs(account: Any) -> dict[str, Any]:
+    """Confirm FS i kupka księżyca huba — plan sprzed confirm jest stary."""
+    empty = {
+        "phase": "",
+        "standing_id": "",
+        "ships_confirmed": False,
+        "confirmed_at": 0.0,
+        "landed_at": 0.0,
+        "hub_id": "",
+        "metal": 0,
+        "crystal": 0,
+        "deuterium": 0,
+        "at": 0.0,
+        "ships_at": 0.0,
+    }
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
+
+        if not continuous_fs_on():
+            return empty
+        state = cycle_state()
+    except Exception:
+        return empty
+    standing = str(state.get("standing_id") or "")
+    moon = None
+    if standing and hasattr(account, "moon"):
+        moon = account.moon(standing)
+    return {
+        "phase": str(state.get("phase") or ""),
+        "standing_id": standing,
+        "ships_confirmed": bool(state.get("ships_confirmed")),
+        "confirmed_at": float(state.get("confirmed_at") or 0),
+        "landed_at": float(state.get("landed_at") or 0),
+        "hub_id": standing,
+        "metal": int(getattr(moon, "metal", 0) or 0) if moon is not None else 0,
+        "crystal": int(getattr(moon, "crystal", 0) or 0) if moon is not None else 0,
+        "deuterium": int(getattr(moon, "deuterium", 0) or 0) if moon is not None else 0,
+        "at": float(getattr(moon, "at", 0) or 0) if moon is not None else 0.0,
+        "ships_at": float(getattr(moon, "ships_at", 0) or 0) if moon is not None else 0.0,
     }
 
 
@@ -589,6 +632,16 @@ def demand_stale_reason(
     current = demand_inputs(account)
     if stored != current:
         return "wejście nowsze niż plik"
+    try:
+        from backend.bot.game.fleet.continuous_fs import continuous_fs_on, cycle_state
+
+        if continuous_fs_on():
+            state = cycle_state()
+            confirmed_at = float(state.get("confirmed_at") or 0)
+            if bool(state.get("ships_confirmed")) and confirmed_at > 0 and computed_at + 0.001 < confirmed_at:
+                return "plan sprzed confirm"
+    except Exception:
+        pass
     return ""
 
 

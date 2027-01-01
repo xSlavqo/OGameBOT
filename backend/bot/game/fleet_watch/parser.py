@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from html.parser import HTMLParser
 from typing import Any
 
@@ -111,19 +112,49 @@ def parse_event_fleets_from_page(page) -> dict[str, Any]:
                     fleet_id: recall ? (recall.getAttribute('data-fleet-id') || '') : '',
                 };
             });
+            let timeDeltaMs = 0;
+            try {
+                if (typeof timeDelta !== 'undefined' && timeDelta !== null) {
+                    timeDeltaMs = Number(timeDelta) || 0;
+                } else if (typeof window.timeDelta !== 'undefined' && window.timeDelta !== null) {
+                    timeDeltaMs = Number(window.timeDelta) || 0;
+                }
+            } catch (e) {
+                timeDeltaMs = 0;
+            }
             return {
                 ready: Boolean(box) || mapped.length > 0,
                 rows: mapped,
+                time_delta_ms: timeDeltaMs,
             };
         }"""
     )
     if not isinstance(raw, dict):
-        return {"ready": False, "fleets": []}
+        return {"ready": False, "fleets": [], "time_delta_ms": 0}
     rows = raw.get("rows")
     if not isinstance(rows, list):
         rows = []
     fleets = [_normalize_row(item) for item in rows if isinstance(item, dict)]
-    return {"ready": bool(raw.get("ready")), "fleets": fleets}
+    return {
+        "ready": bool(raw.get("ready")),
+        "fleets": fleets,
+        "time_delta_ms": _to_int(raw.get("time_delta_ms"), 0),
+    }
+
+
+def parse_time_delta_ms_from_html(html: str) -> int:
+    """timeDelta z HTML eventlisty: serverMs - localMs."""
+    text = str(html or "")
+    hit = re.search(r"timeDelta\s*=\s*(-?\d+)\s*-", text)
+    if hit:
+        server_ms = _to_int(hit.group(1), 0)
+        if server_ms > 0:
+            return server_ms - int(time.time() * 1000)
+        return 0
+    hit = re.search(r"timeDelta\s*=\s*(-?\d+)", text)
+    if not hit:
+        return 0
+    return _to_int(hit.group(1), 0)
 
 
 def parse_event_fleets_from_html(html: str) -> list[dict[str, Any]]:

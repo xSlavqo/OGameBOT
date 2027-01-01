@@ -168,6 +168,7 @@ def _use_temp() -> Path:
         fleet_store._snapshot["fleets"] = []
         fleet_store._snapshot["updated_at"] = time.time()
         fleet_store._snapshot["source"] = "live"
+        fleet_store._snapshot["time_delta_ms"] = 0
     reset_continuous_fs_state()
     reset_hub_sweep_state()
     reset_alarm_fs_state()
@@ -960,6 +961,12 @@ def test_confirm_rejects_expo_leftovers_until_fs_fleet() -> None:
         sent = {"202": 93000, "203": 55000}
         assert fs_fleet_on_moon(leftover, EXPO, sent) is False
         assert fs_fleet_on_moon(fs_scan, EXPO, sent) is True
+        after_wave = {
+            "originPlanetId": EXPO,
+            "shipsOnPlanet": [{"id": 202, "number": 93609}, {"id": 203, "number": 20000}],
+        }
+        assert fs_fleet_on_moon(after_wave, EXPO, sent) is False
+        assert fs_fleet_on_moon(after_wave, EXPO, sent, {"203": 40000}) is True
 
         state = blank_cycle_state()
         state["phase"] = "landed"
@@ -1263,6 +1270,32 @@ def test_trip_memory_keeps_fs_flying_when_eventlist_misses() -> None:
         _restore_settings(snap)
 
 
+def test_landed_at_stays_while_waiting_confirm() -> None:
+    """Kolejne odświeżenie cyklu nie przesuwa landed_at — inaczej hub odrzuca świeży skan."""
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        landed_at = time.time() - 30
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["partner_id"] = NEAR
+        state["dest_id"] = NEAR
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = landed_at
+        state["ships_confirmed"] = False
+        state["window_open"] = False
+        cont_fs._save_state(state)
+        _set_fleets([])
+        refreshed = refresh_cycle_from_world()
+        assert refreshed["phase"] == "landed", refreshed
+        assert abs(float(refreshed.get("landed_at") or 0) - landed_at) < 0.01, refreshed
+    finally:
+        _restore_settings(snap)
+
+
 def test_missing_flight_scans_home_then_dest() -> None:
     """Gdy lot zniknie z listy, skan startu i celu działa mimo pamięci trasy."""
     from unittest.mock import MagicMock, patch
@@ -1304,7 +1337,7 @@ def test_missing_flight_scans_home_then_dest() -> None:
             patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
             patch(
                 "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
-                side_effect=lambda _page, moon_id: moon_id == NEAR,
+                side_effect=lambda _page, moon_id, **_kw: moon_id == NEAR,
             ),
         ):
             cont_fs._check_recalled_fs(None, state, EXPO)
@@ -1319,7 +1352,7 @@ def test_missing_flight_scans_home_then_dest() -> None:
             patch("backend.bot.game.fleet.continuous_fs.find_game_page", return_value=page),
             patch(
                 "backend.bot.game.fleet.continuous_fs.confirm_standing_on_moon",
-                side_effect=lambda _page, moon_id: moon_id == EXPO,
+                side_effect=lambda _page, moon_id, **_kw: moon_id == EXPO,
             ),
         ):
             cont_fs._check_recalled_fs(None, state, EXPO)
@@ -1345,6 +1378,192 @@ def test_missing_flight_scans_home_then_dest() -> None:
         still = cont_fs.cycle_state()
         assert still["phase"] == "flying", still
         assert still["dest_id"] == EXPO, still
+    finally:
+        _restore_settings(snap)
+
+
+def test_scan_before_game_arrival_is_rejected() -> None:
+    """Skan 3 s przed przylotem z gry jest odrzucony, skan 1 s po jest przyjęty."""
+    from backend.bot.game.account.freshness import hub_entry_fresh, scan_older_than_landing
+    from backend.bot.game.account.hub_queue import hub_stock
+    from backend.bot.game.account.hub_scan import save_from_fleet_scan, save_hub_bar
+    from backend.bot.game.account.store import load_account
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        fleet_store.remember_eventlist_time_delta(0)
+        landed_at = time.time()
+        early = landed_at - 3.0
+        late = landed_at + 1.0
+        assert scan_older_than_landing(early, landed_at) is True
+        assert scan_older_than_landing(late, landed_at) is False
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = landed_at
+        state["ships_confirmed"] = True
+        state["window_open"] = True
+        cont_fs._save_state(state)
+        save_hub_bar(EXPO, 100, 100, 100, at=landed_at - 40)
+        assert hub_entry_fresh(EXPO, early, what="kupka") is False
+        old = {
+            "originPlanetId": EXPO,
+            "metalOnPlanet": 238_125_000,
+            "crystalOnPlanet": 73_125_000,
+            "deuteriumOnPlanet": 61_927,
+            "scanned_at": early,
+        }
+        assert save_from_fleet_scan(old, EXPO, force=True, source="FS") is False
+        assert hub_entry_fresh(EXPO, late, what="kupka") is True
+        fresh = {
+            "originPlanetId": EXPO,
+            "metalOnPlanet": 1_216_092_554,
+            "crystalOnPlanet": 611_058_867,
+            "deuteriumOnPlanet": 524_893_817,
+            "scanned_at": late,
+        }
+        assert save_from_fleet_scan(fresh, EXPO, force=True, source="FS") is True
+        stock = hub_stock(
+            load_account(),
+            type("Hub", (), {"id": EXPO, "is_moon": True, "flying": False})(),
+        )
+        assert int(stock["metal"]) == 1_216_092_554
+    finally:
+        _restore_settings(snap)
+
+
+def test_plan_before_confirm_is_not_used() -> None:
+    """Plan policzony przed confirm nie idzie do dosyłu."""
+    from backend.bot.game.account.demand import (
+        demand_stale_reason,
+        load_planet_demand,
+        refresh_planet_demand,
+    )
+    from backend.bot.game.account.orchestrator import plan_for_readers
+    from backend.bot.game.account.store import load_account
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        now = time.time()
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = now - 20
+        state["ships_confirmed"] = False
+        state["confirmed_at"] = 0.0
+        cont_fs._save_state(state)
+        live = load_account()
+        refresh_planet_demand(live, trips=[], now=now - 5)
+        before = load_planet_demand()
+        assert float(before.get("computed_at") or 0) == now - 5
+
+        state["ships_confirmed"] = True
+        state["confirmed_at"] = now
+        state["window_open"] = True
+        cont_fs._save_state(state)
+        live = load_account()
+        reason = demand_stale_reason(load_planet_demand(), live)
+        assert reason in ("plan sprzed confirm", "wejście nowsze niż plik"), reason
+
+        called = {"n": 0}
+        real_plan = __import__(
+            "backend.bot.game.account.orchestrator", fromlist=["plan_account"]
+        ).plan_account
+
+        def _count(*args, **kwargs):
+            called["n"] += 1
+            return real_plan(*args, **kwargs)
+
+        from unittest.mock import patch
+
+        with patch("backend.bot.game.account.orchestrator.plan_account", side_effect=_count):
+            painted = plan_for_readers(live, who="dosył", trips=[], now=now + 1)
+        assert painted.get("dispatch") is not None
+        assert called["n"] >= 1
+    finally:
+        _restore_settings(snap)
+
+
+def test_rejected_pool_does_not_close_dispatch_window() -> None:
+    """Pula odrzucona jako stara nie oznacza dosyłu za skończony."""
+    from backend.bot.game.account.store import mutate_account
+    from backend.bot.game.fleet.continuous_fs import hub_dispatch_data_fresh, mark_dispatch_idle
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        landed_at = time.time()
+        state = blank_cycle_state()
+        state["phase"] = "landed"
+        state["standing_id"] = EXPO
+        state["sent_dest_id"] = EXPO
+        state["landed_at"] = landed_at
+        state["ships_confirmed"] = True
+        state["confirmed_at"] = landed_at
+        state["window_open"] = True
+        state["dispatch_idle"] = False
+        state["cargo_metal"] = 800_000_000
+        state["cargo_crystal"] = 200_000_000
+        state["cargo_deuterium"] = 50_000_000
+        state["cargo_source"] = "formularz"
+        cont_fs._save_state(state)
+
+        def _age_hub(account) -> None:
+            moon = account.moon(EXPO)
+            if moon is None:
+                return
+            moon.at = landed_at - 30
+            moon.scanned_at = landed_at - 30
+            moon.metal = 1_216_092_554
+            moon.crystal = 611_058_867
+            moon.deuterium = 524_893_817
+
+        mutate_account(_age_hub, save=True)
+        fresh, why = hub_dispatch_data_fresh()
+        assert fresh is False, why
+        mark_dispatch_idle()
+        after = cont_fs.cycle_state()
+        assert after.get("dispatch_idle") is False, after
+        assert dispatch_window_open() is True
+    finally:
+        _restore_settings(snap)
+
+
+def test_fs_waits_for_dispatch_until_idle_or_limit() -> None:
+    """FS nie odlatuje, dopóki dosył nie skończy okna. Po 5 min wolno lecieć."""
+    from backend.bot.game.fleet.continuous_fs import DISPATCH_WAIT_LIMIT_S, _can_depart
+
+    begin_test_settings()
+    snap = _save_settings()
+    try:
+        _use_temp()
+        _enable_continuous()
+        _set_fleets([])
+        now = time.time()
+        waiting = {
+            "phase": "landed",
+            "standing_id": NEAR,
+            "dispatch_idle": False,
+            "landed_at": now,
+        }
+        ok, why = _can_depart(waiting, EXPO)
+        assert ok is False, (ok, why)
+        assert why == "najpierw dosył", why
+
+        late = dict(waiting)
+        late["landed_at"] = now - DISPATCH_WAIT_LIMIT_S - 1
+        ok, why = _can_depart(late, EXPO)
+        assert ok is True, (ok, why)
     finally:
         _restore_settings(snap)
 
@@ -1410,6 +1629,11 @@ if __name__ == "__main__":
     test_expo_wait_only_when_fs_lands_on_expo_moon()
     test_old_scan_does_not_overwrite_hub_after_landing()
     test_trip_memory_keeps_fs_flying_when_eventlist_misses()
+    test_landed_at_stays_while_waiting_confirm()
     test_missing_flight_scans_home_then_dest()
+    test_scan_before_game_arrival_is_rejected()
+    test_plan_before_confirm_is_not_used()
+    test_rejected_pool_does_not_close_dispatch_window()
+    test_fs_waits_for_dispatch_until_idle_or_limit()
     test_empty_sent_ships_need_bigger_fleet_than_partner()
     print("test_continuous_fs: ok")
