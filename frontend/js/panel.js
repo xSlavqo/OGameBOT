@@ -8266,7 +8266,8 @@ function lfGatherHtml(planet) {
     return `<p class="planet-lf-gather">${escText(lfMissingText())}</p>`;
   }
   const st = lfQueueStatus(planet, planet.id, queueStatusCtx(store.api.account, planetsSchedule, store.api.dispatch));
-  const text = (st && (st.prefix || st.text)) || "—";
+  let text = String((st && (st.prefix || st.text)) || "—");
+  if (text.toLowerCase().startsWith("zbiera:")) text = text.slice(7).trim();
   return `<p class="planet-lf-gather"><b>FŻ zbiera:</b> ${escText(text)}</p>`;
 }
 

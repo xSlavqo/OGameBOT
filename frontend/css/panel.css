@@ -5207,6 +5207,14 @@ dd.alert {
   white-space: nowrap;
 }
 
+.planets-roi-setting[hidden],
+.planets-charts-section[hidden],
+.planet-object-detail[hidden],
+#planet-subtabs[hidden],
+.planet-subtab[hidden] {
+  display: none !important;
+}
+
 .planets-roi-setting input {
   width: 4.5rem;
   padding: 0.15rem 0.3rem;
