@@ -337,7 +337,7 @@ def build_expo_need(
     from backend.bot.game.expeditions.compose import wave_target_plan
     from backend.bot.game.expeditions.found import load_found, ships_with_labels
     from backend.bot.game.expeditions.top1 import effective_top1
-    from backend.bot.game.fleet.continuous_fs import cycle_state, estimate_wave_deut_info
+    from backend.bot.game.fleet.continuous_fs import estimate_wave_deut_info
 
     moment = time.time() if now is None else float(now)
     inputs = need_inputs(account)
@@ -371,11 +371,6 @@ def build_expo_need(
     wave_d = max(0, int(wave_d or 0))
     top1 = effective_top1()
     found = load_found()
-    fs_state = {}
-    try:
-        fs_state = cycle_state()
-    except Exception:
-        fs_state = {}
     moon = account.moon(moon_id) if moon_id and hasattr(account, "moon") else None
     moon_name = str(getattr(moon, "name", "") or moon_id)
     keep = gap.get("keep") or {}
@@ -423,11 +418,6 @@ def build_expo_need(
         "last_fs_depart_at": float(found.get("last_fs_depart_at") or 0),
         "last_fs_took": dict(found.get("last_fs_took") or {}),
         "last_fs_took_labels": ships_with_labels(found.get("last_fs_took") or {}),
-        "fs_phase": str(fs_state.get("phase") or ""),
-        "fs_eta": float(fs_state.get("eta") or 0),
-        "fs_landed_at": float(fs_state.get("landed_at") or 0),
-        "fs_dest_id": str(fs_state.get("dest_id") or fs_state.get("sent_dest_id") or ""),
-        "fs_standing_id": str(fs_state.get("standing_id") or ""),
         "hyperspace_tech": int(kw["hyperspace_tech"]),
         "player_class": str(kw["player_class"]),
         "economy_speed": float(kw["economy_speed"]),
@@ -594,4 +584,16 @@ def expo_panel_payload() -> dict[str, Any]:
     except Exception as exc:
         logger.debug("expo panel: %s", exc)
         data = load_expo_need()
-    return data if isinstance(data, dict) else {}
+    payload = dict(data) if isinstance(data, dict) else {}
+    try:
+        from backend.bot.game.fleet.continuous_fs import cycle_state
+
+        fs_state = cycle_state()
+    except Exception:
+        fs_state = {}
+    payload["fs_phase"] = str(fs_state.get("phase") or "")
+    payload["fs_eta"] = float(fs_state.get("eta") or 0)
+    payload["fs_landed_at"] = float(fs_state.get("landed_at") or 0)
+    payload["fs_dest_id"] = str(fs_state.get("dest_id") or fs_state.get("sent_dest_id") or "")
+    payload["fs_standing_id"] = str(fs_state.get("standing_id") or "")
+    return payload

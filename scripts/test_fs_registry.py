@@ -182,9 +182,12 @@ def test_registry_write_read_and_restart() -> None:
     disk = load_file(path)
     assert int(disk.get("ver") or 0) >= 1, disk
     assert float(disk.get("at") or 0) > 0, disk
-    lead = (disk.get("flights") or [None])[0]
-    assert lead and lead.get("fleet_id") == FLEET_ID, disk
-    assert lead.get("role") == "wiodący", lead
+    disk_roles = [str(row.get("role") or "") for row in (disk.get("flights") or [])]
+    assert "wiodący" not in disk_roles, disk
+    lead = saved.get("lead") or ((saved.get("flights") or [None])[0])
+    if not lead or lead.get("role") != "wiodący":
+        lead = next((row for row in (saved.get("flights") or []) if row.get("role") == "wiodący"), None)
+    assert lead and lead.get("fleet_id") == FLEET_ID, saved
     assert lead.get("status") == "flying", lead
     assert "002" in str(lead.get("dest_name") or ""), lead
     assert "005" in str(lead.get("origin_name") or ""), lead
@@ -192,20 +195,23 @@ def test_registry_write_read_and_restart() -> None:
     reg.reset_registry_memory()
     cont_fs._ram_state = {}
     store.reset_account_memory()
-    again = reg.load_registry()
-    assert again.get("lead_id") == FLEET_ID, again
-    assert (again.get("flights") or [{}])[0].get("status") == "flying", again
+    again = reg.sync_lead_from_cycle(cont_fs.cycle_state())
+    lead2 = next((row for row in (again.get("flights") or []) if row.get("role") == "wiodący"), None)
+    assert lead2 and lead2.get("fleet_id") == FLEET_ID, again
+    assert lead2.get("status") == "flying", lead2
     pos = again.get("position") or {}
     assert pos.get("phase") == "flying", pos
     assert str(pos.get("moon_id") or "") == EXPO, pos
     assert saved.get("lead_missing") is False
+    disk2 = load_file(path)
+    assert all(str(row.get("role") or "") == "zbiórka" for row in (disk2.get("flights") or [])), disk2
 
 
 def test_sync_depart_and_land() -> None:
     begin_test_settings()
     _use_temp(flying=True)
     flying = reg.sync_lead_from_cycle(cont_fs.cycle_state())
-    lead = (flying.get("flights") or [{}])[0]
+    lead = next((row for row in (flying.get("flights") or []) if row.get("role") == "wiodący"), {})
     assert lead.get("status") == "flying", lead
     assert flying.get("position", {}).get("moon_id") == EXPO, flying
 
@@ -213,7 +219,7 @@ def test_sync_depart_and_land() -> None:
     landed_state.update(_account_raw(flying=False)["continuous_fs_state"])
     cont_fs._ram_state = dict(landed_state)
     landed = reg.sync_lead_from_cycle(landed_state)
-    lead2 = (landed.get("flights") or [{}])[0]
+    lead2 = next((row for row in (landed.get("flights") or []) if row.get("role") == "wiodący"), {})
     assert lead2.get("status") == "standing", lead2
     assert lead2.get("dest_id") == EXPO, lead2
     pos = landed.get("position") or {}
@@ -245,7 +251,7 @@ def test_metal_eq_ships_and_cargo() -> None:
     begin_test_settings()
     _use_temp(flying=True)
     data = reg.sync_lead_from_cycle(cont_fs.cycle_state())
-    lead = (data.get("flights") or [{}])[0]
+    lead = next((row for row in (data.get("flights") or []) if row.get("role") == "wiodący"), {})
     assert float(lead.get("value_ships") or 0) > 0, lead
     assert float(lead.get("value_cargo") or 0) == reg.cargo_metal_eq(1_000_000, 500_000, 250_000)
     assert abs(float(lead.get("value_total") or 0) - (lead["value_ships"] + lead["value_cargo"])) < 1e-6
@@ -265,7 +271,7 @@ def test_eventlist_check_by_fleet_id() -> None:
         }
     ]
     data = reg.check_registry_on_eventlist(fleets)
-    lead = (data.get("flights") or [{}])[0]
+    lead = next((row for row in (data.get("flights") or []) if row.get("role") == "wiodący"), {})
     assert lead.get("fleet_id") == FLEET_ID, lead
     assert abs(float(lead.get("eta") or 0) - eta) < 1e-6, lead
     assert int(lead.get("cargo_deuterium") or 0) == 7, lead

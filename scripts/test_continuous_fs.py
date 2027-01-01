@@ -2367,6 +2367,7 @@ def test_restart_after_landing_continues_from_dest_moon() -> None:
         again = refresh_cycle_from_world()
         assert again["phase"] == "landed", again
         assert again["standing_id"] == NEAR, again
+        assert again["ships_confirmed"] is True, again
     finally:
         _restore_settings(snap)
 

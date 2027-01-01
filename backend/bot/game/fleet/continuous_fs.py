@@ -1433,14 +1433,13 @@ def _load_state() -> dict[str, Any]:
         file_state = copy_cycle_state(raw)
         if has_own_fs_cycle(file_state):
             _ram_state = file_state
-            _need_fresh_ships = True
-            _ram_state["ships_confirmed"] = False
+            # Po restarcie zostaw zapisane ships_confirmed — nie zeruj.
+            _need_fresh_ships = not bool(_ram_state.get("ships_confirmed"))
             return copy_cycle_state(_ram_state)
         if _ram_state:
             return copy_cycle_state(_ram_state)
         _ram_state = file_state
-        _need_fresh_ships = True
-        _ram_state["ships_confirmed"] = False
+        _need_fresh_ships = not bool(_ram_state.get("ships_confirmed"))
     except Exception:
         if not _ram_state:
             _ram_state = blank_cycle_state()
@@ -1463,13 +1462,13 @@ def _save_state(state: dict[str, Any]) -> None:
 
         mutate_account(_apply, save=True)
     except Exception as exc:
-        logger.debug("ciągły FS zapis stanu: %s", exc)
+        logger.error("ciągły FS zapis stanu: %s", exc)
     try:
         from backend.bot.game.fleet.fs_registry import sync_lead_from_cycle
 
         sync_lead_from_cycle(body)
     except Exception as exc:
-        logger.debug("ciągły FS rejestr: %s", exc)
+        logger.debug("ciągły FS rejestr zbiórki: %s", exc)
 
 
 def reset_continuous_fs_state() -> None:

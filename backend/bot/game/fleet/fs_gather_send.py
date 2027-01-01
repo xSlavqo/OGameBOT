@@ -669,16 +669,12 @@ def tick_fs_gather(context) -> None:
     from backend.bot.core.control import StopRequested, control
     from backend.bot.core.control.flags import STATE_RUNNING
     from backend.bot.game.account.store import load_account
-    from backend.bot.game.fleet.fs_registry import ROLE_LEAD, load_registry, sync_lead_from_cycle
+    from backend.bot.game.fleet.fs_registry import lead_from_cycle, sync_lead_from_cycle
 
     account = load_account()
     state = cycle_state()
-    registry = sync_lead_from_cycle(state, account)
-    lead = None
-    for row in registry.get("flights") or []:
-        if str(row.get("role") or "") == ROLE_LEAD:
-            lead = row
-            break
+    sync_lead_from_cycle(state, account)
+    lead = lead_from_cycle(state, account)
 
     _handle_landings(account)
     plan = build_gather_plan(account, lead, state)

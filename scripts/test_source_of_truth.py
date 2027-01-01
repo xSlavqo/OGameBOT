@@ -335,6 +335,79 @@ def test_send_paths_read_object() -> None:
     assert "except Exception:\n        pass" not in send_src.split("def scan_fleetdispatch")[1].split("def pack_transports")[0]
 
 
+def test_lead_fs_only_from_cycle() -> None:
+    """Wiodący FS na dysku nie siedzi w fs_registry; karta i need czytają cykl."""
+    begin_test_settings()
+    from backend.bot.game.fleet import continuous_fs as cont_fs
+    from backend.bot.game.fleet import fs_registry as reg
+    from backend.bot.game.expeditions.need import expo_panel_payload, refresh_expo_need
+
+    folder = Path(tempfile.mkdtemp(prefix="ogame-fs-cycle-"))
+    path = folder / "account.json"
+    now = time.time()
+    body = {
+        "player_name": "Tester",
+        "planets": {
+            PLANET_A: {
+                "id": PLANET_A,
+                "name": "Dom",
+                "galaxy": 1,
+                "system": 10,
+                "position": 8,
+                "buildings": {"1": 10},
+                "resources": {"metal": 50_000, "crystal": 40_000, "deuterium": 30_000, "energy": 50},
+                "ships": {"203": 10},
+                "temperature_max": 20,
+            }
+        },
+        "moons": {
+            MOON_A: {
+                "planet_id": MOON_A,
+                "name": "Dom (k)",
+                "coords": "1:10:8",
+                "parent_planet_id": PLANET_A,
+                "ships": {"203": 80},
+                "ships_at": now,
+            }
+        },
+        "continuous_fs_state": {
+            "phase": "flying",
+            "standing_id": MOON_A,
+            "partner_id": MOON_A,
+            "dest_id": MOON_A,
+            "sent_dest_id": MOON_A,
+            "fleet_id": "fs-lead-1",
+            "eta": now + 600,
+            "ships_confirmed": True,
+            "cargo_metal": 100,
+            "cargo_crystal": 50,
+            "cargo_deuterium": 25,
+        },
+    }
+    _write_json(path, body)
+    store.ACCOUNT_PATH = path
+    store.reset_account_memory()
+    cont_fs._ram_state = {}
+    reg.reset_registry_memory()
+    state = cont_fs.cycle_state()
+    assert state.get("ships_confirmed") is True, state
+    view = reg.sync_lead_from_cycle(state)
+    disk = json.loads((folder / "fs_registry.json").read_text(encoding="utf-8"))
+    roles = [str(row.get("role") or "") for row in (disk.get("flights") or [])]
+    assert "wiodący" not in roles, disk
+    lead = next((row for row in (view.get("flights") or []) if row.get("role") == "wiodący"), None)
+    assert lead and lead.get("fleet_id") == "fs-lead-1", view
+    card = reg.fs_card_payload()
+    assert (card.get("lead") or {}).get("fleet_id") == "fs-lead-1", card
+    live = store.load_account()
+    refresh_expo_need(live, now=now)
+    need_disk = json.loads((folder / "expo_need.json").read_text(encoding="utf-8"))
+    assert "fs_phase" not in need_disk, need_disk
+    payload = expo_panel_payload()
+    assert payload.get("fs_phase") == "flying", payload
+    assert abs(float(payload.get("fs_eta") or 0) - float(state.get("eta") or 0)) < 1.0, payload
+
+
 if __name__ == "__main__":
     test_decision_uses_object_not_scan()
     test_failed_save_blocks_click()
@@ -342,4 +415,5 @@ if __name__ == "__main__":
     test_resources_saved_together()
     test_dispatch_live_stock_from_object()
     test_send_paths_read_object()
+    test_lead_fs_only_from_cycle()
     print("ok")

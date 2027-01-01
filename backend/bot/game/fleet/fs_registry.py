@@ -1,8 +1,7 @@
 """
 Rejestr lotów FS: runtime/fs_registry.json.
 
-Jedno źródło prawdy dla karty FS. Wiodący lot czyta z continuous_fs_state
-i nie prowadzi własnej logiki wysyłki.
+Plik trzyma tylko loty zbiórki. Wiodący, faza i ETA zawsze z cycle_state().
 """
 
 from __future__ import annotations
@@ -159,11 +158,16 @@ def copy_registry(raw: Any) -> dict[str, Any]:
     data["position"] = copy_position(raw.get("position"))
     flights = []
     for item in raw.get("flights") or []:
-        if isinstance(item, dict):
-            flights.append(copy_flight(item))
+        if not isinstance(item, dict):
+            continue
+        row = copy_flight(item)
+        if str(row.get("role") or "") != ROLE_GATHER:
+            continue
+        flights.append(row)
     data["flights"] = flights
-    if data["flights"] and not data["lead_missing"]:
-        data["lead_missing"] = False
+    data["lead_missing"] = True
+    data["lead_id"] = ""
+    data["position"] = blank_position()
     try:
         from backend.bot.game.fleet.fs_lead import copy_search
 
@@ -344,7 +348,7 @@ def sync_lead_from_cycle(
     *,
     fleets: list | None = None,
 ) -> dict[str, Any]:
-    """Zapis rejestru z continuous_fs_state. Loty zbiórki zostają na później."""
+    """Rejestr trzyma tylko zbiórkę. Wiodący zawsze z cycle_state()."""
     from backend.bot.game.fleet.continuous_fs import copy_cycle_state, cycle_state
 
     st = copy_cycle_state(state) if state is not None else copy_cycle_state(cycle_state())
@@ -357,27 +361,34 @@ def sync_lead_from_cycle(
         except Exception:
             acc = None
     prev = load_registry()
-    lead = lead_from_cycle(st, acc)
-    if lead is not None and fleets is not None:
-        lead = _refresh_lead_from_eventlist(lead, fleets)
-    flights = []
-    if lead is not None:
-        flights.append(lead)
-    flights.extend(_keep_gather_flights(prev))
+    gather = _keep_gather_flights(prev)
     body = {
-        "lead_missing": lead is None,
-        "lead_id": str((lead or {}).get("fleet_id") or ""),
-        "position": position_from_cycle(st, acc) if lead is not None else blank_position(),
-        "flights": flights,
+        "lead_missing": True,
+        "lead_id": "",
+        "position": blank_position(),
+        "flights": gather,
         "ver": prev.get("ver") or 0,
         "at": prev.get("at") or 0,
         "lead_search": prev.get("lead_search") or {},
     }
     try:
-        return save_registry(body)
+        saved = save_registry(body)
     except Exception as exc:
         logger.debug("zapis fs_registry: %s", exc)
-        return copy_registry(body)
+        saved = copy_registry(body)
+    lead = lead_from_cycle(st, acc)
+    if lead is not None and fleets is not None:
+        lead = _refresh_lead_from_eventlist(lead, fleets)
+    view = dict(saved)
+    view["lead_missing"] = lead is None
+    view["lead_id"] = str((lead or {}).get("fleet_id") or "")
+    view["position"] = position_from_cycle(st, acc) if lead is not None else blank_position()
+    flights = []
+    if lead is not None:
+        flights.append(lead)
+    flights.extend(gather)
+    view["flights"] = flights
+    return view
 
 
 def _fleet_by_id(fleets: list | None, fleet_id: str) -> dict[str, Any] | None:
@@ -432,30 +443,28 @@ def check_registry_on_eventlist(fleets: list | None = None) -> dict[str, Any]:
         except Exception:
             live = []
     data = load_registry()
-    lead_id = str(data.get("lead_id") or "")
-    found = _fleet_by_id(live, lead_id)
+    state = {}
+    try:
+        from backend.bot.game.fleet.continuous_fs import cycle_state
+
+        state = cycle_state()
+        lead = lead_from_cycle(state)
+    except Exception:
+        lead = None
+    view = dict(data)
+    gather = _keep_gather_flights(data)
     flights = []
-    changed = False
-    for row in data.get("flights") or []:
-        item = copy_flight(row)
-        if str(item.get("role") or "") == ROLE_LEAD and found is not None:
-            item = _refresh_lead_from_eventlist(item, live)
-            changed = True
-        flights.append(item)
-    if changed:
-        data["flights"] = flights
+    if lead is not None:
+        found = _fleet_by_id(live, str(lead.get("fleet_id") or ""))
         if found is not None:
-            pos = copy_position(data.get("position"))
-            arrive = float(found.get("arrival_time") or found.get("eta") or 0)
-            if arrive > 0:
-                pos["phase"] = STATUS_FLYING
-                pos["eta"] = arrive
-            data["position"] = pos
-        try:
-            return save_registry(data)
-        except Exception as exc:
-            logger.debug("fs_registry po eventliście: %s", exc)
-    return data
+            lead = _refresh_lead_from_eventlist(lead, live)
+        flights.append(lead)
+        view["lead_missing"] = False
+        view["lead_id"] = str(lead.get("fleet_id") or "")
+        view["position"] = position_from_cycle(state)
+    flights.extend(gather)
+    view["flights"] = flights
+    return view
 
 
 def boot_fs_registry() -> dict[str, Any]:
@@ -1063,11 +1072,8 @@ def fs_card_payload() -> dict[str, Any]:
     except Exception:
         state = {}
     registry = sync_lead_from_cycle(state, account)
-    lead = None
-    for row in registry.get("flights") or []:
-        if str(row.get("role") or "") == ROLE_LEAD:
-            lead = row
-            break
+    lead = lead_from_cycle(state, account)
+    gather = _keep_gather_flights(registry)
     expo_id = expo_moon_id(settings, account) if account is not None else str(
         getattr(settings, "continuous_fs_expo_moon_id", "") or ""
     )
@@ -1110,8 +1116,8 @@ def fs_card_payload() -> dict[str, Any]:
         "lead_pick_reason": str(search_fields.get("lead_pick_reason") or ""),
         "lead_candidates": list(search_fields.get("lead_candidates") or []),
         "lead": lead,
-        "position": registry.get("position") or blank_position(),
-        "flights": list(registry.get("flights") or []),
+        "position": position_from_cycle(state, account) if lead is not None else blank_position(),
+        "flights": ([lead] if lead is not None else []) + gather,
         "account_value": account_value,
         "lead_value_pct": pct,
         "next_flight": _next_flight_plan(account, state, lead),
