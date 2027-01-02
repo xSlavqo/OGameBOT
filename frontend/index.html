@@ -179,11 +179,17 @@
               <p class="fleets-empty">Wybierz planetę</p>
             </div>
           </div>
-          <label id="planet-nanite-setting" class="planets-roi-setting" hidden title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
-            Nanity gdy eko &gt;
-            <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
-            min
-          </label>
+          <div id="planet-roi-settings" class="planets-roi-settings" hidden>
+            <label id="planet-nanite-setting" class="planets-roi-setting" title="ROI: nanity, gdy czas następnej kopalni przekracza ten próg. 0 = tylko spłata.">
+              Nanity gdy eko &gt;
+              <input type="number" data-setting="roi_nanite_eco_min_m" min="0" max="10080" step="1" />
+              min
+            </label>
+            <label id="planet-eco-roi-setting" class="planets-roi-setting" title="Następny poziom kopalni wchodzi do planu tylko gdy zwrot w dniach nie przekracza tego sufitu.">
+              Sufit zwrotu kopalń [dni]
+              <input type="number" data-setting="eco_roi_max_days" min="0" max="3650" step="1" />
+            </label>
+          </div>
           <section class="planets-charts-section planets-panel" id="planets-plan-section" aria-label="Wykresy" hidden>
             <header class="settings-head pane-head">
               <h2 id="planets-title">Plan budów</h2>

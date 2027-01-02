@@ -837,6 +837,29 @@ def clamp_nanite_eco_min_m(value: Any, default: int = _NANITE_ECO_MIN_DEFAULT) -
     return max(0, min(7 * 24 * 60, minutes))
 
 
+def clamp_eco_roi_max_days(value: Any, default: int = 60) -> int:
+    """Sufit zwrotu kopalń w dniach: 0…3650."""
+    try:
+        days = int(float(value))
+    except (TypeError, ValueError):
+        days = int(default)
+    return max(0, min(3650, days))
+
+
+def roi_days(hours: float) -> float:
+    """Godziny ROI → dni zwrotu."""
+    if hours == float("inf"):
+        return float("inf")
+    return float(hours) / 24.0
+
+
+def mine_over_roi_cap(hours: float, max_days: int | None) -> bool:
+    """True gdy zwrot następnego poziomu przekracza sufit. None = bez sufitu."""
+    if max_days is None:
+        return False
+    return roi_days(hours) > float(max_days) + 1e-12
+
+
 def _eco_building_seconds(mine: dict[str, Any] | None) -> int:
     """Czas samej kopalni w pakiecie (bez satelit)."""
     if not mine:
@@ -865,6 +888,7 @@ def _best_mine_roi(
     item_boosts: tuple[float, float, float],
     lifeform: tuple[float, float, float],
     item_id: int | None = None,
+    eco_roi_max_days: int | None = None,
 ) -> dict[str, Any] | None:
     """Kopalnia z największą dziurą 3:2:1 (albo wskazana) — do schematu i fabryk."""
     hourly_kw = dict(
@@ -894,6 +918,8 @@ def _best_mine_roi(
             **hourly_kw,
         )
         if row is None or row["hours"] == float("inf"):
+            continue
+        if mine_over_roi_cap(float(row["hours"]), eco_roi_max_days):
             continue
         row = dict(row)
         row["deficit"] = float(deficits[int(mid) - 1])
@@ -926,6 +952,7 @@ def _facility_speed_candidate(
     alliance_merchant: bool,
     item_boosts: tuple[float, float, float],
     lifeform: tuple[float, float, float],
+    eco_roi_max_days: int | None = None,
 ) -> dict[str, Any] | None:
     """
     +1 robotów / nanitów opłaca się, gdy:
@@ -968,6 +995,7 @@ def _facility_speed_candidate(
         item_boosts=item_boosts,
         lifeform=lifeform,
         item_id=int(mine["item_id"]),
+        eco_roi_max_days=eco_roi_max_days,
     )
     if after is None:
         return None
@@ -1094,6 +1122,7 @@ def _pick_speed_facility(
     alliance_merchant: bool,
     item_boosts: tuple[float, float, float],
     lifeform: tuple[float, float, float],
+    eco_roi_max_days: int | None = None,
 ) -> dict[str, Any] | None:
     """+1 nanitów: twardo gdy eko > próg min, inaczej test spłaty."""
     robots_lvl = int(levels.get(_ROBOTS, 0))
@@ -1115,6 +1144,7 @@ def _pick_speed_facility(
         alliance_merchant=alliance_merchant,
         item_boosts=item_boosts,
         lifeform=lifeform,
+        eco_roi_max_days=eco_roi_max_days,
     )
     if mine is None:
         return None
@@ -1142,6 +1172,7 @@ def _pick_speed_facility(
         alliance_merchant=alliance_merchant,
         item_boosts=item_boosts,
         lifeform=lifeform,
+        eco_roi_max_days=eco_roi_max_days,
     )
 
 
@@ -1164,6 +1195,7 @@ def best_scheme(
     lifeform: tuple[float, float, float] = (0.0, 0.0, 0.0),
     computer_tech: int = 0,
     nanite_eco_min_m: int = _NANITE_ECO_MIN_DEFAULT,
+    eco_roi_max_days: int | None = None,
     limit: int = _SCHEME_LIMIT,
 ) -> dict[str, Any]:
     """
@@ -1203,6 +1235,9 @@ def best_scheme(
         if _level(state, 3) >= 1:
             return True
         if not _pending_costs_deut(pending):
+            return True
+        deut_roi = upgrade_roi(state, 3, **{**roi_kw, "sats": sats_n})
+        if deut_roi is not None and mine_over_roi_cap(float(deut_roi["hours"]), eco_roi_max_days):
             return True
         room = limit - len(steps)
         if room < 1:
@@ -1324,6 +1359,7 @@ def best_scheme(
                 alliance_merchant=alliance_merchant,
                 item_boosts=item_boosts,
                 lifeform=lifeform,
+                eco_roi_max_days=eco_roi_max_days,
             )
             if fac is not None:
                 step = fac["steps"][0]
@@ -1364,6 +1400,7 @@ def best_scheme(
                 alliance_merchant=alliance_merchant,
                 item_boosts=item_boosts,
                 lifeform=lifeform,
+                eco_roi_max_days=eco_roi_max_days,
             )
         else:
             for item_id in candidates:
@@ -1371,6 +1408,8 @@ def best_scheme(
                     continue
                 row = upgrade_roi(state, item_id, **{**roi_kw, "sats": sats_n})
                 if row is None or row["hours"] == float("inf"):
+                    continue
+                if item_id in _MINES and mine_over_roi_cap(float(row["hours"]), eco_roi_max_days):
                     continue
                 if best is None or row["hours"] < best["hours"] - 1e-9 or (
                     abs(row["hours"] - best["hours"]) <= 1e-9 and row["item_id"] < best["item_id"]
@@ -1474,6 +1513,7 @@ def scheme_from_planet(
         ),
         computer_tech=account.research(108),
         nanite_eco_min_m=clamp_nanite_eco_min_m(bot_settings.roi_nanite_eco_min_m),
+        eco_roi_max_days=clamp_eco_roi_max_days(bot_settings.eco_roi_max_days),
         limit=limit,
     )
     # Oś buduje planer (zegar). Magazyny z ROI nie sterują schedule.

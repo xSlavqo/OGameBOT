@@ -51,6 +51,13 @@ def _nanite_eco_min_m() -> int:
     return clamp_nanite_eco_min_m(settings.roi_nanite_eco_min_m)
 
 
+def _eco_roi_max_days() -> int:
+    from backend.bot.core.state.settings import settings
+    from backend.bot.game.calc.roi import clamp_eco_roi_max_days
+
+    return clamp_eco_roi_max_days(settings.eco_roi_max_days)
+
+
 def _levels(planet: Planet) -> dict[int, int]:
     out: dict[int, int] = {}
     for key, value in planet.buildings.items():
@@ -116,6 +123,7 @@ def _roi_kw(planet: Planet) -> dict[str, Any]:
         ),
         computer_tech=account.research(108),
         nanite_eco_min_m=_nanite_eco_min_m(),
+        eco_roi_max_days=_eco_roi_max_days(),
         # Pełny pierwszy pakiet (energia + kopalnia); nie ucinamy limitem 1.
         limit=10,
     )

@@ -393,7 +393,10 @@ def _live_eco_candidate(
         return dict(unpaid[unpaid_i]), []
     short = storage_hours_short(caps, rates)
     if short:
-        return _mag_candidate(levels, int(short[0]), speed), []
+        from backend.bot.game.account.eco_roi import planet_allows_storage
+
+        if planet_allows_storage(planet):
+            return _mag_candidate(levels, int(short[0]), speed), []
     from backend.bot.game.account.planner import _goal_pack, roi_next_pack
 
     pack = _goal_pack(planet, levels, now)

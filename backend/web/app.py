@@ -285,6 +285,12 @@ def create_app(runner: Any) -> FastAPI:
         except Exception:
             data["planet_panel"] = {}
             data["moon_panel"] = {}
+        try:
+            from backend.bot.game.account.eco_roi import attach_mines_max
+
+            attach_mines_max(data, live)
+        except Exception:
+            pass
         return data
 
     @app.get("/api/account/timeline")

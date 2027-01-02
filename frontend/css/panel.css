@@ -5212,16 +5212,25 @@ dd.alert {
   font-size: 0.86rem;
 }
 
+.planets-roi-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.1rem;
+  margin: 0.35rem 0 0.55rem;
+}
+
 .planets-roi-setting {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  margin: 0.35rem 0 0.55rem;
+  margin: 0;
   font-size: 0.78rem;
   color: var(--muted);
   white-space: nowrap;
 }
 
+.planets-roi-settings[hidden],
 .planets-roi-setting[hidden],
 .planets-charts-section[hidden],
 .planet-object-detail[hidden],
@@ -6167,6 +6176,18 @@ body {
 .plan-row.kind-gap, .plan-row.kind-merged { border-style: dashed; color: #9aa6b8; background: rgba(40,46,58,0.45); }
 .plan-row.kind-running { border-left: 3px solid #4fb3ff; }
 .plan-row.kind-dispatch { border-left: 3px solid #2fe0b4; }
+.plan-row.kind-skip { color: #8b93a3; background: rgba(40,46,58,0.45); border-style: dashed; }
+.mines-max-chip {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.04rem 0.4rem;
+  border: 1px solid #6b7280;
+  border-radius: 999px;
+  color: #c5cdd8;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
 .plan-progress { height: 4px; margin-top: 0.22rem; background: #1a2330; border-radius: 99px; overflow: hidden; }
 .plan-progress i { display: block; height: 100%; background: #4fb3ff; }
 .plan-impact { margin-top: 0.18rem; color: #3ddc84; font-size: 0.7rem; }

@@ -26,6 +26,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "auto_research_max_levels",
     "autobuild_paused_planets",
     "roi_nanite_eco_min_m",
+    "eco_roi_max_days",
     "expedition_slots_limit",
     "expedition_resend_min_m",
     "expedition_resend_max_m",
@@ -107,6 +108,12 @@ def _roi_nanite_eco_min_m() -> int:
     return clamp_nanite_eco_min_m(settings.roi_nanite_eco_min_m)
 
 
+def _eco_roi_max_days() -> int:
+    from backend.bot.game.calc.roi import clamp_eco_roi_max_days
+
+    return clamp_eco_roi_max_days(settings.eco_roi_max_days)
+
+
 def get_settings_payload() -> dict[str, Any]:
     from backend.bot.game.expeditions.compose import resolve_ship_modes, ship_catalog
 
@@ -135,6 +142,7 @@ def get_settings_payload() -> dict[str, Any]:
         "auto_research_max_levels": _auto_research_levels_payload(),
         "msbn_cap": _msbn_cap_payload(),
         "roi_nanite_eco_min_m": _roi_nanite_eco_min_m(),
+        "eco_roi_max_days": _eco_roi_max_days(),
         "autobuild_paused_planets": [
             str(x) for x in (settings.autobuild_paused_planets or []) if str(x).strip()
         ],
@@ -273,6 +281,11 @@ def _apply_one(key: str, raw: Any) -> None:
         from backend.bot.game.calc.roi import clamp_nanite_eco_min_m
 
         settings.roi_nanite_eco_min_m = clamp_nanite_eco_min_m(raw)
+        return
+    if key == "eco_roi_max_days":
+        from backend.bot.game.calc.roi import clamp_eco_roi_max_days
+
+        settings.eco_roi_max_days = clamp_eco_roi_max_days(raw)
         return
     if key == "autobuild_paused_planets":
         ids: list[str] = []

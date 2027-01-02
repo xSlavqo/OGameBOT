@@ -6420,6 +6420,7 @@ function renderPlanListFromApi(plan) {
         what = dispatchRowBodyHtml(row.dispatch, row.what);
       }
       if (kind === "gap") what = escText(row.gap_reason || row.what || "przerwa");
+      if (kind === "skip") what = escText((row.what || "") + " — " + (row.remain_why || row.why || "ponad sufitem zwrotu"));
       const progress =
         kind === "running" && row.progress != null
           ? `<div class="plan-progress"><i style="width:${Math.round(Number(row.progress) * 100)}%"></i></div>`
@@ -7087,7 +7088,9 @@ function planetDetailHtml(planet, isGlobal) {
   return (
     `<article class="planet-detail">` +
     `<h3 class="planet-detail-head">` +
-    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span>${
+      planet.mines_max ? ' <span class="mines-max-chip">kopalnie MAX</span>' : ""
+    }</span>` +
     chartsLfSwitchHtml() +
     `</h3>` +
     timelineStackHtml(note) +
@@ -8226,8 +8229,8 @@ function syncPlanetSubtabChrome() {
       else btn.hidden = false;
     });
   }
-  const nanite = document.getElementById("planet-nanite-setting");
-  if (nanite) nanite.hidden = moon || all || planetSubtab !== "build";
+  const roiSettings = document.getElementById("planet-roi-settings");
+  if (roiSettings) roiSettings.hidden = moon || all || planetSubtab !== "build";
   const plan = document.getElementById("planets-plan-section");
   if (plan) plan.hidden = !(all || (!moon && (planetSubtab === "build" || planetSubtab === "lf")));
   const detail = document.getElementById("planet-object-detail");
@@ -8332,7 +8335,9 @@ function planetBuildHtml(planet) {
   return (
     `<article class="planet-detail object-detail">` +
     `<h3 class="planet-detail-head">` +
-    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span></span>` +
+    `<span>${escText(planet.name || "?")} <span class="muted">[${escText(coords)}]</span>${
+      planet.mines_max ? ' <span class="mines-max-chip">kopalnie MAX</span>' : ""
+    }</span>` +
     `<label class="planet-build-switch" title="Plan liczy się dalej; wyłączone = bez dodawania do kolejki">` +
     `<input type="checkbox" data-planet-build="${escText(planet.id)}"${buildOn ? " checked" : ""} />` +
     `Budowa` +
@@ -9858,6 +9863,7 @@ function rightRailSignature(planets, account) {
         build.busy ? "1" : "0",
         build.name,
         flight ? "1" : "0",
+        acc && acc.mines_max ? "1" : "0",
       ].join(":");
     })
     .join("|");
@@ -9933,7 +9939,9 @@ function renderRightPlanetsRail(planetsData, account) {
           `<button type="button" class="right-planet-main" data-rail-planet="${esc(pid)}">` +
           img +
           `<span class="right-planet-meta">` +
-          `<span class="right-planet-name">${esc(p.name || "?")}</span>` +
+          `<span class="right-planet-name">${esc(p.name || "?")}${
+            acc && acc.mines_max ? ' <span class="mines-max-chip">kopalnie MAX</span>' : ""
+          }</span>` +
           `<span class="right-planet-coords">[${esc(p.coords || "?")}]</span>` +
           `</span></button>` +
           moonHtml +

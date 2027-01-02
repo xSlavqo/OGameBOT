@@ -49,7 +49,13 @@ from backend.bot.game.account.timeline import (
 )
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, UNITS
-from backend.bot.game.account.planner import _nanite_eco_min_m, blocker_for, plan_orders, roi_next_pack
+from backend.bot.game.account.planner import (
+    _eco_roi_max_days,
+    _nanite_eco_min_m,
+    blocker_for,
+    plan_orders,
+    roi_next_pack,
+)
 from backend.bot.game.calc.production import storage_upgrade_caps
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR
@@ -60,7 +66,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v37_sats_by_step_id"
+_SCHED_LOGIC = "build_seq_v38_eco_roi_cap"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -503,6 +509,9 @@ def _scheme_fingerprint(planet: Planet, limit: int, now: float | None = None) ->
             str(account.research(113)),
             str(account.research(108)),
             str(_nanite_eco_min_m()),
+            str(_eco_roi_max_days()),
+            str(planet.item_boost),
+            str(planet.lifeform),
             str(account.officer("geologist")),
             str(account.commanding_staff),
             str(account.player_class),
@@ -1771,6 +1780,18 @@ def schedule_scheme(
         include_research=bool(axis.get("include_research")),
     )
 
+    mines_max = False
+    skipped = {}
+    try:
+        from backend.bot.game.account.eco_roi import note_planet_eco_roi
+
+        note = note_planet_eco_roi(planet, all_orders)
+        mines_max = bool(note.get("mines_max"))
+        skipped = note.get("skipped") or {}
+    except Exception:
+        mines_max = False
+        skipped = {}
+
     return {
         "planet_id": planet.id,
         "name": planet.name,
@@ -1799,6 +1820,8 @@ def schedule_scheme(
         "hourly": painted["hourly"],
         "effective": painted["effective"],
         "frozen_queue": planet.frozen_queue_cost(),
+        "mines_max": mines_max,
+        "eco_roi_skipped": skipped,
     }
 
 

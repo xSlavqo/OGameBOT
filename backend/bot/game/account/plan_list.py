@@ -811,6 +811,14 @@ def build_plan_list(
         if end is not None:
             plan_until = end if plan_until is None else max(plan_until, end)
 
+    if planet is not None:
+        try:
+            from backend.bot.game.account.eco_roi import skip_plan_rows
+
+            rows.extend(skip_plan_rows(planet))
+        except Exception:
+            pass
+
     return {
         "summary": {
             "flying": flying_n,

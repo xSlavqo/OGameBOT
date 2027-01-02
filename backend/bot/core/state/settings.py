@@ -66,6 +66,8 @@ _DEFAULTS: dict[str, Any] = {
     },
     # ROI: nanity twardo, gdy czas następnej kopalni > N minut (0 = tylko spłata)
     "roi_nanite_eco_min_m": 300,
+    # Sufit zwrotu kopalń w dniach: następny poziom tylko gdy zwrot ≤ N
+    "eco_roi_max_days": 60,
     # Oś: krok „czeka na dosył”, gdy planeta sama nie uzbiera w tylu godzinach
     "axis_wait_dosyl_h": 48,
     # Id planet: plan się liczy, bot nie dodaje do kolejki.
