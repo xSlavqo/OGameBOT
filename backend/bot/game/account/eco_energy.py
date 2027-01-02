@@ -139,9 +139,14 @@ def energy_after_builds(planet: Any, clicking: list[dict[str, Any]] | None = Non
 
 
 def pending_sat_count(planet: Any) -> int:
+    live = 0
     if hasattr(planet, "pending_sats"):
-        return max(0, int(planet.pending_sats() or 0))
-    return 0
+        live = max(0, int(planet.pending_sats() or 0))
+    held = 0
+    if hasattr(planet, "held_sats"):
+        held = max(0, int(planet.held_sats() or 0))
+    # Kolejka i otwarte zamówienie to ta sama paczka — nie sumuj drugi raz.
+    return max(live, held)
 
 
 def sats_needed_for_balance(after: int, per: int, pending: int = 0) -> int:
@@ -206,6 +211,8 @@ def energy_log_line(
     clicking: list[dict[str, Any]] | None = None,
     sat_qty: int = 0,
 ) -> str:
+    from datetime import datetime
+
     from backend.bot.game.account.place_names import planet_label
 
     name = planet_label(planet) or str(getattr(planet, "id", "") or "")
@@ -213,10 +220,13 @@ def energy_log_line(
     after = energy_after_builds(planet, clicking)
     per = sat_energy_each(planet)
     pending = pending_sat_count(planet)
-    balance = int(after) + (max(0, int(sat_qty)) + pending) * per
+    hole = max(0, -int(after) - pending * per)
+    bar_at = float(getattr(planet, "bar_at", 0) or 0)
+    fresh = datetime.fromtimestamp(bar_at).strftime("%H:%M") if bar_at > 0 else "—"
     return (
-        f"Energia {name}: pasek {fmt_energy(bar)}, po budowach {fmt_energy(after)}, "
-        f"satelity +{fmt_num(int(sat_qty))} (po {fmt_num(per)}) → bilans {fmt_energy(balance)}"
+        f"Energia {name}: pasek {fmt_energy(bar)} (świeży {fresh}), "
+        f"w zamówieniu {fmt_num(pending)}, brak {fmt_num(hole)} → "
+        f"satelity +{fmt_num(int(sat_qty))} (po {fmt_num(per)})"
     )
 
 

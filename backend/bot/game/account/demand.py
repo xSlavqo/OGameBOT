@@ -107,9 +107,8 @@ def _merge_eco_sats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     buildings = [stamp_eco_step(dict(row)) for row in rows if not _is_sat_step(row)]
     ships = [stamp_eco_step(dict(row)) for row in rows if _is_sat_step(row)]
-    unused = list(ships)
-    leftover_plain = [sat for sat in unused if not eco_step_id(sat)]
-    unused = [sat for sat in unused if eco_step_id(sat)]
+    unused = [sat for sat in ships if eco_step_id(sat)]
+    leftover_plain = [sat for sat in ships if not eco_step_id(sat)]
     out: list[dict[str, Any]] = []
     for building in buildings:
         group: list[dict[str, Any]] = []
@@ -120,8 +119,6 @@ def _merge_eco_sats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             else:
                 keep.append(sat)
         unused = keep
-        if not group and leftover_plain and _int(building.get("item_id")) in _MINE_IDS:
-            group.append(leftover_plain.pop(0))
         out.append(_merge_sat_into(building, group) if group else building)
     out.extend(unused)
     out.extend(leftover_plain)
@@ -145,13 +142,7 @@ def window_steps(steps: list[dict[str, Any]], window_s: int = _WINDOW_S) -> list
         out.append(row)
         total += max(1, _int(row.get("seconds"), 1))
         i += 1
-        while i < len(rows) and _is_sat_step(rows[i]) and (
-            _sat_belongs(row, rows[i])
-            or (
-                not str(rows[i].get("step_id") or rows[i].get("for_step") or "").strip()
-                and _int(row.get("item_id")) in _MINE_IDS
-            )
-        ):
+        while i < len(rows) and _is_sat_step(rows[i]) and _sat_belongs(row, rows[i]):
             out.append(dict(rows[i]))
             i += 1
         if total >= need:

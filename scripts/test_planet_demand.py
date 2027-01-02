@@ -341,6 +341,7 @@ def test_long_mine_pack_includes_sats() -> None:
                 "wait_for": "czeka na dosył",
                 "label": "Kopalnia kryształu 34",
                 "name": "Kopalnia kryształu",
+                "step_id": "eco:2:34",
             }
         ],
         "shipyard": [
@@ -353,6 +354,8 @@ def test_long_mine_pack_includes_sats() -> None:
                 "deuterium": 17_000,
                 "seconds": 68,
                 "start_at": None,
+                "step_id": "eco:2:34",
+                "for_step": "eco:2:34",
                 "label": "Satelita słoneczny ×34",
             }
         ],

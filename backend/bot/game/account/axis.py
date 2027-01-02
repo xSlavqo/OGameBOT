@@ -252,10 +252,6 @@ def _pair_sats(
 
     unused = [stamp_eco_step(dict(sat)) for sat in ships]
     paired: list[list[dict[str, Any]]] = []
-    leftover_plain: list[dict[str, Any]] = []
-    for sat in unused:
-        if not eco_step_id(sat):
-            leftover_plain.append(sat)
     unused = [sat for sat in unused if eco_step_id(sat)]
     for building in buildings:
         building = stamp_eco_step(dict(building))
@@ -267,8 +263,6 @@ def _pair_sats(
             else:
                 keep.append(sat)
         unused = keep
-        if not group and leftover_plain and _int(building.get("item_id")) in (1, 2, 3):
-            group.append(leftover_plain.pop(0))
         paired.append(group)
     return paired
 

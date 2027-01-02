@@ -166,6 +166,9 @@ class Planet:
         self.storage: dict[str, int] = {}
         self.build_queue = _queue_rows(raw.get("build_queue"))
         self.ship_queue = _ship_queue_rows(raw.get("ship_queue"))
+        # Zamówione satelity: w bilansie do świeżego paska po końcu całej paczki.
+        self.sat_hold_qty = max(0, _int(raw.get("sat_hold_qty")))
+        self.sat_hold_until = _float(raw.get("sat_hold_until"))
         self.resources_at = _float(raw.get("resources_at"))
         # Ostatni sync paska tej planety — dolot sprzed tej chwili już siedzi w kupce.
         self.bar_at = _float(raw.get("bar_at"))
@@ -233,36 +236,62 @@ class Planet:
         self.recalc()
 
     def drop_stale_ship_queue(self, now: float | None = None) -> None:
-        """Kolejka stoczni bez żadnego timera (start=0, end=0) to stary skan."""
+        """Wyrzuć wpisy z końcem w przeszłości. start>0 po końcu to stary skan, nie żywa kolejka."""
         rows = list(self.ship_queue or [])
         if not rows:
             return
         moment = time.time() if now is None else float(now)
+        live_timer = any(float(row.get("end") or 0) > moment for row in rows)
+        kept: list[dict[str, Any]] = []
         for row in rows:
             end = float(row.get("end") or 0)
-            start = float(row.get("start") or 0)
-            if end > moment or start > 0:
-                return
-        self.ship_queue = []
+            if end > moment:
+                kept.append(row)
+            elif end <= 0 and live_timer:
+                # Czeka za inną produkcją — własnego końca jeszcze nie ma.
+                kept.append(row)
+        self.ship_queue = kept
 
     def pending_sats(self) -> int:
-        """Satelity w kolejce stoczni (jeszcze nie na orbicie), także za inną produkcją."""
+        """Satelity w kolejce stoczni tylko gdy koniec jest w przyszłości (albo czekają za żywym timerem)."""
         rows = list(self.ship_queue or [])
-        live = False
         now = time.time()
-        for row in rows:
-            end = float(row.get("end") or 0)
-            start = float(row.get("start") or 0)
-            if end > now or start > 0:
-                live = True
-                break
-        if not live:
-            return 0
+        live_timer = any(float(row.get("end") or 0) > now for row in rows)
         total = 0
         for row in rows:
-            if int(row.get("id") or 0) == 212:
+            if int(row.get("id") or 0) != 212:
+                continue
+            end = float(row.get("end") or 0)
+            if end > now or (end <= 0 and live_timer):
                 total += max(0, int(row.get("quantity") or 0))
         return total
+
+    def sat_order_open(self, now: float | None = None) -> bool:
+        """True dopóki nie ma świeżego paska po końcu całego zamówienia satelitów."""
+        qty = max(0, int(getattr(self, "sat_hold_qty", 0) or 0))
+        until = float(getattr(self, "sat_hold_until", 0) or 0)
+        if qty < 1 or until <= 0:
+            return False
+        moment = time.time() if now is None else float(now)
+        bar_at = float(getattr(self, "bar_at", 0) or 0)
+        if moment > until and bar_at > until:
+            return False
+        return True
+
+    def held_sats(self, now: float | None = None) -> int:
+        if not self.sat_order_open(now):
+            return 0
+        return max(0, int(getattr(self, "sat_hold_qty", 0) or 0))
+
+    def note_sat_order(self, qty: int, until: float) -> None:
+        self.sat_hold_qty = max(0, int(qty))
+        self.sat_hold_until = float(until or 0)
+
+    def clear_sat_hold_if_fresh(self, now: float | None = None) -> None:
+        if self.sat_order_open(now):
+            return
+        self.sat_hold_qty = 0
+        self.sat_hold_until = 0.0
 
     def scanned_sats(self) -> int:
         return max(0, int(self.ships.get("212") or self.ships.get(212) or 0))
@@ -913,6 +942,8 @@ class Planet:
             "build_goals": [dict(row) for row in self.build_goals],
             "frozen_queue": self.frozen_queue_cost(),
             "ship_queue": [dict(row) for row in self.ship_queue],
+            "sat_hold_qty": int(getattr(self, "sat_hold_qty", 0) or 0),
+            "sat_hold_until": float(getattr(self, "sat_hold_until", 0) or 0),
             "resources_at": self.resources_at,
             "bar_at": self.bar_at,
             "landed_keys": list(self.landed_keys),

@@ -116,6 +116,66 @@ def _refresh_bar(page) -> None:
         logger.debug("autobuild pasek — %s", exc)
 
 
+def _fresh_energy_view(page, planet: Planet) -> None:
+    """Przed liczeniem dziury energii: F5, kolejka stoczni, świeży pasek."""
+    try:
+        reload_page(page)
+    except Exception as exc:
+        logger.debug("autobuild F5 przed energią — %s", exc)
+    if not go_to_supplies(page):
+        return
+    human_delay(0.8, 0.25)
+    _scan_page(page, planet, view="supplies")
+    _refresh_bar(page)
+    fresh = load_account().planet(planet.id)
+    if fresh is None:
+        return
+    planet.energy_left = fresh.energy_left
+    planet.bar_at = float(fresh.bar_at or 0)
+    planet.ship_queue = [dict(row) for row in (fresh.ship_queue or [])]
+    planet.sat_hold_qty = int(getattr(fresh, "sat_hold_qty", 0) or 0)
+    planet.sat_hold_until = float(getattr(fresh, "sat_hold_until", 0) or 0)
+    planet.metal = int(fresh.metal)
+    planet.crystal = int(fresh.crystal)
+    planet.deuterium = int(fresh.deuterium)
+
+
+def _note_sat_order(planet: Planet, qty: int) -> None:
+    """Zapisz paczkę satelitów: w bilansie do świeżego paska po końcu budowy."""
+    if qty < 1:
+        return
+    from backend.bot.game.calc.costs import unit_time_s
+
+    now = time.time()
+    until = now
+    for row in planet.ship_queue or []:
+        if int(row.get("id") or 0) != 212:
+            continue
+        end = float(row.get("end") or 0)
+        if end > until:
+            until = end
+    if until <= now:
+        speed = 1.0
+        if planet.account is not None:
+            speed = float(planet.account.economy_speed or 1.0)
+        until = now + unit_time_s(
+            212,
+            qty,
+            shipyard=int(planet.level(21) or 0),
+            nanite=int(planet.level(15) or 0),
+            speed=speed,
+        )
+    pid = str(planet.id)
+
+    def _apply(account) -> None:
+        target = account.planet(pid)
+        if target is not None:
+            target.note_sat_order(qty, until)
+
+    mutate_account(_apply)
+    planet.note_sat_order(qty, until)
+
+
 def _upgrade_arrow(page, item_id: int):
     """Locator zielonej strzałki (albo None)."""
     sel = (
@@ -365,12 +425,15 @@ def run_visit(
     if not planet_queue_enabled(planet.id):
         return {"ok": True, "reason": "planet_paused", "built": [], "sats": 0}
     moment = time.time() if now is None else float(now)
+    if page is None:
+        return {"ok": False, "reason": "no_page", "built": [], "sats": 0}
+
+    _fresh_energy_view(page, planet)
+    painted = request_and_schedule(planet, now=moment)
+    orders = list(painted.get("orders") or orders)
     batch = pick_visit_batch(planet, orders, now=moment)
     if not batch.get("ok"):
         return {"ok": False, "reason": batch.get("reason") or "none", "built": [], "sats": 0}
-
-    if page is None:
-        return {"ok": False, "reason": "no_page", "built": [], "sats": 0}
 
     sats = int(batch.get("sat_qty") or 0)
     tab = str(batch.get("tab") or "supplies")
@@ -424,8 +487,34 @@ def run_visit(
             }
         else:
             sats_ok = True
+            _scan_page(page, planet, view="supplies")
+            _note_sat_order(planet, sats)
+        if not sats_ok:
+            mines = [row for row in (batch.get("buildings") or []) if int(row.get("item_id") or 0) in (1, 2, 3)]
+            if mines:
+                logger.warning(
+                    "Energia %s: kopalnia nie rusza — satelitów nie da się zbudować w tej wizycie",
+                    planet.name or planet.id,
+                )
+                batch["buildings"] = [
+                    row for row in (batch.get("buildings") or []) if int(row.get("item_id") or 0) not in (1, 2, 3)
+                ]
     else:
         sats_ok = False
+        mines = [row for row in (batch.get("buildings") or []) if int(row.get("item_id") or 0) in (1, 2, 3)]
+        if mines:
+            from backend.bot.game.account.eco_energy import energy_after_builds, pending_sat_count, sat_energy_each
+
+            after = energy_after_builds(planet, mines)
+            cover = pending_sat_count(planet) * sat_energy_each(planet)
+            if after + cover < 0:
+                logger.warning(
+                    "Energia %s: kopalnia nie rusza — brak satelitów w tej wizycie",
+                    planet.name or planet.id,
+                )
+                batch["buildings"] = [
+                    row for row in (batch.get("buildings") or []) if int(row.get("item_id") or 0) not in (1, 2, 3)
+                ]
         if tab == "facilities":
             ok_nav = go_to_facilities(page)
         else:

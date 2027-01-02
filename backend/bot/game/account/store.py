@@ -297,6 +297,8 @@ def correct_planet_stocks(
 
         planet.snap_stocks(bar_m, bar_c, bar_d, at=moment)
         planet.bar_at = moment
+        if hasattr(planet, "clear_sat_hold_if_fresh"):
+            planet.clear_sat_hold_if_fresh(moment)
         if storage_metal or storage_crystal or storage_deuterium:
             mag_msg = "Pasek sync %s: mag. M=%s K=%s D=%s"
             mag_args = (

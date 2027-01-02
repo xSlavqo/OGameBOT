@@ -189,7 +189,7 @@ def test_006_running_build_adds_32() -> None:
     line = energy_log_line(planet, clicking=None, sat_qty=32)
     assert "pasek −1 010" in line, line
     assert "satelity +32 (po 32)" in line, line
-    assert "bilans +14" in line, line
+    assert "brak 1 010" in line, line
     assert fmt_num(1010) == "1 010"
 
 
@@ -415,6 +415,124 @@ def test_started_mine_leaves_only_sats() -> None:
     assert sat_qty == 32, (sat_qty, steps)
 
 
+def test_stale_ship_queue_not_cover() -> None:
+    """Stary wpis kolejki (koniec w przeszłości) nie zasłania dziury energii."""
+    now = time.time()
+    acc = _account(_planet_006(energy=-879, crystal_lvl=33))
+    planet = acc.planet("33626172")
+    assert planet is not None
+    planet.energy_left = -879
+    planet.temperature_max = 38
+    planet.ship_queue = [
+        {
+            "id": 212,
+            "name": "Satelita słoneczny",
+            "quantity": 32,
+            "start": now - 4000,
+            "end": now - 3900,
+            "paid": True,
+        }
+    ]
+    planet.drop_stale_ship_queue(now)
+    assert planet.pending_sats() == 0, planet.pending_sats()
+    assert eco_sats_needed(planet, None) == 28, eco_sats_needed(planet, None)
+    batch = pick_visit_batch(planet, [], now=now)
+    assert str(batch.get("reason") or "") == "energy_patch", batch
+    assert int(batch.get("sat_qty") or 0) == 28, batch
+
+
+def test_open_sat_order_blocks_second() -> None:
+    """Otwarte zamówienie satelitów blokuje drugą paczkę do świeżego paska po końcu."""
+    now = time.time()
+    acc = _account(_planet_006(energy=-879, crystal_lvl=33))
+    planet = acc.planet("33626172")
+    assert planet is not None
+    planet.energy_left = -879
+    planet.temperature_max = 38
+    planet.bar_at = now
+    planet.note_sat_order(28, now + 40)
+    assert planet.sat_order_open(now) is True
+    assert eco_sats_needed(planet, None) == 0, eco_sats_needed(planet, None)
+    batch = pick_visit_batch(planet, [], now=now)
+    assert str(batch.get("reason") or "") != "energy_patch", batch
+    planet.bar_at = now + 50
+    planet.clear_sat_hold_if_fresh(now + 50)
+    assert planet.sat_order_open(now + 50) is False
+
+
+def test_two_mines_empty_start_keep_own_sats() -> None:
+    """Dwie kopalnie bez startu nie sklejają satelitów w jedną paczkę ×56."""
+    now = time.time()
+    acc = _account(_planet_006(energy=37, crystal_lvl=32))
+    planet = acc.planet("33626172")
+    assert planet is not None
+    axis = {
+        "buildings": [
+            {
+                "item_id": 2,
+                "kind": "building",
+                "to_level": 33,
+                "step_id": "eco:2:33",
+                "metal": 1,
+                "crystal": 1,
+                "deuterium": 0,
+                "seconds": 130 * 60,
+                "start_at": None,
+                "wait_for": "czeka na dosył",
+                "label": "Kopalnia kryształu 33",
+            },
+            {
+                "item_id": 2,
+                "kind": "building",
+                "to_level": 34,
+                "step_id": "eco:2:34",
+                "metal": 1,
+                "crystal": 1,
+                "deuterium": 0,
+                "seconds": 130 * 60,
+                "start_at": None,
+                "wait_for": "czeka na dosył",
+                "label": "Kopalnia kryształu 34",
+            },
+        ],
+        "shipyard": [
+            {
+                "item_id": 212,
+                "kind": "ship",
+                "quantity": 28,
+                "step_id": "eco:2:33",
+                "for_step": "eco:2:33",
+                "metal": 0,
+                "crystal": 56_000,
+                "deuterium": 14_000,
+                "seconds": 40,
+                "start_at": None,
+            },
+            {
+                "item_id": 212,
+                "kind": "ship",
+                "quantity": 28,
+                "step_id": "eco:2:34",
+                "for_step": "eco:2:34",
+                "metal": 0,
+                "crystal": 56_000,
+                "deuterium": 14_000,
+                "seconds": 40,
+                "start_at": None,
+            },
+        ],
+        "lf_buildings": [],
+        "lf_research": [],
+        "research": [],
+    }
+    line = planet_demand_line(planet, axis, now, include_build=True, include_lf=False)
+    steps = line.get("steps") or []
+    first = next(row for row in steps if int(row.get("to_level") or 0) == 33)
+    assert int(first.get("sat_qty") or 0) == 28, first
+    blob = " ".join(str(row.get("label") or "") for row in steps)
+    assert "×56" not in blob, steps
+
+
 def test_plan_row_shows_sats_and_balance() -> None:
     now = time.time()
     acc = _account(_planet_006(energy=37, crystal_lvl=32))
@@ -470,6 +588,9 @@ def main() -> None:
     test_missing_crystal_sats_in_dispatch()
     test_demand_no_double_count_56()
     test_started_mine_leaves_only_sats()
+    test_stale_ship_queue_not_cover()
+    test_open_sat_order_blocks_second()
+    test_two_mines_empty_start_keep_own_sats()
     test_plan_row_shows_sats_and_balance()
     print("OK: satelity eko po ID kroku i bilansie energii")
 

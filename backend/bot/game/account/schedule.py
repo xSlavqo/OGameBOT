@@ -1886,9 +1886,19 @@ def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:
     """
     Budowa eko już trwa, a pasek jest na minusie → dołóż satelity z kupki.
     Nie czeka na następną kopalnię ani na dosył.
+    Otwarte zamówienie satelitów blokuje drugą paczkę do świeżego paska.
     """
     from backend.bot.game.account.eco_energy import affordable_sats, eco_sats_needed
+    from backend.bot.log import logger
 
+    if hasattr(planet, "sat_order_open") and planet.sat_order_open():
+        need = eco_sats_needed(planet, None)
+        if need > 0:
+            logger.warning(
+                "Energia %s: satelity już zamówione, czekam na świeży pasek po końcu paczki",
+                getattr(planet, "name", None) or planet.id,
+            )
+        return 0
     need = eco_sats_needed(planet, None)
     if need < 1:
         return 0
@@ -2212,6 +2222,32 @@ def pick_visit_batch(
                 break
         if unlock:
             kept = unlock
+    # Kopalnia nie startuje, gdy po niej bilans spadnie poniżej zera, a satelitów nie da się kliknąć teraz.
+    from backend.bot.game.account.eco_energy import eco_sats_needed
+    from backend.bot.log import logger
+
+    mines = [row for row in kept if int(row.get("item_id") or 0) in _MINE_IDS]
+    if mines:
+        need = eco_sats_needed(planet, mines)
+        hold_open = hasattr(planet, "sat_order_open") and planet.sat_order_open()
+        if need > sat_qty or (need > 0 and sat_qty < 1):
+            logger.warning(
+                "Energia %s: kopalnia czeka — bez satelitów bilans spadłby poniżej zera",
+                getattr(planet, "name", None) or planet.id,
+            )
+            kept = [row for row in kept if int(row.get("item_id") or 0) not in _MINE_IDS]
+            sat_qty = 0
+            if not kept:
+                patched = _patch_batch(free_stock0)
+                if patched is not None:
+                    return patched
+                empty["reason"] = "need_sats"
+                return empty
+        elif hold_open and sat_qty > 0:
+            logger.warning(
+                "Energia %s: satelity już zamówione, druga paczka tylko z krokiem eko",
+                getattr(planet, "name", None) or planet.id,
+            )
     first_id = int(kept[0].get("item_id") or 0)
     return {
         "buildings": kept,
