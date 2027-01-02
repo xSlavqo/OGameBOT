@@ -11350,7 +11350,8 @@ function renderFsLeadCard(data, mode) {
   if (!box) return;
   if (!data || data.lead_missing || !data.lead) {
     const miss = String((data && data.lead_missing_text) || "brak wiodącego – szukam");
-    box.innerHTML = `<h3 class="card-title">Wiodący FS</h3><p class="fleets-empty">${esc(miss)}</p>`;
+    box.innerHTML = `<h3 class="card-title">Wiodący FS</h3><p class="fleets-empty">${esc(miss)}</p>` + fsSpeedOnceHtml(data);
+    bindFsSpeedOnce(box);
     if (pill) pill.textContent = miss;
     return;
   }
@@ -11402,7 +11403,45 @@ function renderFsLeadCard(data, mode) {
     kvHtml("Wartość", fmtNum(Math.round(lead.value_total || 0)) + " metal_eq") +
     `</div>` +
     cargoHtml +
+    fsSpeedOnceHtml(data) +
     `<details class="more"><summary>▸ Historia odcinków FS</summary>${hist || '<p class="hint">Brak zapisanych odcinków.</p>'}</details>`;
+  bindFsSpeedOnce(box);
+}
+
+function fsSpeedOnceHtml(data) {
+  const once = (data && data.speed_once) || {};
+  if (once.armed) {
+    const when = String(once.depart_text || "po lądowaniu");
+    return (
+      `<div class="fs-speed-once">` +
+      `<span>Uzbrojony: następny FS na 100% · odlot ${esc(when)}</span>` +
+      `<button type="button" data-fs-speed-once="cancel">Anuluj</button>` +
+      `</div>`
+    );
+  }
+  return (
+    `<div class="fs-speed-once">` +
+    `<button type="button" data-fs-speed-once="arm">Następny FS na 100% (raz)</button>` +
+    `</div>`
+  );
+}
+
+function bindFsSpeedOnce(box) {
+  if (!box) return;
+  box.querySelectorAll("[data-fs-speed-once]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const action = btn.getAttribute("data-fs-speed-once") || "arm";
+      try {
+        await fetch("/api/fs/speed-once", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        fsCardSig = "";
+        await refreshFsCard();
+      } catch (_) {}
+    });
+  });
 }
 
 function gatherShipsShort(row) {

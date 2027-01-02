@@ -888,6 +888,7 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
     from backend.bot.game.calc.flight import flight
     from backend.bot.game.fleet.continuous_fs import (
         expo_moon_id,
+        fs_speed_once_armed,
         fs_speed_percent,
         next_fs_dest_id,
     )
@@ -896,7 +897,7 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
         "dest_id": "",
         "dest_name": "",
         "dest_coords": "",
-        "speed_percent": fs_speed_percent(),
+        "speed_percent": 100 if fs_speed_once_armed(state) else fs_speed_percent(),
         "seconds": 0,
         "deuterium": 0,
         "from_id": "",
@@ -936,7 +937,7 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
                 ships,
                 uni=params.get("uni"),
                 drives=params.get("drives"),
-                percent=fs_speed_percent(),
+                percent=100 if fs_speed_once_armed(state) else fs_speed_percent(),
                 mission="peaceful",
                 player_class=str(params.get("player_class") or "none"),
                 hyperspace_tech=int(params.get("hyperspace_tech") or 0),
@@ -950,7 +951,7 @@ def _next_flight_plan(account: Any, state: dict[str, Any], lead: dict[str, Any] 
         "dest_id": dest_id,
         "dest_name": dest_name,
         "dest_coords": dest_coords,
-        "speed_percent": fs_speed_percent(),
+        "speed_percent": 100 if fs_speed_once_armed(state) else fs_speed_percent(),
         "seconds": seconds,
         "deuterium": fuel,
         "from_id": stand,
@@ -1069,6 +1070,7 @@ def fs_card_payload() -> dict[str, Any]:
         cycle_state,
         expo_moon_id,
         expo_waves_keep,
+        fs_speed_once_payload,
         fs_speed_percent,
         partner_deut_keep,
     )
@@ -1157,6 +1159,7 @@ def fs_card_payload() -> dict[str, Any]:
             "continuous_fs_expo_waves": expo_waves_keep(),
             "continuous_fs_partner_deut": partner_deut_keep(),
         },
+        "speed_once": fs_speed_once_payload(state),
         "now": time.time(),
         "legs": list(state.get("legs") or []),
         "dep_at": float(state.get("depart_at") or state.get("sent_at") or 0) or None,

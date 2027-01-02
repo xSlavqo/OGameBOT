@@ -5643,6 +5643,14 @@ dd.alert {
   font-size: 0.95rem;
 }
 
+.fs-speed-once {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 0.55rem;
+  flex-wrap: wrap;
+}
+
 .fs-kv {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

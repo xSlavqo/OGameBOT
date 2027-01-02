@@ -348,6 +348,29 @@ def create_app(runner: Any) -> FastAPI:
         except Exception:
             return payload
 
+    @app.post("/api/fs/speed-once")
+    async def fs_speed_once(request: Request) -> dict[str, Any]:
+        """Uzbrój albo anuluj jeden następny odlot FS na 100%."""
+        from backend.bot.game.fleet.continuous_fs import (
+            arm_fs_speed_once,
+            cancel_fs_speed_once,
+            fs_speed_once_payload,
+        )
+
+        body = {}
+        try:
+            raw = await request.json()
+            if isinstance(raw, dict):
+                body = raw
+        except Exception:
+            body = {}
+        action = str(body.get("action") or "arm").strip().lower()
+        if action in {"cancel", "anuluj"}:
+            cancel_fs_speed_once()
+        else:
+            arm_fs_speed_once()
+        return {"ok": True, "speed_once": fs_speed_once_payload()}
+
     @app.post("/api/fs/scan")
     def fs_scan_fleets() -> dict[str, Any]:
         """Kolejka żywego skanu flot — bot zrobi to w wolnej chwili."""

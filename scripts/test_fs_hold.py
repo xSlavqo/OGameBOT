@@ -293,13 +293,63 @@ def test_after_fs_depart_gather_takes_rest_without_probe_reserve() -> None:
         assert int(ships_fly.get("210") or ships_fly.get(210) or 0) == 250, row
 
 
+def test_speed_once_arm_send_then_ten() -> None:
+    begin_test_settings()
+    folder = _use_temp()
+    settings.continuous_fs_speed_percent = 10
+    _fly_fs()
+    armed = cont_fs.arm_fs_speed_once()
+    assert int(armed.get("recover_speed_once") or 0) == 100, armed
+    assert cont_fs.fs_send_speed_attempts(armed) == [100, 10]
+    # Po wysłaniu flaga znika — kolejny lot 10%.
+    sent = dict(armed)
+    cont_fs.clear_fs_speed_once(sent)
+    cont_fs._save_state(sent)
+    after = cont_fs.cycle_state()
+    assert int(after.get("recover_speed_once") or 0) == 0, after
+    assert cont_fs.fs_send_speed_attempts(after) == [10]
+    disk = store.load_account().continuous_fs_state or {}
+    assert int(disk.get("recover_speed_once") or 0) == 0, disk
+    bak = Path(str(store.ACCOUNT_PATH) + ".bak")
+    assert bak.exists() or Path(store.ACCOUNT_PATH).exists(), folder
+    log_text = (LOG_DIR / "bot.log").read_text(encoding="utf-8")
+    assert "uzbrojony" in log_text, log_text[-600:]
+
+
+def test_speed_once_cancel() -> None:
+    begin_test_settings()
+    _use_temp()
+    _fly_fs()
+    cont_fs.arm_fs_speed_once()
+    cancelled = cont_fs.cancel_fs_speed_once()
+    assert int(cancelled.get("recover_speed_once") or 0) == 0, cancelled
+    assert cont_fs.fs_send_speed_attempts(cancelled) == [10]
+    log_text = (LOG_DIR / "bot.log").read_text(encoding="utf-8")
+    assert "anulowano" in log_text, log_text[-600:]
+
+
+def test_speed_once_error_falls_back_to_ten() -> None:
+    begin_test_settings()
+    _use_temp()
+    settings.continuous_fs_speed_percent = 10
+    state = _fly_fs()
+    state["recover_speed_once"] = 100
+    attempts = cont_fs.fs_send_speed_attempts(state)
+    assert attempts == [100, 10], attempts
+    # Błąd 100% → druga próba 10%, flota nie zostaje na miejscu.
+    assert attempts[1] == 10
+
+
 def main() -> None:
     test_gather_sends_nothing_while_fs_stands()
     test_dispatch_works_while_fs_stands()
     test_lead_is_registry_fs_even_if_other_richer()
     test_block_over_half_logs_error()
     test_after_fs_depart_gather_takes_rest_without_probe_reserve()
-    print("OK: postój FS, wiodący, blokada 50%, reszta po odlocie")
+    test_speed_once_arm_send_then_ten()
+    test_speed_once_cancel()
+    test_speed_once_error_falls_back_to_ten()
+    print("OK: postój FS, wiodący, blokada 50%, reszta po odlocie, 100% raz")
 
 
 if __name__ == "__main__":

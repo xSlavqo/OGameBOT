@@ -619,31 +619,92 @@ def fs_hold_skip_text(moon_name: str, state: dict[str, Any] | None = None) -> st
     return f"pomijam {name}: stoi FS {fid} (lądowanie {land} odlot {depart})"
 
 
-RECOVER_FS_FLEET_ID = "856551"
-
-
-def arm_recover_hop_if_needed(state: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Lot 856551 to flota FS. Po lądowaniu jeden skok 100% z powrotem na 005 (k)."""
-    st = copy_cycle_state(state if isinstance(state, dict) else cycle_state())
-    if bool(st.get("recover_done")):
-        return st
-    if saved_fs_fleet_id(st) != RECOVER_FS_FLEET_ID:
-        return st
+def fs_speed_once_armed(state: dict[str, Any] | None = None) -> bool:
+    st = state if isinstance(state, dict) else {}
+    if not st:
+        try:
+            st = cycle_state()
+        except Exception:
+            st = {}
     try:
-        from backend.bot.game.fleet.fs_registry import drop_gather_flight
+        return int(st.get("recover_speed_once") or 0) == 100
+    except (TypeError, ValueError):
+        return False
 
-        drop_gather_flight(fleet_id=RECOVER_FS_FLEET_ID)
-    except Exception as exc:
-        logger.debug("odzysk FS: nie zdjąłem zbiórki %s — %s", RECOVER_FS_FLEET_ID, exc)
-    if int(st.get("recover_speed_once") or 0) == 100:
-        return st
+
+def next_fs_depart_hint(state: dict[str, Any] | None = None) -> float:
+    """Szacowana godzina następnego odlotu FS. 0 = jeszcze nie wiadomo."""
+    st = state if isinstance(state, dict) else {}
+    if not st:
+        try:
+            st = cycle_state()
+        except Exception:
+            st = {}
+    depart_at = float(st.get("depart_at") or 0)
+    if depart_at > 0:
+        return depart_at
+    if str(st.get("phase") or "") == "flying":
+        eta = float(st.get("eta") or 0)
+        if eta > 0:
+            return eta
+    return 0.0
+
+
+def arm_fs_speed_once() -> dict[str, Any]:
+    """Uzbrój jeden następny odlot ciągłego FS na 100%."""
+    st = copy_cycle_state(cycle_state())
     st["recover_speed_once"] = 100
+    st["recover_done"] = False
     _save_state(st)
-    logger.info(
-        "Ciągły FS: lot %s zapisany jako wiodący. Po lądowaniu jednorazowy skok 100%% na księżyc partnera.",
-        RECOVER_FS_FLEET_ID,
-    )
+    hint = next_fs_depart_hint(st)
+    clock = fs_hold_clock(hint) if hint > 0 else "po lądowaniu"
+    logger.info("Ciągły FS: uzbrojony następny odlot na 100%% (raz), odlot %s", clock)
     return cycle_state()
+
+
+def cancel_fs_speed_once() -> dict[str, Any]:
+    """Anuluj jednorazowy odlot 100%."""
+    st = copy_cycle_state(cycle_state())
+    st["recover_speed_once"] = 0
+    _save_state(st)
+    logger.info("Ciągły FS: anulowano jednorazowy odlot 100%%")
+    return cycle_state()
+
+
+def clear_fs_speed_once(state: dict[str, Any]) -> dict[str, Any]:
+    state["recover_speed_once"] = 0
+    state["recover_done"] = True
+    return state
+
+
+def fs_send_speed_attempts(state: dict[str, Any] | None = None) -> list[int]:
+    """Kolejka prędkości: najpierw 100% gdy uzbrojone, potem zwykłe 10%."""
+    normal = fs_speed_percent()
+    if fs_speed_once_armed(state):
+        if normal == 100:
+            return [100]
+        return [100, normal]
+    return [normal]
+
+
+def fs_speed_once_payload(state: dict[str, Any] | None = None) -> dict[str, Any]:
+    st = state if isinstance(state, dict) else cycle_state()
+    armed = fs_speed_once_armed(st)
+    hint = next_fs_depart_hint(st) if armed else 0.0
+    flying = str(st.get("phase") or "") == "flying"
+    clock = ""
+    if armed:
+        if hint > 0 and not flying:
+            clock = fs_hold_clock(hint)
+        elif hint > 0 and flying:
+            clock = f"po lądowaniu {fs_hold_clock(hint)}"
+        else:
+            clock = "po lądowaniu"
+    return {
+        "armed": armed,
+        "depart_at": hint,
+        "depart_text": clock,
+    }
 
 
 def ship_count(ships: Any) -> int:
@@ -2916,28 +2977,61 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
             keep_d,
         )
     before_ids = _fs_ids_on_eventlist(_live_fleets())
-    try:
-        send_fleet(
-            page,
-            origin_id=standing,
-            ships=ships,
-            galaxy=int(dest.get("galaxy") or 0),
-            system=int(dest.get("system") or 0),
-            position=int(dest.get("position") or 0),
-            mission=FS_MISSION,
-            target_type=FS_TARGET_MOON,
-            speed_percent=_fs_send_speed(state),
-            max_cargo_dkm=True,
-            deuterium_reserve=keep_d,
-            fs_send=True,
-        )
-    except NoDeuteriumError as exc:
-        set_fuel_wait(
-            standing,
-            need_deut=int(exc.need or exc.consumption),
-            have=int(exc.have or 0),
-        )
-        logger.info("Ciągły FS: brak deuteru na %s — fuel_wait", standing)
+    attempts = fs_send_speed_attempts(state)
+    sent_speed = 0
+    last_fuel_exc: NoDeuteriumError | None = None
+    for index, speed in enumerate(attempts):
+        try:
+            send_fleet(
+                page,
+                origin_id=standing,
+                ships=ships,
+                galaxy=int(dest.get("galaxy") or 0),
+                system=int(dest.get("system") or 0),
+                position=int(dest.get("position") or 0),
+                mission=FS_MISSION,
+                target_type=FS_TARGET_MOON,
+                speed_percent=int(speed),
+                max_cargo_dkm=True,
+                deuterium_reserve=keep_d,
+                fs_send=True,
+            )
+            sent_speed = int(speed)
+            break
+        except NoDeuteriumError as exc:
+            last_fuel_exc = exc
+            if index == 0 and len(attempts) > 1:
+                logger.error(
+                    "Ciągły FS: skok 100%% nieudany — brak deuteru (trzeba %s, jest %s). Wysyłam normalny FS 10%%.",
+                    fmt_thousands(exc.need or exc.consumption),
+                    fmt_thousands(exc.have),
+                )
+                continue
+            set_fuel_wait(
+                standing,
+                need_deut=int(exc.need or exc.consumption),
+                have=int(exc.have or 0),
+            )
+            logger.info("Ciągły FS: brak deuteru na %s — fuel_wait", standing)
+            if fs_speed_once_armed(state):
+                clear_fs_speed_once(state)
+                _save_state(state)
+            return False
+        except Exception as exc:
+            if index == 0 and len(attempts) > 1:
+                logger.error(
+                    "Ciągły FS: skok 100%% nieudany — %s. Wysyłam normalny FS 10%%.",
+                    exc,
+                )
+                continue
+            raise
+    if sent_speed <= 0:
+        if last_fuel_exc is not None:
+            set_fuel_wait(
+                standing,
+                need_deut=int(last_fuel_exc.need or last_fuel_exc.consumption),
+                have=int(last_fuel_exc.have or 0),
+            )
         return False
 
     try:
@@ -3030,24 +3124,22 @@ def _send_continuous_fs(page, state: dict[str, Any], expo_id: str) -> bool:
         logger.info("Ciągły FS: w locie (niezidentyfikowany) — czekam do ETA")
         if last_fs_lookup_status() == "ambiguous":
             logger.warning("Ciągły FS: po wysyłce nie da się wskazać id lotu — dosył czeka")
-    speed_now = _fs_send_speed(state)
-    if int(state.get("recover_speed_once") or 0) > 0:
+    speed_now = int(sent_speed or fs_speed_percent())
+    if fs_speed_once_armed(state) or int(state.get("recover_speed_once") or 0) > 0:
         from backend.bot.game.fleet.send import last_form_fuel
 
         fuel = last_form_fuel()
-        cargo = last_form_cargo() or {}
-        logger.info(
-            "Ciągły FS: jednorazowy skok 100%% lot %s %s → %s, paliwo %s D, ładunek M %s · K %s · D %s. Ustawienie prędkości zostaje 10%%.",
-            fleet_id or "—",
-            origin.get("name") or standing,
-            dest.get("name") or dest_id,
-            fmt_thousands(fuel),
-            fmt_thousands(cargo.get("metal") or 0),
-            fmt_thousands(cargo.get("crystal") or 0),
-            fmt_thousands(cargo.get("deuterium") or 0),
-        )
-        state["recover_speed_once"] = 0
-        state["recover_done"] = True
+        land_clock = fs_hold_clock(eta) if eta else "—"
+        if speed_now == 100:
+            logger.info(
+                "Ciągły FS: wysłany na 100%% lot %s %s → %s, lądowanie %s, deuter %s D. Kolejny FS na 10%%.",
+                fleet_id or "—",
+                origin.get("name") or standing,
+                dest.get("name") or dest_id,
+                land_clock,
+                fmt_thousands(fuel),
+            )
+        clear_fs_speed_once(state)
     _save_state(state)
     try:
         from backend.bot.game.expeditions.found import on_fs_depart
@@ -3140,7 +3232,6 @@ def tick_fs_before_actions(context) -> None:
     except Exception as exc:
         logger.debug("wybór wiodącego FS — %s", exc)
     state = refresh_cycle_from_world(account)
-    state = arm_recover_hop_if_needed(state)
     state = _ensure_partner(state, moons, expo)
     if str(state.get("phase") or "") == "flying":
         _check_recalled_fs(context, state, expo)
@@ -3180,7 +3271,6 @@ def tick_continuous_fs(context) -> None:
         logger.debug("wybór wiodącego FS — %s", exc)
 
     state = refresh_cycle_from_world(account)
-    state = arm_recover_hop_if_needed(state)
     state = _ensure_partner(state, moons, expo)
     if str(state.get("phase") or "") == "landed":
         state["dest_id"] = next_fs_dest_id(
