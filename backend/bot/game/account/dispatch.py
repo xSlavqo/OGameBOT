@@ -1101,7 +1101,7 @@ def apply_lab_research(
 ) -> None:
     """
     Lab: dosył na badanie ma własny termin (od razu albo 60 s przed końcem badania).
-    Nie czeka na koniec budowy. W tym samym oknie — wspólna paczka; inaczej osobny wiersz.
+    Nie czeka na koniec budowy. Linia badań i linia budowy zawsze osobno.
     """
     from backend.bot.game.account.locks import research_blocked_until
     from backend.bot.game.account.research_plan import (
@@ -1109,7 +1109,6 @@ def apply_lab_research(
         lab_id,
         lab_idle,
         next_job,
-        research_click_on,
         research_remain_s,
     )
 
@@ -1157,11 +1156,8 @@ def apply_lab_research(
     if job is None:
         return
 
-    leftover = _sub_stock(local, need_r)
     lack_r = {key: max(0, int(need_r[key]) - int(local[key])) for key in _RES}
-    covers_build = _autobuild_on(planet.id) and _covers(local, build_cost) and _has_cost(build_cost)
-    steal = covers_build and any(int(leftover[key]) < int(build_cost[key]) for key in _RES)
-    research_cargo = any(lack_r[key] > 0 for key in _RES) or steal
+    research_cargo = any(lack_r[key] > 0 for key in _RES)
     if not research_cargo:
         return
 
@@ -1170,50 +1166,7 @@ def apply_lab_research(
     else:
         wait = max(0.0, remain_r - eta_s - _early_arrival_max_s())
         r_send_at = moment + wait
-    b_send_at = float(row.get("send_at") or 0)
-    b_skip = str(row.get("skip_code") or "")
-    build_ready = b_skip not in (
-        "za_wczesnie",
-        "hub",
-        "brak_huba",
-        "wylaczona",
-        "brak_zadan",
-        "brak_paczki",
-    )
-    similar = False
-    if b_skip not in ("hub", "brak_huba", "wylaczona", "brak_zadan"):
-        first_at = r_send_at
-        if b_send_at > 0:
-            first_at = min(r_send_at, b_send_at) if r_send_at > 0 else b_send_at
-        arrive_at = _package_send_at(first_at, moment, hub) + eta_s
-        build_idle = not bool(row.get("queue_running"))
-        build_remain = float(row.get("remain_s") or 0)
-        similar = _queue_ready_for_arrival(
-            idle=build_idle, remain_s=build_remain, arrive_at=arrive_at, moment=moment
-        ) and _queue_ready_for_arrival(
-            idle=idle, remain_s=remain_r, arrive_at=arrive_at, moment=moment
-        )
-        if not similar and build_ready and idle and (idle or remain_r <= 0):
-            similar = True
-    combine = steal or similar
-
-    if combine:
-        send = {key: max(0, int(need_r[key]) + int(build_cost[key]) - int(local[key])) for key in _RES}
-        send_at = r_send_at
-        if b_send_at > 0:
-            send_at = min(r_send_at, b_send_at) if r_send_at > 0 else b_send_at
-        if idle or (build_ready and r_send_at <= moment + 1.0):
-            send_at = moment
-        _apply_research_timing(
-            row,
-            send=send,
-            send_at=send_at,
-            moment=moment,
-            pack_kind="both",
-            r_label=r_label,
-        )
-        return
-
+    # Linie badań i budowy zawsze osobno — hub ocenia każdą z osobna.
     research_send = dict(lack_r)
     research_row = _clone_dispatch_row(row)
     research_row["orders"] = []
@@ -1247,19 +1200,9 @@ def apply_lab_research(
     build_row["purpose"] = ""
     _clear_research_from_build(build_row)
 
-    research_first = True
-    if b_send_at > 0 and r_send_at > b_send_at + 1.0:
-        research_first = False
-    if research_first:
-        follow = build_row
-        row.clear()
-        row.update(research_row)
-        row["followup"] = follow
-    else:
-        row.clear()
-        row.update(build_row)
-        row["followup"] = research_row
-        row["pack_kind"] = "build"
+    row.clear()
+    row.update(research_row)
+    row["followup"] = build_row
 
 
 def preview_all(
@@ -1472,110 +1415,56 @@ def apply_planet_demand_line(
 
     build_kind = "lf" if flags["lf"] and not flags["build"] else "build"
     build_purpose = "lf" if build_kind == "lf" else ""
-    if hub is None:
-        hub = plan_hub(account)
-    first_at = min(build_at, research_at) if research_need else build_at
-    arrive_at = _package_send_at(first_at, moment, hub) + eta_s
-    build_idle = not bool(row.get("queue_running"))
-    same_time = _queue_ready_for_arrival(
-        idle=build_idle,
-        remain_s=timing_remain,
-        arrive_at=arrive_at,
-        moment=moment,
-    ) and _queue_ready_for_arrival(
-        idle=lab_free,
-        remain_s=remain_r,
-        arrive_at=arrive_at,
-        moment=moment,
-    )
     row.pop("followup", None)
     row["lf_combined"] = bool(flags["lf"])
 
-    # Obie kolejki potrzebują surowców w tym samym oknie — jedna paczka.
-    if build_need and research_need and same_time:
-        both_cost = {key: build_cost[key] + research_cost[key] for key in _RES}
-        both_send = _lack_of(both_cost, stock)
-        send_at = min(build_at, research_at)
+    # Linie badań i budowy zawsze osobno, także gdy obie kolejki labu są wolne.
+    if research_need:
         _stamp_demand_send(
             row,
-            send=both_send,
-            cost=both_cost,
-            orders=orders,
-            send_at=send_at,
+            send=research_send,
+            cost=research_cost,
+            orders=research_orders,
+            send_at=research_at,
             moment=moment,
-            pack_kind="both",
+            pack_kind="research",
             purpose="research",
         )
-        return
-
-    # Jedna kolejka potrzebuje surowców — leci sama. Druga czeka na swój termin.
-    if build_need and (not research_need or build_at <= research_at):
-        _stamp_demand_send(
-            row,
-            send=build_send,
-            cost=build_cost,
-            orders=build_orders,
-            send_at=build_at,
-            moment=moment,
-            pack_kind=build_kind,
-            purpose=build_purpose,
-        )
-        _clear_research_from_build(row)
-        if research_need:
-            left = _left_after(stock, build_cost, build_send)
+        if research_orders:
+            row["research_label"] = str(research_orders[0].get("label") or "")
+            row["research_metal"] = int(research_cost["metal"])
+            row["research_crystal"] = int(research_cost["crystal"])
+            row["research_deuterium"] = int(research_cost["deuterium"])
+            row["research_remain_s"] = float(remain_r)
+            row["research_end_at"] = moment + float(remain_r) if remain_r > 0 else 0.0
+        if build_need:
+            left = _left_after(stock, research_cost, research_send)
             follow = _clone_dispatch_row(row)
             _stamp_demand_send(
                 follow,
-                send=_lack_of(research_cost, left),
-                cost=research_cost,
-                orders=research_orders,
-                send_at=research_at,
+                send=_lack_of(build_cost, left),
+                cost=build_cost,
+                orders=build_orders,
+                send_at=build_at,
                 moment=moment,
-                pack_kind="research",
-                purpose="research",
+                pack_kind=build_kind,
+                purpose=build_purpose,
             )
-            if research_orders:
-                follow["research_label"] = str(research_orders[0].get("label") or "")
-                follow["research_metal"] = int(research_cost["metal"])
-                follow["research_crystal"] = int(research_cost["crystal"])
-                follow["research_deuterium"] = int(research_cost["deuterium"])
-                follow["research_remain_s"] = float(remain_r)
-                follow["research_end_at"] = moment + float(remain_r) if remain_r > 0 else 0.0
+            _clear_research_from_build(follow)
             row["followup"] = follow
         return
 
     _stamp_demand_send(
         row,
-        send=research_send,
-        cost=research_cost,
-        orders=research_orders,
-        send_at=research_at,
+        send=build_send,
+        cost=build_cost,
+        orders=build_orders,
+        send_at=build_at,
         moment=moment,
-        pack_kind="research",
-        purpose="research",
+        pack_kind=build_kind,
+        purpose=build_purpose,
     )
-    if research_orders:
-        row["research_label"] = str(research_orders[0].get("label") or "")
-        row["research_metal"] = int(research_cost["metal"])
-        row["research_crystal"] = int(research_cost["crystal"])
-        row["research_deuterium"] = int(research_cost["deuterium"])
-        row["research_remain_s"] = float(remain_r)
-        row["research_end_at"] = moment + float(remain_r) if remain_r > 0 else 0.0
-    if build_need:
-        left = _left_after(stock, research_cost, research_send)
-        follow = _clone_dispatch_row(row)
-        _stamp_demand_send(
-            follow,
-            send=_lack_of(build_cost, left),
-            cost=build_cost,
-            orders=build_orders,
-            send_at=build_at,
-            moment=moment,
-            pack_kind=build_kind,
-            purpose=build_purpose,
-        )
-        _clear_research_from_build(follow)
-        row["followup"] = follow
+    _clear_research_from_build(row)
 
 
 def plan_dispatch(

@@ -8,6 +8,8 @@ from typing import Any
 from backend.bot.core.state.settings import as_bool, settings
 from backend.bot.game.account.model import Account, Planet
 from backend.bot.game.calc.roi import metal_eq
+from backend.bot.game.fleet.fleet_send_log import fmt_int
+from backend.bot.log import logger
 from backend.bot.game.expeditions.compose import (
     expo_dispatch_leftover,
     resolve_ship_modes,
@@ -103,14 +105,40 @@ def _row_is_research(row: dict[str, Any], lab: str) -> bool:
     return bool(lab) and pid == lab and str(row.get("purpose") or "") == "research"
 
 
-def _queue_rank_key(row: dict[str, Any], *, group3: bool = False) -> tuple:
-    del group3
+def _row_is_delayed_build(row: dict[str, Any]) -> bool:
+    """Budowa opóźniona: kolejka jeszcze leci albo wylot czeka na okno."""
+    if str(row.get("pack_kind") or "") in ("research", "both"):
+        return False
+    if str(row.get("purpose") or "") == "research":
+        return False
+    if bool(row.get("queue_running")):
+        return True
+    if float(row.get("remain_s") or 0) > 0:
+        return True
+    skip = str(row.get("skip_code") or row.get("skip") or "")
+    return skip in ("za_wczesnie", "za wcześnie")
+
+
+def line_sort_key(row: dict[str, Any], *, lab: str = "") -> tuple:
+    """Kolejność linii: badania, budowa opóźniona, zwykła budowa."""
+    if _row_is_research(row, lab):
+        group = 0
+    elif _row_is_delayed_build(row):
+        group = 1
+    else:
+        group = 2
     need = float(row.get("need_at") or 0)
     return (
+        group,
         _PRIO.get(str(row.get("priority") or "sredni"), 9),
         need if need > 0 else 9e15,
         str(row.get("name") or ""),
     )
+
+
+def _queue_rank_key(row: dict[str, Any], *, group3: bool = False) -> tuple:
+    del group3
+    return line_sort_key(row)
 
 
 def _moon_stock_now(account: Account, hid: str) -> dict[str, int]:
@@ -712,6 +740,82 @@ def planned_arrivals(
     return out
 
 
+def _row_local(row: dict[str, Any]) -> dict[str, int]:
+    return {key: int(row.get(f"local_{key}") or 0) for key in _RES}
+
+
+def _row_cost(row: dict[str, Any]) -> dict[str, int]:
+    kind = str(row.get("pack_kind") or "")
+    if kind == "research" or (
+        str(row.get("purpose") or "") == "research" and kind != "both" and not (row.get("orders") or [])
+    ):
+        need_r = {
+            "metal": int(row.get("research_metal") or 0),
+            "crystal": int(row.get("research_crystal") or 0),
+            "deuterium": int(row.get("research_deuterium") or 0),
+        }
+        if _send_total_cost(need_r) > 0:
+            return need_r
+    cost = {key: int(row.get(f"cost_{key}") or 0) for key in _RES}
+    if _send_total_cost(cost) > 0:
+        return cost
+    for step in row.get("orders") or []:
+        if not isinstance(step, dict):
+            continue
+        for key in _RES:
+            cost[key] += int(step.get(key) or 0)
+    return cost
+
+
+def _send_total_cost(cost: dict[str, int]) -> int:
+    return int(cost["metal"]) + int(cost["crystal"]) + int(cost["deuterium"])
+
+
+def _set_row_send(row: dict[str, Any], local: dict[str, int]) -> None:
+    cost = _row_cost(row)
+    if _send_total_cost(cost) <= 0:
+        return
+    send = {key: max(0, int(cost[key]) - int(local.get(key) or 0)) for key in _RES}
+    row["metal"] = int(send["metal"])
+    row["crystal"] = int(send["crystal"])
+    row["deuterium"] = int(send["deuterium"])
+
+
+def _left_after_line(local: dict[str, int], row: dict[str, Any]) -> dict[str, int]:
+    cost = _row_cost(row)
+    send = {key: int(row.get(key) or 0) for key in _RES}
+    return {key: max(0, int(local.get(key) or 0) + int(send[key]) - int(cost[key])) for key in _RES}
+
+
+def _line_word(row: dict[str, Any], lab: str) -> str:
+    if _row_is_research(row, lab):
+        return "badanie"
+    return "budowa"
+
+
+def _log_line_skip(
+    row: dict[str, Any],
+    pool: dict[str, int],
+    *,
+    lab: str,
+    research_sent: set[str],
+) -> None:
+    names = {"metal": "M", "crystal": "K", "deuterium": "D"}
+    bits = []
+    for key in _RES:
+        need = int(row.get(key) or 0)
+        have = int(pool.get(key) or 0)
+        if need > have:
+            bits.append(f"brak {names[key]} w hubie (potrzeba {fmt_int(need)}, jest {fmt_int(have)})")
+    why = ", ".join(bits) if bits else "brak pokrycia w hubie"
+    extra = ""
+    pid = str(row.get("planet_id") or "")
+    if _line_word(row, lab) == "budowa" and pid in research_sent:
+        extra = ", badanie wysłane osobno"
+    place = str(row.get("name") or pid)
+    logger.info("%s %s: %s%s", place, _line_word(row, lab), why, extra)
+
+
 def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -> None:
     """Nadaj priorytet i odrzuć to, na co nie starczy puli (od pilne w dół)."""
     catching = catching_up_ids(account, hub)
@@ -776,10 +880,16 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             continue
         if later:
             later_keep.append(row)
-    now_rows.sort(key=_queue_rank_key)
-    later_keep.sort(key=lambda row: _queue_rank_key(row, group3=True))
+    now_rows.sort(key=lambda row: line_sort_key(row, lab=lab))
+    later_keep.sort(key=lambda row: line_sort_key(row, lab=lab))
     taken_names: list[str] = []
+    research_sent: set[str] = set()
+    research_left: dict[str, dict[str, int]] = {}
     for row in now_rows:
+        pid = str(row.get("planet_id") or "")
+        if not _row_is_research(row, lab):
+            local = research_left.get(pid) or _row_local(row)
+            _set_row_send(row, local)
         if ships.get("known"):
             # Linia planety idzie w całości — bez przycinania paczki.
             need_ships = transports_needed(_row_cargo_total(row), ships)
@@ -799,8 +909,12 @@ def apply_queue(account: Account, rows: list[dict[str, Any]], hub: Any | None) -
             row["can_send"] = False
             row["send_at"] = 0.0
             row["coverage_why"] = coverage_why(row, pool, first_names=taken_names)
+            _log_line_skip(row, pool, lab=lab, research_sent=research_sent)
             continue
         taken_names.append(str(row.get("name") or row.get("planet_id") or ""))
+        if _row_is_research(row, lab):
+            research_sent.add(pid)
+            research_left[pid] = _left_after_line(_row_local(row), row)
         for key in _RES:
             pool[key] = int(pool[key]) - int(need[key])
         if ships.get("known"):

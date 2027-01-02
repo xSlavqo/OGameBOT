@@ -448,10 +448,21 @@ def _pack_row(
     step_start = _float(row.get("step_start_at")) or None
     if not step_start:
         step_start = _step_start_from_axis(account, pid, str(row.get("next_label") or row.get("step") or ""), arr_at)
+    kind = str(row.get("pack_kind") or "")
+    purpose = str(row.get("purpose") or "")
+    research = kind in ("research", "both") or purpose == "research"
+    if not research:
+        for step in row.get("orders") or []:
+            if isinstance(step, dict) and str(step.get("queue") or "") == "research":
+                research = True
+                break
+    step = str(row.get("next_label") or row.get("step") or row.get("label") or "")
+    if research and str(row.get("research_label") or "").strip():
+        step = str(row.get("research_label") or step)
     return {
         "planet_id": pid,
         "planet": name,
-        "step": str(row.get("next_label") or row.get("step") or row.get("label") or ""),
+        "step": step,
         "from": str(row.get("hub_name") or row.get("origin") or row.get("from_name") or "hub"),
         "metal": _int(row.get("metal")),
         "crystal": _int(row.get("crystal")),
@@ -460,6 +471,8 @@ def _pack_row(
         "arr_at": arr_at,
         "step_start_at": step_start,
         "status": status,
+        "pack_kind": kind,
+        "research": research,
     }
 
 

@@ -6230,6 +6230,22 @@ body {
 .research-level.is-max .research-bar i { background: var(--ok); }
 .dispatch-group { margin-bottom: 12px; }
 .dispatch-why { font-size: 12px; color: var(--wait); margin: 2px 0 8px 8px; }
+.dispatch-hub-line { padding: 0.45rem 0.7rem; }
+.dispatch-hub-one { font-size: 0.86rem; line-height: 1.4; }
+.dispatch-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.dispatch-table th { text-align: left; color: var(--dim); font-weight: 600; font-size: 0.68rem; padding: 0.2rem 0.4rem; }
+.dispatch-table td { padding: 0.28rem 0.4rem; vertical-align: top; }
+.dispatch-tr { border-left: 3px solid var(--off); }
+.dispatch-tr.is-fs { border-left-color: var(--fs); }
+.dispatch-tr.is-wait { border-left-color: var(--wait); }
+.dispatch-tr.is-ok { border-left-color: var(--ok); color: var(--off); opacity: 0.72; }
+.dispatch-tr.is-err { border-left-color: var(--err); color: var(--err); }
+.dispatch-group.is-fly { color: inherit; }
+.dispatch-group.is-err .card-title b { color: var(--err); }
+.dispatch-arrived { opacity: 0.78; }
+.dispatch-arrived > summary { cursor: pointer; font-weight: 600; }
+.dispatch-chip-research { display: inline-block; margin-right: 0.3rem; padding: 0 0.35rem; border-radius: 999px; background: color-mix(in srgb, var(--crystal) 16%, transparent); color: var(--crystal); font-size: 0.68rem; }
+.dispatch-td-step .dispatch-why { margin: 0.15rem 0 0; }
 .tab-stack { display: flex; flex-direction: column; gap: 12px; }
 #pane-fs, #pane-expo, #pane-dispatch, #pane-research { overflow: auto; }
 

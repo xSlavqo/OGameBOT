@@ -285,7 +285,7 @@ def _run_dispatch(context) -> None:
             if not row.get("is_hub")
         ],
     )
-    from backend.bot.game.account.hub_queue import _PRIO
+    from backend.bot.game.account.hub_queue import line_sort_key
 
     now_send = time.time()
     todo = [
@@ -293,22 +293,8 @@ def _run_dispatch(context) -> None:
         for row in todo
         if float(row.get("send_at") or 0) <= now_send + 45
     ]
-    todo.sort(
-        key=lambda r: (
-            _PRIO.get(str(r.get("priority") or "sredni"), 9),
-            float(r.get("need_at") or 0) or 9e15,
-            str(r.get("name") or ""),
-        )
-    )
-    seen_dest: set[str] = set()
-    uniq = []
-    for row in todo:
-        dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
-        if dest in seen_dest:
-            continue
-        seen_dest.add(dest)
-        uniq.append(row)
-    todo = uniq
+    todo.sort(key=line_sort_key)
+    todo = _merge_same_dest_lines(todo)
     if not todo:
         _log_skip("brak paczki do wysłania")
         ready = [
@@ -450,6 +436,32 @@ def _round_time_label(seconds: float) -> str:
     if mins <= 0:
         return f"{secs} s"
     return f"{mins} min {secs} s"
+
+
+def _merge_same_dest_lines(todo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gdy badania i budowa tej samej planety są pokryte — jedna flota."""
+    by_dest: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in todo:
+        dest = f"{int(row.get('galaxy') or 0)}:{int(row.get('system') or 0)}:{int(row.get('position') or 0)}"
+        if dest not in by_dest:
+            packed = dict(row)
+            packed["orders"] = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
+            by_dest[dest] = packed
+            order.append(dest)
+            continue
+        base = by_dest[dest]
+        for key in _RES:
+            base[key] = int(base.get(key) or 0) + int(row.get(key) or 0)
+        extra = [dict(step) for step in (row.get("orders") or []) if isinstance(step, dict)]
+        base["orders"] = list(base.get("orders") or []) + extra
+        kinds = {str(base.get("pack_kind") or ""), str(row.get("pack_kind") or "")}
+        if "research" in kinds or str(base.get("purpose") or "") == "research" or str(row.get("purpose") or "") == "research":
+            base["pack_kind"] = "both"
+            base["purpose"] = "research"
+            if not str(base.get("research_label") or "").strip():
+                base["research_label"] = str(row.get("research_label") or row.get("next_label") or "")
+    return [by_dest[dest] for dest in order]
 
 
 def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
@@ -619,7 +631,12 @@ def _run_round_packs(
 
         sent += 1
         sent_at = time.time()
-        remember_dispatch_pack(str(row.get("planet_id") or ""), row.get("orders"))
+        build_orders = [
+            step
+            for step in (row.get("orders") or [])
+            if isinstance(step, dict) and str(step.get("queue") or "") != "research"
+        ]
+        remember_dispatch_pack(str(row.get("planet_id") or ""), build_orders)
         try:
             from backend.bot.game.account.fleet_stock import note_own_depart
             from backend.bot.game.fleet.send import last_form_fuel

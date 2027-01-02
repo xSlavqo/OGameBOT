@@ -3048,51 +3048,8 @@ function dispatchSectionOf(row) {
   return "hold";
 }
 
-function fillDispatchHubStock(hub) {
-  const stockEl = document.getElementById("dispatch-hub-stock");
-  const poolEl = document.getElementById("dispatch-hub-pool");
-  const poolK = document.getElementById("dispatch-hub-pool-k");
-  const waitWrap = document.getElementById("dispatch-hub-wait-wrap");
-  const waitEl = document.getElementById("dispatch-hub-wait");
-  if (!stockEl || !poolEl) return;
-  if (!hub) {
-    stockEl.textContent = "—";
-    poolEl.textContent = "—";
-    stockEl.removeAttribute("title");
-    poolEl.removeAttribute("title");
-    if (poolK) poolK.textContent = "Dostępna pula";
-    if (waitWrap) waitWrap.hidden = true;
-    return;
-  }
-  stockEl.textContent = fmtDispatchMkd(hub.metal, hub.crystal, hub.deuterium);
-  poolEl.textContent = fmtDispatchMkd(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
-  stockEl.title = fmtMKD(hub.metal, hub.crystal, hub.deuterium);
-  poolEl.title = fmtMKD(hub.pool_metal, hub.pool_crystal, hub.pool_deuterium);
-  const flying = !!hub.flying;
-  const landAt = Number(hub.land_at) || 0;
-  const dest = String(hub.dest_name || hub.name || "").trim();
-  if (waitWrap && waitEl) {
-    if (flying && landAt > 0) {
-      const left = Math.max(0, landAt - Date.now() / 1000);
-      waitEl.textContent = `HUB dostępny za: ${fmtDuration(left)} (lądowanie ${formatClockHm(landAt)}, ${dest})`;
-      waitWrap.hidden = false;
-    } else if (flying) {
-      waitEl.textContent = dest ? `HUB dostępny za: — (lądowanie —, ${dest})` : "HUB dostępny za: —";
-      waitWrap.hidden = false;
-    } else {
-      waitWrap.hidden = true;
-    }
-  }
+function fillDispatchHubStock(_hub) {
   syncContinuousFsHubUi();
-  if (poolK) {
-    if (flying) {
-      const src = String(hub.cargo_source || "").trim();
-      const srcBit = src ? ` · ${src}` : "";
-      poolK.textContent = `${hub.pool_label || `ładunek FS + kupka ${dest}`}${srcBit}`;
-    } else {
-      poolK.textContent = "Dostępna pula";
-    }
-  }
 }
 
 function dispatchConfigBusy() {
@@ -11316,36 +11273,75 @@ function dispatchRowBodyHtml(d, fallbackWhat) {
   );
 }
 
-function dispatchGroupRowHtml(row) {
+function dispatchWaitLeftText(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  if (h > 0) return `${h} h ${String(m).padStart(2, "0")} min`;
+  if (m > 0) return `${m} min`;
+  return `${total} s`;
+}
+
+function dispatchHubLineHtml(hub) {
+  if (!hub || !(hub.id || hub.name)) return `<p class="fleets-empty">Brak huba</p>`;
+  const name = String(hub.name || hub.dest_name || "hub").trim();
+  const land = Number(hub.land_at) || 0;
+  const flying = !!hub.flying;
+  let when = "teraz";
+  if (flying && land > 0) {
+    const left = Math.max(0, land - Date.now() / 1000);
+    when = `od ${clock(land)} (za ${dispatchWaitLeftText(left)})`;
+  } else if (flying) {
+    when = "w drodze";
+  }
+  return (
+    `<div class="dispatch-hub-one">Hub ${esc(name)} · ${esc(when)} · ` +
+    `<span class="res-m">M ${esc(fmtShortRes(hub.metal))}</span> · ` +
+    `<span class="res-k">K ${esc(fmtShortRes(hub.crystal))}</span> · ` +
+    `<span class="res-d">D ${esc(fmtShortRes(hub.deuterium))}</span></div>`
+  );
+}
+
+function dispatchIsResearchRow(row) {
+  if (!row) return false;
+  if (row.research) return true;
+  const kind = String(row.pack_kind || "");
+  if (kind === "research" || kind === "both") return true;
+  return String(row.purpose || "") === "research";
+}
+
+function dispatchGroupRowHtml(row, tone) {
   const dep = Number(row.dep_at);
   const arr = Number(row.arr_at);
-  const start = Number(row.step_start_at);
   const status = String(row.status || "");
-  const tag =
-    status === "leci"
-      ? "DOSYŁ · leci"
-      : status === "doleciał"
-        ? "DOSYŁ · doleciał"
-        : status === "bez pokrycia"
-          ? "BEZ POKRYCIA"
-          : "DOSYŁ · planowany";
   const countTo = status === "leci" ? arr : status === "planowany" ? dep : 0;
   const rem = countTo > 0 ? countTo - Date.now() / 1000 : 0;
-  const body =
-    escText((row.planet || "") + " · ") +
-    dispatchRowBodyHtml(row, row.step || "dosył") +
-    (start > 0 ? ` · start kroku ${escText(clock(start))}` : " · start kroku po dosyle");
+  const research = dispatchIsResearchRow(row);
+  const step = String(row.step || "").trim() || "—";
+  const mark = research ? `<span class="dispatch-chip-research" title="badanie">⚗ badanie</span> ` : "";
+  const why = row.why ? `<div class="dispatch-why">${escText(row.why)}</div>` : "";
   return (
-    `<div class="plan-row kind-dispatch">` +
-    `<div class="plan-line">` +
-    `<span class="pl-state">${escText(tag)}</span>` +
-    `<span class="pl-what">${body}</span>` +
-    `<span class="pl-start">${dep > 0 ? escText(clock(dep)) : "—"}</span>` +
-    `<span class="pl-end">${arr > 0 ? escText(clock(arr)) : "—"}</span>` +
-    `<span class="pl-rem">${rem > 0 ? "za " + escText(dur(rem)) : "—"}</span>` +
-    `</div>` +
-    (row.why ? `<div class="dispatch-why">${escText(row.why)}</div>` : "") +
-    `</div>`
+    `<tr class="dispatch-tr is-${esc(tone || "wait")}">` +
+    `<td class="dispatch-td-cel">${esc(row.planet || "—")}</td>` +
+    `<td class="dispatch-td-step">${mark}${esc(step)}${why}</td>` +
+    `<td class="dispatch-td-res">${miniResHtml(row.metal, row.crystal, row.deuterium)}</td>` +
+    `<td>${dep > 0 ? esc(clock(dep)) : "—"}</td>` +
+    `<td>${arr > 0 ? esc(clock(arr)) : "—"}</td>` +
+    `<td>${rem > 0 ? "za " + esc(dur(rem)) : "—"}</td>` +
+    `</tr>`
+  );
+}
+
+function dispatchTableHtml(rows, tone) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return "";
+  return (
+    `<table class="dispatch-table">` +
+    `<thead><tr>` +
+    `<th>Cel</th><th>Na co (krok)</th><th>Surowce</th><th>Wylot</th><th>Przylot</th><th>Za ile</th>` +
+    `</tr></thead><tbody>` +
+    list.map((row) => dispatchGroupRowHtml(row, tone)).join("") +
+    `</tbody></table>`
   );
 }
 
@@ -11658,34 +11654,35 @@ function renderDispatchTab(data) {
     return;
   }
   const hub = (data && data.hub) || {};
-  const land = Number(hub.land_at) || 0;
-  if (hubBox) {
-    const dest = hub.dest_name || hub.name || "";
-    const title = hub.pool_label || (dest ? "Hub: ładunek FS + " + dest : hub.name || "Hub");
-    hubBox.innerHTML =
-      `<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(title)}</b>` +
-      `<span class="muted">${land > 0 ? "dostępny od " + atHtml(land) : "dostępny teraz"}</span></div>` +
-      resChipsHtml(hub.metal, hub.crystal, hub.deuterium);
-  }
+  if (hubBox) hubBox.innerHTML = dispatchHubLineHtml(hub);
   const groups = (data && data.groups) || {};
   if (early) {
     const sec = Number(groups.early_arrival_max_s) || 300;
     early.textContent = Math.round(sec / 60) + " min";
   }
   if (!board) return;
-  const blocks = [
-    ["Lecą", groups.flying, "fs"],
-    ["Planowane", groups.planned, "wait"],
-    ["Doleciały (ostatnie 24 h)", groups.arrived, "ok"],
-    ["Bez pokrycia", groups.uncovered, "err"],
-  ];
-  board.innerHTML = blocks
-    .map(([title, list, tone]) => {
-      const rows = Array.isArray(list) ? list : [];
-      const body = rows.length ? rows.map(dispatchGroupRowHtml).join("") : '<p class="hint">teraz żadnego</p>';
-      return `<section class="card dispatch-group"><div class="card-title"><b>${esc(title)} (${rows.length})</b> <span class="badge ${tone}">${rows.length}</span></div>${body}</section>`;
-    })
-    .join("");
+  const flying = Array.isArray(groups.flying) ? groups.flying : [];
+  const planned = Array.isArray(groups.planned) ? groups.planned : [];
+  const arrived = Array.isArray(groups.arrived) ? groups.arrived : [];
+  const uncovered = Array.isArray(groups.uncovered) ? groups.uncovered : [];
+  let html = "";
+  html += `<section class="card dispatch-group is-fly"><div class="card-title"><b>Lecą (${flying.length})</b></div>`;
+  html += flying.length ? dispatchTableHtml(flying, "fs") : '<p class="hint">teraz żadnego</p>';
+  html += `</section>`;
+  html += `<section class="card dispatch-group"><div class="card-title"><b>Planowane (${planned.length})</b></div>`;
+  html += planned.length ? dispatchTableHtml(planned, "wait") : '<p class="hint">teraz żadnego</p>';
+  html += `</section>`;
+  html +=
+    `<details class="card dispatch-group dispatch-arrived">` +
+    `<summary>Doleciały (${arrived.length})</summary>` +
+    (arrived.length ? dispatchTableHtml(arrived, "ok") : '<p class="hint">brak</p>') +
+    `</details>`;
+  if (uncovered.length > 0) {
+    html += `<section class="card dispatch-group is-err"><div class="card-title"><b>Bez pokrycia (${uncovered.length})</b></div>`;
+    html += dispatchTableHtml(uncovered, "err");
+    html += `</section>`;
+  }
+  board.innerHTML = html;
 }
 
 function renderResearchTab(data) {
