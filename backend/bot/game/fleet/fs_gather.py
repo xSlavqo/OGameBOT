@@ -142,26 +142,8 @@ def reserve_for(place_id: str, reserves: dict[str, dict[str, int]] | None = None
 
 
 def gather_reserve_for(place_id: str, reserves: dict[str, dict[str, int]] | None = None) -> dict[str, int]:
-    """Rezerwa przy wysyłce zbiórki. Po odlocie FS z partnera sondy też lecą."""
-    return _drop_probe_reserve_after_fs(str(place_id), reserve_for(place_id, reserves))
-
-
-def _drop_probe_reserve_after_fs(place_id: str, reserve: dict[str, int]) -> dict[str, int]:
-    """Po odlocie FS z księżyca partnera zbiórka bierze resztę, bez rezerwy sond."""
-    try:
-        from backend.bot.game.fleet.continuous_fs import cycle_state, fs_hold_moon_id
-
-        state = cycle_state()
-        partner = str(state.get("partner_id") or "").strip()
-        if not partner or str(place_id) != partner:
-            return reserve
-        if fs_hold_moon_id(state):
-            return reserve
-        out = dict(reserve)
-        out[str(PROBE_ID)] = 0
-        return out
-    except Exception:
-        return reserve
+    """Rezerwa zbiórki: zostaje na miejscu także po odlocie FS."""
+    return reserve_for(place_id, reserves)
 
 
 def save_reserves(raw: Any) -> dict[str, dict[str, int]]:

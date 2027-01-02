@@ -301,6 +301,8 @@ def choose_ready_jobs(
             continue
         if place_id in flying_places:
             continue
+        if not (row.get("ships_fly") or {}):
+            continue
         if not legs:
             from_id = str(row.get("place_id") or "")
             if _place_kind(account, from_id) == "moon" and (row.get("ships_fly") or {}):

@@ -284,18 +284,22 @@ def test_fuel_two_legs_and_missing_d() -> None:
     legs_b = row.get("legs") or []
     assert legs_b, row
     assert str(legs_b[0].get("to_id") or legs_b[0].get("to") or "") == PARTNER, legs_b
-    # Po odlocie FS reszta z 005 (k) leci bez rezerwy sond — drugi odcinek jest we wspólnym locie.
+    # 005 (k) ma tylko 5 sond — to rezerwa, nic do zabrania. Drugi odcinek zostaje na wierszu planety.
     moon_row = next((r for r in plan["rows"] if r.get("kind") == "merge"), None)
     if moon_row is None:
         moon_row = next(
             (r for r in plan["rows"] if str(r.get("place_id") or "") == PARTNER and (r.get("legs") or [])),
             None,
         )
-    assert moon_row is not None, plan["rows"]
-    moon_fuel = moon_row.get("fuel") or {}
-    moon_legs = moon_row.get("legs") or []
-    assert moon_legs, moon_row
-    assert int(moon_fuel.get("from_moon") or 0) > 0 or int(moon_fuel.get("need") or 0) > 0, moon_fuel
+    hop_row = moon_row if moon_row is not None else row
+    moon_fuel = hop_row.get("fuel") or {}
+    moon_legs = hop_row.get("legs") or []
+    assert moon_legs, hop_row
+    if moon_row is None:
+        assert len(legs_b) >= 2, legs_b
+        assert int(fuel.get("from_moon") or 0) > 0 or int((legs_b[-1].get("fuel") or 0)) > 0, fuel
+    else:
+        assert int(moon_fuel.get("from_moon") or 0) > 0 or int(moon_fuel.get("need") or 0) > 0, moon_fuel
     # Planeta 002 ma dużo D — paliwo z planety. Najbliższy księżyc = cel wiodącego → 1 odcinek.
     row_a = next((r for r in plan["rows"] if r["place_id"] == PLANET_A), None)
     assert row_a is not None, plan["rows"]
@@ -396,11 +400,15 @@ def test_two_legs_times_and_stop() -> None:
             (r for r in plan["rows"] if str(r.get("place_id") or "") == PARTNER and (r.get("legs") or [])),
             None,
         )
-    assert moon_row is not None, plan["rows"]
-    moon_legs = moon_row.get("legs") or []
-    assert moon_legs, moon_row
+    hop_row = moon_row if moon_row is not None else row
+    moon_legs = hop_row.get("legs") or []
+    assert moon_legs, hop_row
     hop = moon_legs[-1]
-    assert float(hop.get("depart_at") or 0) + 0.5 >= float(legs[0].get("arrive_at") or 0)
+    arrive_on_moon = float(legs[0].get("arrive_at") or 0)
+    if moon_row is None:
+        assert len(legs) >= 2, legs
+        arrive_on_moon = float(legs[0].get("arrive_at") or 0)
+    assert float(hop.get("depart_at") or 0) + 0.5 >= arrive_on_moon
     assert float(hop.get("arrive_at") or 0) <= lead_eta + 0.5
     before = lead_eta - float(hop.get("arrive_at") or 0)
     assert before <= gather.LAND_WINDOW_S + 1.5, (before, hop)
@@ -409,8 +417,8 @@ def test_two_legs_times_and_stop() -> None:
     if slower >= 10:
         moon_from = (1, 50, 8)
         dest = (1, 10, 8)
-        slow_info = gather._flight_info(moon_from, dest, moon_row.get("ships_fly") or {}, slower)
-        land_slow_now = float(legs[0].get("arrive_at") or 0) + int(slow_info.get("seconds") or 0)
+        slow_info = gather._flight_info(moon_from, dest, hop_row.get("ships_fly") or {}, slower)
+        land_slow_now = arrive_on_moon + int(slow_info.get("seconds") or 0)
         assert land_slow_now > lead_eta
     assert 10 <= int(hop.get("speed") or 0) <= 100
     fuel = row.get("fuel") or {}
@@ -1048,6 +1056,92 @@ def test_no_recall_when_lead_plan_changes() -> None:
     assert "zawró" not in src.lower()
 
 
+def test_moon_only_reserve_not_in_gather() -> None:
+    """Księżyc z samą rezerwą: brak wiersza zbiórki, obiekt nadal ma pełne sondy."""
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_gather_send import ships_from_body
+
+    settings.fs_gather_reserves = {MOON_C: {"210": 200}, PARTNER: {"210": 200}}
+
+    def _put(live) -> bool:
+        moon = live.moon(MOON_C)
+        moon.ships = {"210": 200, "212": 3}
+        moon.ships_at = time.time()
+        partner = live.moon(PARTNER)
+        partner.ships = {"210": 200}
+        partner.ships_at = time.time()
+        return True
+
+    store.mutate_account(_put, save=True)
+    acc = store.load_account()
+    lead = _lead_flying()
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER, "phase": "flying"}
+    )
+    assert all(str(r.get("place_id") or "") != MOON_C for r in plan.get("rows") or []), plan.get("rows")
+    assert all(str(r.get("place_id") or "") != PARTNER for r in plan.get("rows") or []), plan.get("rows")
+    moon = store.load_account().moon(MOON_C)
+    assert moon is not None
+    assert int(moon.ships.get("210") or 0) == 200, moon.ships
+    partner = store.load_account().moon(PARTNER)
+    assert partner is not None
+    assert int(partner.ships.get("210") or 0) == 200, partner.ships
+    assert ships_from_body(MOON_C) == {}, ships_from_body(MOON_C)
+    assert ships_from_body(PARTNER) == {}, ships_from_body(PARTNER)
+    waits = plan.get("waits") or []
+    assert all(str(w.get("place_id") or "") not in {MOON_C, PARTNER} for w in waits), waits
+
+
+def test_moon_surplus_gather_takes_only_over_reserve() -> None:
+    """Księżyc z nadwyżką: zbiórka bierze tylko statki ponad rezerwę."""
+    begin_test_settings()
+    _use_temp()
+    from backend.bot.game.fleet.fs_gather_send import ships_from_body
+
+    settings.fs_gather_reserves = {MOON_C: {"210": 200}}
+
+    def _put(live) -> bool:
+        moon = live.moon(MOON_C)
+        moon.ships = {"210": 250, "203": 12, "212": 4}
+        moon.ships_at = time.time()
+        moon.deuterium = 900_000
+        return True
+
+    store.mutate_account(_put, save=True)
+    acc = store.load_account()
+    lead = _lead_flying()
+    plan = gather.build_gather_plan(
+        acc, lead, {"partner_id": PARTNER, "standing_id": PARTNER, "phase": "flying"}
+    )
+    row = next((r for r in plan.get("rows") or [] if str(r.get("place_id") or "") == MOON_C), None)
+    merge = next(
+        (
+            r
+            for r in plan.get("rows") or []
+            if r.get("kind") == "merge"
+            and any(str(s.get("place_id") or "") == MOON_C for s in (r.get("sources") or []))
+        ),
+        None,
+    )
+    hop = merge or row
+    assert hop is not None, plan.get("rows")
+    fly = hop.get("ships_fly") or {}
+    if merge is not None:
+        src = next(s for s in (merge.get("sources") or []) if str(s.get("place_id") or "") == MOON_C)
+        fly = src.get("ships") or {}
+    assert int(fly.get("210") or 0) == 50, fly
+    assert int(fly.get("203") or 0) == 12, fly
+    assert "212" not in fly and 212 not in fly, fly
+    moon = store.load_account().moon(MOON_C)
+    assert moon is not None
+    assert int(moon.ships.get("210") or 0) == 250, moon.ships
+    assert int(moon.ships.get("203") or 0) == 12, moon.ships
+    live_fly = ships_from_body(MOON_C)
+    assert int(live_fly.get("210") or 0) == 50, live_fly
+    assert int(live_fly.get("203") or 0) == 12, live_fly
+
+
 def test_gather_auto_switch_default_on() -> None:
     begin_test_settings()
     from backend.bot.game.fleet.fs_gather import gather_auto_on
@@ -1105,6 +1199,8 @@ def main() -> None:
     test_registry_gather_survives_restart()
     test_fs_takes_gathered_ships_minus_reserve()
     test_no_recall_when_lead_plan_changes()
+    test_moon_only_reserve_not_in_gather()
+    test_moon_surplus_gather_takes_only_over_reserve()
     test_gather_auto_switch_default_on()
     print("OK: zbiórka FS — rezerwy, księżyc, prędkość, paliwo, sloty, wysyłka")
 

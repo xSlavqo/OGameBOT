@@ -11461,15 +11461,34 @@ function bindFsSpeedOnce(box) {
 }
 
 function gatherShipsShort(row) {
-  const text = String(row.ships_fly_text || row.ships_standing_text || "").trim();
+  const text = String(row.ships_fly_text || "").trim();
   return text || "—";
+}
+
+function gatherHasSurplus(row) {
+  const fly = (row && row.ships_fly) || {};
+  return Object.keys(fly).some((sid) => Number(fly[sid] || 0) > 0);
+}
+
+function gatherReserveStayText(reserve, labels) {
+  const raw = reserve && typeof reserve === "object" ? reserve : {};
+  const parts = Object.keys(raw)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((sid) => {
+      const n = Number(raw[sid] || 0);
+      if (n <= 0) return "";
+      const name = (labels && labels[String(sid)]) || sid;
+      return `${name}: ${fmtNum(n)} zostają`;
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(" · ") : "";
 }
 
 function renderFsGatherCard(data) {
   const box = document.getElementById("fs-gather-card");
   if (!box) return;
   const plan = (data && data.gather_plan) || {};
-  const rows = Array.isArray(plan.rows) ? plan.rows : [];
+  const rows = (Array.isArray(plan.rows) ? plan.rows : []).filter(gatherHasSurplus);
   const waits = Array.isArray(data && data.gather_waits) ? data.gather_waits : plan.waits || [];
   const autoOn = data && data.fs_gather_auto !== false;
   const lead = (data && data.lead) || {};
@@ -11526,6 +11545,13 @@ function renderFsGatherCard(data) {
   const reserves = Array.isArray(data && data.gather_reserves) ? data.gather_reserves : [];
   const shipIds = Array.isArray(data && data.gather_ship_ids) ? data.gather_ship_ids : [];
   const labels = (data && data.gather_ship_labels) || {};
+  const reserveStayHtml = reserves
+    .map((row) => {
+      const stay = gatherReserveStayText(row.reserve, labels);
+      if (!stay) return "";
+      return `<div class="kv-row"><span class="k">${esc(row.name || row.id)}</span><span class="v">${esc(stay)}</span></div>`;
+    })
+    .join("");
   const head = shipIds.map((sid) => `<th>${esc(labels[String(sid)] || sid)}</th>`).join("");
   const body = reserves
     .map((row) => {
@@ -11545,6 +11571,7 @@ function renderFsGatherCard(data) {
     `<details class="more"><summary>▸ Rezerwy i skany</summary>` +
     `<div class="fs-scan-row"><button type="button" class="btn" id="fs-scan-btn">Szukaj porzuconych flot</button><span class="pill" id="fs-scan-status">${esc(((data && data.fleet_scan) || {}).text || "")}</span></div>` +
     placeHtml +
+    reserveStayHtml +
     `<div class="fs-reserve-wrap"><table class="fs-reserve-table"><thead><tr><th>Miejsce</th>${head}</tr></thead><tbody>${body}</tbody></table></div>` +
     `<button type="button" class="btn" id="fs-reserve-save">Zapisz</button></details>`;
   bindGatherAuto();

@@ -265,7 +265,7 @@ def test_block_over_half_logs_error() -> None:
     assert "10 250" in blob or "10250" in blob or "8 000" in blob, blob[-800:]
 
 
-def test_after_fs_depart_gather_takes_rest_without_probe_reserve() -> None:
+def test_after_fs_depart_gather_keeps_probe_reserve() -> None:
     begin_test_settings()
     _use_temp()
     state = _fly_fs()
@@ -286,11 +286,14 @@ def test_after_fs_depart_gather_takes_rest_without_probe_reserve() -> None:
         if str(item.get("place_id") or "") == PARTNER:
             row = item
     fly = gather_send.ships_from_body(PARTNER)
-    assert int(fly.get("210") or 0) == 250, fly
+    assert int(fly.get("210") or 0) == 50, fly
     assert int(fly.get("203") or 0) == 4, fly
+    moon = store.load_account().moon(PARTNER)
+    assert moon is not None
+    assert int(moon.ships.get("210") or 0) == 250, moon.ships
     if row is not None:
         ships_fly = row.get("ships_fly") or {}
-        assert int(ships_fly.get("210") or ships_fly.get(210) or 0) == 250, row
+        assert int(ships_fly.get("210") or ships_fly.get(210) or 0) == 50, row
 
 
 def test_speed_once_arm_send_then_ten() -> None:
@@ -345,11 +348,11 @@ def main() -> None:
     test_dispatch_works_while_fs_stands()
     test_lead_is_registry_fs_even_if_other_richer()
     test_block_over_half_logs_error()
-    test_after_fs_depart_gather_takes_rest_without_probe_reserve()
+    test_after_fs_depart_gather_keeps_probe_reserve()
     test_speed_once_arm_send_then_ten()
     test_speed_once_cancel()
     test_speed_once_error_falls_back_to_ten()
-    print("OK: postój FS, wiodący, blokada 50%, reszta po odlocie, 100% raz")
+    print("OK: postój FS, wiodący, blokada 50%, rezerwa po odlocie, 100% raz")
 
 
 if __name__ == "__main__":
