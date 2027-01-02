@@ -141,6 +141,29 @@ def reserve_for(place_id: str, reserves: dict[str, dict[str, int]] | None = None
     return merged
 
 
+def gather_reserve_for(place_id: str, reserves: dict[str, dict[str, int]] | None = None) -> dict[str, int]:
+    """Rezerwa przy wysyłce zbiórki. Po odlocie FS z partnera sondy też lecą."""
+    return _drop_probe_reserve_after_fs(str(place_id), reserve_for(place_id, reserves))
+
+
+def _drop_probe_reserve_after_fs(place_id: str, reserve: dict[str, int]) -> dict[str, int]:
+    """Po odlocie FS z księżyca partnera zbiórka bierze resztę, bez rezerwy sond."""
+    try:
+        from backend.bot.game.fleet.continuous_fs import cycle_state, fs_hold_moon_id
+
+        state = cycle_state()
+        partner = str(state.get("partner_id") or "").strip()
+        if not partner or str(place_id) != partner:
+            return reserve
+        if fs_hold_moon_id(state):
+            return reserve
+        out = dict(reserve)
+        out[str(PROBE_ID)] = 0
+        return out
+    except Exception:
+        return reserve
+
+
 def save_reserves(raw: Any) -> dict[str, dict[str, int]]:
     cleaned: dict[str, dict[str, int]] = {}
     if isinstance(raw, dict):
@@ -933,9 +956,14 @@ def build_gather_plan(
         plan["warnings"] = ["brak konta"]
         return plan
 
-    from backend.bot.game.fleet.continuous_fs import expo_moon_id
+    from backend.bot.game.fleet.continuous_fs import (
+        expo_moon_id,
+        fs_hold_moon_id,
+        fs_hold_skip_text,
+    )
 
     expo_id = expo_moon_id(settings, account)
+    hold_id = fs_hold_moon_id(state)
     targets = _lead_targets(account, lead, state)
     slots = _slot_budget(account)
     lead_dest_id = str(targets.get("dest_id") or "")
@@ -947,14 +975,18 @@ def build_gather_plan(
         scan_age = (moment - stock["scanned_at"]) if stock["scanned_at"] > 0 else None
         status = "OK"
         note = ""
-        if place["kind"] == "moon" and str(place["id"]) == str(expo_id):
+        if place["kind"] == "moon" and hold_id and str(place["id"]) == str(hold_id):
+            status = "FS"
+            note = fs_hold_skip_text(str(place.get("name") or place["id"]), state)
+            logger.info("Zbiórka FS: %s", note)
+        elif place["kind"] == "moon" and str(place["id"]) == str(expo_id):
             status = "wyprawy"
             note = "wyprawy – nie bierze udziału"
         elif not stock["from_scan"]:
             status = "nic do zabrania"
             note = "brak odczytu floty"
         else:
-            reserve = reserve_for(place["id"], res)
+            reserve = gather_reserve_for(place["id"], res)
             _stand, _keep, fly = split_take(stock["ships"], reserve)
             if not fly:
                 status = "nic do zabrania"
@@ -974,7 +1006,7 @@ def build_gather_plan(
         )
         if status != "OK":
             continue
-        reserve = reserve_for(place["id"], res)
+        reserve = gather_reserve_for(place["id"], res)
         stand, keep, fly = split_take(stock["ships"], reserve)
         candidates.append((place, stock, stand, keep, fly))
 

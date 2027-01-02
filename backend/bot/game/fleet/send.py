@@ -307,11 +307,21 @@ def send_fleet(
     send_all_ships: bool = False,
     wave_count: int = 0,
     deuterium_reserve: int = 0,
+    fs_send: bool = False,
 ) -> None:
     """Jedna flota. Po Wyślij gra wraca na fleet1."""
     from backend.bot.game.expeditions.ui import open_fleet_page, switch_home_planet
+    from backend.bot.game.fleet.continuous_fs import non_fs_take_blocked
 
     oid = str(origin_id or "").strip()
+    blocked, why = non_fs_take_blocked(
+        oid,
+        ships,
+        send_all=bool(send_all_ships),
+        fs_send=bool(fs_send),
+    )
+    if blocked:
+        raise RuntimeError(why or "fs_hold_50")
     if oid:
         switch_home_planet(page, oid)
         human_delay(0.6, 0.2)

@@ -2,7 +2,7 @@
 Wybór i zmiana wiodącego FS.
 
 Start bez cyklu: eventlista → skan flot → pierwszy lot.
-Gdy inna flota jest cenniejsza, ona zostaje wiodącym.
+Wiodący to flota ciągłego FS z rejestru. Najcenniejsza flota tylko gdy FS nie leci i nie stoi.
 """
 
 from __future__ import annotations
@@ -650,10 +650,16 @@ def _same_lead(cand: dict[str, Any], state: dict[str, Any]) -> bool:
 def maybe_switch_lead(account: Any, fleets: list | None = None) -> bool:
     """True gdy zmieniono wiodącego. Lotów w powietrzu nie zawraca."""
     global _last_switch_key
-    from backend.bot.game.fleet.continuous_fs import cycle_state, has_own_fs_cycle
+    from backend.bot.game.fleet.continuous_fs import (
+        cycle_state,
+        fs_cycle_flying_or_standing,
+        has_own_fs_cycle,
+    )
 
     state = cycle_state()
     if not has_own_fs_cycle(state):
+        return False
+    if fs_cycle_flying_or_standing(state):
         return False
     live = fleets if fleets is not None else _live_fleets()
     flying = flying_candidates(account, live)

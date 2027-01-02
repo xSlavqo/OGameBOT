@@ -280,11 +280,22 @@ def test_fuel_two_legs_and_missing_d() -> None:
     assert row is not None, plan["rows"]
     fuel = row.get("fuel") or {}
     assert int(fuel.get("leg1") or 0) > 0, fuel
-    assert int(fuel.get("leg2") or 0) > 0, fuel
-    assert int(fuel.get("need") or 0) >= int(fuel.get("leg1") or 0) + int(fuel.get("leg2") or 0)
     assert int(fuel.get("from_planet") or 0) <= 100
-    assert int(fuel.get("from_moon") or 0) > 0 or int(fuel.get("missing") or 0) > 0, fuel
-    assert len(row.get("legs") or []) == 2, row.get("legs")
+    legs_b = row.get("legs") or []
+    assert legs_b, row
+    assert str(legs_b[0].get("to_id") or legs_b[0].get("to") or "") == PARTNER, legs_b
+    # Po odlocie FS reszta z 005 (k) leci bez rezerwy sond — drugi odcinek jest we wspólnym locie.
+    moon_row = next((r for r in plan["rows"] if r.get("kind") == "merge"), None)
+    if moon_row is None:
+        moon_row = next(
+            (r for r in plan["rows"] if str(r.get("place_id") or "") == PARTNER and (r.get("legs") or [])),
+            None,
+        )
+    assert moon_row is not None, plan["rows"]
+    moon_fuel = moon_row.get("fuel") or {}
+    moon_legs = moon_row.get("legs") or []
+    assert moon_legs, moon_row
+    assert int(moon_fuel.get("from_moon") or 0) > 0 or int(moon_fuel.get("need") or 0) > 0, moon_fuel
     # Planeta 002 ma dużo D — paliwo z planety. Najbliższy księżyc = cel wiodącego → 1 odcinek.
     row_a = next((r for r in plan["rows"] if r["place_id"] == PLANET_A), None)
     assert row_a is not None, plan["rows"]
@@ -375,26 +386,35 @@ def test_two_legs_times_and_stop() -> None:
     )
     row = next(r for r in plan["rows"] if r["place_id"] == PLANET_B)
     legs = row.get("legs") or []
-    assert len(legs) == 2, legs
+    assert legs, legs
     assert int(legs[0].get("speed") or 0) == 100, legs[0]
     assert abs(float(legs[0].get("depart_at") or 0) - now) < 1.0, legs[0]
     assert float(legs[0].get("arrive_at") or 0) > float(legs[0].get("depart_at") or 0)
-    assert float(legs[1].get("depart_at") or 0) + 0.5 >= float(legs[0].get("arrive_at") or 0)
-    assert float(legs[1].get("arrive_at") or 0) <= lead_eta + 0.5
-    before = lead_eta - float(legs[1].get("arrive_at") or 0)
-    assert before <= gather.LAND_WINDOW_S + 1.5, (before, legs[1])
-    assert gather.land_in_lead_window(float(legs[1].get("arrive_at") or 0), lead_eta), legs[1]
-    slower = int(legs[1].get("speed") or 0) - 10
+    moon_row = next((r for r in plan["rows"] if r.get("kind") == "merge"), None)
+    if moon_row is None:
+        moon_row = next(
+            (r for r in plan["rows"] if str(r.get("place_id") or "") == PARTNER and (r.get("legs") or [])),
+            None,
+        )
+    assert moon_row is not None, plan["rows"]
+    moon_legs = moon_row.get("legs") or []
+    assert moon_legs, moon_row
+    hop = moon_legs[-1]
+    assert float(hop.get("depart_at") or 0) + 0.5 >= float(legs[0].get("arrive_at") or 0)
+    assert float(hop.get("arrive_at") or 0) <= lead_eta + 0.5
+    before = lead_eta - float(hop.get("arrive_at") or 0)
+    assert before <= gather.LAND_WINDOW_S + 1.5, (before, hop)
+    assert gather.land_in_lead_window(float(hop.get("arrive_at") or 0), lead_eta), hop
+    slower = int(hop.get("speed") or 0) - 10
     if slower >= 10:
         moon_from = (1, 50, 8)
         dest = (1, 10, 8)
-        slow_info = gather._flight_info(moon_from, dest, row.get("ships_fly") or {}, slower)
+        slow_info = gather._flight_info(moon_from, dest, moon_row.get("ships_fly") or {}, slower)
         land_slow_now = float(legs[0].get("arrive_at") or 0) + int(slow_info.get("seconds") or 0)
         assert land_slow_now > lead_eta
-    assert 10 <= int(legs[1].get("speed") or 0) <= 100
+    assert 10 <= int(hop.get("speed") or 0) <= 100
     fuel = row.get("fuel") or {}
     assert int(fuel.get("leg1") or 0) == int(legs[0].get("fuel") or 0)
-    assert int(fuel.get("leg2") or 0) == int(legs[1].get("fuel") or 0)
 
 
 def test_switch_next_target_in_plan() -> None:

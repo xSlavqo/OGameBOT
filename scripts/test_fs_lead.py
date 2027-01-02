@@ -274,9 +274,10 @@ def test_switch_lead_recomputes_gather() -> None:
     store.reset_account_memory()
     acc = store.load_account()
     switched = lead.maybe_switch_lead(acc, [])
-    assert switched is True
+    # Ciągły FS stoi — wiodący zostaje, nawet gdy inna flota jest cenniejsza.
+    assert switched is False
     state = cont_fs.cycle_state()
-    assert state["standing_id"] == OTHER, state
+    assert state["standing_id"] == PARTNER, state
     new_lead = reg.lead_from_cycle(state, acc)
     plan = gather.build_gather_plan(acc, new_lead, state)
     targets_ok = False

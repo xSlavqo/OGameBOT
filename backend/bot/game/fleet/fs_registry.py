@@ -335,10 +335,21 @@ def position_from_cycle(state: dict[str, Any] | None, account: Any | None = None
 
 
 def _keep_gather_flights(prev: dict[str, Any]) -> list[dict[str, Any]]:
+    lead_id = ""
+    try:
+        from backend.bot.game.fleet.continuous_fs import cycle_state, saved_fs_fleet_id
+
+        lead_id = saved_fs_fleet_id(cycle_state())
+    except Exception:
+        lead_id = ""
     out = []
     for row in prev.get("flights") or []:
-        if str(row.get("role") or "") == ROLE_GATHER:
-            out.append(copy_flight(row))
+        if str(row.get("role") or "") != ROLE_GATHER:
+            continue
+        fid = str(row.get("fleet_id") or "").strip()
+        if lead_id and fid == lead_id:
+            continue
+        out.append(copy_flight(row))
     return out
 
 

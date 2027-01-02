@@ -105,7 +105,9 @@ def ships_from_body(place_id: str) -> dict[str, int]:
     from backend.bot.game.account.fleet_stock import ships_on_body
 
     standing = ships_on_body(place_id)
-    _stand, _keep, fly = split_take(standing, reserve_for(place_id))
+    from backend.bot.game.fleet.fs_gather import gather_reserve_for
+
+    _stand, _keep, fly = split_take(standing, gather_reserve_for(place_id))
     return fly
 
 
@@ -275,11 +277,28 @@ def choose_ready_jobs(
     waits: list[dict[str, Any]] = []
     flying_places = {str(r.get("place_id") or "") for r in gather_flights_flying()}
     flying_origins = {str(r.get("origin_id") or "") for r in gather_flights_flying()}
+    hold_id = ""
+    try:
+        from backend.bot.game.fleet.continuous_fs import fs_hold_moon_id, fs_hold_skip_text
+
+        hold_id = fs_hold_moon_id(state)
+    except Exception:
+        hold_id = ""
 
     for row in plan.get("rows") or []:
         place_id = str(row.get("place_id") or "")
         kind = str(row.get("kind") or "")
         legs = list(row.get("legs") or [])
+        if hold_id and place_id == hold_id:
+            name = str(row.get("place_name") or place_id)
+            try:
+                text = fs_hold_skip_text(name, state)
+            except Exception:
+                text = f"pomijam {name}: stoi FS"
+            waits.append({"place_id": place_id, "from_id": place_id, "text": text})
+            row["wait"] = text
+            logger.info("Zbiórka FS: %s", text)
+            continue
         if place_id in flying_places:
             continue
         if not legs:
@@ -534,6 +553,16 @@ def _send_one(page, account: Any, job: dict[str, Any], lead: dict[str, Any] | No
 
     from_id = str(job.get("from_id") or "")
     to_id = str(job.get("to_id") or "")
+    try:
+        from backend.bot.game.fleet.continuous_fs import fs_hold_moon_id, fs_hold_skip_text
+
+        hold_id = fs_hold_moon_id(state)
+        if hold_id and from_id == hold_id:
+            name = str(job.get("place_name") or from_id)
+            logger.info("Zbiórka FS: %s", fs_hold_skip_text(name, state))
+            return False
+    except Exception:
+        pass
     leg = dict(job.get("leg") or {})
     scan = _read_live(page, from_id)
     origin_now = str(scan.get("originPlanetId") or "")

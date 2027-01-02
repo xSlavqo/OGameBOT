@@ -1222,6 +1222,7 @@ def _execute_plan(
                 target_type=3,
                 speed_percent=int(target["speed_percent"]),
                 max_cargo_dkm=True,
+                fs_send=True,
                 send_all_ships=True,
                 deuterium_reserve=reserve_d,
             )
