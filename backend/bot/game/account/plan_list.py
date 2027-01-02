@@ -237,8 +237,11 @@ def _eco_plan_what(planet: Any, order: dict[str, Any]) -> str:
     if qty < 1:
         qty = eco_sats_needed(planet, None if paid else [order])
     extra = plan_energy_suffix(planet, order, qty)
+    if "Satelita" in title and extra.startswith("+ Satelita"):
+        energy_bit = extra.split(" · ", 1)[-1] if " · " in extra else ""
+        extra = energy_bit
     if extra and extra not in title:
-        return f"{title} {extra}" if title else extra
+        return f"{title} · {extra}" if title else extra
     return title
 
 

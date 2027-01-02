@@ -457,6 +457,7 @@ def test_plan_row_shows_sats_and_balance() -> None:
     whats = [str(row.get("what") or "") for row in plan.get("rows") or []]
     blob = " | ".join(whats)
     assert "Satelita słoneczny ×28" in blob, blob
+    assert blob.count("Satelita słoneczny ×28") == 1, blob
     assert "energia" in blob, blob
     assert "runtime" not in str(LOG_DIR)
 
