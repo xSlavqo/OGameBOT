@@ -32,7 +32,7 @@ Ustaw w `config/settings.json`: `universe_name` (np. `West`), opcjonalnie `prefe
 
 ## Cursor My Machines (worker)
 
-Dwa workery: `ogamebot-pc` (ten projekt) + `plemiona-pc` (`plemiona.pl`).
+Dla tego folderu działa tylko **`ogamebot-pc`**. Drugi projekt: `plemiona-pc` (`plemiona.pl`).
 
 ```text
 python scripts/install_startup.py
@@ -41,7 +41,9 @@ python scripts/install_startup.py
 - skrypt: `~/.cursor/start-ogamebot-worker.ps1`
 - wspólny ensure: `~/.cursor/ensure-bot-workers.ps1`
 - Startup: tray + `Bot Cursor Workers.cmd`
-- tray: start od razu + check co **15 min**
+- tray: start od razu + check co **1 min**
+- check: czy `ogamebot-pc` jest online w Cursorze; jak nie — restart
+- inne workery folderu OGameBOT są zamykane (zostaje tylko `ogamebot-pc`)
 - osobne `--data-dir`: `~/.cursor/worker-data/ogamebot-pc` (i analogicznie plemiona)
 - logi: `~/.cursor/logs/ogamebot-worker*.log`, `ensure-bot-workers.log`
 - auth: `CURSOR_API_KEY` albo `~/.cursor/worker-api-key` (poza gitem)

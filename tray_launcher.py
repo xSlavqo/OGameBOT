@@ -26,7 +26,7 @@ STATUS_URL = f"{PANEL_URL}api/status"
 START_TIMEOUT_S = 20.0
 START_POLL_S = 0.5
 STATUS_POLL_S = 2.0
-WORKER_CHECK_S = 15 * 60  # co 15 min: ogamebot-pc + plemiona-pc
+WORKER_CHECK_S = 60  # co 1 min: ogamebot-pc + plemiona-pc (online / restart)
 ICON_SIZE = 64
 
 COLOR_WORK = (46, 160, 67, 255)
