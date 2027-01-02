@@ -11284,9 +11284,9 @@ function dispatchWaitLeftText(sec) {
 
 function dispatchHubLineHtml(hub) {
   if (!hub || !(hub.id || hub.name)) return `<p class="fleets-empty">Brak huba</p>`;
-  const name = String(hub.name || hub.dest_name || "hub").trim();
-  const land = Number(hub.land_at) || 0;
   const flying = !!hub.flying;
+  const name = String((flying && hub.dest_name) || hub.name || hub.dest_name || "hub").trim();
+  const land = Number(hub.land_at) || 0;
   let when = "teraz";
   if (flying && land > 0) {
     const left = Math.max(0, land - Date.now() / 1000);
