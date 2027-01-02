@@ -43,25 +43,20 @@ def open_fleet_page(page) -> None:
     page.wait_for_selector("#fleet1, #fleet2, #fleetdispatchcomponent", timeout=15000)
 
 
-def _already_on_fleet(page) -> bool:
-    """True gdy karta gry jest już na fleetdispatch."""
-    try:
-        url = str(page.url or "")
-    except Exception:
-        return False
-    return "component=fleetdispatch" in url
-
-
 def refresh_fleet_page(page) -> None:
-    """Na Flocie wejdź od nowa. Z innej zakładki zwykłe otwarcie już ładuje świeże statki."""
-    from backend.bot.game.nav.left import go_to_overview
-
-    logger.info("odświeżam Flotę")
-    if _already_on_fleet(page):
-        if not go_to_overview(page):
-            logger.debug("flota: nie otwarto Przeglądu przed odświeżeniem")
-        human_delay(0.5, 0.2)
-    open_fleet_page(page)
+    """Jedno kliknięcie Flota — strona się przeładowuje i pokazuje świeże liczby."""
+    link = page.locator("#menuTable a.menubutton[href*='component=fleetdispatch']").first
+    try:
+        has_link = link.count() > 0
+    except Exception:
+        has_link = False
+    if not has_link:
+        logger.debug("flota: brak przycisku Flota — zwykłe otwarcie")
+        open_fleet_page(page)
+        return
+    human_click(link, dismiss=False, scroll=True)
+    human_delay(1.3, 0.45)
+    page.wait_for_selector("#fleet1, #fleet2, #fleetdispatchcomponent", timeout=15000)
 
 
 def switch_home_planet(page, planet_id: str) -> None:

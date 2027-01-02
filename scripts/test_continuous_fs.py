@@ -939,34 +939,24 @@ def test_fs_refreshes_fleet_before_scan() -> None:
 
 
 def test_refresh_fleet_only_when_already_there() -> None:
-    """Z innej zakładki wystarczy wejść na Flotę. Odświeżenie tylko gdy już tam stoimy."""
+    """Odświeżenie Floty: jedno kliknięcie Flota, bez wchodzenia na Przegląd."""
     from unittest.mock import MagicMock, patch
 
     from backend.bot.game.expeditions.ui import refresh_fleet_page
 
-    away = MagicMock()
-    away.url = "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=overview"
+    page = MagicMock()
+    link = MagicMock()
+    link.count.return_value = 1
+    page.locator.return_value.first = link
     with (
         patch("backend.bot.game.nav.left.go_to_overview") as overview,
-        patch("backend.bot.game.expeditions.ui.open_fleet_page") as open_fleet,
+        patch("backend.bot.game.expeditions.ui.human_click") as click,
         patch("backend.bot.game.expeditions.ui.human_delay"),
     ):
-        refresh_fleet_page(away)
+        refresh_fleet_page(page)
         overview.assert_not_called()
-        open_fleet.assert_called_once_with(away)
-
-    on_fleet = MagicMock()
-    on_fleet.url = (
-        "https://s285-pl.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch"
-    )
-    with (
-        patch("backend.bot.game.nav.left.go_to_overview", return_value=True) as overview,
-        patch("backend.bot.game.expeditions.ui.open_fleet_page") as open_fleet,
-        patch("backend.bot.game.expeditions.ui.human_delay"),
-    ):
-        refresh_fleet_page(on_fleet)
-        overview.assert_called_once_with(on_fleet)
-        open_fleet.assert_called_once_with(on_fleet)
+        click.assert_called_once()
+        page.wait_for_selector.assert_called()
 
 
 def test_send_requires_fleet_on_standing_moon() -> None:

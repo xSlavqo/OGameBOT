@@ -338,22 +338,25 @@ def send_fleet(
         human_delay(0.6, 0.2)
     click_continue_to_fleet2(page)
 
-    if not _pick_slbox(page, galaxy, system, position, target_type):
+    ensure_mission(page, int(mission))
+    set_speed_percent(page, speed_percent)
+    if expedition_hours is not None:
+        set_expedition_hours(page, expedition_hours)
+
+    # Jeden odczyt fleet2: cel, ładunek i paliwo z tej samej strony.
+    scan = scan_fleetdispatch(page)
+
+    if not _pick_slbox(page, galaxy, system, position, target_type, scan=scan):
         set_target_coords(page, galaxy, system, position)
         set_target_type(page, target_type)
     else:
         human_delay(0.8, 0.25)
 
-    ensure_mission(page, int(mission))
-    set_speed_percent(page, speed_percent)
-
     if max_cargo_dkm:
-        fill_max_cargo_dkm(page, deuterium_reserve=deuterium_reserve)
+        fill_max_cargo_dkm(page, deuterium_reserve=deuterium_reserve, scan=scan)
     elif cargo:
-        _fill_cargo(page, cargo)
-    if expedition_hours is not None:
-        set_expedition_hours(page, expedition_hours)
-    status = read_fuel_status(page)
+        _fill_cargo(page, cargo, scan=scan)
+    status = read_fuel_status(page, scan=scan)
     if int(mission) == 15:
         try:
             from backend.bot.game.fleet.fuel_wait import remember_expo_consumption
@@ -364,10 +367,10 @@ def send_fleet(
             )
         except Exception:
             pass
-    _raise_if_no_deuterium(page, wave_count=wave_count)
+    _raise_if_no_deuterium(page, wave_count=wave_count, scan=scan)
     remember_form_cargo(read_form_cargo(page))
     remember_form_fuel(int(status.get("consumption") or 0))
-    click_send_fleet(page)
+    click_send_fleet(page, scan=scan)
     _wait_fleet1(page)
 
 
@@ -564,11 +567,12 @@ def set_expedition_hours(page, hours: int) -> None:
     human_delay(0.5, 0.18)
 
 
-def read_fuel_status(page) -> dict[str, Any]:
+def read_fuel_status(page, scan: dict[str, Any] | None = None) -> dict[str, Any]:
     """Odczyt #consumption, .overmark, #sendFleet.off i deuteru z obiektu po zapisie."""
     from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
 
-    scan = scan_fleetdispatch(page)
+    if scan is None:
+        scan = scan_fleetdispatch(page)
     text = str(scan.get("consumptionText") or "")
     consumption = int(scan.get("consumption") or 0)
     if consumption <= 0 and text:
@@ -588,8 +592,13 @@ def read_fuel_status(page) -> dict[str, Any]:
     }
 
 
-def _raise_if_no_deuterium(page, *, wave_count: int = 0) -> None:
-    status = read_fuel_status(page)
+def _raise_if_no_deuterium(
+    page,
+    *,
+    wave_count: int = 0,
+    scan: dict[str, Any] | None = None,
+) -> None:
+    status = read_fuel_status(page, scan=scan)
     if not bool(status.get("save_ok", True)):
         raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
     consumption = int(status.get("consumption") or 0)
@@ -608,8 +617,8 @@ def _raise_if_no_deuterium(page, *, wave_count: int = 0) -> None:
         raise RuntimeError("#sendFleet nie jest aktywny")
 
 
-def click_send_fleet(page) -> None:
-    _raise_if_no_deuterium(page)
+def click_send_fleet(page, scan: dict[str, Any] | None = None) -> None:
+    _raise_if_no_deuterium(page, scan=scan)
     btn = page.locator("#sendFleet.on, #sendFleet").first
     cls = btn.get_attribute("class") or ""
     if "on" not in cls.split():
@@ -638,10 +647,18 @@ def _wait_fleet1(page) -> None:
     human_delay(0.6, 0.2)
 
 
-def _pick_slbox(page, galaxy: int, system: int, position: int, target_type: int) -> bool:
+def _pick_slbox(
+    page,
+    galaxy: int,
+    system: int,
+    position: int,
+    target_type: int,
+    scan: dict[str, Any] | None = None,
+) -> bool:
     """Własna planeta/księżyc z Pomocnych linków. False = wpis ręczny."""
     prefix = f"{int(galaxy)}#{int(system)}#{int(position)}#{int(target_type)}#"
-    scan = scan_fleetdispatch(page)
+    if scan is None:
+        scan = scan_fleetdispatch(page)
     match = None
     for row in scan.get("slbox") or []:
         val = str(row.get("value") or "")
@@ -671,7 +688,12 @@ def _pick_slbox(page, galaxy: int, system: int, position: int, target_type: int)
     return True
 
 
-def fill_max_cargo_dkm(page, *, deuterium_reserve: int = 0) -> None:
+def fill_max_cargo_dkm(
+    page,
+    *,
+    deuterium_reserve: int = 0,
+    scan: dict[str, Any] | None = None,
+) -> None:
     """
     Max ładunek D → K → M. Bez #allresources (Formy Życia dają Pożywienie).
     Gra przy max deuteru zostawia paliwo na lot.
@@ -691,7 +713,8 @@ def fill_max_cargo_dkm(page, *, deuterium_reserve: int = 0) -> None:
             return
     from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
 
-    scan = scan_fleetdispatch(page)
+    if scan is None:
+        scan = scan_fleetdispatch(page)
     if not fleet_scan_saved(scan):
         raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
     origin = str(scan.get("originPlanetId") or "")
@@ -706,7 +729,7 @@ def fill_max_cargo_dkm(page, *, deuterium_reserve: int = 0) -> None:
         fuel=int(scan.get("consumption") or 0),
         deuterium_reserve=reserve,
     )
-    _fill_cargo(page, cargo)
+    _fill_cargo(page, cargo, scan=scan)
 
 
 def plan_load_dkm(
@@ -734,11 +757,16 @@ def plan_load_dkm(
     return out
 
 
-def _fill_cargo(page, cargo: dict[str, int]) -> None:
+def _fill_cargo(
+    page,
+    cargo: dict[str, int],
+    scan: dict[str, Any] | None = None,
+) -> None:
     """Ładunek M/K/D. Deuter zostawia zapas na paliwo z #consumption."""
     from backend.bot.game.account.fleet_stock import fleet_scan_saved, resources_on_body
 
-    scan = scan_fleetdispatch(page)
+    if scan is None:
+        scan = scan_fleetdispatch(page)
     if not fleet_scan_saved(scan):
         raise RuntimeError("nie zapisałem stanu, wysyłka wstrzymana")
     fuel = int(scan.get("consumption") or 0)

@@ -375,8 +375,8 @@ def _run_dispatch(context) -> None:
 
 def _refresh_dest_if_stale(page, hub, row: dict[str, Any], cargo: dict[str, int]) -> bool:
     """
-    Duża paczka + stary pasek celu → wejdź na planetę, odczytaj kupkę, wróć na hub.
-    False = nie wysyłaj w tej rundzie (następny tick przeliczy po świeżym stanie).
+    Duża paczka + stary pasek celu → wejdź na planetę, odczytaj kupkę, wróć na hub Flotą.
+    True = można słać w tej rundzie. False = pasek nadal stary.
     """
     from backend.bot.game.account.dispatch import large_send_allowed, large_send_needs_refresh
     from backend.bot.game.account.store import load_account
@@ -412,11 +412,7 @@ def _refresh_dest_if_stale(page, hub, row: dict[str, Any], cargo: dict[str, int]
         audit("delay", why="stary_skan", dest=row.get("name"), need=cargo)
         logger.info("Dosył %s: brak świeżego paska — wstrzymuję dużą paczkę", row.get("name") or pid)
         return False
-    # Świeży stan może zmienić brak — nie wysyłaj starej kwoty w tej samej rundzie.
-    from backend.bot.game.account.dispatch_audit import audit
-
-    audit("delay", why="odswiezony_pasek", dest=row.get("name"), need=cargo)
-    return False
+    return True
 
 
 def cargo_preview_label(cargo: dict[str, int]) -> str:
@@ -437,7 +433,6 @@ def _refresh_hub_after_send(page, origin_id: str) -> None:
     bar = read_resource_bar(page)
     if not save_from_bar(bar, source="dosył"):
         try:
-            refresh_fleet_page(page)
             scan_after = scan_fleetdispatch(page)
             scan_after["scanned_at"] = time.time()
             save_from_fleet_scan(scan_after, origin_id, source="dosył")
@@ -449,14 +444,47 @@ def _refresh_hub_after_send(page, origin_id: str) -> None:
         logger.debug("dosył doloty: %s", exc)
 
 
+def _round_time_label(seconds: float) -> str:
+    total = max(0, int(round(float(seconds or 0))))
+    mins, secs = divmod(total, 60)
+    if mins <= 0:
+        return f"{secs} s"
+    return f"{mins} min {secs} s"
+
+
 def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
     origin_id = str(getattr(hub, "id", "") or "")
+    started = time.time()
+    refresh_n = [0]
+    sent = 0
     switch_home_planet(page, origin_id)
     human_delay(0.7, 0.25)
     refresh_fleet_page(page)
-    sent = 0
+    refresh_n[0] += 1
     reserve = 1
 
+    try:
+        sent = _run_round_packs(page, hub, todo, origin_id, reserve, refresh_n)
+        return sent
+    finally:
+        logger.info(
+            "Dosył %s: odświeżenie Floty %s×, paczki %s, czas %s",
+            getattr(hub, "name", None) or origin_id,
+            refresh_n[0],
+            sent,
+            _round_time_label(time.time() - started),
+        )
+
+
+def _run_round_packs(
+    page,
+    hub,
+    todo: list[dict[str, Any]],
+    origin_id: str,
+    reserve: int,
+    refresh_n: list[int],
+) -> int:
+    sent = 0
     for i, row in enumerate(todo):
         control.raise_if_hard_stop()
         control.raise_if_soft_stop()
@@ -470,7 +498,6 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             tick_alarm_fs_on_page(page)
             break
 
-        refresh_fleet_page(page)
         scan = scan_fleetdispatch(page)
         scan["scanned_at"] = time.time()
         save_fleet_slots(
@@ -507,8 +534,20 @@ def _run_round(page, hub, todo: list[dict[str, Any]]) -> int:
             "crystal": int(row.get("crystal") or 0),
             "deuterium": int(row.get("deuterium") or 0),
         }
+        from backend.bot.game.account.dispatch import large_send_needs_refresh
+        from backend.bot.game.account.store import load_account
+
+        dest_planet = load_account().planet(str(row.get("planet_id") or ""))
+        dest_was_stale = bool(dest_planet) and large_send_needs_refresh(dest_planet, cargo_preview)
         if not _refresh_dest_if_stale(page, hub, row, cargo_preview):
             continue
+        if dest_was_stale:
+            refresh_n[0] += 1
+            scan = scan_fleetdispatch(page)
+            scan["scanned_at"] = time.time()
+            if not fleet_scan_saved(scan):
+                logger.info("dosył: nie zapisałem stanu huba — wysyłka wstrzymana")
+                break
         live_flying = _scan_outbound_dests(scan)
         snap_flying = outbound_transport_dests(get_live_snapshot().get("trips") or [])
         if dest in live_flying or dest in snap_flying:
