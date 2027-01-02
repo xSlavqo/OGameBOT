@@ -455,6 +455,17 @@ def refresh_expo_need(
     else:
         data["last_wave_cargo"] = last_wave_cargo_from_flights(live)
     save_expo_need(data)
+    try:
+        from backend.bot.game.fleet.fuel_wait import last_expo_consumption, log_expo_fuel_keep
+
+        fuel = int(last_expo_consumption(str(data.get("moon_id") or "")) or 0)
+        if fuel <= 0:
+            fuel = int((data.get("inputs") or {}).get("consumption") or 0)
+        slots = int(data.get("flights") or 0)
+        if fuel > 0 and slots > 0:
+            log_expo_fuel_keep(fuel, slots)
+    except Exception:
+        pass
     return data
 
 
@@ -471,6 +482,16 @@ def expo_need_stale_reason(data: dict[str, Any] | None, account: Any) -> str:
         return "brak deut_need/ships_need"
     if "cargo_target_wave" not in data:
         return "brak celu fali"
+    try:
+        from backend.bot.game.fleet.continuous_fs import estimate_wave_deut_info
+
+        slots = int(data.get("flights") or need_inputs(account).get("slots") or 1)
+        moon_id = str(data.get("moon_id") or "")
+        want, _src = estimate_wave_deut_info(account, moon_id, slots)
+        if int(data.get("wave_d") or 0) != int(want or 0):
+            return "inne paliwo fali"
+    except Exception:
+        pass
     return ""
 
 
@@ -579,14 +600,12 @@ def save_last_wave_cargo(cargo: int) -> None:
 
 
 def expo_panel_payload() -> dict[str, Any]:
-    """Kafelek panelu Ekspedycje — świeże przeliczenie."""
-    from backend.bot.game.account.store import load_account
-
+    """Kafelek panelu Ekspedycje — tylko odczyt gotowego pliku."""
     try:
-        data = refresh_expo_need(load_account())
+        data = load_expo_need()
     except Exception as exc:
         logger.debug("expo panel: %s", exc)
-        data = load_expo_need()
+        data = {}
     payload = dict(data) if isinstance(data, dict) else {}
     try:
         from backend.bot.game.fleet.continuous_fs import cycle_state

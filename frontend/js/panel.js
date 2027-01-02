@@ -8,6 +8,26 @@ async function getJson(path) {
   return res.json();
 }
 
+function startSerialPoll(fn, everyMs) {
+  let timer = 0;
+  let stopped = false;
+  async function tick() {
+    if (stopped) return;
+    const started = Date.now();
+    try {
+      await fn();
+    } catch (_) {}
+    if (stopped) return;
+    const wait = Math.max(0, Number(everyMs) - (Date.now() - started));
+    timer = setTimeout(tick, wait);
+  }
+  tick();
+  return function stopSerialPoll() {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
 let updateBarHoldUntil = 0;
 let updateBarHoldText = "";
 
@@ -479,8 +499,8 @@ function openLogs() {
   logsStickBottom = true;
   refreshLogs();
   markLogsErrorsSeen();
-  if (logsPollTimer) clearInterval(logsPollTimer);
-  logsPollTimer = setInterval(refreshLogs, 1500);
+  if (logsPollTimer) logsPollTimer();
+  logsPollTimer = startSerialPoll(refreshLogs, 1500);
 }
 
 function closeLogs() {
@@ -490,7 +510,7 @@ function closeLogs() {
   if (drawer) drawer.hidden = true;
   if (btn) btn.setAttribute("aria-expanded", "false");
   if (logsPollTimer) {
-    clearInterval(logsPollTimer);
+    logsPollTimer();
     logsPollTimer = null;
   }
 }
@@ -7410,8 +7430,8 @@ function driftPlanetsTimeline(dt) {
 }
 
 function clearPlanetsPulls() {
-  if (planetsPullSoft) clearInterval(planetsPullSoft);
-  if (planetsPullHeavy) clearInterval(planetsPullHeavy);
+  if (planetsPullSoft) planetsPullSoft();
+  if (planetsPullHeavy) planetsPullHeavy();
   planetsPullSoft = null;
   planetsPullHeavy = null;
 }
@@ -7520,8 +7540,8 @@ async function heavyRefreshPlanetsTick() {
 function startPlanetsPulls() {
   clearPlanetsPulls();
   planetsDriftAt = Date.now() / 1000;
-  planetsPullSoft = setInterval(softDriftPlanetsTick, PLANETS_SOFT_MS);
-  planetsPullHeavy = setInterval(heavyRefreshPlanetsTick, PLANETS_HEAVY_MS);
+  planetsPullSoft = startSerialPoll(softDriftPlanetsTick, PLANETS_SOFT_MS);
+  planetsPullHeavy = startSerialPoll(heavyRefreshPlanetsTick, PLANETS_HEAVY_MS);
 }
 
 async function openPlanetsMenu() {
@@ -11063,11 +11083,11 @@ async function refreshOverviewData({ withSchedule = false } = {}) {
 
 function stopOverviewPulls() {
   if (overviewPullSoft) {
-    clearInterval(overviewPullSoft);
+    overviewPullSoft();
     overviewPullSoft = null;
   }
   if (overviewPullSchedule) {
-    clearInterval(overviewPullSchedule);
+    overviewPullSchedule();
     overviewPullSchedule = null;
   }
 }
@@ -11076,13 +11096,13 @@ async function openOverviewTab() {
   const needSchedule = !overviewSchedule || Date.now() - overviewScheduleAt > 15000;
   await refreshOverviewData({ withSchedule: needSchedule });
   if (!overviewPullSoft) {
-    overviewPullSoft = setInterval(() => {
-      if (isOverviewTab()) refreshOverviewData({ withSchedule: false });
+    overviewPullSoft = startSerialPoll(() => {
+      if (isOverviewTab()) return refreshOverviewData({ withSchedule: false });
     }, 5000);
   }
   if (!overviewPullSchedule) {
-    overviewPullSchedule = setInterval(() => {
-      if (isOverviewTab()) refreshOverviewData({ withSchedule: true });
+    overviewPullSchedule = startSerialPoll(() => {
+      if (isOverviewTab()) return refreshOverviewData({ withSchedule: true });
     }, 15000);
   }
 }
@@ -11195,16 +11215,16 @@ refreshRightPlanetsRail();
 refreshLogsBadge();
 store.startPolling(10000);
 startPageClock();
-setInterval(refreshStatus, 1000);
-setInterval(refreshFleets, 1000);
-setInterval(refreshPlanets, 1000);
-setInterval(refreshRightPlanetsRail, 1000);
-setInterval(refreshLogsBadge, 10000);
-setInterval(() => {
-  if (activeTab === "dispatch") refreshDispatch();
+startSerialPoll(refreshStatus, 1000);
+startSerialPoll(refreshFleets, 1000);
+startSerialPoll(refreshPlanets, 1000);
+startSerialPoll(refreshRightPlanetsRail, 1000);
+startSerialPoll(refreshLogsBadge, 10000);
+startSerialPoll(() => {
+  if (activeTab === "dispatch") return refreshDispatch();
 }, 2000);
-setInterval(() => {
-  if (activeTab === "fs") refreshFsCard();
+startSerialPoll(() => {
+  if (activeTab === "fs") return refreshFsCard();
 }, 2000);
 
 const logsBtn = document.getElementById("btn-logs");

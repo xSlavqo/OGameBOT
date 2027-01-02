@@ -682,7 +682,7 @@ def test_restart_empty_ram_keeps_expo_deut() -> None:
         assert last_expo_consumption(EXPO) == 28_000
         wave, src = estimate_wave_deut_info(store.load_account(), EXPO, 4)
         assert src == "pamięć", src
-        assert wave == 28_000 * 4
+        assert wave == 28_000 * 3 * 4 // 2
         keep = deut_keep_for_origin(EXPO, EXPO, wave_deut=wave)
         assert keep == wave * EXPO_WAVE_KEEP
         assert keep > 0
@@ -1234,7 +1234,7 @@ def test_old_scan_does_not_overwrite_hub_after_landing() -> None:
         )
         assert known is False
         assert int(ships.get(203) or 0) == 0
-        assert last_expo_consumption(EXPO) == 0
+        assert last_expo_consumption(EXPO) == 28_000
 
         # Świeży zapis po lądowaniu znowu wchodzi.
         save_hub_bar(EXPO, 1_199_504_932, 958_972_863, 483_093_112)

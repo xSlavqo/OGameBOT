@@ -16,6 +16,81 @@ _MOON_BACKOFF_MIN_S = 3.0 * 60.0
 _MOON_BACKOFF_MAX_S = 5.0 * 60.0
 _LAND_EXTRA_S = 5.0
 _last_expo_consumption: dict[str, dict[str, Any]] = {}
+_last_fuel_log: tuple[int, int, int] | None = None
+
+# Zapas 150% na jedną falę: paliwo × 1,5 × wyprawy w fali.
+EXPO_FUEL_PAD_NUM = 3
+EXPO_FUEL_PAD_DEN = 2
+EXPO_WAVES_KEEP = 4
+
+
+def fmt_spaced(n: Any) -> str:
+    try:
+        value = int(n or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return f"{value:,}".replace(",", " ")
+
+
+def expo_wave_deut(fuel_one: Any, slots: Any) -> int:
+    """Deuter na 1 falę z zapasem 150%: paliwo × 1,5 × sloty."""
+    try:
+        fuel = max(0, int(fuel_one or 0))
+        n = max(0, int(slots or 0))
+    except (TypeError, ValueError):
+        return 0
+    if fuel <= 0 or n <= 0:
+        return 0
+    return fuel * EXPO_FUEL_PAD_NUM * n // EXPO_FUEL_PAD_DEN
+
+
+def expo_keep_deut(fuel_one: Any, slots: Any, waves: Any = EXPO_WAVES_KEEP) -> int:
+    """Deuter na księżycu wypraw: fala z zapasem × liczba fal."""
+    try:
+        keep_waves = max(0, int(waves or 0))
+    except (TypeError, ValueError):
+        keep_waves = EXPO_WAVES_KEEP
+    if keep_waves <= 0:
+        keep_waves = EXPO_WAVES_KEEP
+    return expo_wave_deut(fuel_one, slots) * keep_waves
+
+
+def _expo_slots_for_log() -> int:
+    try:
+        from backend.bot.game.fleet_watch.store import get_slots
+
+        n = int(get_slots().get("expedition_max") or 0)
+        if n > 0:
+            return n
+    except Exception:
+        pass
+    try:
+        from backend.bot.core.state import settings
+
+        return max(1, int(settings.expedition_slots_limit or 1))
+    except Exception:
+        return 1
+
+
+def log_expo_fuel_keep(fuel_one: int, slots: int, *, wave_label: str = "") -> None:
+    """Jedna linia, gdy zmienia się paliwo, liczba wypraw albo wynik."""
+    global _last_fuel_log
+    fuel = max(0, int(fuel_one or 0))
+    n = max(0, int(slots or 0))
+    keep = expo_keep_deut(fuel, n)
+    key = (fuel, n, keep)
+    if key == _last_fuel_log or fuel <= 0 or n <= 0 or keep <= 0:
+        return
+    _last_fuel_log = key
+    extra = f" (fala {wave_label})" if wave_label else ""
+    logger.info(
+        "Paliwo wypraw: %s D × 1,5 × %s × %s = %s D%s",
+        fmt_spaced(fuel),
+        fmt_spaced(n),
+        EXPO_WAVES_KEEP,
+        fmt_spaced(keep),
+        extra,
+    )
 
 
 def _consumption_n(value: Any) -> int:
@@ -62,17 +137,17 @@ def remember_expo_consumption(origin_id: str, consumption: int) -> None:
     if not oid or n <= 0:
         return
     now = time.time()
+    prev = _consumption_n(_last_expo_consumption.get(oid))
+    if prev <= 0:
+        prev = _consumption_n(_consumption_row_from_file(oid))
     try:
-        from backend.bot.game.account.freshness import hub_entry_fresh, next_ver
+        from backend.bot.game.account.freshness import next_ver
         from backend.bot.game.account.store import mutate_account
-
-        if not hub_entry_fresh(oid, now, what="paliwo ekspo"):
-            return
 
         def _apply(account: Any) -> bool:
             rows = copy_last_expo_consumption(getattr(account, "last_expo_consumption", None))
-            prev = rows.get(oid) or {}
-            rows[oid] = {"n": n, "at": now, "ver": next_ver(prev.get("ver"))}
+            old = rows.get(oid) or {}
+            rows[oid] = {"n": n, "at": now, "ver": next_ver(old.get("ver"))}
             account.last_expo_consumption = rows
             _last_expo_consumption[oid] = dict(rows[oid])
             return True
@@ -80,39 +155,55 @@ def remember_expo_consumption(origin_id: str, consumption: int) -> None:
         mutate_account(_apply, save=True)
     except Exception:
         _last_expo_consumption[oid] = {"n": n, "at": now, "ver": 1}
+    if n != prev:
+        label = time.strftime("%H:%M")
+        log_expo_fuel_keep(n, _expo_slots_for_log(), wave_label=label)
+
+
+def _consumption_row_from_file(oid: str) -> dict[str, Any]:
+    """Odczyt last_expo_consumption z pliku konta — bez kopii całego Account."""
+    try:
+        from backend.bot.core.state.json_io import load_file
+        from backend.bot.game.account import store
+
+        raw = load_file(store.ACCOUNT_PATH) or {}
+        rows = raw.get("last_expo_consumption") if isinstance(raw, dict) else None
+        copied = copy_last_expo_consumption(rows)
+        row = copied.get(oid) or {}
+        return row if isinstance(row, dict) else {}
+    except Exception:
+        return {}
 
 
 def last_expo_consumption(origin_id: str) -> int:
+    """Ostatnie #consumption jednej floty ekspo. 0 = nie znamy.
+
+    Ważne do następnej wysyłki. Data względem lądowania FS nie ma znaczenia.
+    """
     oid = str(origin_id or "").strip()
     if not oid:
         return 0
-    try:
-        from backend.bot.game.account.freshness import hub_entry_fresh
-        from backend.bot.game.account.store import load_account
-
-        ram = _last_expo_consumption.get(oid) or {}
-        rows = copy_last_expo_consumption(getattr(load_account(), "last_expo_consumption", None))
-        row = rows.get(oid) or ram
-        n = _consumption_n(row)
-        at = float((row or {}).get("at") or 0) if isinstance(row, dict) else 0.0
-        if n <= 0:
-            return 0
-        if not hub_entry_fresh(oid, at, what="paliwo ekspo"):
-            return 0
+    ram = _last_expo_consumption.get(oid) or {}
+    n = _consumption_n(ram)
+    if n > 0:
+        return n
+    row = _consumption_row_from_file(oid)
+    n = _consumption_n(row)
+    if n > 0:
         _last_expo_consumption[oid] = {
             "n": n,
-            "at": at,
-            "ver": int((row or {}).get("ver") or 0) if isinstance(row, dict) else 0,
+            "at": float(row.get("at") or 0),
+            "ver": int(row.get("ver") or 0),
         }
         return n
-    except Exception:
-        ram = _last_expo_consumption.get(oid) or {}
-        return _consumption_n(ram)
+    return 0
 
 
 def reset_fuel_wait_state() -> None:
     """Testy: wyczyść pamięć zużycia i wpisy w Account."""
+    global _last_fuel_log
     _last_expo_consumption.clear()
+    _last_fuel_log = None
     try:
         from backend.bot.game.account.store import mutate_account
 

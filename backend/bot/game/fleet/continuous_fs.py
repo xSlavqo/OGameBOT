@@ -2355,14 +2355,11 @@ def _formula_wave_deut(
     expo_slots: int,
     stock: dict[int, int] | dict[str, int] | None = None,
 ) -> int:
-    """Koszt fali ze wzoru paliwa: aktualny skład ekspo i układy :16."""
+    """Koszt fali ze wzoru: paliwo 1 wyprawy na :16 × 1,5 × sloty."""
     from backend.bot.game.expeditions.compose import (
-        occupied_expo_systems,
-        plan_wave_systems,
         resolve_ship_modes,
         expo_split_keep_dispatch,
     )
-    from backend.bot.game.fleet.fuel_wait import estimate_expo_wave_deut
 
     stock_now = _moon_ship_stock(account, origin_id)
     if not stock_now and stock:
@@ -2404,50 +2401,54 @@ def _formula_wave_deut(
     galaxy, home_system, home_pos = parse_coords(getattr(moon, "coords", "") if moon is not None else "")
     if galaxy <= 0 or home_system <= 0 or home_pos <= 0:
         return 0
-    occupied: dict[int, int] = {}
-    try:
-        from backend.bot.game.fleet_watch.store import get_live_snapshot
+    one = _formula_one_expo_deut(
+        fleets[0],
+        galaxy=galaxy,
+        home_system=home_system,
+        home_pos=home_pos,
+    )
+    from backend.bot.game.fleet.fuel_wait import expo_wave_deut
 
-        occupied = occupied_expo_systems(get_live_snapshot().get("fleets") or [])
-    except Exception:
-        occupied = {}
-    uni = getattr(account, "universe", None) or {}
+    return expo_wave_deut(one, slots)
+
+
+def _formula_one_expo_deut(
+    composition: dict[int, int],
+    *,
+    galaxy: int,
+    home_system: int,
+    home_pos: int,
+) -> int:
+    """Paliwo jednej wyprawy z kalkulatora: lot na pozycję 16 w układzie domu."""
     try:
-        max_system = int(uni.get("systems") or 499)
-    except (TypeError, ValueError):
-        max_system = 499
-    systems = plan_wave_systems(
-        home_system,
-        occupied,
-        len(fleets),
-        max_system=max(1, max_system),
-        max_per_system=max(1, int(getattr(settings, "expedition_per_system", 2) or 2)),
-    )
-    return max(
-        0,
-        int(
-            estimate_expo_wave_deut(
-                fleets,
-                systems,
-                galaxy=galaxy,
-                home_system=home_system,
-                home_pos=home_pos,
-                speed_percent=int(getattr(settings, "expedition_speed_percent", 100) or 100),
-                origin_id="",
-            )
-            or 0
-        ),
-    )
+        from backend.bot.game.calc.account import flight_params
+        from backend.bot.game.calc.flight import flight
+
+        params = flight_params()
+        info = flight(
+            (int(galaxy), int(home_system), int(home_pos)),
+            (int(galaxy), int(home_system), 16),
+            {int(k): int(v) for k, v in (composition or {}).items()},
+            uni=params["uni"],
+            drives=params["drives"],
+            percent=int(getattr(settings, "expedition_speed_percent", 100) or 100),
+            mission="holding",
+            player_class=str(params.get("player_class") or "none"),
+            hyperspace_tech=int(params.get("hyperspace_tech") or 0),
+        )
+        return max(0, int(info.get("deuterium") or 0))
+    except Exception:
+        return 0
 
 
 def estimate_wave_deut_info(account: Any, origin_id: str, expo_slots: int) -> tuple[int, str]:
     """Koszt jednej fali ekspo i skąd ta liczba: pamięć / wzór / awaryjny."""
-    from backend.bot.game.fleet.fuel_wait import last_expo_consumption
+    from backend.bot.game.fleet.fuel_wait import expo_wave_deut, last_expo_consumption
 
     remembered = last_expo_consumption(origin_id)
     slots = max(1, int(expo_slots or 0) or int(getattr(account, "fleet_slots", {}).get("expedition_max") or 0) or 1)
     if remembered > 0:
-        return remembered * slots, "pamięć"
+        return expo_wave_deut(remembered, slots), "pamięć"
     formula = _formula_wave_deut(account, origin_id, slots)
     if formula > 0:
         return formula, "wzór"
