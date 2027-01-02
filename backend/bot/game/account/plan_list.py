@@ -225,28 +225,50 @@ def _gap_reason(row: dict[str, Any] | None) -> str:
     return "czeka na surowce"
 
 
+def _eco_plan_what(planet: Any, order: dict[str, Any]) -> str:
+    title = _label(order)
+    item_id = _int(order.get("item_id") or order.get("id"))
+    if item_id not in (1, 2, 3) or planet is None:
+        return title
+    from backend.bot.game.account.eco_energy import eco_sats_needed, plan_energy_suffix
+
+    paid = bool(order.get("paid") or str(order.get("why") or "") in ("in_game", "queue_plan"))
+    qty = _int(order.get("sat_qty"))
+    if qty < 1:
+        qty = eco_sats_needed(planet, None if paid else [order])
+    extra = plan_energy_suffix(planet, order, qty)
+    if extra and extra not in title:
+        return f"{title} {extra}" if title else extra
+    return title
+
+
 def _merge_mine_sats(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
     used: set[int] = set()
     out: list[dict[str, Any]] = []
-    for i, order in enumerate(orders):
+    from backend.bot.game.account.eco_energy import eco_step_id, sat_belongs_to_step, stamp_eco_step
+
+    stamped = [stamp_eco_step(dict(order)) for order in orders]
+    leftover_plain = [
+        (j, sat)
+        for j, sat in enumerate(stamped)
+        if _is_sat(sat) and not eco_step_id(sat)
+    ]
+    for i, order in enumerate(stamped):
         if i in used:
             continue
         if _kind_of(order) != "building" or _int(order.get("item_id")) not in (1, 2, 3):
             out.append(dict(order))
             continue
         sats = []
-        b_wait = _waits_dispatch(order)
-        b_start = _ts(order.get("start_at"))
-        for j, sat in enumerate(orders):
+        for j, sat in enumerate(stamped):
             if j == i or j in used or not _is_sat(sat):
                 continue
-            s_wait = _waits_dispatch(sat)
-            if b_wait and s_wait:
+            if sat_belongs_to_step(order, sat):
                 sats.append(sat)
                 used.add(j)
-                continue
-            s_start = _ts(sat.get("start_at"))
-            if b_start is not None and s_start is not None and abs(s_start - b_start) <= 2:
+        if not sats and leftover_plain:
+            j, sat = leftover_plain.pop(0)
+            if j not in used:
                 sats.append(sat)
                 used.add(j)
         row = dict(order)
@@ -509,7 +531,7 @@ def build_plan_list(
             _row_base(
                 kind="running",
                 state="W TOKU",
-                what=_label(item),
+                what=_eco_plan_what(planet, item),
                 start_at=start,
                 end_at=end,
                 progress=_progress(start, end, moment),
@@ -699,7 +721,7 @@ def build_plan_list(
 
         funded = bool(matched) or waits
         source = "dispatch" if funded else "own"
-        plan_what = _label(order)
+        plan_what = _eco_plan_what(planet, order)
         if matched:
             step = str(matched[0][1].get("step") or "").strip()
             if step and plan_what and plan_what in step:

@@ -217,7 +217,9 @@ def _order_row(
     wait_for: str | None = None,
     lack: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    row = dict(step)
+    from backend.bot.game.account.eco_energy import stamp_eco_step
+
+    row = stamp_eco_step(dict(step))
     row["seconds"] = int(duration)
     row["queue"] = queue
     row["wait_for"] = wait_for
@@ -245,19 +247,28 @@ def _pair_sats(
     buildings: list[dict[str, Any]],
     ships: list[dict[str, Any]],
 ) -> list[list[dict[str, Any]]]:
-    """Satelity z oryginalnego planu przyklejone do budynku o tym samym starcie."""
-    unused = list(ships)
+    """Satelity należą do ID kroku kopalni, nie do godziny startu."""
+    from backend.bot.game.account.eco_energy import eco_step_id, sat_belongs_to_step, stamp_eco_step
+
+    unused = [stamp_eco_step(dict(sat)) for sat in ships]
     paired: list[list[dict[str, Any]]] = []
+    leftover_plain: list[dict[str, Any]] = []
+    for sat in unused:
+        if not eco_step_id(sat):
+            leftover_plain.append(sat)
+    unused = [sat for sat in unused if eco_step_id(sat)]
     for building in buildings:
-        start = float(building.get("start_at") or 0)
+        building = stamp_eco_step(dict(building))
         group: list[dict[str, Any]] = []
         keep: list[dict[str, Any]] = []
         for sat in unused:
-            if abs(float(sat.get("start_at") or 0) - start) <= 2.0:
+            if sat_belongs_to_step(building, sat):
                 group.append(sat)
             else:
                 keep.append(sat)
         unused = keep
+        if not group and leftover_plain and _int(building.get("item_id")) in (1, 2, 3):
+            group.append(leftover_plain.pop(0))
         paired.append(group)
     return paired
 
@@ -399,7 +410,12 @@ def _live_eco_candidate(
     sats_rows = [dict(s) for s in pack if str(s.get("kind") or "") == "ship"]
     buildings = [dict(s) for s in pack if str(s.get("kind") or "building") != "ship"]
     if buildings:
-        return buildings[0], sats_rows
+        from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+        step = stamp_eco_step(buildings[0])
+        sid = eco_step_id(step)
+        marked = [stamp_eco_step(dict(sat), for_step=sid) for sat in sats_rows]
+        return step, marked
     if sats_rows:
         qty = sum(max(1, _int(s.get("quantity"), 1)) for s in sats_rows)
         sat = dict(sats_rows[0])
@@ -727,7 +743,9 @@ def simulate_planet_axis(
         cost = _cost_of(step)
         clock.drop(cost)
         duration = max(1, _int(step.get("seconds"), 1))
-        row = _order_row(step, clock.t, duration, moment, queue="buildings")
+        from backend.bot.game.account.eco_energy import stamp_eco_step
+
+        row = _order_row(stamp_eco_step(step), clock.t, duration, moment, queue="buildings")
         out_buildings.append(row)
         active.append(
             {
@@ -826,7 +844,17 @@ def simulate_planet_axis(
         lack: dict[str, int] | None = None,
     ) -> None:
         duration = max(1, _int(step.get("seconds"), 1))
-        row = _order_row(step, None, duration, moment, queue=queue, wait_for=_WAIT_DOSYL, lack=lack)
+        from backend.bot.game.account.eco_energy import stamp_eco_step
+
+        row = _order_row(
+            stamp_eco_step(step),
+            None,
+            duration,
+            moment,
+            queue=queue,
+            wait_for=_WAIT_DOSYL,
+            lack=lack,
+        )
         bucket.append(row)
 
     parked_q = {
@@ -950,7 +978,18 @@ def simulate_planet_axis(
             eco_need = _add_cost(eco_cost, pair_cost)
             park_eco, t_eco, lack_eco = park_decision(eco_need, building_free)
             if park_eco:
-                park_waiting(next_b, "buildings", out_buildings, lack_eco)
+                from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+                parked_step = stamp_eco_step(next_b)
+                park_waiting(parked_step, "buildings", out_buildings, lack_eco)
+                sid = eco_step_id(parked_step)
+                for sat in pair_rows:
+                    park_waiting(
+                        stamp_eco_step(dict(sat), for_step=sid),
+                        "shipyard",
+                        out_ships,
+                        lack_eco,
+                    )
                 parked_q["eco"] = True
             else:
                 cands.append(
@@ -1116,12 +1155,21 @@ def simulate_planet_axis(
             if q == "eco":
                 if clock.t + 1e-9 < building_free:
                     continue
+                from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+                eco_sid = eco_step_id(cand.get("step") or {})
                 for sat in cand.get("pair") or []:
                     qty = max(1, _int(sat.get("quantity"), 1))
                     if yard >= 1 and clock.t + 1e-9 >= ship_free and _afford(clock, _cost_of(sat)):
                         clock.drop(_cost_of(sat))
                         duration = max(1, _int(sat.get("seconds"), 1))
-                        row = _order_row(sat, clock.t, duration, moment, queue="shipyard")
+                        row = _order_row(
+                            stamp_eco_step(dict(sat), for_step=eco_sid),
+                            clock.t,
+                            duration,
+                            moment,
+                            queue="shipyard",
+                        )
                         out_ships.append(row)
                         active.append(
                             {
@@ -1155,7 +1203,7 @@ def simulate_planet_axis(
                         pending_sat_energy += qty * per_sat
                         started = True
                 elif _afford(clock, cand["cost"]):
-                    start_building(step)
+                    start_building(stamp_eco_step(step))
                     started = True
                 if started:
                     if live_eco:

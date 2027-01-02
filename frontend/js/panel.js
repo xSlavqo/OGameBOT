@@ -6250,18 +6250,24 @@ function capStepSeries(name, color, data) {
   };
 }
 
+function ecoStepId(row) {
+  if (!row) return "";
+  const marked = String(row.for_step || row.step_id || "").trim();
+  if (marked) return marked;
+  const id = Number(row.item_id) || 0;
+  const to = Number(row.to_level || row.to) || 0;
+  if ((id === 1 || id === 2 || id === 3) && to > 0) return `eco:${id}:${to}`;
+  return "";
+}
+
 function satBelongsToMine(building, sat) {
   if (!building || !sat) return false;
   const mine = Number(building.item_id);
   if (mine !== 1 && mine !== 2 && mine !== 3) return false;
   if (orderKind(sat) !== "ship") return false;
-  const bWait = orderWaitsDispatch(building);
-  const sWait = orderWaitsDispatch(sat);
-  if (bWait && sWait) return true;
-  const bStart = Number(building.start_at);
-  const sStart = Number(sat.start_at);
-  if (!Number.isFinite(bStart) || !Number.isFinite(sStart)) return false;
-  return Math.abs(sStart - bStart) <= 2;
+  const bId = ecoStepId(building);
+  const sId = ecoStepId(sat);
+  return Boolean(bId && sId && bId === sId);
 }
 
 function mergeMineSatOrders(orders) {

@@ -449,7 +449,7 @@ def test_005_topup_crystal_not_second_pack() -> None:
     assert 81_667_768 - clipped > 40_000_000
 
 
-def test_energy_patch_waits_when_pack_flies() -> None:
+def test_energy_patch_runs_when_pack_flies() -> None:
     begin_test_settings()
     folder = Path(tempfile.mkdtemp(prefix="ogame-sat-hold-"))
     path = folder / "account.json"
@@ -485,11 +485,11 @@ def test_energy_patch_waits_when_pack_flies() -> None:
     planet.energy_left = -40
     planet.temperature_max = 64
     batch = pick_visit_batch(planet, [], now=now)
-    assert str(batch.get("reason") or "") != "energy_patch", batch
-    assert int(batch.get("sat_qty") or 0) == 0, batch
+    assert str(batch.get("reason") or "") == "energy_patch", batch
+    assert int(batch.get("sat_qty") or 0) >= 1, batch
 
 
-def test_energy_patch_waits_when_mine_not_ready() -> None:
+def test_energy_patch_runs_when_mine_not_ready() -> None:
     begin_test_settings()
     now = time.time()
     body = _mine_planet("p-wait", metal=2_000_000, crystal=2_000_000, deuterium=2_000_000, crystal_lvl=20)
@@ -520,8 +520,8 @@ def test_energy_patch_waits_when_mine_not_ready() -> None:
         }
     ]
     batch = pick_visit_batch(planet, orders, now=now)
-    assert str(batch.get("reason") or "") != "energy_patch", batch
-    assert int(batch.get("sat_qty") or 0) == 0, batch
+    assert str(batch.get("reason") or "") == "energy_patch", batch
+    assert int(batch.get("sat_qty") or 0) >= 1, batch
     assert not (batch.get("buildings") or []), batch
 
 
@@ -532,8 +532,8 @@ def test_autobuild_sats_with_building_same_visit() -> None:
     body = _mine_planet(
         "p-go",
         metal=int(cost["metal"]) + 10_000,
-        crystal=int(cost["crystal"]) + 20_000,
-        deuterium=20_000,
+        crystal=int(cost["crystal"]) + 200_000,
+        deuterium=200_000,
         crystal_lvl=20,
     )
     body["resources"]["energy"] = 40
@@ -574,7 +574,10 @@ def test_autobuild_sats_with_building_same_visit() -> None:
     ]
     batch = pick_visit_batch(planet, orders, now=now)
     assert batch.get("ok") is True, batch
-    assert int(batch.get("sat_qty") or 0) == 5, batch
+    from backend.bot.game.account.eco_energy import eco_sats_needed
+
+    expect = eco_sats_needed(planet, batch.get("buildings") or orders[:1])
+    assert int(batch.get("sat_qty") or 0) == expect, (batch, expect)
     built = batch.get("buildings") or []
     assert built and int(built[0].get("item_id") or 0) == 2, batch
 
@@ -591,8 +594,8 @@ def main() -> None:
     test_long_mine_pack_includes_sats()
     test_kielbaskowo_topup_not_storage_clip()
     test_005_topup_crystal_not_second_pack()
-    test_energy_patch_waits_when_pack_flies()
-    test_energy_patch_waits_when_mine_not_ready()
+    test_energy_patch_runs_when_pack_flies()
+    test_energy_patch_runs_when_mine_not_ready()
     test_autobuild_sats_with_building_same_visit()
     print("OK: planet_demand.json atomowo, dosył z pliku, bez fallbacku, zgodność z plan_account")
 

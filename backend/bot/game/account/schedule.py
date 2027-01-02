@@ -19,7 +19,6 @@ Stare „licz zawsze”: _ALWAYS_RESIMULATE = True — patrz komentarz przy flad
 from __future__ import annotations
 
 import copy
-import math
 import threading
 import time
 from pathlib import Path
@@ -51,7 +50,7 @@ from backend.bot.game.account.timeline import (
 from backend.bot.game.calc.costs import unit_cost, unit_time_s, upgrade
 from backend.bot.game.calc.data import BUILDINGS, RESEARCH, UNITS
 from backend.bot.game.account.planner import _nanite_eco_min_m, blocker_for, plan_orders, roi_next_pack
-from backend.bot.game.calc.production import energy_production_factor, satellite_energy, storage_upgrade_caps
+from backend.bot.game.calc.production import storage_upgrade_caps
 from backend.bot.core.state.json_io import load_file, save_file_atomic
 from backend.bot.core.state.settings import PROJECT_DIR
 from backend.bot.game.calc.roi import scheme_from_planet
@@ -61,7 +60,7 @@ _SCHEME_LIMIT = 10
 # Przerwa ≥ to (s) — do wykrywania grup na osi (info); dryf i tak jedzie całą formacją.
 _GAP_SEC = 20 * 60
 # Wersja logiki kolejki — zmiana unieważnia cache dryfu (budynki sekwencyjnie).
-_SCHED_LOGIC = "build_seq_v36_sats_from_energy_bar"
+_SCHED_LOGIC = "build_seq_v37_sats_by_step_id"
 
 # --- revert: przeliczanie planu / symulacji ---
 # DAWNEJ (do 2026-12): schedule_scheme ZAWSZE wołał plan_orders (zegar 1 s × 24 h)
@@ -1595,33 +1594,60 @@ def _snap_ready_first_start(
             return orders
     if not _stock_covers_order(planet, first):
         return orders
+    from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+    first = stamp_eco_step(first)
+    step_id = eco_step_id(first)
+    old_start = first.get("start_at")
     out: list[dict[str, Any]] = []
     snapped = False
     want_to = int(first.get("to_level") or 0)
+
+    def _shift_to_now(item: dict[str, Any]) -> dict[str, Any]:
+        start = float(item.get("start_at") or moment)
+        if start > moment:
+            shift = start - moment
+            item["start_at"] = moment
+            for key in ("complete_at", "idle_from", "idle_to"):
+                if item.get(key) is None:
+                    continue
+                item[key] = float(item[key]) - shift
+            item["start_h"] = 0.0
+            if item.get("complete_at") is not None:
+                item["complete_h"] = round(
+                    (float(item["complete_at"]) - moment) / 3600.0, 6
+                )
+        return item
+
     for row in orders:
-        item = dict(row)
-        same = (
+        item = stamp_eco_step(dict(row))
+        same_building = (
             not snapped
             and not item.get("paid")
             and str(item.get("kind") or "building") != "ship"
             and int(item.get("item_id") or 0) == item_id
             and int(item.get("to_level") or 0) == want_to
         )
-        if same:
-            start = float(item.get("start_at") or moment)
-            if start > moment:
-                shift = start - moment
-                item["start_at"] = moment
-                for key in ("complete_at", "idle_from", "idle_to"):
-                    if item.get(key) is None:
-                        continue
-                    item[key] = float(item[key]) - shift
-                item["start_h"] = 0.0
-                if item.get("complete_at") is not None:
-                    item["complete_h"] = round(
-                        (float(item["complete_at"]) - moment) / 3600.0, 6
-                    )
+        same_sat = (
+            not item.get("paid")
+            and (
+                str(item.get("kind") or "") == "ship"
+                or int(item.get("item_id") or 0) == 212
+            )
+            and (
+                (step_id and eco_step_id(item) == step_id)
+                or (
+                    old_start is not None
+                    and item.get("start_at") is not None
+                    and abs(float(item.get("start_at")) - float(old_start)) < 0.51
+                )
+            )
+        )
+        if same_building:
+            item = _shift_to_now(item)
             snapped = True
+        elif same_sat:
+            item = _shift_to_now(item)
         out.append(item)
     return out
 
@@ -1653,6 +1679,7 @@ def _paid_as_orders(planet: Planet, moment: float) -> list[dict[str, Any]]:
                     "paid": True,
                     "why": "in_game",
                     "name": str(row.get("name") or ""),
+                    "step_id": f"eco:{item_id}:{to_level}" if item_id in _MINE_IDS else "",
                 }
             )
         )
@@ -1855,91 +1882,17 @@ _SUPPLY_IDS = SUPPLY_IDS
 _FACILITY_IDS = FACILITY_IDS
 
 
-def _dispatch_holds_stock(planet: Planet) -> bool:
-    """Paczka w locie albo linia dosyłu już odjęła kupkę — satelity czekają."""
-    account = planet.account
-    if account is not None:
-        from backend.bot.game.account.incoming import incoming_stock_for_planet
-
-        incoming = incoming_stock_for_planet(account, planet)
-        if any(int(incoming.get(key) or 0) > 0 for key in _RES):
-            return True
-    try:
-        from backend.bot.core.state.settings import PROJECT_DIR, test_settings_active
-        from backend.bot.game.account.demand import load_planet_demand
-        from backend.bot.game.account.store import ACCOUNT_PATH
-
-        live_account = (PROJECT_DIR / "runtime" / "account.json").resolve()
-        if test_settings_active() and Path(ACCOUNT_PATH).resolve() == live_account:
-            return False
-        data = load_planet_demand()
-        row = ((data or {}).get("planets") or {}).get(str(planet.id)) or {}
-        line = row.get("line") if isinstance(row, dict) else {}
-        if isinstance(line, dict) and any(int(line.get(key) or 0) > 0 for key in _RES):
-            return True
-        for step in (row.get("steps") or []) if isinstance(row, dict) else []:
-            if not isinstance(step, dict):
-                continue
-            status = str(step.get("status") or "")
-            if status.startswith("czeka"):
-                return True
-    except Exception:
-        return False
-    return False
-
-
-def _next_unpaid_is_mine(orders: list[dict[str, Any]]) -> bool:
-    """Kopalnia czeka na start — satelity idą z nią, nie wcześniej z kupki."""
-    for row in orders or []:
-        if not isinstance(row, dict) or row.get("paid"):
-            continue
-        if str(row.get("kind") or "building") == "ship":
-            continue
-        return int(row.get("item_id") or 0) in _MINE_IDS
-    return False
-
-
 def _energy_patch_sat_qty(planet: Planet, stock: dict[str, int]) -> int:
     """
-    Osobna reguła: energia na minusie → saty z kupki (choć 1), aż 0+.
-    Saty już w stoczni liczą się do dziury. Nie rusza pakietu kopalni.
+    Budowa eko już trwa, a pasek jest na minusie → dołóż satelity z kupki.
+    Nie czeka na następną kopalnię ani na dosył.
     """
-    if int(planet.level(21) if hasattr(planet, "level") else 0) < 1:
+    from backend.bot.game.account.eco_energy import affordable_sats, eco_sats_needed
+
+    need = eco_sats_needed(planet, None)
+    if need < 1:
         return 0
-    if planet.temperature_max is None:
-        return 0
-    tmax = int(planet.temperature_max or 0)
-    account = planet.account
-    factor = energy_production_factor(
-        collector=account.player_class == "collector",
-        engineer=account.officer("engineer"),
-        commanding_staff=account.commanding_staff,
-        alliance_merchant=account.alliance_trader,
-    )
-    raw = satellite_energy(tmax)
-    per = math.floor(raw * factor + 1e-9) if abs(factor - 1.0) >= 1e-12 else int(raw)
-    per = max(1, int(per))
-    left = getattr(planet, "energy_left", None)
-    if left is not None:
-        hole = max(0, -int(left))
-    else:
-        calc = getattr(planet, "energy", None) or {}
-        hole = max(0, int(calc.get("used") or 0) - int(calc.get("produced") or 0))
-    pending = int(planet.pending_sats()) if hasattr(planet, "pending_sats") else 0
-    hole = max(0, hole - pending * per)
-    if hole < 1:
-        return 0
-    need = max(1, int(math.ceil(hole / float(per))))
-    one = unit_cost(212, 1)
-    have = {key: int(stock.get(key) or 0) for key in _RES}
-    qty = 0
-    while qty < need:
-        if any(have[key] < int(one.get(key) or 0) for key in _RES):
-            break
-        for key in _RES:
-            have[key] -= int(one.get(key) or 0)
-        qty += 1
-    return qty
+    return affordable_sats(need, stock)
 
 
 def unpaid_queue_can_start(planet: Planet, now: float | None = None) -> bool:
@@ -2099,8 +2052,6 @@ def pick_visit_batch(
     }
 
     def _patch_batch(stock: dict[str, int]) -> dict[str, Any] | None:
-        if _dispatch_holds_stock(planet) or _next_unpaid_is_mine(orders):
-            return None
         yard_until, _yard_why = shipyard_blocked_until(planet, moment)
         if yard_until > moment + 1e-6:
             return None
@@ -2218,25 +2169,9 @@ def pick_visit_batch(
     ]
 
     def sat_qty_for(buildings: list[dict[str, Any]]) -> int:
-        starts = [
-            float(b.get("start_at") or 0)
-            for b in buildings
-            if int(b.get("item_id") or 0) in _MINE_IDS
-        ]
-        if not starts:
-            return 0
-        total = 0
-        used: set[tuple[Any, ...]] = set()
-        for sat in ship_orders:
-            sat_start = float(sat.get("start_at") or 0)
-            qty = max(0, int(sat.get("quantity") or 0))
-            key = (qty, round(sat_start, 1))
-            if key in used or qty < 1:
-                continue
-            if any(abs(sat_start - s) <= 2.0 for s in starts):
-                used.add(key)
-                total += qty
-        return total
+        from backend.bot.game.account.eco_energy import eco_sats_needed
+
+        return eco_sats_needed(planet, buildings)
 
     def can_pay_sats(qty: int) -> bool:
         if qty < 1:
@@ -2262,10 +2197,6 @@ def pick_visit_batch(
         return empty
 
     sat_qty = sat_qty_for(kept)
-    if not _dispatch_holds_stock(planet) and not _next_unpaid_is_mine(kept):
-        patch = _energy_patch_sat_qty(planet, free_stock)
-        if patch > sat_qty:
-            sat_qty = patch
     yard_until, _yard_why = shipyard_blocked_until(planet, moment)
     if yard_until > moment + 1e-6:
         sat_qty = 0

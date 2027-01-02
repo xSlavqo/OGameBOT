@@ -62,15 +62,9 @@ def _work_s(steps: list[dict[str, Any]]) -> int:
 
 
 def _sat_belongs(building: dict[str, Any], sat: dict[str, Any]) -> bool:
-    if _int(building.get("item_id")) not in _MINE_IDS:
-        return False
-    b_start = building.get("start_at")
-    s_start = sat.get("start_at")
-    if b_start is None and s_start is None:
-        return True
-    if b_start is None or s_start is None:
-        return False
-    return abs(float(s_start) - float(b_start)) <= 2.0
+    from backend.bot.game.account.eco_energy import sat_belongs_to_step
+
+    return sat_belongs_to_step(building, sat)
 
 
 def _building_label(row: dict[str, Any]) -> str:
@@ -108,10 +102,14 @@ def _merge_sat_into(building: dict[str, Any], sats: list[dict[str, Any]]) -> dic
 
 
 def _merge_eco_sats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Satelity z osi doklejone do kopalni — jeden krok w linii dosyłu."""
-    buildings = [dict(row) for row in rows if not _is_sat_step(row)]
-    ships = [dict(row) for row in rows if _is_sat_step(row)]
+    """Satelity z osi doklejone do kopalni po ID kroku — jeden krok w linii dosyłu."""
+    from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+    buildings = [stamp_eco_step(dict(row)) for row in rows if not _is_sat_step(row)]
+    ships = [stamp_eco_step(dict(row)) for row in rows if _is_sat_step(row)]
     unused = list(ships)
+    leftover_plain = [sat for sat in unused if not eco_step_id(sat)]
+    unused = [sat for sat in unused if eco_step_id(sat)]
     out: list[dict[str, Any]] = []
     for building in buildings:
         group: list[dict[str, Any]] = []
@@ -122,8 +120,11 @@ def _merge_eco_sats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             else:
                 keep.append(sat)
         unused = keep
+        if not group and leftover_plain and _int(building.get("item_id")) in _MINE_IDS:
+            group.append(leftover_plain.pop(0))
         out.append(_merge_sat_into(building, group) if group else building)
     out.extend(unused)
+    out.extend(leftover_plain)
     return out
 
 
@@ -144,12 +145,79 @@ def window_steps(steps: list[dict[str, Any]], window_s: int = _WINDOW_S) -> list
         out.append(row)
         total += max(1, _int(row.get("seconds"), 1))
         i += 1
-        while i < len(rows) and _is_sat_step(rows[i]) and _sat_belongs(row, rows[i]):
+        while i < len(rows) and _is_sat_step(rows[i]) and (
+            _sat_belongs(row, rows[i])
+            or (
+                not str(rows[i].get("step_id") or rows[i].get("for_step") or "").strip()
+                and _int(row.get("item_id")) in _MINE_IDS
+            )
+        ):
             out.append(dict(rows[i]))
             i += 1
         if total >= need:
             break
     return out
+
+
+def _paid_eco_keys(planet: Planet) -> set[tuple[int, int]]:
+    keys: set[tuple[int, int]] = set()
+    now = time.time()
+    for i, row in enumerate(planet.build_queue or []):
+        if hasattr(planet, "row_is_paid") and not planet.row_is_paid(row, i, now):
+            continue
+        item_id = _int(row.get("id") or row.get("item_id"))
+        to_level = _int(row.get("to") or row.get("to_level"))
+        if item_id and to_level:
+            keys.add((item_id, to_level))
+    return keys
+
+
+def _drop_started_eco(planet: Planet, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Krok znika z zapotrzebowania po starcie w grze. Satelity kroku zostają."""
+    paid = _paid_eco_keys(planet)
+    if not paid:
+        return steps
+    started_ids = {f"eco:{item_id}:{to_level}" for item_id, to_level in paid}
+    out: list[dict[str, Any]] = []
+    for row in steps:
+        if _is_sat_step(row):
+            out.append(row)
+            continue
+        key = (_int(row.get("item_id")), _int(row.get("to_level")))
+        if key in paid:
+            continue
+        out.append(row)
+    return out
+
+
+def _keep_unpaid_running_sats(planet: Planet, picked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Po starcie kopalni w zapotrzebowaniu zostają tylko niedokupione satelity."""
+    from backend.bot.game.account.eco_energy import eco_sats_needed, sat_cost_rows
+    paid = _paid_eco_keys(planet)
+    running_mine = any(item_id in _MINE_IDS for item_id, _to in paid)
+    if not running_mine:
+        return picked
+    already = 0
+    for row in picked:
+        already += _int(row.get("sat_qty"))
+        if _is_sat_step(row):
+            already += max(1, _int(row.get("quantity"), 1))
+    need = eco_sats_needed(planet, None)
+    missing = max(0, need - already)
+    if missing < 1:
+        return picked
+    sid = ""
+    for item_id, to_level in paid:
+        if item_id in _MINE_IDS:
+            sid = f"eco:{item_id}:{to_level}"
+            break
+    extra = sat_cost_rows(missing, step_id=sid, why="satelity do trwającej budowy")
+    if extra:
+        extra[0]["label"] = f"Satelita słoneczny ×{missing}"
+        extra[0]["name"] = extra[0]["label"]
+        extra[0]["start_at"] = None
+        extra[0]["queue"] = "shipyard"
+    return list(picked) + extra
 
 
 def _queue_lists(axis: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -195,7 +263,10 @@ def _fill_eco(planet: Planet, picked: list[dict[str, Any]], window_s: int, momen
     out = [dict(row) for row in picked]
     if not _needs_fill(out, window_s):
         return out
-    levels = _levels_of(planet)
+    if hasattr(planet, "levels_after_paid_queue"):
+        levels = dict(planet.levels_after_paid_queue())
+    else:
+        levels = _levels_of(planet)
     for row in out:
         item_id = _int(row.get("item_id"))
         to_level = _int(row.get("to_level"))
@@ -343,6 +414,10 @@ def _attach_axis_sats(
             ships = [sat for sat in ships if id(sat) not in used]
         else:
             group = _sats_from_roi(planet, row, levels)
+            from backend.bot.game.account.eco_energy import eco_step_id, stamp_eco_step
+
+            sid = eco_step_id(row)
+            group = [stamp_eco_step(dict(sat), for_step=sid) for sat in group]
         if group:
             row = _merge_sat_into(row, group)
         elif not str(row.get("label") or "").strip():
@@ -473,8 +548,10 @@ def planet_demand_line(
     picked: list[dict[str, Any]] = []
     if include_build:
         eco = window_steps(queues["eco"], window_s)
+        eco = _drop_started_eco(planet, eco)
         picked.extend(_fill_eco(planet, eco, window_s, moment))
         picked = _attach_axis_sats(planet, picked, axis, moment)
+        picked = _keep_unpaid_running_sats(planet, picked)
     if include_lf:
         lf_b = window_steps(queues["lf_buildings"], window_s)
         picked.extend(_fill_lf(planet, lf_b, window_s, research=False))

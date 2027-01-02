@@ -319,6 +319,41 @@ def _try_start_unpaid_queue(page, planet: Planet, tab: str) -> list[dict[str, An
     return [{"item_id": item_id, "to_level": to_level}]
 
 
+def _log_eco_energy(
+    planet: Planet,
+    batch: dict[str, Any],
+    clicking: list[dict[str, Any]],
+    sat_qty: int,
+) -> None:
+    from backend.bot.game.account.eco_energy import (
+        MINE_IDS,
+        eco_sats_needed,
+        energy_after_builds,
+        energy_log_line,
+    )
+    from backend.bot.game.account.place_names import planet_label
+
+    mines = [row for row in clicking if int(row.get("item_id") or 0) in MINE_IDS]
+    reason = str(batch.get("reason") or "")
+    if not mines and reason != "energy_patch" and sat_qty < 1:
+        return
+    logger.info(energy_log_line(planet, clicking=mines or None, sat_qty=sat_qty))
+    after = energy_after_builds(planet, mines or None)
+    if mines and sat_qty < 1 and after < 0:
+        logger.warning(
+            "Energia %s: klik kopalni bez satelitów, po budowach bilans na minusie",
+            planet_label(planet) or planet.id,
+        )
+    if reason == "energy_patch" and sat_qty > 0:
+        need = eco_sats_needed(planet, None)
+        logger.info(
+            "Dokładam satelity %s: budowa w toku bez pokrycia, +%s (plan %s)",
+            planet_label(planet) or planet.id,
+            sat_qty,
+            need,
+        )
+
+
 def run_visit(
     planet: Planet,
     orders: list[dict[str, Any]],
@@ -339,6 +374,8 @@ def run_visit(
 
     sats = int(batch.get("sat_qty") or 0)
     tab = str(batch.get("tab") or "supplies")
+    clicking = [dict(row) for row in (batch.get("buildings") or []) if isinstance(row, dict)]
+    _log_eco_energy(planet, batch, clicking, sats)
 
     # Fala z satelitami: zawsze najpierw Surowce i sprawdzenie wymagań.
     if sats > 0:
